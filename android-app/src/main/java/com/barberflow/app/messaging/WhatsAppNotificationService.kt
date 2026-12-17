@@ -33,6 +33,10 @@ internal data class QueuedOperationalWork(
     val batch: OperationalBatch,
     val notificationKey: String,
     val attempt: Int = 0,
+    /** eventKey -> robot clock when the robot first saw the event (prazo contado da chegada, ver [OperationalEventAge]). */
+    val receivedAt: Map<String, Long> = emptyMap(),
+    /** Own events of snapshots this one replaced in the queue; not part of `batch.events`, which must match the live notification. */
+    val carriedOwnEvents: List<OperationalEvent> = emptyList(),
 )
 
 internal data class RetryDirective(val nextAttemptAt: Long)
@@ -40,23 +44,56 @@ internal data class RetryDirective(val nextAttemptAt: Long)
 /**
  * Decouples operational notification consumption from per-conversation retry backoff so one
  * temporarily unavailable chat never stalls replies for other clients.
+ *
+ * The queue holds ONE entry per conversation, in order of first arrival (pico de mensagens: um cliente que manda
+ * várias mensagens não ocupa várias vagas nem vai para o fim da fila). A notification from a conversation that is
+ * already waiting REPLACES the snapshot to process and keeps its place; the item the worker already took is never
+ * touched (a notification that arrives meanwhile becomes a new entry behind the others). Own events ("Você"/robot
+ * echo) of a replaced snapshot travel as [QueuedOperationalWork.carriedOwnEvents], apart from `batch.events`, which
+ * must keep matching the live notification. The own events of an item the worker took are also remembered (bounded)
+ * until the conversation's next entry, because the worker may discard the item as stale without recording them.
  */
 internal class OperationalEventDispatcher(
     private val scope: CoroutineScope,
     private val now: () -> Long = System::currentTimeMillis,
-    capacity: Int = MAX_QUEUE_CAPACITY,
+    private val capacity: Int = MAX_QUEUE_CAPACITY,
+    private val maxReceipts: Int = MAX_RECEIPTS,
     private val onFatalError: (Exception) -> Unit = {},
     private val processAttempt: suspend (QueuedOperationalWork) -> RetryDirective?,
 ) {
-    private val queue = Channel<QueuedOperationalWork>(capacity)
+    private val lock = Any()
+    // Insertion order = first arrival; `waiting[id] = newer` keeps the position of an existing key.
+    private val waiting = LinkedHashMap<String, QueuedOperationalWork>()
+    // eventKey -> robot clock when the event was first seen; ordered by sighting time and pruned by age (see recordReceipts).
+    private val firstSeenAt = LinkedHashMap<String, Long>()
+    // The item the worker took and has not finished (under `lock`). A notification of the same conversation that arrives
+    // meanwhile supersedes it: its retry is stale (see scheduleRetry).
+    private var inFlight: QueuedOperationalWork? = null
+    private var inFlightSuperseded = false
+    // Own events ("Você"/robot echo) of items the worker took, per conversation, until the conversation's next entry. The
+    // worker may discard an item as stale (notification dismissed, replaced mid-processing) without ever recording the
+    // owner's reply; the next notification no longer carries it, and without this memory the robot would answer after the owner.
+    private val ownMemory = LinkedHashMap<String, RememberedOwn>()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
     private val pendingRetries = ConcurrentHashMap<String, Job>()
     private val closed = AtomicBoolean(false)
     private val fatalHandled = AtomicBoolean(false)
     val isClosed: Boolean get() = closed.get()
     val isFatalHandled: Boolean get() = fatalHandled.get()
+    /** Conversations waiting for the worker (the item being processed is not counted). */
+    internal val pendingConversations: Int get() = synchronized(lock) { waiting.size }
+    /** Events whose first sighting is remembered (tests only look at it). */
+    internal val trackedReceipts: Int get() = synchronized(lock) { firstSeenAt.size }
+
+    private class RememberedOwn(
+        val events: List<OperationalEvent>,
+        val receivedAt: Map<String, Long>,
+        val rememberedAt: Long,
+    )
 
     private val consumer: Job = scope.launch {
-        for (work in queue) {
+        while (true) {
+            val work = nextWork() ?: break
             try {
                 val retry = processAttempt(work)
                 if (retry != null && work.attempt < MAX_RETRIES && !closed.get()) {
@@ -72,15 +109,158 @@ internal class OperationalEventDispatcher(
                     fatalHandled.set(true)
                 }
                 break
+            } finally {
+                synchronized(lock) {
+                    inFlight = null
+                    inFlightSuperseded = false
+                }
             }
         }
     }
 
+    private suspend fun nextWork(): QueuedOperationalWork? {
+        while (true) {
+            takeFirst()?.let { return it }
+            // Producers add under the lock and then signal, so a signal can never be lost between the check and the wait.
+            if (wake.receiveCatching().isClosed) return takeFirst()
+        }
+    }
+
+    private fun takeFirst(): QueuedOperationalWork? = synchronized(lock) {
+        val iterator = waiting.entries.iterator()
+        if (!iterator.hasNext()) return null
+        val first = iterator.next()
+        iterator.remove()
+        val work = first.value
+        inFlight = work
+        inFlightSuperseded = false
+        rememberOwn(work)
+        work
+    }
+
     fun enqueue(batch: OperationalBatch, notificationKey: String): Boolean {
-        if (closed.get()) return false
-        // A newer notification snapshot supersedes any sleeping retry for the same conversation.
-        pendingRetries.remove(batch.identityHash)?.cancel()
-        return queue.trySend(QueuedOperationalWork(batch, notificationKey, attempt = 0)).isSuccess
+        synchronized(lock) {
+            if (closed.get()) return false
+            val arrivedAt = now()
+            val previous = waiting[batch.identityHash]
+            val remembered = forgetOwn(batch.identityHash, arrivedAt)
+            // Where an event was first seen when the global record already dropped it: the entries this one replaces know.
+            val earlierReceipts = (remembered?.receivedAt ?: emptyMap()) + (previous?.receivedAt ?: emptyMap())
+            // The first sighting of a notification the queue refuses is recorded too: it keeps a fresh message fresh
+            // when it fits later. The record is bounded (age and size), so refusing does not make it grow.
+            val receipts = recordReceipts(batch.events, arrivedAt, earlierReceipts)
+            // Conversations, not notifications, fill the queue. Over capacity the notification stays in the Android tray
+            // and is picked up again by the next sweep (onListenerConnected) or by the conversation's next message.
+            if (previous == null && waiting.size >= capacity) {
+                // Not queued: the own events stay remembered for the conversation's next entry.
+                if (remembered != null) ownMemory[batch.identityHash] = remembered
+                return false
+            }
+            val carried = carryOwnEvents(previous, remembered, batch, arrivedAt)
+            for (event in carried) {
+                receipts[event.eventKey] = firstSeenAt.getOrPut(event.eventKey) { earlierReceipts[event.eventKey] ?: arrivedAt }
+            }
+            // A newer notification snapshot supersedes any sleeping retry, and the retry of the item being processed.
+            pendingRetries.remove(batch.identityHash)?.cancel()
+            if (inFlight?.batch?.identityHash == batch.identityHash) inFlightSuperseded = true
+            waiting[batch.identityHash] = QueuedOperationalWork(
+                batch = batch,
+                notificationKey = notificationKey,
+                attempt = 0,
+                receivedAt = receipts,
+                carriedOwnEvents = carried,
+            )
+        }
+        wake.trySend(Unit)
+        return true
+    }
+
+    /**
+     * Remembers when the robot first saw each event; an event seen again keeps its first time. [earlier] has the times
+     * recorded by the entries this one replaces, used when the global record no longer has the event.
+     */
+    private fun recordReceipts(
+        events: List<OperationalEvent>,
+        arrivedAt: Long,
+        earlier: Map<String, Long>,
+    ): MutableMap<String, Long> {
+        // An entry older than the answer window can never change a decision again (the event would be too old either
+        // way), so pruning by age is lossless and keeps the map small. The size cap is only a backstop for clock jumps.
+        val iterator = firstSeenAt.entries.iterator()
+        while (iterator.hasNext()) {
+            val oldest = iterator.next()
+            if (firstSeenAt.size > maxReceipts || arrivedAt - oldest.value > OperationalEventAge.ANSWER_LIMIT_MS) {
+                iterator.remove()
+            } else if (oldest.value <= arrivedAt) {
+                break
+            }
+            // Otherwise it was written by a clock that was ahead: it stays and must not freeze the pruning behind it.
+        }
+        val receipts = HashMap<String, Long>(events.size * 2)
+        for (event in events) {
+            receipts[event.eventKey] = firstSeenAt.getOrPut(event.eventKey) { earlier[event.eventKey] ?: arrivedAt }
+        }
+        return receipts
+    }
+
+    private fun rememberOwn(work: QueuedOperationalWork) {
+        val own = (work.carriedOwnEvents + work.batch.events.filter { it.own }).distinctBy { it.eventKey }
+        if (own.isEmpty()) return
+        val id = work.batch.identityHash
+        val rememberedAt = now()
+        ownMemory.remove(id)
+        ownMemory[id] = RememberedOwn(own, work.receivedAt, rememberedAt)
+        val iterator = ownMemory.entries.iterator()
+        while (iterator.hasNext()) {
+            val oldest = iterator.next().value
+            val expired = rememberedAt - oldest.rememberedAt > OperationalEventAge.ANSWER_LIMIT_MS
+            if (ownMemory.size > MAX_REMEMBERED_CONVERSATIONS || expired) iterator.remove() else break
+        }
+    }
+
+    private fun forgetOwn(conversationId: String, arrivedAt: Long): RememberedOwn? {
+        val remembered = ownMemory.remove(conversationId) ?: return null
+        return remembered.takeIf { arrivedAt - it.rememberedAt <= OperationalEventAge.ANSWER_LIMIT_MS }
+    }
+
+    private fun carryOwnEvents(
+        replaced: QueuedOperationalWork?,
+        remembered: RememberedOwn?,
+        incoming: OperationalBatch,
+        arrivedAt: Long,
+    ): List<OperationalEvent> {
+        val live = incoming.events.mapTo(HashSet()) { it.eventKey }
+        val candidates = buildList {
+            if (remembered != null) addAll(remembered.events)
+            if (replaced != null) {
+                addAll(replaced.carriedOwnEvents)
+                addAll(replaced.batch.events.filter { it.own })
+            }
+        }
+        return candidates
+            .asSequence()
+            .filter { it.eventKey !in live && arrivedAt - it.timestamp <= OperationalEventAge.ANSWER_LIMIT_MS }
+            .distinctBy { it.eventKey }
+            .sortedBy { it.timestamp }
+            .toList()
+            .takeLast(MAX_CARRIED_OWN_EVENTS)
+    }
+
+    /**
+     * A retry follows the same rule: a newer snapshot already waiting wins, and one conversation never holds two places.
+     * Only the retry still registered for its conversation may come back: [enqueue] unregisters (and cancels) it, so a
+     * timer that had already passed its delay cannot put an old snapshot behind the new one.
+     */
+    private fun requeueRetry(work: QueuedOperationalWork, self: Job) {
+        synchronized(lock) {
+            if (closed.get()) return
+            val id = work.batch.identityHash
+            if (pendingRetries[id] !== self) return
+            // Best effort: if the queue is saturated, drop the retry without pausing all clients.
+            if (waiting.containsKey(id) || waiting.size >= capacity) return
+            waiting[id] = work
+        }
+        wake.trySend(Unit)
     }
 
     private fun scheduleRetry(nextWork: QueuedOperationalWork, retryAt: Long) {
@@ -93,44 +273,52 @@ internal class OperationalEventDispatcher(
                 // Guard against minor nanoTime vs wall-clock skew so claimOutbox sees now() >= nextAttemptAt.
                 val remaining = retryAt - now()
                 if (remaining in 1L..50L) delay(remaining)
-                if (!closed.get()) {
-                    // Best effort: if the queue is saturated or closed, drop the retry without pausing all clients.
-                    queue.trySend(nextWork)
-                }
+                if (!closed.get() && self != null) requeueRetry(nextWork, self)
             } finally {
                 if (self != null) pendingRetries.remove(conversationId, self)
             }
         }
-        pendingRetries.put(conversationId, retryJob)?.cancel()
-        if (closed.get()) {
-            if (pendingRetries.remove(conversationId, retryJob)) retryJob.cancel()
-        } else {
-            retryJob.start()
+        // Registered under the lock, together with the checks that make it worth having: a newer snapshot of this
+        // conversation (already waiting, or that arrived while this one was processed) makes this retry stale.
+        val register = synchronized(lock) {
+            val superseded = inFlightSuperseded && inFlight?.batch?.identityHash == conversationId
+            if (closed.get() || superseded || waiting.containsKey(conversationId)) {
+                false
+            } else {
+                pendingRetries.put(conversationId, retryJob)?.cancel()
+                true
+            }
         }
+        if (register) retryJob.start() else retryJob.cancel()
     }
 
     fun close() {
-        closed.set(true)
+        synchronized(lock) { closed.set(true) }
         val snapshot = pendingRetries.values.toList()
         pendingRetries.clear()
         snapshot.forEach { it.cancel() }
-        queue.close()
+        wake.close()
     }
 
     suspend fun stopAndJoin() {
-        closed.set(true)
+        synchronized(lock) { closed.set(true) }
         val snapshot = pendingRetries.values.toList()
         pendingRetries.clear()
         snapshot.forEach { it.cancel() }
-        queue.close()
+        wake.close()
         consumer.cancelAndJoin()
         snapshot.forEach { it.join() }
     }
 
     companion object {
-        internal const val MAX_QUEUE_CAPACITY = 256
+        /** Conversations waiting (not notifications). */
+        internal const val MAX_QUEUE_CAPACITY = 2_048
         internal const val MAX_RETRIES = 2
         internal const val MAX_RETRY_DELAY_MS = 5_000L
+        private const val MAX_CARRIED_OWN_EVENTS = 25
+        private const val MAX_RECEIPTS = 65_536
+        /** Conversations whose own events are remembered after the worker took them; each is forgotten after 30 min. */
+        private const val MAX_REMEMBERED_CONVERSATIONS = 256
     }
 }
 
@@ -246,6 +434,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
 
     private suspend fun processOperationalAttempt(work: QueuedOperationalWork): RetryDirective? {
         if (!settings.operationalEnabled) return null
+        // Android unbound the listener (rebind, service teardown): the tray is not readable, so recording the message as
+        // "robô desligado" in inbound_events would burn it for good. Leave the database alone; onListenerConnected re-reads
+        // the active notifications and they come back through the queue.
+        if (!settings.listenerConnected) return null
         if (!isAndroidSupportedForRobot()) {
             if (!settings.paused) settings.diagnostic(UNSUPPORTED_ANDROID_ROBOT_MESSAGE)
             return null
@@ -305,6 +497,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 )
             },
             maxEventAgeMs = { OperationalAndroidAdapter.MAX_EVENT_AGE_MS + pacingElapsedMs },
+            eventReceivedAt = work.receivedAt,
         )
         val processor = OperationalMessageProcessor(
             db = db,
@@ -317,7 +510,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             notificationDismissed = { currentNotification() == null },
             resetBackoffOnEmpty = work.attempt == 0,
         )
-        val result = processor.process(batch)
+        val result = processor.process(batch, work.receivedAt, work.carriedOwnEvents)
         return finalizeOperationalAttempt(
             result = result,
             work = work,
@@ -467,7 +660,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
-        settings.setListenerConnected(false)
+        // Stop the worker first: it must never see "listener disconnected" while it still drains the queue.
         events.close()
         val dispatcher = synchronized(dispatcherLock) {
             serviceDestroyed = true
@@ -475,6 +668,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         }
         dispatcher?.close()
         scope.cancel()
+        settings.setListenerConnected(false)
         super.onDestroy()
     }
 }
