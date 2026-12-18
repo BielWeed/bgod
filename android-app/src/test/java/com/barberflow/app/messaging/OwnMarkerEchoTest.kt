@@ -224,4 +224,45 @@ class OwnMarkerEchoTest {
         assertNull(processor().process(batch))
         assertTrue("fila PENDENTE nao e eco: quem escreveu foi o dono", bindings.get(chat)!!.paused)
     }
+
+    @Test fun `batch with 5000-char robot echo and client 1 processes the 1 without muting the chat`() = runBlocking {
+        val chat = startChat("eco-5000")
+        assertEquals(SendResult.Sent, processor().process(parse(styled("eco-5000", clientSays("oi", clock - 4_000L)))))
+        val repliesBefore = fake.sent.size
+
+        val notification = styled(
+            "eco-5000",
+            youSay("R".repeat(5000), clock - 2_000L),
+            clientSays("1", clock - 1_000L),
+        )
+        val batch = parse(notification)
+        assertEquals(listOf("1"), batch.events.map { it.body })
+        assertEquals(listOf(false), batch.events.map { it.own })
+
+        val result = processor().process(batch)
+        assertEquals("o robô processa o '1' normalmente", SendResult.Sent, result)
+        assertFalse("o eco gigante não pausa a conversa", bindings.get(chat)!!.paused)
+        assertEquals(repliesBefore + 1, fake.sent.size)
+        assertEquals("SERVICES", db.menus().get(chat)?.kind)
+    }
+
+    @Test fun `truncated oversized outbox reply is recognized as robot echo when echoed back`() = runBlocking {
+        val chat = startChat("eco-truncado")
+        assertEquals(SendResult.Sent, processor().process(parse(styled("eco-truncado", clientSays("oi", clock - 4_000L)))))
+        robotSaid(chat, "M".repeat(4500))
+        val sentTruncated = fake.sent.last().second
+        assertEquals(MAX_OUTBOUND_BODY_LENGTH, sentTruncated.length)
+        assertTrue(sentTruncated.endsWith("…"))
+
+        val batch = parse(
+            styled(
+                "eco-truncado",
+                youSay(sentTruncated, clock - 2_000L),
+                clientSays("1", clock - 1_000L),
+            ),
+        )
+        assertEquals(SendResult.Sent, processor().process(batch))
+        assertFalse("eco do texto truncado é reconhecido e não pausa a conversa", bindings.get(chat)!!.paused)
+        assertEquals("SERVICES", db.menus().get(chat)?.kind)
+    }
 }

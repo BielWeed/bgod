@@ -274,6 +274,57 @@ class OperationalNotificationParserTest {
         assertNotNull(parse(notification((1..25).map { message("m$it", it.toLong()) })))
     }
 
+    @Test fun `oversized robot echo is skipped individually without losing client messages or misclassifying echo`() {
+        val you = person("Você")
+        val customer = person("+55 34 9999-0000")
+        val echo5000 = "R".repeat(5000)
+
+        // Eco de 5000 caracteres de "Você" sem chave + "1" do cliente: o eco é ignorado e o "1" segue como fala do cliente.
+        val keylessBatch = requireBatch(
+            notification(
+                messages = listOf(message(echo5000, 1000, you), message("1", 2000, customer)),
+                shortcut = "90873639526453@lid",
+                user = you,
+            ),
+        )
+        assertEquals("+55 34 9999-0000", keylessBatch.displayLabel)
+        assertEquals(listOf("1"), keylessBatch.events.map { it.body })
+        assertEquals(listOf(false), keylessBatch.events.map { it.own })
+
+        // Eco de 5000 caracteres com identidade self ou person=null também é ignorado sem perder o "1".
+        val keyedBatch = requireBatch(notification(listOf(message(echo5000, 1000, self), message("1", 2000, peer))))
+        assertEquals(listOf("1"), keyedBatch.events.map { it.body })
+        assertEquals(listOf(false), keyedBatch.events.map { it.own })
+
+        val nullSenderBatch = requireBatch(notification(listOf(message(echo5000, 1000, null), message("1", 2000, peer))))
+        assertEquals(listOf("1"), nullSenderBatch.events.map { it.body })
+        assertEquals(listOf(false), nullSenderBatch.events.map { it.own })
+    }
+
+    @Test fun `oversized client message is skipped without dropping siblings and alone returns null without crashing`() {
+        val client5000 = "C".repeat(5000)
+
+        // Mensagem gigante do cliente sozinha não quebra e devolve null.
+        assertNull(parse(notification(listOf(message(client5000, 1000, peer)))))
+
+        // Mensagem gigante do cliente no meio do lote é descartada, mas as mensagens curtas do cliente ficam intactas.
+        val mixed = requireBatch(
+            notification(
+                listOf(
+                    message("oi", 1000, peer),
+                    message(client5000, 2000, peer),
+                    message("1", 3000, peer),
+                ),
+            ),
+        )
+        assertEquals(listOf("oi", "1"), mixed.events.map { it.body })
+        assertEquals(listOf(false, false), mixed.events.map { it.own })
+
+        // Segurança mantida: lote ambíguo com outro remetente continua recusado mesmo se a mensagem dele passar de 4096.
+        val other = person("Outro", "other")
+        assertNull(parse(notification(listOf(message(client5000, 1000, other), message("1", 2000, peer)))))
+    }
+
     @Test fun `duplicate events collapse and own only batch requires shortcut`() {
         assertEquals(1, requireBatch(notification(listOf(message("oi", 1000), message("oi", 1000)))).events.size)
         assertTrue(requireBatch(notification(listOf(message("manual", 1000, null)))).events.single().own)
