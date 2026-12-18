@@ -94,8 +94,10 @@ internal class BarberRequestAlerts(
     }
 
     private fun build(conversationId: String, displayName: String, silent: Boolean = false): Notification {
-        val title = title(displayName)
-        val text = text(extractFirstName(displayName))
+        // Sem nome de verdade (rótulo que o próprio app inventa, ou vazio): título genérico e "essa pessoa" no corpo.
+        val named = !isPlaceholderName(displayName)
+        val title = if (named) title(displayName) else PUBLIC_TITLE
+        val text = text(if (named) extractFirstName(displayName) else null)
         val data = dataFor(conversationId)
         val open = PendingIntent.getActivity(
             context,
@@ -153,6 +155,17 @@ internal class BarberRequestAlerts(
         const val ACTION_GIVE_BACK = "Já atendi, devolver ao robô"
 
         fun title(name: String): String = "$name quer falar com o barbeiro"
+
+        /**
+         * Rótulos que o PRÓPRIO app põe no lugar de um nome que não veio: "Conversa" (o WhatsApp não mandou nome do contato:
+         * `OperationalNotificationParser` e `OperationalMessageProcessor`), "Contato" (`safeConversationName`, sem rótulo
+         * nenhum) e "Cliente WhatsApp" (o cadastro provisório do robô). Comparação pelo texto inteiro: um contato que se
+         * chama "Conversa Fiada Barbearia" é um nome de verdade.
+         */
+        internal fun isPlaceholderName(name: String): Boolean =
+            name.isBlank() || PLACEHOLDER_NAMES.any { it.equals(name.trim(), ignoreCase = true) }
+
+        private val PLACEHOLDER_NAMES = listOf("Conversa", "Contato", "Cliente WhatsApp")
 
         fun text(firstName: String?): String =
             "O robô parou de responder ${firstName ?: "essa pessoa"}. Responda no WhatsApp e, quando terminar, devolva ao robô na tela Clientes."
