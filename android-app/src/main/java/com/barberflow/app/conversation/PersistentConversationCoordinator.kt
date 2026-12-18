@@ -998,6 +998,9 @@ class PersistentConversationCoordinator(
         val startsAt = slot(session.date, session.time)
         if (startsAt == null || startsAt <= now) return Transition(session.copy(step = Step.TIME, time = null), "", menuPrefix = "Esse horário já passou. O agendamento original foi mantido.")
         val endsAt = startsAt + (target.endsAtEpochMs - target.startsAtEpochMs)
+        if (startsAt == target.startsAtEpochMs) {
+            return Transition(session.copy(step = Step.TIME, time = null), "", menuPrefix = "Esse já é o horário do seu agendamento. Escolha outro horário.")
+        }
         if (!BookingStore(db).reschedule(target.id, startsAt, endsAt, operationId)) {
             return Transition(session.copy(step = Step.TIME, time = null), "", menuPrefix = "O agendamento original foi mantido. Esse horário ficou indisponível.")
         }
