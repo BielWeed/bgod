@@ -193,6 +193,27 @@ internal object UpdateBackgroundCheck {
 }
 
 /**
+ * Adaptador de carimbo para [UpdateAutoChecker] na abertura do app: lê a mais recente entre a última checagem da
+ * abertura (ou manual) e a última do vigia, ignorando carimbos no futuro (relógio que voltou), e grava só o carimbo da
+ * abertura. Sem a leitura do vigia, abrir o app logo depois de o vigia consultar repetia a rede à toa.
+ */
+internal class StartupCheckTimestampStore(
+    private val store: SharedPrefsUpdateCheckStore,
+    private val now: () -> Long,
+) : UpdateCheckTimestampStore {
+    override fun readLastCheckMs(): Long {
+        val currentNow = now()
+        val lastOpen = store.readLastCheckMs().takeIf { it in 1L..currentNow } ?: 0L
+        val lastBackground = store.readLastBackgroundCheckMs().takeIf { it in 1L..currentNow } ?: 0L
+        return maxOf(lastOpen, lastBackground)
+    }
+
+    override fun writeLastCheckMs(timestampMs: Long) {
+        store.writeLastCheckMs(timestampMs)
+    }
+}
+
+/**
  * Adaptador de carimbo para [UpdateAutoChecker] no modo segundo plano:
  * - leitura: considera tanto a última checagem em segundo plano quanto uma checagem recente ao abrir o app
  *   (ignorando carimbos no futuro caso o relógio do aparelho tenha voltado);
