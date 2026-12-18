@@ -539,6 +539,9 @@ class BookingStore(private val db: AppDatabase, private val now: () -> Long = Sy
         db.dao().bookingOperation(operationId)?.let { return@withTransaction it == operation }
         val current = db.dao().appointment(id) ?: return@withTransaction false
         if (current.status != "CONFIRMED") return@withTransaction false
+        // Já está nesse horário (o robô remarcou um instante antes do toque): não há o que mudar, e mexer cancelaria a
+        // confirmação do WhatsApp em espera e os lembretes e duplicaria o histórico. Depois da repetição idempotente acima.
+        if (current.startsAtEpochMs == start && current.endsAtEpochMs == end) return@withTransaction false
         val next = current.copy(startsAtEpochMs = start, endsAtEpochMs = end)
         if (!eligible(next, current.endsAtEpochMs - current.startsAtEpochMs) || db.dao().conflicting(current.professionalId, start, end, id) > 0) return@withTransaction false
         db.dao().updateAppointment(next)
