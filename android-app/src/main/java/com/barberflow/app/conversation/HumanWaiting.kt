@@ -75,9 +75,18 @@ object HumanWaiting {
         return "$prefix$conversationId:$at:$afterTime"
     }
 
-    /** A linha saiu, ou pode ter saído (a fila marca CANCELLED com tentativa quando o envio estava em voo). */
+    /**
+     * A linha saiu, ou pode ter saído: SENT, ou UNCERTAIN (reivindicada e em voo, sem resultado conhecido).
+     *
+     * CANCELLED com tentativa NÃO conta, e é seguro: nenhuma consulta da fila cancela uma linha `handoff:`/`wait:` que está em
+     * voo (as de cancelar só tocam PENDING; só `cancelConfirmationsForAppointment` alcança UNCERTAIN, e ela é só de
+     * `confirm:`). Uma dessas linhas só chega a CANCELLED com tentativa gravada pelo próprio despachante, ou ANTES de chamar o
+     * adaptador (a trava voltou a fechar depois da reivindicação), ou com `Unavailable`, que por contrato (Messaging.kt)
+     * garante nenhum efeito externo (cota, notificação indisponível). Se o envio estourou NO MEIO a linha fica UNCERTAIN, e essa
+     * continua contando. Contar a recusada gastava um dos 3 lembretes e calava 10 min por uma mensagem que nunca saiu.
+     */
     private fun counts(row: OutboxEntity): Boolean =
-        row.state == "PENDING" || row.state == "UNCERTAIN" || row.state == "SENT" || (row.state == "CANCELLED" && row.attempts > 0)
+        row.state == "PENDING" || row.state == "UNCERTAIN" || row.state == "SENT"
 
     /**
      * @property carry aviso ou lembrete ainda PENDENTE (adiado por pacing ou notificação trocada): continua valendo, não se
