@@ -287,12 +287,14 @@ class PersistentConversationCoordinator(
                     )
                 }
             }
+            val humanRequested = operational && current.step != Step.HUMAN && next.step == Step.HUMAN
             val reply = if (next.step != Step.HUMAN && (transition.reply.isNotBlank() || transition.messageKey != null)) {
                 ConversationReplyFormatter(db).format(transition, clientId, preferences).takeIf { it.isNotBlank() }
-            } else null
+            } else if (humanRequested) HumanWaiting.CONFIRMATION else null
             val outboxId = reply?.let {
                 val id = "reply:$eventId"
-                check(dao.enqueue(OutboxEntity(id, conversationId, it, id)) != -1L) { "Reply key already exists" }
+                val key = if (humanRequested) HumanWaiting.handoffKey(conversationId, now, eventId) else id
+                check(dao.enqueue(OutboxEntity(id, conversationId, it, key)) != -1L) { "Reply key already exists" }
                 id
             }
             return@withTransaction ProcessResult(
@@ -300,7 +302,7 @@ class PersistentConversationCoordinator(
                 reply,
                 outboxId = outboxId,
                 unrecognizedInput = reply != null && transition.unrecognizedInput,
-                humanRequested = operational && current.step != Step.HUMAN && next.step == Step.HUMAN,
+                humanRequested = humanRequested,
             )
         }
         val normalizedInput = normalize(text)
@@ -386,14 +388,17 @@ class PersistentConversationCoordinator(
                     completed = increment(metrics.completed, completed), failed = increment(metrics.failed, failed), human = increment(metrics.human, human)))
             }
         }
+        // Pedido de barbeiro no robô de verdade: o cliente recebe UM aviso (linha `handoff:`, a única que sai em HUMAN).
+        val humanRequested = operational && current.step != Step.HUMAN && next.step == Step.HUMAN
         val reply = if (next.step != Step.HUMAN && (transition.reply.isNotBlank() || transition.messageKey != null)) {
             ConversationReplyFormatter(db).format(transition, clientId, preferences).takeIf { it.isNotBlank() }
-        } else null
+        } else if (humanRequested) HumanWaiting.CONFIRMATION else null
         val completedAppointmentId = next.completedAppointmentId(bookingKey)
         val isConfirmation = confirmationAction && next.step == Step.COMPLETE
         val outboxId = reply?.let {
             val id = "reply:$eventId"
             val deduplicationKey = when {
+                humanRequested -> HumanWaiting.handoffKey(conversationId, now, eventId)
                 !isConfirmation -> id
                 !completedAppointmentId.isNullOrBlank() ->
                     "$CONFIRMATION_DEDUP_PREFIX$eventId$CONFIRMATION_APPOINTMENT_MARKER$completedAppointmentId"
@@ -411,7 +416,7 @@ class PersistentConversationCoordinator(
             bookingId = completedAppointmentId,
             outboxId = outboxId,
             unrecognizedInput = reply != null && transition.unrecognizedInput,
-            humanRequested = operational && current.step != Step.HUMAN && next.step == Step.HUMAN,
+            humanRequested = humanRequested,
             bookingChange = bookingChange,
         )
     }
