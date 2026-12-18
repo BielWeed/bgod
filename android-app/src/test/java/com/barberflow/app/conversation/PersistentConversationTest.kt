@@ -366,7 +366,7 @@ class PersistentConversationTest {
         assertEquals(Step.TIME, conflict.session.step)
         assertEquals("reply:sim-conflict", db.dao().outboxMessage("reply:sim-conflict")?.deduplicationKey)
     }
-    @Test fun `pause resume and cancelOutboxById cancel pending confirmations cleanly while a human handoff keeps them`() = runBlocking {
+    @Test fun `pause human handoff resume and cancelOutboxById cancel pending confirmations cleanly`() = runBlocking {
         // 1) Operator resume cancels pending confirmation.
         review()
         val c1 = coordinator.process("c-resume", "chat", "client", "1", now)
@@ -388,15 +388,14 @@ class PersistentConversationTest {
         db.dao().saveSettings(BotSettingsEntity(paused = false))
         assertTrue(BookingStore(db).cancel(requireNotNull(c2.bookingId)))
 
-        // 3) Human handoff does NOT cancel a pending confirmation: the booking is already in the agenda, so the client must
-        // still be told (the confirmation leaves before the barber notice). Only what the robot was still going to ask is dropped.
+        // 3) Human handoff cancels pending confirmation.
         send("menu")
         listOf("1", "1", "1", "1", "2").forEach { send(it) }
         coordinator.process("c-human", "chat", "client", "1", now)
         assertEquals(1, db.dao().pendingConfirmations("chat").size)
         assertEquals(Step.HUMAN, send("atendente").session.step)
-        assertEquals("PENDING", db.dao().outboxMessage("reply:c-human")?.state)
-        assertEquals(1, db.dao().pendingConfirmations("chat").size)
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:c-human")?.state)
+        assertTrue(db.dao().pendingConfirmations("chat").isEmpty())
 
         // 4) cancelOutboxById cancels only the targeted PENDING row.
         db.dao().enqueue(OutboxEntity("p1", "other", "A", "confirm:p1", "PENDING"))

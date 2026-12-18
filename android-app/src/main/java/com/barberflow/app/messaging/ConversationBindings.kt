@@ -217,13 +217,12 @@ class ConversationBindings(
         val outboxId = currentCoroutineContext()[OutboxSend]?.outboxId
         val current = get(expected.conversationId)
         val session = db.dao().conversation(expected.conversationId)
-        // HUMAN cala o robô, menos o aviso/lembrete do pedido de barbeiro e a confirmação de um horário já gravado que estão sendo
-        // enviados AGORA: a linha que o despachante reivindicou ([OutboxSend], levada pelo contexto da corrotina até aqui) tem de
-        // ser `handoff:`/`wait:`/`confirm:` da própria conversa e estar reivindicada (UNCERTAIN). Uma linha velha esquecida em
+        // HUMAN cala o robô, menos o aviso/lembrete do pedido de barbeiro que está sendo enviado AGORA: a linha que o despachante
+        // reivindicou ([OutboxSend], levada pelo contexto da corrotina até aqui) tem de ser `handoff:`/`wait:` da própria conversa e estar reivindicada (UNCERTAIN). Uma linha velha esquecida em
         // UNCERTAIN por uma queda, ou qualquer outra resposta, não abre esta camada.
         val handoffInFlight = session?.step == "HUMAN" && outboxId != null &&
             db.dao().outboxMessage(outboxId)?.let {
-                it.conversationId == expected.conversationId && it.state == "UNCERTAIN" && HumanWaiting.mayLeaveWhileWaiting(it.deduplicationKey)
+                it.conversationId == expected.conversationId && it.state == "UNCERTAIN" && HumanWaiting.isNotice(it.deduplicationKey)
             } == true
         if (current == null || current.blocked || current.paused || current.clientId == null || current.clientId != expected.clientId ||
             current.automationSince != expected.automationSince || session?.paused == true || (session?.step == "HUMAN" && !handoffInFlight) ||

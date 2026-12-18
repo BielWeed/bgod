@@ -232,7 +232,7 @@ data class ConversationSessionEntity(
     /** Avisos e lembretes do pedido de barbeiro (`handoff:`/`wait:`), do mais novo para o mais antigo. A hora vive na chave. */
     @Query("SELECT * FROM outbox WHERE conversationId=:id AND (deduplicationKey LIKE 'handoff:%' OR deduplicationKey LIKE 'wait:%') ORDER BY rowid DESC LIMIT 50") suspend fun humanNoticeRows(id: String): List<OutboxEntity>
     /** Cancela o que está pendente, MENOS o aviso e o lembrete do pedido de barbeiro (esses só se cancelam por decisão própria). */
-    @Query("UPDATE outbox SET state='CANCELLED' WHERE conversationId=:id AND state='PENDING' AND deduplicationKey NOT LIKE 'handoff:%' AND deduplicationKey NOT LIKE 'wait:%' AND deduplicationKey NOT LIKE 'confirm:%'") suspend fun cancelPendingOutboxExceptHumanNoticesAndConfirmations(id: String)
+    @Query("UPDATE outbox SET state='CANCELLED' WHERE conversationId=:id AND state='PENDING' AND deduplicationKey NOT LIKE 'handoff:%' AND deduplicationKey NOT LIKE 'wait:%'") suspend fun cancelPendingOutboxExceptHumanNotices(id: String)
     @Query("UPDATE outbox SET state='CANCELLED' WHERE state='PENDING'") suspend fun cancelAllPendingOutbox()
     @Query("SELECT * FROM outbox WHERE id=:id") suspend fun outboxMessage(id: String): OutboxEntity?
     /** A hora de um aviso/lembrete do pedido de barbeiro vive na chave; ao reivindicar a linha, ela passa a ser a hora do envio. */
