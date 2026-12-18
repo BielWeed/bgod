@@ -57,6 +57,24 @@ object HumanWaiting {
         return rest.removePrefix("$conversationId:").substringBefore(':').toLongOrNull()
     }
 
+    /**
+     * A mesma chave com a hora trocada por [at]: a hora da chave é a da MENSAGEM QUE SAIU, e um aviso/lembrete que ficou adiado
+     * só sai depois (o despachante a regrava na hora em que reivindica a linha); sem isso a janela de 10 min contaria de um
+     * momento em que nada foi dito. Devolve null se a chave não é de aviso desta conversa.
+     */
+    fun rekeyedAt(conversationId: String, key: String, at: Long): String? {
+        val prefix = when {
+            key.startsWith(HANDOFF_PREFIX) -> HANDOFF_PREFIX
+            key.startsWith(WAIT_PREFIX) -> WAIT_PREFIX
+            else -> return null
+        }
+        val rest = key.removePrefix(prefix)
+        if (!rest.startsWith("$conversationId:")) return null
+        val afterTime = rest.removePrefix("$conversationId:").substringAfter(':', "")
+        if (afterTime.isEmpty()) return null
+        return "$prefix$conversationId:$at:$afterTime"
+    }
+
     /** A linha saiu, ou pode ter saído (a fila marca CANCELLED com tentativa quando o envio estava em voo). */
     private fun counts(row: OutboxEntity): Boolean =
         row.state == "PENDING" || row.state == "UNCERTAIN" || row.state == "SENT" || (row.state == "CANCELLED" && row.attempts > 0)
