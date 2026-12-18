@@ -462,10 +462,13 @@ internal fun reminderClientIdFromRequestKey(requestKey: String): String? {
 
 class ReminderStore(private val db: AppDatabase) {
     /** A reminder is only a local operator task. No alarm or outbound message is scheduled. */
-    suspend fun create(appointmentId: String, dueAtEpochMs: Long, requestKey: String, now: Long): ReminderEntity? = db.withTransaction {
+    suspend fun create(appointmentId: String, dueAtEpochMs: Long, requestKey: String, now: Long, expectedStartsAtEpochMs: Long? = null): ReminderEntity? = db.withTransaction {
         if (appointmentId.isBlank() || dueAtEpochMs <= 0 || now < 0 || requestKey.isBlank() || requestKey.length > 128) return@withTransaction null
         val dao = db.dao()
         val appointment = dao.appointment(appointmentId) ?: return@withTransaction null
+        // A tela calculou o vencimento em cima do horário que ela viu; se o agendamento mudou de horário nesse meio-tempo
+        // (o robô remarcou), o vencimento não vale mais para o horário novo.
+        if (expectedStartsAtEpochMs != null && appointment.startsAtEpochMs != expectedStartsAtEpochMs) return@withTransaction null
         val scopedKey = scopedReminderRequestKey(requestKey, appointment.clientId, appointment.startsAtEpochMs)
         dao.reminderByKey(scopedKey)?.let { existing ->
             return@withTransaction existing.takeIf { it.appointmentId == appointmentId && it.dueAtEpochMs == dueAtEpochMs }
@@ -541,6 +544,9 @@ class BookingStore(private val db: AppDatabase, private val now: () -> Long = Sy
         db.dao().bookingOperation(operationId)?.let { return@withTransaction it == operation }
         val current = db.dao().appointment(id) ?: return@withTransaction false
         if (current.status != "CONFIRMED") return@withTransaction false
+        // Já está nesse horário (o robô remarcou um instante antes do toque): não há o que mudar, e mexer cancelaria a
+        // confirmação do WhatsApp em espera e os lembretes e duplicaria o histórico. Depois da repetição idempotente acima.
+        if (current.startsAtEpochMs == start && current.endsAtEpochMs == end) return@withTransaction false
         val next = current.copy(startsAtEpochMs = start, endsAtEpochMs = end)
         if (!eligible(next, current.endsAtEpochMs - current.startsAtEpochMs) || db.dao().conflicting(current.professionalId, start, end, id) > 0) return@withTransaction false
         db.dao().updateAppointment(next)

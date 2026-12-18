@@ -623,7 +623,7 @@ class OperationalMessageProcessor(
     }
 
     private suspend fun deliverOwnerNotices(notices: List<OwnerNotice>) {
-        for (notice in notices) {
+        for (notice in consolidateOwnerNotices(notices)) {
             try {
                 onOwnerNotice(notice)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
