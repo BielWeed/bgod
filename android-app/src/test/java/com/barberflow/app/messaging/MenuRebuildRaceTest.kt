@@ -203,4 +203,43 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         assertEquals("SENT", db.dao().outboxMessage("reply:b6")?.state)
         assertTrue(sent().last(), sent().last().contains("*Hora:* 09:30"))
     }
+
+    @Test fun `unchanged time list - burst after invalid input still accepts 1 from the same list`() = runBlocking {
+        clientSays("u1", "oi", 0)
+        clientSays("u2", "1", 1)
+        clientSays("u3", "1", 2)
+        clientSays("u4", "1", 3)
+        clientSays("u5", "1", 4)
+        assertEquals("TIME", db.dao().conversation(chat)?.step)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 09:30"))
+
+        t = clock + 5 * 60_000L
+        proc().process(batch(event("u6", "abc", t - 1), event("u7", "1", t)))
+
+        val session = db.dao().conversation(chat)
+        assertEquals("lista igual: o 1 vale o que o cliente viu", "REVIEW", session?.step)
+        assertEquals("09:30", session?.time)
+    }
+
+    @Test fun `taken at confirmation - burst 1 after review never picks the first slot of the new list`() = runBlocking {
+        clientSays("c1", "oi", 0)
+        clientSays("c2", "1", 1)
+        clientSays("c3", "1", 2)
+        clientSays("c4", "1", 3)
+        clientSays("c5", "1", 4)
+        clientSays("c6", "1", 5)
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        assertEquals("09:30", db.dao().conversation(chat)?.time)
+
+        db.dao().saveClient(ClientEntity("other", "Outro Cliente", ""))
+        db.dao().insertAppointment(
+            AppointmentEntity("taken-review", "other", "barber", "cut", clock + 30 * 60_000L, clock + 60 * 60_000L, "CONFIRMED"),
+        )
+        t = clock + 6 * 60_000L
+        proc().process(batch(event("c7", "1", t - 1), event("c8", "1", t)))
+
+        val session = db.dao().conversation(chat)
+        assertEquals("TIME", session?.step)
+        assertNull("o segundo 1 foi digitado olhando o resumo, nao a lista nova", session?.time)
+    }
 }

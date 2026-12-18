@@ -785,7 +785,11 @@ class PersistentConversationCoordinator(
                         if (menusOnly || !canSelectFromMenu) {
                             val retry = dateMenu(conversationId, now, current, prefix = null, menusOnly = menusOnly)
                             if (retry.session.step == Step.DATE) {
-                                retry.copy(messageKey = "invalid", unrecognizedInput = true, menuRebuilt = true)
+                                retry.copy(
+                                    messageKey = "invalid",
+                                    unrecognizedInput = true,
+                                    menuRebuilt = !canSelectFromMenu || reprintChangedMenu(conversationId, dateSnapshot),
+                                )
                             } else {
                                 retry
                             }
@@ -857,7 +861,11 @@ class PersistentConversationCoordinator(
                         if (menusOnly || !canSelectFromMenu) {
                             val retry = timeMenu(conversationId, now, current, menusOnly = menusOnly, page = timeSnapshot?.page ?: 0, withEmojis = withEmojis)
                             when (retry.session.step) {
-                                Step.TIME -> retry.copy(messageKey = "invalid", unrecognizedInput = true, menuRebuilt = true)
+                                Step.TIME -> retry.copy(
+                                    messageKey = "invalid",
+                                    unrecognizedInput = true,
+                                    menuRebuilt = !canSelectFromMenu || reprintChangedMenu(conversationId, timeSnapshot),
+                                )
                                 Step.START -> retry
                                 else -> retry.copy(unrecognizedInput = true, menuRebuilt = retry.menuRebuilt || retry.session.step == Step.DATE)
                             }
@@ -1377,6 +1385,12 @@ class PersistentConversationCoordinator(
         saveMenu(id, now, MenuSnapshot("MAIN"))
         return engine.handle(Session(), "menu").let { it.copy(reply = joinBlocks(it.reply, MenuCopy.MAIN_LINES, MenuCopy.MAIN_FOOTER), messageKey = "greeting") }
     }
+    /** Reimpressão por entrada inválida: só bloqueia números se a lista salva agora difere da que o cliente viu. */
+    private suspend fun reprintChangedMenu(conversationId: String, shown: MenuSnapshot?): Boolean {
+        val saved = MenuSnapshot.read(db.menus().get(conversationId)) ?: return true
+        return shown == null || !menuSnapshotsIdentical(shown, saved)
+    }
+
     private fun menuSnapshotsIdentical(first: MenuSnapshot, second: MenuSnapshot): Boolean =
         first.copy(rebuiltOutboxId = null) == second.copy(rebuiltOutboxId = null) &&
             first.items.map { it.detail } == second.items.map { it.detail }
