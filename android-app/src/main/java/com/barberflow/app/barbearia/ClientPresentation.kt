@@ -80,6 +80,17 @@ internal fun isValidClientPhone(raw: String): Boolean {
     return digits.length in MIN_PHONE_DIGITS..MAX_PHONE_DIGITS
 }
 
+/** Texto de erro do campo Telefone: com +55 sem DDD, diz o que falta em vez de falar em quantidade de dígitos. */
+internal fun clientPhoneErrorText(raw: String): String {
+    val trimmed = raw.trim()
+    val digits = digitsOnly(trimmed)
+    return if (trimmed.none { it.isLetter() } && startsWithExplicitBrazilDdi(trimmed, digits) && !hasValidExplicitBrazilDdiDigits(digits)) {
+        "Com +55, coloque o DDD: por exemplo +55 34 99999-9999."
+    } else {
+        "Informe de 8 a 15 dígitos, sem letras, ou deixe em branco."
+    }
+}
+
 /** Remove o DDI brasileiro `55` quando o número tem 12 ou 13 dígitos começando com `55` (mesma regra de [formatPhone]). */
 internal fun stripBrazilDdi(digits: String): String = when {
     (digits.length == 12 || digits.length == 13) && digits.startsWith("55") -> digits.drop(2)

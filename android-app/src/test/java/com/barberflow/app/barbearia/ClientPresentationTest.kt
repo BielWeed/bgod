@@ -756,4 +756,10 @@ class ClientPresentationTest {
         assertEquals(maria, findDuplicateClientByPhone("5534991234567", listOf(maria, ddd55)))
         assertEquals(ddd55, findDuplicateClientByPhone("55991234567", listOf(maria, ddd55)))
     }
+
+    @Test fun `phone error text tells the owner to add the area code after +55`() {
+        assertEquals("Com +55, coloque o DDD: por exemplo +55 34 99999-9999.", clientPhoneErrorText("+55 99123-4567"))
+        assertEquals("Informe de 8 a 15 dígitos, sem letras, ou deixe em branco.", clientPhoneErrorText("12a"))
+        assertEquals("Informe de 8 a 15 dígitos, sem letras, ou deixe em branco.", clientPhoneErrorText("123"))
+    }
 }

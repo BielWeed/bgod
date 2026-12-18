@@ -132,9 +132,12 @@ object OperationalNotificationParser {
                 if (peers.size > 1 || (anonymousName != null && peers.isNotEmpty())) return null
                 label = person?.name?.toString()?.take(160)?.takeIf { it.isNotBlank() } ?: "Conversa"
             }
-            val rawBody = message.text?.toString()
-            // Mensagem acima de MAX_BODY é ignorada sozinha, sem derrubar o lote nem mensagens mais novas/curtas do cliente.
-            if (rawBody != null && rawBody.length > MAX_BODY) continue
+            val fullBody = message.text?.toString()
+            // Mensagem do cliente acima de MAX_BODY é ignorada sozinha, sem derrubar o lote nem as mensagens curtas dele.
+            // Fala própria acima de MAX_BODY nunca é eco do robô (todo envio sai com no máximo MAX_OUTBOUND_BODY_LENGTH):
+            // é o dono escrevendo. Ela segue cortada, para o robô reconhecer a fala do dono e se calar.
+            if (fullBody != null && fullBody.length > MAX_BODY && !own) continue
+            val rawBody = fullBody?.let { if (it.length > MAX_BODY) truncateWithEllipsis(it, MAX_BODY) else it }
             val body = rawBody?.takeIf { it.isNotBlank() }
                 ?: if (hasMediaData) {
                     (message.dataMimeType ?: rawMime)?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_BODY } ?: "media"

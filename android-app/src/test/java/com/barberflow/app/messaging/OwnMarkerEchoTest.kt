@@ -225,25 +225,24 @@ class OwnMarkerEchoTest {
         assertTrue("fila PENDENTE nao e eco: quem escreveu foi o dono", bindings.get(chat)!!.paused)
     }
 
-    @Test fun `batch with 5000-char robot echo and client 1 processes the 1 without muting the chat`() = runBlocking {
+    @Test fun `owner message over 4096 chars pauses the robot instead of being skipped`() = runBlocking {
         val chat = startChat("eco-5000")
         assertEquals(SendResult.Sent, processor().process(parse(styled("eco-5000", clientSays("oi", clock - 4_000L)))))
         val repliesBefore = fake.sent.size
 
+        // Nenhum envio do robô passa de 4000: uma fala própria de 5000 caracteres só pode ser o dono escrevendo.
         val notification = styled(
             "eco-5000",
             youSay("R".repeat(5000), clock - 2_000L),
             clientSays("1", clock - 1_000L),
         )
         val batch = parse(notification)
-        assertEquals(listOf("1"), batch.events.map { it.body })
-        assertEquals(listOf(false), batch.events.map { it.own })
+        assertEquals(listOf(true, false), batch.events.map { it.own })
+        assertTrue("a fala do dono segue cortada", batch.events.first().body.length <= 4096)
 
-        val result = processor().process(batch)
-        assertEquals("o robô processa o '1' normalmente", SendResult.Sent, result)
-        assertFalse("o eco gigante não pausa a conversa", bindings.get(chat)!!.paused)
-        assertEquals(repliesBefore + 1, fake.sent.size)
-        assertEquals("SERVICES", db.menus().get(chat)?.kind)
+        processor().process(batch)
+        assertTrue("o dono falou: o robô se cala", bindings.get(chat)!!.paused)
+        assertEquals("o robô não responde por cima do dono", repliesBefore, fake.sent.size)
     }
 
     @Test fun `truncated oversized outbox reply is recognized as robot echo when echoed back`() = runBlocking {

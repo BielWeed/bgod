@@ -274,31 +274,30 @@ class OperationalNotificationParserTest {
         assertNotNull(parse(notification((1..25).map { message("m$it", it.toLong()) })))
     }
 
-    @Test fun `oversized robot echo is skipped individually without losing client messages or misclassifying echo`() {
+    @Test fun `oversized own message is kept truncated as own speech and never drops the client message`() {
         val you = person("Você")
         val customer = person("+55 34 9999-0000")
-        val echo5000 = "R".repeat(5000)
+        val own5000 = "R".repeat(5000)
 
-        // Eco de 5000 caracteres de "Você" sem chave + "1" do cliente: o eco é ignorado e o "1" segue como fala do cliente.
+        // Fala própria de 5000 sem chave + "1" do cliente: a fala do dono segue cortada (own) e o "1" segue do cliente.
         val keylessBatch = requireBatch(
             notification(
-                messages = listOf(message(echo5000, 1000, you), message("1", 2000, customer)),
+                messages = listOf(message(own5000, 1000, you), message("1", 2000, customer)),
                 shortcut = "90873639526453@lid",
                 user = you,
             ),
         )
         assertEquals("+55 34 9999-0000", keylessBatch.displayLabel)
-        assertEquals(listOf("1"), keylessBatch.events.map { it.body })
-        assertEquals(listOf(false), keylessBatch.events.map { it.own })
+        assertEquals(listOf(true, false), keylessBatch.events.map { it.own })
+        assertEquals("1", keylessBatch.events.last().body)
+        assertTrue(keylessBatch.events.first().body.length <= 4096)
 
-        // Eco de 5000 caracteres com identidade self ou person=null também é ignorado sem perder o "1".
-        val keyedBatch = requireBatch(notification(listOf(message(echo5000, 1000, self), message("1", 2000, peer))))
-        assertEquals(listOf("1"), keyedBatch.events.map { it.body })
-        assertEquals(listOf(false), keyedBatch.events.map { it.own })
-
-        val nullSenderBatch = requireBatch(notification(listOf(message(echo5000, 1000, null), message("1", 2000, peer))))
-        assertEquals(listOf("1"), nullSenderBatch.events.map { it.body })
-        assertEquals(listOf(false), nullSenderBatch.events.map { it.own })
+        for (sender in listOf(self, null)) {
+            val batch = requireBatch(notification(listOf(message(own5000, 1000, sender), message("1", 2000, peer))))
+            assertEquals(listOf(true, false), batch.events.map { it.own })
+            assertEquals("1", batch.events.last().body)
+            assertTrue(batch.events.first().body.length <= 4096)
+        }
     }
 
     @Test fun `oversized client message is skipped without dropping siblings and alone returns null without crashing`() {
