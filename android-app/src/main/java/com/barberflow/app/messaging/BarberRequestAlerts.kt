@@ -46,8 +46,14 @@ internal class BarberRequestAlerts(
             false
         } else {
             ensureChannel()
-            deliver(conversationId, build(conversationId, displayName, silent))
-            true
+            // Canal desligado pelo dono: o Android descarta o aviso sem erro. Devolver `false` evita gastar a janela de 30 min
+            // de toque com um aviso que nunca apareceu.
+            if (RobotAlerts.isChannelBlocked(context, CHANNEL_ID)) {
+                false
+            } else {
+                deliver(conversationId, build(conversationId, displayName, silent))
+                true
+            }
         }
     } catch (error: Exception) {
         Log.w(TAG, "aviso de pedido do barbeiro não saiu: ${error.javaClass.simpleName}")
