@@ -210,6 +210,11 @@ tasks.withType<Test>().configureEach {
     // novo a cada 50 classes devolve a memória das sandboxes antigas; 2 GB dá folga dentro de cada lote.
     maxHeapSize = "2g"
     forkEvery = 25
+    // 18/12/2026: a suíte (1.404 testes) rodava em UMA fila só: 13,8 min de 15 de teto desta tarefa, porque o
+    // Gradle usa 1 processo de teste por padrão. O CI (Linux, 4 núcleos, 16 GB) roda 2 processos ao mesmo tempo
+    // (2 x 2 GB cabem com folga; cada processo é um JVM separado, sem estado estático compartilhado).
+    // Na máquina local continua 1, para não pesar o PC.
+    if (System.getenv("CI") == "true") maxParallelForks = 2
     systemProperty("robolectric.logging.enabled", "true")
     testLogging {
         events("started", "passed", "skipped", "failed")
