@@ -89,14 +89,17 @@ object HumanWaiting {
     /** [rows]: linhas `handoff:`/`wait:` da conversa, da mais nova para a mais antiga. */
     fun plan(rows: List<OutboxEntity>, conversationId: String, now: Long): Plan {
         val carry = rows.firstOrNull { it.state == "PENDING" && it.attempts < 3 }
-        val lastAt = rows.filter(::counts).mapNotNull { noticeTime(conversationId, it.deduplicationKey) }.maxOrNull()
+        // Só a espera ATUAL conta (da linha mais nova até o aviso `handoff:` que a abriu, inclusive): uma espera antiga, já
+        // encerrada, gravada com o relógio adiantado não pode calar os lembretes da espera nova.
+        var lastAt: Long? = null
         var remindersThisWait = 0
         for (row in rows) {
+            if (counts(row)) noticeTime(conversationId, row.deduplicationKey)?.let { lastAt = maxOf(lastAt ?: it, it) }
             if (row.deduplicationKey.startsWith(HANDOFF_PREFIX)) break
             if (row.deduplicationKey.startsWith(WAIT_PREFIX) && counts(row)) remindersThisWait++
         }
         // Relógio recuado (última mensagem "no futuro"): na dúvida o robô não fala.
-        val windowOpen = lastAt == null || now - lastAt >= REMINDER_INTERVAL_MS
+        val windowOpen = lastAt?.let { now - it >= REMINDER_INTERVAL_MS } ?: true
         return Plan(carry, carry == null && windowOpen && remindersThisWait < MAX_REMINDERS_PER_WAIT)
     }
 }
