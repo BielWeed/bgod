@@ -12,6 +12,7 @@ data class Transition(
     val menuPrefix: String? = null,
     val unrecognizedInput: Boolean = false,
     val menuRendered: Boolean = false,
+    val menuRebuilt: Boolean = false,
 )
 sealed interface Command {
     data class ConfirmBooking(val service: String, val professional: String, val date: String, val time: String): Command

@@ -11,11 +11,14 @@ import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
 import com.barberflow.app.data.WorkingHoursEntity
+import com.barberflow.app.messaging.FakeMessagingAdapter
+import com.barberflow.app.messaging.SendResult
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -661,5 +664,207 @@ class CatalogChangesMidConversationTest {
         assertTrue(noticedSwap.reply!!.contains("0️⃣ Menu principal"))
         assertEquals("other", db.dao().appointment("h5-swap")?.clientId)
         assertEquals("MAIN", send("ok", chat = "h5-swap").let { db.menus().get("h5-swap")?.kind })
+    }
+
+    @Test
+    fun `h2 and h3 - adding a new service or professional keeps displayed numbering on invalid input until redrawn`() = runBlocking {
+        db.dao().saveService(ServiceEntity("beard", "Barba", 20, 2500L, active = true))
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro", active = true))
+        db.dao().saveWorkingHours(WorkingHoursEntity("wed2", "barber2", 3, 9 * 60, 18 * 60))
+
+        // Novo serviço em ordem alfabética anterior não desloca a lista já exibida na tela.
+        send("oi", chat = "add-svc")
+        val initialSvc = send("1", chat = "add-svc")
+        assertTrue(initialSvc.reply!!.contains("1️⃣ Barba — R$ 25 · 20 min"))
+        assertTrue(initialSvc.reply.contains("2️⃣ Corte — R$ 35 · 30 min"))
+
+        db.dao().saveService(ServiceEntity("acab", "Acabamento", 10, 1000L, active = true))
+        val retrySvc = send("barba", chat = "add-svc")
+        assertEquals(Step.SERVICE, retrySvc.session.step)
+        assertTrue(retrySvc.unrecognizedInput)
+        assertTrue(retrySvc.reply!!.contains("1️⃣ Barba — R$ 25 · 20 min"))
+        assertTrue(retrySvc.reply.contains("2️⃣ Corte — R$ 35 · 30 min"))
+        assertFalse("Serviço recém-adicionado não pode deslocar a lista em tela:\n${retrySvc.reply}", retrySvc.reply.contains("Acabamento"))
+        assertEquals(listOf("beard", "cut"), MenuSnapshot.read(db.menus().get("add-svc"))!!.items.map { it.id })
+
+        val pickedSvc = send("1", chat = "add-svc")
+        assertEquals(Step.PROFESSIONAL, pickedSvc.session.step)
+        assertEquals("beard", pickedSvc.session.service)
+
+        // Quando o menu é redesenhado do zero, o serviço novo passa a aparecer.
+        send("0", chat = "add-svc")
+        val freshSvc = send("1", chat = "add-svc")
+        assertTrue(freshSvc.reply!!.contains("1️⃣ Acabamento"))
+        assertTrue(freshSvc.reply.contains("2️⃣ Barba"))
+        assertTrue(freshSvc.reply.contains("3️⃣ Corte"))
+
+        // Novo profissional em ordem alfabética anterior também preserva a numeração em tela.
+        val initialProf = send("1", chat = "add-svc")
+        assertEquals(Step.PROFESSIONAL, initialProf.session.step)
+        assertTrue(initialProf.reply!!.contains("1️⃣ Joao"))
+        assertTrue(initialProf.reply.contains("2️⃣ Pedro"))
+
+        db.dao().saveProfessional(ProfessionalEntity("barber0", "Alberto", active = true))
+        db.dao().saveWorkingHours(WorkingHoursEntity("wed0", "barber0", 3, 9 * 60, 18 * 60))
+        val retryProf = send("joao", chat = "add-svc")
+        assertEquals(Step.PROFESSIONAL, retryProf.session.step)
+        assertTrue(retryProf.unrecognizedInput)
+        assertTrue(retryProf.reply!!.contains("1️⃣ Joao"))
+        assertTrue(retryProf.reply.contains("2️⃣ Pedro"))
+        assertFalse("Profissional recém-adicionado não pode deslocar a lista em tela:\n${retryProf.reply}", retryProf.reply.contains("Alberto"))
+        assertEquals(listOf("barber", "barber2", "qualquer"), MenuSnapshot.read(db.menus().get("add-svc"))!!.items.map { it.id })
+
+        val pickedProf = send("1", chat = "add-svc")
+        assertEquals(Step.DATE, pickedProf.session.step)
+        assertEquals("barber", pickedProf.session.professional)
+
+        // Ao voltar e redesenhar o menu de profissionais do zero, o profissional novo aparece.
+        val freshProf = send("voltar", chat = "add-svc")
+        assertEquals(Step.PROFESSIONAL, freshProf.session.step)
+        assertTrue(freshProf.reply!!.contains("1️⃣ Alberto"))
+        assertTrue(freshProf.reply.contains("2️⃣ Joao"))
+    }
+
+    @Test
+    fun `menu rebuild race - pending or failed rebuilt list blocks numbers across services professionals and appointments until sent`() = runBlocking {
+        suspend fun sendOp(text: String, chat: String): ProcessResult =
+            PersistentConversationCoordinator(db).process("op-${seq++}", chat, "client", text, now, preservePendingPrompt = true)
+
+        suspend fun deliver(outboxId: String?) {
+            assertEquals(
+                SendResult.Sent,
+                OutboxDispatcher(db, FakeMessagingAdapter(), pauseGate = { false }).dispatch(requireNotNull(outboxId)),
+            )
+        }
+
+        // Caso A: serviço desativado -> enquanto a lista reconstruída estiver PENDING, "1" não remapeia para Corte.
+        db.dao().saveService(ServiceEntity("beard", "Barba", 20, 2500L, active = true))
+        deliver(sendOp("oi", "race-svc").outboxId)
+        deliver(sendOp("1", "race-svc").outboxId)
+        db.dao().saveService(ServiceEntity("beard", "Barba", 20, 2500L, active = false))
+
+        val rebuiltSvc = sendOp("barba", "race-svc")
+        assertEquals(Step.SERVICE, rebuiltSvc.session.step)
+        assertTrue(rebuiltSvc.reply!!.contains("1️⃣ Corte"))
+        assertFalse(rebuiltSvc.reply.contains("Barba"))
+
+        val blockedSvc = sendOp("1", "race-svc")
+        assertEquals(Step.SERVICE, blockedSvc.session.step)
+        assertNull(blockedSvc.session.service)
+        assertNull(blockedSvc.reply)
+        assertEquals(rebuiltSvc.outboxId, blockedSvc.outboxId)
+        assertEquals("PENDING", db.dao().outboxMessage(rebuiltSvc.outboxId!!)?.state)
+
+        deliver(rebuiltSvc.outboxId)
+        val pickedSvc = sendOp("1", "race-svc")
+        assertEquals(Step.PROFESSIONAL, pickedSvc.session.step)
+        assertEquals("cut", pickedSvc.session.service)
+
+        // Caso B: profissional pausado -> enquanto a lista reconstruída estiver PENDING, "1" não escolhe Pedro.
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro", active = true))
+        db.dao().saveWorkingHours(WorkingHoursEntity("wed2", "barber2", 3, 9 * 60, 18 * 60))
+        deliver(sendOp("oi", "race-prof").outboxId)
+        deliver(sendOp("1", "race-prof").outboxId)
+        deliver(sendOp("1", "race-prof").outboxId)
+        db.dao().saveProfessional(ProfessionalEntity("barber", "Joao", active = false))
+
+        val rebuiltProf = sendOp("Joao", "race-prof")
+        assertEquals(Step.PROFESSIONAL, rebuiltProf.session.step)
+        assertTrue(rebuiltProf.reply!!.contains("1️⃣ Pedro"))
+        assertFalse(rebuiltProf.reply.contains("Joao"))
+
+        val blockedProf = sendOp("1", "race-prof")
+        assertEquals(Step.PROFESSIONAL, blockedProf.session.step)
+        assertNull(blockedProf.session.professional)
+        assertNull(blockedProf.reply)
+        assertEquals(rebuiltProf.outboxId, blockedProf.outboxId)
+
+        deliver(rebuiltProf.outboxId)
+        val pickedProf = sendOp("1", "race-prof")
+        assertEquals(Step.DATE, pickedProf.session.step)
+        assertEquals("barber2", pickedProf.session.professional)
+
+        // Caso C: agendamento cancelado -> enquanto a lista reconstruída estiver PENDING, "1" não abre o segundo horário.
+        db.dao().saveProfessional(ProfessionalEntity("barber", "Joao", active = true))
+        assertTrue(
+            BookingStore(db).reserve(
+                AppointmentEntity("race-bk-1", "client", "barber", "cut", now + 60 * minute, now + 90 * minute, "CONFIRMED"),
+            ),
+        )
+        assertTrue(
+            BookingStore(db).reserve(
+                AppointmentEntity("race-bk-2", "client", "barber", "cut", now + 120 * minute, now + 150 * minute, "CONFIRMED"),
+            ),
+        )
+        deliver(sendOp("agendamentos", "race-appts").outboxId)
+        assertTrue(BookingStore(db).cancel("race-bk-1"))
+
+        val rebuiltAppts = sendOp("cancelar", "race-appts")
+        assertEquals("APPOINTMENTS", db.menus().get("race-appts")?.kind)
+        assertTrue(rebuiltAppts.reply!!.contains("1️⃣ Corte com Joao, 16/09/2026 às 11:00"))
+        assertFalse(rebuiltAppts.reply.contains("10:00"))
+
+        val blockedAppts = sendOp("1", "race-appts")
+        assertEquals("APPOINTMENTS", db.menus().get("race-appts")?.kind)
+        assertNull(blockedAppts.reply)
+        assertEquals(rebuiltAppts.outboxId, blockedAppts.outboxId)
+
+        deliver(rebuiltAppts.outboxId)
+        val pickedAppts = sendOp("1", "race-appts")
+        assertEquals("ACTION", db.menus().get("race-appts")?.kind)
+        assertTrue(pickedAppts.reply!!.contains("11:00"))
+
+        // Caso D: envio da lista reconstruída falha (FAILED) -> próximo "1" repete a lista atual em vez de aceitar o item.
+        db.dao().saveService(ServiceEntity("beard", "Barba", 20, 2500L, active = true))
+        deliver(sendOp("oi", "race-fail").outboxId)
+        deliver(sendOp("1", "race-fail").outboxId)
+        db.dao().saveService(ServiceEntity("beard", "Barba", 20, 2500L, active = false))
+
+        val rebuiltFail = sendOp("barba", "race-fail")
+        val rebuiltFailId = requireNotNull(rebuiltFail.outboxId)
+        assertTrue(
+            OutboxDispatcher(db, FakeMessagingAdapter(fail = true), pauseGate = { false })
+                .dispatch(rebuiltFailId) is SendResult.Failed,
+        )
+        assertEquals("FAILED", db.dao().outboxMessage(rebuiltFailId)?.state)
+
+        val repeated = sendOp("1", "race-fail")
+        assertEquals(Step.SERVICE, repeated.session.step)
+        assertNull(repeated.session.service)
+        assertNotNull(repeated.reply)
+        assertTrue(repeated.reply!!.contains("1️⃣ Corte"))
+        assertEquals(repeated.outboxId, MenuSnapshot.read(db.menus().get("race-fail"))?.rebuiltOutboxId)
+
+        val blockedAgain = sendOp("1", "race-fail")
+        assertNull(blockedAgain.session.service)
+        assertNull(blockedAgain.reply)
+        assertEquals(repeated.outboxId, blockedAgain.outboxId)
+
+        deliver(repeated.outboxId)
+        val pickedAfterRetry = sendOp("1", "race-fail")
+        assertEquals(Step.PROFESSIONAL, pickedAfterRetry.session.step)
+        assertEquals("cut", pickedAfterRetry.session.service)
+
+        // Caso E: dois "1" seguidos após desativação -> o aviso "Esse serviço mudou..." não remapeia o segundo "1".
+        db.dao().saveService(ServiceEntity("beard", "Barba", 20, 2500L, active = true))
+        deliver(sendOp("oi", "race-stale").outboxId)
+        deliver(sendOp("1", "race-stale").outboxId)
+        db.dao().saveService(ServiceEntity("beard", "Barba", 20, 2500L, active = false))
+
+        val stale = sendOp("1", "race-stale")
+        assertEquals(Step.SERVICE, stale.session.step)
+        assertTrue(stale.reply!!.contains("Esse serviço mudou ou não está disponível. Confira a lista atualizada."))
+        assertTrue(stale.reply.contains("1️⃣ Corte"))
+
+        val secondTap = sendOp("1", "race-stale")
+        assertEquals(Step.SERVICE, secondTap.session.step)
+        assertNull(secondTap.session.service)
+        assertNull(secondTap.reply)
+        assertEquals(stale.outboxId, secondTap.outboxId)
+
+        deliver(stale.outboxId)
+        val pickedAfterStale = sendOp("1", "race-stale")
+        assertEquals(Step.PROFESSIONAL, pickedAfterStale.session.step)
+        assertEquals("cut", pickedAfterStale.session.service)
     }
 }
