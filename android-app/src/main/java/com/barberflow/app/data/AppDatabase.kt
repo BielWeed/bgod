@@ -385,6 +385,7 @@ fun normalizeBusinessName(raw: String): String = raw
     .replace(BUSINESS_NAME_WHITESPACE, " ")
     .trim()
     .take(BUSINESS_NAME_MAX_LENGTH)
+    .let { if (it.isNotEmpty() && it.last().isHighSurrogate()) it.dropLast(1) else it } // não cortar emoji ao meio
     .trimEnd()
 
 /** Nome da barbearia guardado em frameTitle; vazio quando a coluna traz título de moldura antigo (sem a marca). */

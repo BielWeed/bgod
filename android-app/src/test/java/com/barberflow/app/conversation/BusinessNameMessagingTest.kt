@@ -62,6 +62,8 @@ class BusinessNameMessagingTest {
     fun `normalization removes whatsapp formatting collapses whitespace and line breaks trims and caps at 60`() = runBlocking {
         assertEquals("Zé Barber", normalizeBusinessName("*Zé*\nBarber  "))
         assertEquals("a".repeat(59), normalizeBusinessName("a".repeat(61)))
+        assertEquals("Zé", normalizeBusinessName("\u2063\u2063Zé"))
+        assertEquals("a".repeat(58), normalizeBusinessName("a".repeat(58) + "\uD83D\uDC88"))
         assertEquals("Barbearia do Zé", normalizeBusinessName("  _Barbearia_  ~do~\r\n\t`Zé`  "))
         assertEquals("Zé", normalizeBusinessName(" * Zé * "))
         assertEquals("a".repeat(59), normalizeBusinessName("a".repeat(59) + " b"))
