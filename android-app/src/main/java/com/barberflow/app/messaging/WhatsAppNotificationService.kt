@@ -420,6 +420,12 @@ class WhatsAppNotificationService : NotificationListenerService() {
     internal var activeNotificationsProvider: (() -> Array<StatusBarNotification>?)? = null
     internal var operationalAttemptHandler: (suspend (QueuedOperationalWork) -> RetryDirective?)? = null
     internal var rebindRequester: ((ComponentName) -> Unit)? = null
+
+    /** Costura de teste: lê se o acesso às notificações está liberado (lança `RuntimeException` quando o sistema falha). */
+    @Volatile
+    internal var listenerAccessReader: () -> Boolean = {
+        NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
+    }
     internal val operationalDispatcherFatalHandled: Boolean get() = operationalDispatcher?.isFatalHandled == true
     private fun serial(user: UserHandle): Long = profileSerialProvider?.invoke(user) ?: try {
         getSystemService(UserManager::class.java).getSerialNumberForUser(user)
@@ -432,7 +438,27 @@ class WhatsAppNotificationService : NotificationListenerService() {
         return activation.view().automationAllowed
     }
 
-    private suspend fun processOperationalAttempt(work: QueuedOperationalWork): RetryDirective? {
+    /**
+     * Entrega o aviso que a trava de segurança deixou gravado (3 falhas, limite da hora, fim da pausa) FORA dela.
+     * Nunca lança: o aviso é um extra e jamais pode derrubar o robô.
+     */
+    private fun deliverPendingAlert() {
+        try {
+            RobotAlerts(applicationContext).drain(settings)
+        } catch (error: RuntimeException) {
+            Log.w("BarberFlow", "Aviso do robô não entregue: ${error.javaClass.simpleName}")
+        }
+    }
+
+    private suspend fun processOperationalAttempt(work: QueuedOperationalWork): RetryDirective? =
+        try {
+            processOperationalAttemptCore(work)
+        } finally {
+            // A 3ª falha ou a 301ª resposta da hora acabaram de pausar o robô dentro da trava: agora, fora dela, avisa.
+            deliverPendingAlert()
+        }
+
+    private suspend fun processOperationalAttemptCore(work: QueuedOperationalWork): RetryDirective? {
         if (!settings.operationalEnabled) return null
         // Android unbound the listener (rebind, service teardown): the tray is not readable, so recording the message as
         // "robô desligado" in inbound_events would burn it for good. Leave the database alone; onListenerConnected re-reads
@@ -525,8 +551,13 @@ class WhatsAppNotificationService : NotificationListenerService() {
         onFatalError = {
             Log.e("BarberFlow", "Falha operacional; automação interrompida sem repetição de envio.")
             try {
-                settings.paused = true
+                // Se a dona já tinha pausado, não há novidade para avisar. A pausa da hora conta como "rodando": o erro
+                // fatal a troca por uma pausa que não volta sozinha, e o aviso quieto "volta às HH:mm" ficaria mentindo.
+                val wasRunning = settings.pauseForSafety()
                 settings.diagnostic("Automação pausada após falha. Confira a conversa antes de retomar.")
+                if (wasRunning) {
+                    RobotAlerts(applicationContext).raise(RobotAlertKind.FALHAS) { settings.alertStillApplies(RobotAlertKind.FALHAS) }
+                }
             } catch (_: RuntimeException) {
                 fatalPauseFailed = true
                 settings.setListenerConnected(false)
@@ -571,6 +602,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         settings.setListenerConnected(true)
+        robotIsBack()
         val active = try {
             activeNotificationsProvider?.invoke() ?: activeNotifications
         } catch (_: RuntimeException) {
@@ -581,12 +613,24 @@ class WhatsAppNotificationService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         settings.setListenerConnected(false)
         settings.diagnostic(LISTENER_DISCONNECTED_DIAGNOSTIC)
-        val hasPermission = try {
-            NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
+        // `null` = o sistema falhou ao responder: NÃO é "permissão tirada". Sem prova, não avisa e ainda pede para religar.
+        val hasPermission: Boolean? = try {
+            listenerAccessReader()
         } catch (_: RuntimeException) {
-            false
+            null
         }
-        if (hasPermission) {
+        if (hasPermission == false) {
+            // O celular tirou a permissão de ler as mensagens: sem ela o Android não religa nada sozinho, então avisa já.
+            // Robô pausado pela dona ou nunca ligado: não há o que avisar.
+            try {
+                if (settings.operationalEnabled && !settings.paused) {
+                    RobotAlerts(applicationContext).raise(RobotAlertKind.PERMISSAO) { settings.alertStillApplies(RobotAlertKind.PERMISSAO) }
+                }
+            } catch (error: RuntimeException) {
+                Log.w("BarberFlow", "Aviso de permissão não entregue: ${error.javaClass.simpleName}")
+            }
+        }
+        if (hasPermission != false) {
             val component = ComponentName(this, WhatsAppNotificationService::class.java)
             try {
                 val customRebind = rebindRequester
@@ -599,8 +643,27 @@ class WhatsAppNotificationService : NotificationListenerService() {
         }
     }
 
+    /**
+     * O ouvinte voltou a ficar conectado: se o robô está ligado, o aviso de parada acabou; o vigia recomeça a contar
+     * do zero; o modo "robô ligado" e o alarme do vigia são garantidos. Nada daqui pode derrubar a conexão.
+     */
+    private fun robotIsBack() {
+        try {
+            RobotWatchState(applicationContext).disconnectedStrikes = 0
+            val alerts = RobotAlerts(applicationContext)
+            alerts.drain(settings)
+            alerts.clearIfRunning(settings)
+            KeepAlive.start(applicationContext)
+            RobotWatchdog.ensureArmed(applicationContext)
+        } catch (error: RuntimeException) {
+            Log.w("BarberFlow", "Não consegui atualizar o aviso do robô: ${error.javaClass.simpleName}")
+        }
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         handlePosted(sbn)
+        // Uma pausa da hora que terminou sozinha avisa o fim aqui (a trava só grava; quem fala com o sistema é fora dela).
+        deliverPendingAlert()
     }
 
     private fun handlePosted(sbn: StatusBarNotification?) {
@@ -636,6 +699,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
                     if (!settings.paused) {
                         settings.paused = true
                         settings.diagnostic("Pausado: fila operacional indisponível.")
+                        // Pausa de segurança que a dona não fez: avisa. Já fora da trava (o setter terminou).
+                        RobotAlerts(applicationContext).raise(RobotAlertKind.FALHAS)
                     }
                 } else {
                     settings.diagnostic("Fila operacional momentaneamente cheia; novas mensagens serão reavaliadas.")
