@@ -5,9 +5,11 @@ import com.barberflow.app.data.OutboxEntity
 /**
  * O cliente pediu o barbeiro e a conversa está em HUMAN (decisão do dono, 18/12/2026).
  *
- * Duas mensagens do robô existem nesse estado, e SÓ elas furam a trava de HUMAN (qualquer outra linha da fila segue barrada):
+ * Três tipos de linha da fila furam a trava de HUMAN (qualquer outra segue barrada):
  * - o aviso do pedido (`handoff:`), uma vez, na hora do pedido;
- * - o lembrete (`wait:`), no máximo a cada 10 minutos e 3 por espera.
+ * - o lembrete (`wait:`), no máximo a cada 10 minutos e 3 por espera;
+ * - a confirmação de um horário que o cliente acabou de marcar (`confirm:`): o horário JÁ está na agenda, então a
+ *   confirmação sai antes do aviso do pedido em vez de ser cancelada por ele.
  *
  * A fila (`outbox`) não tem coluna de hora, e o esquema não muda: a hora vai DENTRO da chave de deduplicação,
  * `handoff:<conversa>:<epochMs>:<evento>` e `wait:<conversa>:<epochMs>:<evento>` (o evento garante chave única no mesmo
@@ -33,6 +35,14 @@ object HumanWaiting {
     /** Linha da fila que pode sair mesmo com a conversa em HUMAN. */
     fun isNotice(deduplicationKey: String?): Boolean =
         deduplicationKey != null && (deduplicationKey.startsWith(HANDOFF_PREFIX) || deduplicationKey.startsWith(WAIT_PREFIX))
+
+    /** Confirmação de um horário já gravado na agenda (marcar, cancelar ou remarcar). */
+    fun isBookingConfirmation(deduplicationKey: String?): Boolean =
+        deduplicationKey != null && deduplicationKey.startsWith(PersistentConversationCoordinator.CONFIRMATION_DEDUP_PREFIX)
+
+    /** Linha da fila que não é calada pela trava de HUMAN: o aviso/lembrete do pedido e a confirmação de horário já gravado. */
+    fun mayLeaveWhileWaiting(deduplicationKey: String?): Boolean =
+        isNotice(deduplicationKey) || isBookingConfirmation(deduplicationKey)
 
     /** Só o "0" sozinho (sem espaços em volta) devolve ao robô. */
     fun isReturnCommand(body: String): Boolean = body.trim() == "0"

@@ -364,7 +364,8 @@ class OperationalMessageProcessor(
                     // O próprio cliente devolveu ao robô. Caminho próprio, NÃO é o "devolver" do dono: não anda a geração
                     // (a cota por conversa segue contando), não mexe na pausa geral nem desbloqueia. Sai do HUMAN, apaga o que
                     // restou da sessão e deixa o coordenador responder com o menu normal.
-                    dao.cancelPendingOutbox(batch.identityHash)
+                    // A confirmação de um horário já gravado na agenda NÃO se cancela: sai junto com o menu.
+                    dao.cancelSupersededOutbox(batch.identityHash)
                     dao.deleteConversation(batch.identityHash)
                     db.menus().delete(batch.identityHash)
                     // Pediu e voltou no mesmo lote: o dono não é avisado de nada. O aviso antigo, se houver, sai da bandeja.
@@ -376,8 +377,8 @@ class OperationalMessageProcessor(
                 } else if (loopPaused || session?.paused == true || session?.step == "HUMAN") {
                     // Handoff or loop breaker is an intentional transition, not a stale external snapshot. Preserve it and consume history.
                     dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
-                    // O aviso do pedido deste lote (ou um adiado) não se cancela: o resto da fila pendente sim.
-                    dao.cancelPendingOutboxExceptHumanNotices(batch.identityHash)
+                    // O aviso do pedido deste lote (ou um adiado) e a confirmação de horário já gravado não se cancelam: o resto sim.
+                    dao.cancelPendingOutboxExceptHumanNoticesAndConfirmations(batch.identityHash)
                     if (waiting && reminderPending) {
                         reminderPending = false
                         val id = "reply:${event.eventKey}"
@@ -432,16 +433,31 @@ class OperationalMessageProcessor(
             )
             dao.saveMessagingBinding(savedBinding)
             val finalSession = dao.conversation(batch.identityHash)
+            val batchOutboxIds = events.asSequence()
+                .filter { !it.own && !it.media && it.timestamp > generation }
+                .map { "reply:${it.eventKey}" }
+                .toSet()
             if (savedBinding.paused || finalSession?.paused == true || finalSession?.step == "HUMAN") {
-                // Esperando o barbeiro e sem pausa: sai SÓ o aviso/lembrete (do lote, ou o adiado que ainda estava pendente).
+                // Esperando o barbeiro e sem pausa: saem SÓ a confirmação de um horário já gravado neste lote (primeiro) e o
+                // aviso/lembrete (do lote, ou o adiado que ainda estava pendente).
                 val stillWaiting = finalSession?.step == "HUMAN" && finalSession.paused != true && !savedBinding.paused
                 val noticeId = if (stillWaiting) humanNoticeId ?: waitingPlan?.carry?.id else null
                 val notice = noticeId?.let { dao.outboxMessage(it) }
                     ?.takeIf { it.conversationId == batch.identityHash && it.state == "PENDING" && it.attempts < 3 && HumanWaiting.isNotice(it.deduplicationKey) }
-                if (notice != null) {
-                    dao.cancelPendingOutboxExceptHumanNotices(batch.identityHash)
-                    if (notice.nextAttemptAt > currentTime) dao.resetPendingOutboxBackoff(notice.id)
-                    return@withTransaction TransactionOutcome.Dispatch(savedBinding, listOf(DispatchItem(notice.id, isConfirmation = false, isNotice = true)))
+                val waitingConfirmations = if (stillWaiting) eligiblePendingConfirmations(batch.identityHash, batchOutboxIds) else emptyList()
+                if (notice != null || waitingConfirmations.isNotEmpty()) {
+                    dao.cancelPendingOutboxExceptHumanNoticesAndConfirmations(batch.identityHash)
+                    val waitingItems = buildList {
+                        for (confirmation in waitingConfirmations) {
+                            if (confirmation.nextAttemptAt > currentTime) dao.resetPendingOutboxBackoff(confirmation.id)
+                            add(DispatchItem(confirmation.id, isConfirmation = true))
+                        }
+                        if (notice != null) {
+                            if (notice.nextAttemptAt > currentTime) dao.resetPendingOutboxBackoff(notice.id)
+                            add(DispatchItem(notice.id, isConfirmation = false, isNotice = true))
+                        }
+                    }
+                    return@withTransaction TransactionOutcome.Dispatch(savedBinding, waitingItems)
                 }
                 dao.cancelPendingOutbox(batch.identityHash)
                 val reason = when {
@@ -451,10 +467,6 @@ class OperationalMessageProcessor(
                 }
                 return@withTransaction TransactionOutcome.Silent(reason)
             }
-            val batchOutboxIds = events.asSequence()
-                .filter { !it.own && !it.media && it.timestamp > generation }
-                .map { "reply:${it.eventKey}" }
-                .toSet()
             val eligibleConfirmations = eligiblePendingConfirmations(batch.identityHash, batchOutboxIds)
             val dispatchItems = buildList {
                 for (confirmation in eligibleConfirmations) {
@@ -504,8 +516,8 @@ class OperationalMessageProcessor(
                 onDispatch(outcome.binding)
                 val expectedClient = requireNotNull(outcome.binding.clientId)
                 val generation = outcome.binding.automationSince
-                val pauseGate: suspend (String, Boolean) -> Boolean = { id, notice ->
-                    dispatchBlocked(id, expectedClient, generation, notice)
+                val pauseGate: suspend (String, DispatchItem) -> Boolean = { id, item ->
+                    dispatchBlocked(id, expectedClient, generation, item.isNotice, item.isConfirmation)
                 }
                 val deferGate: suspend (String) -> Boolean = {
                     DataMaintenanceLock.isMaintenanceActive || !snapshotCurrent()
@@ -558,7 +570,7 @@ class OperationalMessageProcessor(
                     val result = OutboxDispatcher(
                         db = db,
                         adapter = adapter,
-                        pauseGate = { id -> pauseGate(id, item.isNotice) },
+                        pauseGate = { id -> pauseGate(id, item) },
                         retryUnavailable = !isSecondaryAfterSent,
                         now = now,
                         cancelOnUnavailable = isSecondaryAfterSent,
@@ -707,7 +719,13 @@ class OperationalMessageProcessor(
         return session != null && session.clientId != expectedClient
     }
 
-    private suspend fun dispatchBlocked(conversationId: String, expectedClient: String, generation: Long, notice: Boolean = false): Boolean {
+    private suspend fun dispatchBlocked(
+        conversationId: String,
+        expectedClient: String,
+        generation: Long,
+        notice: Boolean = false,
+        confirmation: Boolean = false,
+    ): Boolean {
         if (!enabled()) return true
         if (settings != null && (settings.paused || !settings.operationalEnabled)) return true
         val dao = db.dao()
@@ -716,6 +734,8 @@ class OperationalMessageProcessor(
             dao.client(expectedClient) == null || dao.bindingsForClient(expectedClient).any { it.conversationId != conversationId }) return true
         val session = dao.conversation(conversationId)
         if (notice) return session == null || session.clientId != expectedClient || session.paused || session.step != "HUMAN"
+        // Horário já gravado na agenda: HUMAN não cala a confirmação (a pausa do dono e o vínculo continuam calando).
+        if (confirmation) return session != null && (session.clientId != expectedClient || session.paused)
         return session != null && (session.clientId != expectedClient || session.paused || session.step == "HUMAN")
     }
 
@@ -752,7 +772,9 @@ class OperationalMessageProcessor(
             if (session == null || session.clientId != expectedClient || session.paused || session.step != "HUMAN") {
                 return DispatchGate.Cancel("Conversa com o dono; o robô não responde até você devolver")
             }
-        } else if (session != null && (session.clientId != expectedClient || session.paused || session.step == "HUMAN")) {
+        } else if (session != null && (session.clientId != expectedClient || session.paused ||
+                (session.step == "HUMAN" && !HumanWaiting.isBookingConfirmation(row.deduplicationKey)))
+        ) {
             val reason = if (session.clientId != expectedClient) {
                 "Vínculo da conversa mudou; o robô não respondeu"
             } else {

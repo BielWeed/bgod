@@ -30,12 +30,16 @@ class OutboxDispatcher(
     private val deferGate: suspend (String) -> Boolean = { false },
 ) {
     /**
-     * HUMAN cala o robô, com UMA exceção: o aviso e o lembrete do pedido de barbeiro (`handoff:`/`wait:`) saem enquanto a
-     * conversa ainda está em HUMAN. Esses mesmos, se a conversa já NÃO está mais em HUMAN (o dono devolveu), ficaram velhos
-     * e não saem. Qualquer outra linha segue barrada em HUMAN.
+     * HUMAN cala o robô, com duas exceções: o aviso e o lembrete do pedido de barbeiro (`handoff:`/`wait:`) saem enquanto a
+     * conversa ainda está em HUMAN (e, se ela já NÃO está mais em HUMAN, o dono devolveu, ficaram velhos e não saem); e a
+     * confirmação de um horário já gravado (`confirm:`) sai em qualquer das duas situações. Qualquer outra linha segue
+     * barrada em HUMAN.
      */
-    private fun humanBlocks(deduplicationKey: String, step: String?): Boolean =
-        if (HumanWaiting.isNotice(deduplicationKey)) step != "HUMAN" else step == "HUMAN"
+    private fun humanBlocks(deduplicationKey: String, step: String?): Boolean = when {
+        HumanWaiting.isNotice(deduplicationKey) -> step != "HUMAN"
+        HumanWaiting.isBookingConfirmation(deduplicationKey) -> false
+        else -> step == "HUMAN"
+    }
 
     suspend fun dispatch(id: String): SendResult? {
         val message = db.withTransaction {
