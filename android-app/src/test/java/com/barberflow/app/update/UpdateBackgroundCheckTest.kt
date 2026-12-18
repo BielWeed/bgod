@@ -397,9 +397,12 @@ class UpdateBackgroundCheckTest {
             openFetches.incrementAndGet()
             null
         }
+        // setUp() gera chave nova: o manifesto tem de ser assinado de novo, senão a consulta do vigia FALHA
+        // (assinatura inválida) e só a falha seria contada — exatamente o que a abertura não pode aproveitar.
+        val freshBody = signedManifest(versionCode = installedVersion)
         UpdateBackgroundCheck.connectionOpener = {
             bgFetches.incrementAndGet()
-            FakeConnection(200, body, body.length.toLong())
+            FakeConnection(200, freshBody, freshBody.length.toLong())
         }
 
         val t1 = clock
@@ -619,6 +622,34 @@ class UpdateBackgroundCheckTest {
     }
 
     @Test(timeout = 30_000)
+    fun `a failed watchdog check does not stop the app from checking when it opens`() = runBlocking {
+        val backgroundFetches = AtomicInteger(0)
+        val openFetches = AtomicInteger(0)
+        UpdateBackgroundCheck.connectionOpener = {
+            backgroundFetches.incrementAndGet()
+            throw IOException("sem internet")
+        }
+        UpdateRuntime.manifestFetcher = {
+            openFetches.incrementAndGet()
+            null
+        }
+        val t0 = clock
+
+        RobotWatchdog.run(context)
+        assertEquals(1, backgroundFetches.get())
+        assertEquals("falha ainda grava o carimbo próprio do vigia", t0, store.readLastBackgroundCheckMs())
+        assertEquals("falha não grava carimbo de sucesso do vigia", 0L, store.readLastBackgroundSuccessMs())
+
+        clock = t0 + 5L * 60_000L
+        RobotWatchdog.run(context)
+        assertEquals("o vigia continua respeitando 1 h depois de falhar", 1, backgroundFetches.get())
+
+        UpdateRuntime.runStartupTasks(context)
+        assertEquals("vigia falhou em t0: abrir o app 5 min depois deve consultar", 1, openFetches.get())
+        assertEquals(clock, store.readLastCheckMs())
+    }
+
+    @Test(timeout = 30_000)
     fun `a watchdog stamp in the future because the clock went back never blocks the app opening`() = runBlocking {
         val openFetches = AtomicInteger(0)
         UpdateRuntime.manifestFetcher = {
@@ -626,6 +657,7 @@ class UpdateBackgroundCheckTest {
             null
         }
         store.writeLastBackgroundCheckMs(clock + 24L * 60L * 60_000L)
+        store.writeLastBackgroundSuccessMs(clock + 24L * 60L * 60_000L)
 
         UpdateRuntime.runStartupTasks(context)
 

@@ -110,6 +110,7 @@ internal object UpdateBackgroundCheck {
                 if (!fetchSucceeded) return false
 
                 val nowMs = clock()
+                runCatching { store.writeLastBackgroundSuccessMs(nowMs) }
                 val validCandidate = candidate?.takeIf {
                     it.versionCode > installedVersion && !isUpdateExpired(it, nowMs)
                 }
@@ -194,8 +195,10 @@ internal object UpdateBackgroundCheck {
 
 /**
  * Adaptador de carimbo para [UpdateAutoChecker] na abertura do app: lê a mais recente entre a última checagem da
- * abertura (ou manual) e a última do vigia, ignorando carimbos no futuro (relógio que voltou), e grava só o carimbo da
- * abertura. Sem a leitura do vigia, abrir o app logo depois de o vigia consultar repetia a rede à toa.
+ * abertura (ou manual) e a última checagem do vigia que deu CERTO (`last_background_success_ms`), ignorando carimbos
+ * no futuro (relógio que voltou), e grava só o carimbo da abertura. Sem a leitura do vigia, abrir o app logo depois
+ * de o vigia consultar repetia a rede à toa; usando só o carimbo de sucesso, uma falha do vigia não impede a abertura
+ * de consultar.
  */
 internal class StartupCheckTimestampStore(
     private val store: SharedPrefsUpdateCheckStore,
@@ -204,7 +207,7 @@ internal class StartupCheckTimestampStore(
     override fun readLastCheckMs(): Long {
         val currentNow = now()
         val lastOpen = store.readLastCheckMs().takeIf { it in 1L..currentNow } ?: 0L
-        val lastBackground = store.readLastBackgroundCheckMs().takeIf { it in 1L..currentNow } ?: 0L
+        val lastBackground = store.readLastBackgroundSuccessMs().takeIf { it in 1L..currentNow } ?: 0L
         return maxOf(lastOpen, lastBackground)
     }
 
