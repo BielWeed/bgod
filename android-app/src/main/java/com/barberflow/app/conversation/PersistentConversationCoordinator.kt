@@ -41,7 +41,8 @@ data class ProcessResult(
 )
 
 private val REJECTED_NAME_PREFIXES = listOf(
-    "menu", "voltar", "sair", "cancelar", "agendar", "marcar", "remarcar", "horario",
+    "menu", "voltar", "sair", "cancelar", "agendar", "marcar", "remarcar", "reagendar", "horario",
+    "atendente", "falar", "reiniciar", "agendamentos", "meus agendamentos", "consultar", "confirmar", "inicio",
     "quero", "queria", "gostaria", "preciso",
     "oi", "ola", "opa", "eai", "e ai",
     "bom dia", "boa tarde", "boa noite", "tudo bem",
@@ -71,7 +72,8 @@ private val INTRO_NAME_PHRASES: List<List<String>> = listOf(
 private fun isEdgeNoiseCodePoint(cp: Int): Boolean {
     if (Character.isWhitespace(cp) || Character.isSpaceChar(cp)) return true
     if (cp == '!'.code || cp == '.'.code || cp == ','.code || cp == ';'.code ||
-        cp == ':'.code || cp == '~'.code || cp == '*'.code || cp == '_'.code
+        cp == ':'.code || cp == '~'.code || cp == '*'.code || cp == '_'.code ||
+        cp == '-'.code || cp == '\''.code
     ) return true
     if (cp == 0x200D || cp == 0x20E3 || cp in 0xFE00..0xFE0F || cp in 0xE0020..0xE007F) return true
     return when (Character.getType(cp)) {
@@ -139,12 +141,15 @@ internal fun parseClientName(raw: String): String? {
     val cleaned = stripIntroPhrase(collapsed)
     if (cleaned.length !in 2..40) return null
     if (cleaned.none { it.isLetter() } || cleaned.any { it.isDigit() }) return null
-    val words = cleaned.split(" ")
-    if (words.size > 4) return null
+    val rawWords = cleaned.split(" ")
+    if (rawWords.size > 4) return null
+    val words = rawWords.map { word -> word.trim { it == '-' || it == '\'' } }
     if (words.any { word -> word.none { it.isLetter() } || !word.all { it.isLetter() || it == '-' || it == '\'' } }) {
         return null
     }
-    val normalized = stripAccentsLower(cleaned).trimStart { !it.isLetter() }
+    val joined = words.joinToString(" ")
+    if (joined.length !in 2..40) return null
+    val normalized = stripAccentsLower(joined).trimStart { !it.isLetter() }
     if (REJECTED_NAME_PREFIXES.any { prefix ->
             normalized == prefix ||
                 (normalized.startsWith(prefix) && !normalized[prefix.length].isLetter())
@@ -215,12 +220,13 @@ class PersistentConversationCoordinator(
         } else null
         if (!client.nameConfirmed) {
             val normalized = normalize(text)
-            // Só engole enquanto NENHUMA pergunta do robô chegou ao cliente: depois que ele viu "qual é o
-            // seu nome?", o balão seguinte é a resposta dele, mesmo com o "não entendi" ainda na fila.
+            val attendant = attendantCommand(normalized)
+            // Só engole enquanto a pergunta do nome DESTA sessão/cliente ainda não chegou ao cliente: depois que
+            // ele viu "qual é o seu nome?", o balão seguinte é a resposta dele, mesmo com o "não entendi" ainda na fila.
             if (pendingPrompt != null &&
                 current.step == Step.ASK_NAME &&
-                normalized !in setOf("atendente", "falar com atendente") &&
-                !nameQuestionReachedClient(conversationId)
+                attendant == null &&
+                !nameQuestionReachedClient(conversationId, clientId, bookingKey)
             ) {
                 return@withTransaction ProcessResult(
                     session = current,
@@ -232,8 +238,8 @@ class PersistentConversationCoordinator(
             // A newer inbound event supersedes unsent prompts while preserving pending confirmations. Never erase evidence of an attempted send.
             dao.cancelSupersededOutbox(conversationId)
             val transition = when {
-                normalized in setOf("atendente", "falar com atendente") ->
-                    engine.handle(current, text)
+                attendant != null ->
+                    engine.handle(current, attendant)
                 current.step == Step.ASK_NAME && !expired -> {
                     val parsedName = parseClientName(text)
                     if (parsedName != null) {
@@ -258,6 +264,7 @@ class PersistentConversationCoordinator(
                     }
                 }
                 else -> {
+                    if (stored != null) bookingKey = UUID.randomUUID().toString()
                     db.menus().delete(conversationId)
                     Transition(
                         Session(step = Step.ASK_NAME),
@@ -293,7 +300,11 @@ class PersistentConversationCoordinator(
             } else if (humanRequested) HumanWaiting.CONFIRMATION else null
             val outboxId = reply?.let {
                 val id = "reply:$eventId"
-                val key = if (humanRequested) HumanWaiting.handoffKey(conversationId, now, eventId) else id
+                val key = when {
+                    humanRequested -> HumanWaiting.handoffKey(conversationId, now, eventId)
+                    next.step == Step.ASK_NAME -> askNameKey(clientId, bookingKey, eventId)
+                    else -> id
+                }
                 check(dao.enqueue(OutboxEntity(id, conversationId, it, key)) != -1L) { "Reply key already exists" }
                 id
             }
@@ -337,8 +348,9 @@ class PersistentConversationCoordinator(
             else -> actionTransition(current, text, clientId, now, conversationId, menusOnly, engine)
         }
         if (action != null && action.session != current) bookingKey = UUID.randomUUID().toString()
+        val attendant = attendantCommand(normalizedInput)
         var transition = when {
-            normalizedInput in setOf("atendente", "falar com atendente") -> engine.handle(current, normalizedInput)
+            attendant != null -> engine.handle(current, attendant)
             action != null -> action
             expired -> mainMenu(conversationId, now, engine).let { it.copy(messageKey = "expired") }
             else -> validatedTransition(current, text, now, engine, conversationId, clientId, menusOnly, withEmojis)
@@ -422,15 +434,21 @@ class PersistentConversationCoordinator(
     }
 
     /**
-     * Alguma resposta do robô desta fase da conversa já chegou ao cliente (SENT, ou UNCERTAIN: pode ter chegado)? Só vale o que
-     * saiu DEPOIS do último pedido de barbeiro, e o aviso/lembrete desse pedido não conta: o cliente que pediu o barbeiro na
-     * primeira mensagem, ou que voltou com "0", nunca viu a pergunta do nome só porque o robô lhe disse "já avisei o barbeiro".
-     * A fila vem da linha mais nova para a mais antiga.
+     * A pergunta do nome DESTA sessão/cliente já chegou ao cliente (SENT, ou UNCERTAIN: pode ter chegado)?
+     * Aceita só linhas `askname:` com o `clientId` e `bookingKey` atuais (e depois do último pedido de barbeiro):
+     * envios antigos de outro cliente após "Separar"/"Trocar cliente", de antes do timeout ou avisos de espera
+     * nunca contam como pergunta do nome desta sessão. A fila vem da linha mais nova para a mais antiga.
      */
-    private suspend fun nameQuestionReachedClient(conversationId: String): Boolean =
-        db.dao().outboxForConversation(conversationId, 100)
+    private suspend fun nameQuestionReachedClient(
+        conversationId: String,
+        clientId: String,
+        bookingKey: String,
+    ): Boolean {
+        val prefix = askNamePrefix(clientId, bookingKey)
+        return db.dao().outboxForConversation(conversationId, 100)
             .takeWhile { !it.deduplicationKey.startsWith(HumanWaiting.HANDOFF_PREFIX) }
-            .any { !HumanWaiting.isNotice(it.deduplicationKey) && (it.state == "SENT" || it.state == "UNCERTAIN") }
+            .any { it.deduplicationKey.startsWith(prefix) && (it.state == "SENT" || it.state == "UNCERTAIN") }
+    }
 
     /** Compara o antes com o depois: só devolve mudança quando a loja realmente mudou (reserve/cancel/reschedule são idempotentes). */
     private suspend fun realBookingChange(command: Command?, before: AppointmentEntity?, completedId: String?): BookingChange? = when (command) {
@@ -470,7 +488,7 @@ class PersistentConversationCoordinator(
         menu: MenuSnapshot?,
         menusOnly: Boolean,
     ): Boolean {
-        if (input in setOf("atendente", "falar com atendente", "menu", "reiniciar", "voltar", "agendamentos", "meus agendamentos", "consultar")) {
+        if (attendantCommand(input) != null || input in setOf("menu", "reiniciar", "voltar", "agendamentos", "meus agendamentos", "consultar")) {
             return true
         }
         if (menusOnly && input == "0") return true
@@ -521,7 +539,7 @@ class PersistentConversationCoordinator(
         val input = normalize(text)
         val menu = MenuSnapshot.read(db.menus().get(conversationId))
         if (input in setOf("menu", "reiniciar")) return mainMenu(conversationId, now, engine)
-        if (input in setOf("atendente", "falar com atendente")) return engine.handle(current, text)
+        attendantCommand(input)?.let { return engine.handle(current, it) }
         if (menusOnly && input == "0") return mainMenu(conversationId, now, engine)
         if (input == "voltar") {
             val back = engine.handle(current, text)
@@ -783,7 +801,7 @@ class PersistentConversationCoordinator(
         if (input in APPOINTMENTS_COMMANDS) {
             return appointmentsMenu(conversationId, clientId, now, menusOnly)
         }
-        if (input in setOf("menu", "reiniciar", "atendente", "falar com atendente")) return null
+        if (attendantCommand(input) != null || input in setOf("menu", "reiniciar")) return null
         val snapshot = MenuSnapshot.read(db.menus().get(conversationId))
         if (snapshot?.kind == "APPOINTMENTS") {
             if (input == "voltar") return null
@@ -1566,6 +1584,8 @@ class PersistentConversationCoordinator(
     }
     private fun normalize(value: String): String = Normalizer.normalize(value.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD)
         .replace(Regex("\\p{M}+"), "").replace(Regex("\\s+"), " ")
+    private fun attendantCommand(normalized: String): String? =
+        normalized.trim { !it.isLetterOrDigit() }.takeIf { it in ATTENDANT_COMMANDS }
     private fun Session.completedAppointmentId(bookingKey: String): String? = if (step != Step.COMPLETE) null else if (mode == ConversationMode.BOOK) bookingKey else targetAppointmentId
     private fun ConversationSessionEntity.toSession() = Session(Step.valueOf(step), service, professional, date, time, paused, ConversationMode.valueOf(mode), targetAppointmentId)
     private fun Session.toEntity(conversationId: String, clientId: String, now: Long, bookingKey: String) =
@@ -1574,6 +1594,18 @@ class PersistentConversationCoordinator(
     companion object {
         internal const val CONFIRMATION_DEDUP_PREFIX = "confirm:"
         internal const val CONFIRMATION_APPOINTMENT_MARKER = "|a:"
+        internal const val ASK_NAME_DEDUP_PREFIX = "askname:"
+        internal fun askNamePrefix(clientId: String, bookingKey: String): String =
+            "$ASK_NAME_DEDUP_PREFIX${clientId.length}:$clientId:${bookingKey.length}:$bookingKey:"
+        internal fun askNameKey(clientId: String, bookingKey: String, eventId: String): String =
+            "${askNamePrefix(clientId, bookingKey)}$eventId"
+        private val ATTENDANT_COMMANDS = setOf(
+            "atendente",
+            "falar com atendente",
+            "falar com o atendente",
+            "falar com a atendente",
+            "falar com um atendente",
+        )
         private val APPOINTMENTS_COMMANDS = setOf("agendamentos", "meus agendamentos", "consultar")
     }
 }
