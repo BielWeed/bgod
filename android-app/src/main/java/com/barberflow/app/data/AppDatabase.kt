@@ -69,8 +69,10 @@ data class ConversationPreferencesEntity(@PrimaryKey val singleton: Int = 1, val
     @ColumnInfo(defaultValue = "1") val styleEmojis: Boolean = true,
     @ColumnInfo(defaultValue = "0") val styleFormal: Boolean = false,
     @ColumnInfo(defaultValue = "0") val styleConcise: Boolean = false,
-    // Sem uso desde 15/12/2026: moldura removida; colunas mantidas para não exigir migração.
+    // Sem uso desde 15/12/2026: moldura removida; coluna mantida para não exigir migração.
     @ColumnInfo(defaultValue = "'NENHUMA'") val frameStyle: String = "NENHUMA",
+    // Desde 18/12/2026: nome da barbearia, gravado com a marca BUSINESS_NAME_MARK na frente (ver businessNameOf).
+    // Título de moldura antigo (sem a marca), inclusive vindo de cópia de segurança antiga, é ignorado.
     @ColumnInfo(defaultValue = "''") val frameTitle: String = "",
     @ColumnInfo(defaultValue = "'BARBEARIA'") val paymentMode: String = "BARBEARIA",
     @ColumnInfo(defaultValue = "''") val pixKey: String = "") {
@@ -372,6 +374,26 @@ abstract class AppDatabase : RoomDatabase() {
     }
 }
 
+/** Cabe junto com a marca nos 60 caracteres que a coluna frameTitle já aceita (sem migração). */
+const val BUSINESS_NAME_MAX_LENGTH = 59
+/** U+2063 (separador invisível): distingue o nome salvo na tela nova do título da moldura antiga. */
+const val BUSINESS_NAME_MARK = '\u2063'
+private val BUSINESS_NAME_WHITESPACE = Regex("[\\s\\u00A0]+")
+
+fun normalizeBusinessName(raw: String): String = raw
+    .filterNot { it == '*' || it == '_' || it == '~' || it == '`' || it == BUSINESS_NAME_MARK }
+    .replace(BUSINESS_NAME_WHITESPACE, " ")
+    .trim()
+    .take(BUSINESS_NAME_MAX_LENGTH)
+    .trimEnd()
+
+/** Nome da barbearia guardado em frameTitle; vazio quando a coluna traz título de moldura antigo (sem a marca). */
+fun businessNameOf(frameTitle: String): String =
+    if (frameTitle.firstOrNull() == BUSINESS_NAME_MARK) normalizeBusinessName(frameTitle.drop(1)) else ""
+
+/** Valor gravado em frameTitle para o nome (vazio continua vazio). */
+fun encodeBusinessName(name: String): String = normalizeBusinessName(name).let { if (it.isEmpty()) "" else "$BUSINESS_NAME_MARK$it" }
+
 class LocalConversationSettings(private val db: AppDatabase) {
     suspend fun save(timeoutMinutes: Int, greeting: String, invalidInput: String) = db.withTransaction {
         val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
@@ -395,11 +417,18 @@ class LocalConversationSettings(private val db: AppDatabase) {
         val nextKey = if (normalizedMode == "BARBEARIA") current.pixKey else pixKey.trim()
         db.dao().saveConversationPreferences(current.copy(paymentMode = normalizedMode, pixKey = nextKey))
     }
+    suspend fun saveBusinessName(name: String): String = db.withTransaction {
+        val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
+        val normalized = normalizeBusinessName(name)
+        db.dao().saveConversationPreferences(current.copy(frameTitle = encodeBusinessName(normalized)))
+        normalized
+    }
     suspend fun resetDefaults() = db.withTransaction {
         val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
         db.dao().saveConversationPreferences(
             ConversationPreferencesEntity(
                 metricsConsent = current.metricsConsent,
+                frameTitle = current.frameTitle,
                 paymentMode = current.paymentMode,
                 pixKey = current.pixKey,
             ),
