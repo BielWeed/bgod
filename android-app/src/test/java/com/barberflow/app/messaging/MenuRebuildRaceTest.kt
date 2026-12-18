@@ -3,6 +3,8 @@ package com.barberflow.app.messaging
 import com.barberflow.app.data.ServiceEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -25,10 +27,17 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         clientSays("d1", "oi", 0)
         clientSays("d2", "1", 1)
         assertTrue(sent().last(), sent().last().contains("1️⃣ Barba"))
+        val before = sent().size
         db.dao().saveService(ServiceEntity("beard", "Barba", 20, 2500, active = false))
         t = clock + 2 * 60_000L
         proc().process(batch(event("d3", "barba", t - 1), event("d4", "1", t)))
         val session = db.dao().conversation(chat)
-        assertTrue("nao pode virar Corte calado: ${sent().last()}", session?.service != "cut" || sent().last().contains("mudou"))
+        assertNull("o 1 da tela velha nao escolhe nada", session?.service)
+        assertEquals("SERVICE", session?.step)
+        assertEquals("uma resposta so", before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Corte"))
+        assertFalse(sent().last(), sent().last().contains("Barba"))
+        clientSays("d5", "1", 3)
+        assertEquals("depois de ver a lista nova, o 1 vale", "cut", db.dao().conversation(chat)?.service)
     }
 }
