@@ -632,7 +632,7 @@ class LocalDataTransfer(
             }
             deferredSettingsError?.let { throw it }
 
-            return buildValidatedBackup(parsedTables, if (seenSettings) permitirEncaixe else null, nowMs)
+            return buildValidatedBackup(parsedTables, if (seenSettings) permitirEncaixe else null, nowMs, resolvedVersion)
         } catch (e: BackupValidationException) {
             throw e
         } catch (oom: OutOfMemoryError) {
@@ -826,6 +826,7 @@ class LocalDataTransfer(
         parsed: ParsedTables,
         permitirEncaixe: Boolean?,
         nowMs: Long,
+        databaseVersion: Long,
     ): ValidatedBackup {
         val serviceIds = parsed.serviceIds
         val professionalIds = parsed.professionalIds
@@ -868,7 +869,7 @@ class LocalDataTransfer(
         }
         val bindings = parsed.rawBindings.mapNotNull { raw ->
             val resolvedClientId = raw.clientId?.takeIf { id -> id in clientIds }
-            val manuallyPausedUnlinked = raw.clientId == null && raw.wasPaused
+            val manuallyPausedUnlinked = databaseVersion >= 11L && raw.clientId == null && raw.wasPaused
             if (!raw.blocked && resolvedClientId == null && !manuallyPausedUnlinked) return@mapNotNull null
             MessagingBindingEntity(
                 conversationId = raw.conversationId,

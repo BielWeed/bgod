@@ -386,7 +386,7 @@ class OperationalMessageProcessor(
                     // O próprio cliente devolveu ao robô. Caminho próprio, NÃO é o "devolver" do dono: não anda a geração
                     // (a cota por conversa segue contando), não mexe na pausa geral nem desbloqueia. Sai do HUMAN, apaga o que
                     // restou da sessão e deixa o coordenador responder com o menu normal.
-                    dao.cancelPendingOutbox(batch.identityHash)
+                    dao.cancelSupersededOutbox(batch.identityHash)
                     dao.deleteConversation(batch.identityHash)
                     db.menus().delete(batch.identityHash)
                     // Pediu e voltou no mesmo lote: o dono não é avisado de nada. O aviso antigo, se houver, sai da bandeja.
