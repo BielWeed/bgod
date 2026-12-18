@@ -6,6 +6,7 @@ import java.io.IOException
 import java.io.PrintStream
 import java.nio.file.FileSystemException
 import java.time.Instant
+import java.util.Locale
 import java.util.UUID
 import kotlin.system.exitProcess
 
@@ -16,6 +17,17 @@ private const val REGISTER_LOCKED_MESSAGE =
     "O arquivo registro.csv está aberto em outro programa (ex.: Excel). Feche-o e tente de novo."
 private const val REGISTER_FAILED_MESSAGE =
     "Não foi possível gravar o registro.csv. Nenhum código foi gerado."
+
+private const val MAX_DEVICE_CODE_INPUT_CHARS = 4_096
+
+/**
+ * Uma sequência de 7 grupos de 4 caracteres alfanuméricos ASCII separados por hífen ou espaço/quebra de linha.
+ * Usa fronteira alfanumérica (e não `\b`) para aceitar marcações do WhatsApp (`*`, `_`, `~`) ao redor do código.
+ */
+private val EMBEDDED_DEVICE_CODE_REGEX = Regex(
+    "(?<![A-Za-z0-9])(?<![A-Za-z0-9]-)[A-Za-z0-9]{4}(?:(?:[\\s\\u00A0\\u200B\\uFEFF]*-[\\s\\u00A0\\u200B\\uFEFF]*|[\\s\\u00A0\\u200B\\uFEFF]+)[A-Za-z0-9]{4}){6}(?![A-Za-z0-9])(?![-][A-Za-z0-9])",
+)
+private val DEVICE_CODE_SEPARATORS_REGEX = Regex("[-\\s\\u00A0\\u200B\\uFEFF]+")
 
 fun main(args: Array<String>) {
     val exitCode = runCli(args)
@@ -245,7 +257,7 @@ private fun handleGenerate(
         return 2
     }
     val rawDeviceCode = positional.drop(1).joinToString(" ")
-    val deviceId = DeviceCode.parse(rawDeviceCode)
+    val deviceId = parseDeviceCodeInput(rawDeviceCode)
     if (deviceId == null) {
         err.println(INVALID_DEVICE_CODE_MESSAGE)
         return 2
@@ -279,6 +291,24 @@ private fun handleGenerate(
     // Imprime apenas o código de ativação para o .bat copiar limpo para a área de transferência.
     out.println(token)
     return 0
+}
+
+/**
+ * Lê o código do aparelho colado pelo dono no gerador. Primeiro tenta o formato estrito ([DeviceCode.parse]); se
+ * vier colado dentro de uma mensagem do WhatsApp (como a de "Enviar pelo WhatsApp" ou com `*`/`_`/`~`/quebra de linha),
+ * extrai uma única sequência de 7 grupos de 4 alfanuméricos e entrega para [DeviceCode.parse]. Com duas ou mais
+ * sequências diferentes no mesmo texto, continua inválido.
+ */
+internal fun parseDeviceCodeInput(raw: String): UUID? {
+    DeviceCode.parse(raw)?.let { return it }
+    if (raw.length > MAX_DEVICE_CODE_INPUT_CHARS) return null
+    val matches = EMBEDDED_DEVICE_CODE_REGEX.findAll(raw)
+        .map { it.value.replace(DEVICE_CODE_SEPARATORS_REGEX, "").uppercase(Locale.ROOT) }
+        .distinct()
+        .take(2)
+        .toList()
+    if (matches.size != 1) return null
+    return DeviceCode.parse(matches.single())
 }
 
 private fun handleUpdateKeys(

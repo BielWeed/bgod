@@ -151,6 +151,7 @@ fun OperationalApp(
     db: AppDatabase,
     initialState: AppNavigationState? = null,
     openUpdatesRequest: Int = 0,
+    openActivationRequest: Int = 0,
     openTabRequest: Int = 0,
     openTab: MainTab? = null,
 ) {
@@ -160,6 +161,7 @@ fun OperationalApp(
         initialState = initialState,
         dataFlows = defaultFlows,
         openUpdatesRequest = openUpdatesRequest,
+        openActivationRequest = openActivationRequest,
         openTabRequest = openTabRequest,
         openTab = openTab,
     )
@@ -171,6 +173,7 @@ internal fun OperationalApp(
     initialState: AppNavigationState? = null,
     dataFlows: OperationalDataFlows,
     openUpdatesRequest: Int = 0,
+    openActivationRequest: Int = 0,
     openTabRequest: Int = 0,
     openTab: MainTab? = null,
 ) {
@@ -311,6 +314,14 @@ internal fun OperationalApp(
             handledOpenUpdatesRequest = openUpdatesRequest
             appointmentActionsId = null
             go(nav.navigate(Destination.InstalacaoItem(InstallItem.ATUALIZACOES)))
+        }
+    }
+    var handledOpenActivationRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(openActivationRequest) {
+        if (openActivationRequest > handledOpenActivationRequest) {
+            handledOpenActivationRequest = openActivationRequest
+            appointmentActionsId = null
+            go(nav.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)))
         }
     }
     var handledOpenTabRequest by remember { mutableIntStateOf(0) }
