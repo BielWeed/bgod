@@ -380,7 +380,9 @@ class PersistentConversationCoordinator(
             !transition.menuRendered && transition.session.step == Step.DATE && current.step != Step.DATE ->
                 dateMenu(conversationId, now, transition.session, transition.menuPrefix, menusOnly)
             !transition.menuRendered && transition.session.step == Step.TIME && current.step != Step.TIME && transition.session.date != null ->
-                timeMenu(conversationId, now, transition.session, transition.menuPrefix, menusOnly, withEmojis = withEmojis)
+                timeMenu(conversationId, now, transition.session, transition.menuPrefix, menusOnly, withEmojis = withEmojis).let {
+                    if (transition.menuRebuilt) it.copy(menuRebuilt = it.menuRebuilt || it.session.step == Step.TIME) else it
+                }
             else -> transition
         }
         val next = transition.session
@@ -540,8 +542,13 @@ class PersistentConversationCoordinator(
                     (menu.hasPrevious && menu.isPreviousChoice(text)) ||
                     menu.choice(text) != null
                 )
-            Step.DATE -> businessZone() == null || (menu?.kind == "DATE" && menu.choice(text.trim()) != null)
-            Step.TIME -> menu?.kind == "TIME" && (
+            Step.DATE -> businessZone() == null || (
+                menu?.kind == "DATE" &&
+                    rebuiltMenuReachedClient(conversationId, menu) &&
+                    menu.choice(text.trim()) != null
+                )
+            Step.TIME -> menu?.kind == "TIME" &&
+                rebuiltMenuReachedClient(conversationId, menu) && (
                 (menu.hasMore && menu.isMoreChoice(text)) ||
                     (menu.hasPrevious && menu.isPreviousChoice(text)) ||
                     menu.choice(text.trim()) != null
@@ -762,19 +769,26 @@ class PersistentConversationCoordinator(
                 }
                 val zone = businessZone() ?: return Transition(current, "Configure um fuso horário válido no estabelecimento.")
                 val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-                val chosen = dateSnapshot?.choice(text.trim())
+                val canSelectFromMenu = !preservePendingPrompt || rebuiltMenuReachedClient(conversationId, dateSnapshot)
+                val chosen = if (canSelectFromMenu) dateSnapshot?.choice(text.trim()) else null
                 if (chosen != null) {
                     val day = try { LocalDate.parse(chosen.id) } catch (_: java.time.DateTimeException) { null }
-                    if (day == null || day < today || !dayHasHours(current.professional.orEmpty(), day))
+                    if (day == null || day < today || !dayHasHours(current.professional.orEmpty(), day)) {
                         dateMenu(conversationId, now, current, text("unavailable_day_warning"), menusOnly)
-                    else Transition(current.copy(step = Step.TIME, date = chosen.id, time = null), "")
+                            .let { it.copy(menuRebuilt = it.session.step == Step.DATE) }
+                    } else {
+                        Transition(current.copy(step = Step.TIME, date = chosen.id, time = null), "")
+                    }
                 } else {
                     val date = if (menusOnly) null else parseDate(text.trim(), today.year)
                     if (date == null || date < today) {
-                        if (menusOnly) {
+                        if (menusOnly || !canSelectFromMenu) {
                             val retry = dateMenu(conversationId, now, current, prefix = null, menusOnly = menusOnly)
-                            if (retry.session.step == Step.DATE) retry.copy(messageKey = "invalid", unrecognizedInput = true)
-                            else retry
+                            if (retry.session.step == Step.DATE) {
+                                retry.copy(messageKey = "invalid", unrecognizedInput = true, menuRebuilt = true)
+                            } else {
+                                retry
+                            }
                         } else {
                             engine.invalid(current, "Informe uma data válida, de hoje em diante (*DD/MM* ou *DD/MM/AAAA*), ou responda com o *número*.")
                         }
@@ -796,7 +810,8 @@ class PersistentConversationCoordinator(
                         withEmojis,
                     )
                 }
-                val askedMore = timeSnapshot != null && timeSnapshot.hasMore && (
+                val canSelectFromMenu = !preservePendingPrompt || rebuiltMenuReachedClient(conversationId, timeSnapshot)
+                val askedMore = canSelectFromMenu && timeSnapshot != null && timeSnapshot.hasMore && (
                     timeSnapshot.isMoreChoice(text) ||
                         (!menusOnly && input in setOf("ver mais", "ver mais horarios", "mais horarios"))
                     )
@@ -809,9 +824,9 @@ class PersistentConversationCoordinator(
                         page = timeSnapshot.page + 1,
                         afterSlot = timeSnapshot.items.lastOrNull()?.id,
                         withEmojis = withEmojis,
-                    )
+                    ).let { it.copy(menuRebuilt = it.menuRebuilt || it.session.step == Step.TIME) }
                 }
-                val askedPrevious = timeSnapshot != null && timeSnapshot.hasPrevious && (
+                val askedPrevious = canSelectFromMenu && timeSnapshot != null && timeSnapshot.hasPrevious && (
                     timeSnapshot.isPreviousChoice(text) ||
                         (!menusOnly && input in setOf("horarios anteriores", "anteriores", "ver anteriores"))
                     )
@@ -824,9 +839,9 @@ class PersistentConversationCoordinator(
                         page = (timeSnapshot.page - 1).coerceAtLeast(0),
                         beforeSlot = timeSnapshot.items.firstOrNull()?.id,
                         withEmojis = withEmojis,
-                    )
+                    ).let { it.copy(menuRebuilt = it.menuRebuilt || it.session.step == Step.TIME) }
                 }
-                val chosen = timeSnapshot?.choice(text.trim())
+                val chosen = if (canSelectFromMenu) timeSnapshot?.choice(text.trim()) else null
                 // In menusOnly mode, free text time input is refused (ConversationMenusModeTest).
                 val typed = if (chosen == null && !menusOnly) parseTypedTime(text) else null
                 val time = chosen?.id ?: typed
@@ -834,15 +849,17 @@ class PersistentConversationCoordinator(
                 when {
                     chosen != null && start != null && start <= now ->
                         timeMenu(conversationId, now, current, text("past_time_warning"), menusOnly, page = timeSnapshot?.page ?: 0, withEmojis = withEmojis)
+                            .let { it.copy(menuRebuilt = it.menuRebuilt || it.session.step == Step.TIME) }
                     chosen != null && (start == null || !slotFreeFor(current, start)) ->
                         timeMenu(conversationId, now, current, text("occupied_time_warning"), menusOnly, page = timeSnapshot?.page ?: 0, withEmojis = withEmojis)
+                            .let { it.copy(menuRebuilt = it.menuRebuilt || it.session.step == Step.TIME) }
                     start == null || start <= now ->
-                        if (menusOnly) {
+                        if (menusOnly || !canSelectFromMenu) {
                             val retry = timeMenu(conversationId, now, current, menusOnly = menusOnly, page = timeSnapshot?.page ?: 0, withEmojis = withEmojis)
                             when (retry.session.step) {
-                                Step.TIME -> retry.copy(messageKey = "invalid", unrecognizedInput = true)
+                                Step.TIME -> retry.copy(messageKey = "invalid", unrecognizedInput = true, menuRebuilt = true)
                                 Step.START -> retry
-                                else -> retry.copy(unrecognizedInput = true)
+                                else -> retry.copy(unrecognizedInput = true, menuRebuilt = retry.menuRebuilt || retry.session.step == Step.DATE)
                             }
                         }
                         else engine.invalid(current, "Informe um horário futuro válido (*HH:mm*).")
@@ -1091,8 +1108,10 @@ class PersistentConversationCoordinator(
             inactiveRescheduleRefusal(conversationId, current.service.orEmpty(), professionalId, menusOnly)
                 ?: if (current.step == Step.TIME) {
                     timeMenu(conversationId, now, current, text("occupied_time_warning"), menusOnly, page = menuSnapshot?.page ?: 0, withEmojis = withEmojis)
+                        .let { it.copy(menuRebuilt = it.menuRebuilt || it.session.step == Step.TIME) }
                 } else {
                     dateMenu(conversationId, now, current, text("unavailable_day_warning"), menusOnly)
+                        .let { it.copy(menuRebuilt = it.session.step == Step.DATE) }
                 }
         } else {
             val selectedService = menuSnapshot?.service ?: current.service?.let { db.dao().service(it) }?.let(::serviceChoice)
@@ -1165,13 +1184,30 @@ class PersistentConversationCoordinator(
         }
         inactiveRescheduleRefusal(conversationId, target.serviceId, target.professionalId, menusOnly)?.let { return it }
         val startsAt = slot(session.date, session.time)
-        if (startsAt == null || startsAt <= now) return Transition(session.copy(step = Step.TIME, time = null), "", menuPrefix = "Esse horário já passou. O agendamento original foi mantido.")
+        if (startsAt == null || startsAt <= now) {
+            return Transition(
+                session.copy(step = Step.TIME, time = null),
+                "",
+                menuPrefix = "Esse horário já passou. O agendamento original foi mantido.",
+                menuRebuilt = true,
+            )
+        }
         val endsAt = startsAt + (target.endsAtEpochMs - target.startsAtEpochMs)
         if (startsAt == target.startsAtEpochMs) {
-            return Transition(session.copy(step = Step.TIME, time = null), "", menuPrefix = "Esse já é o horário do seu agendamento. Escolha outro horário.")
+            return Transition(
+                session.copy(step = Step.TIME, time = null),
+                "",
+                menuPrefix = "Esse já é o horário do seu agendamento. Escolha outro horário.",
+                menuRebuilt = true,
+            )
         }
         if (!BookingStore(db).reschedule(target.id, startsAt, endsAt, operationId)) {
-            return Transition(session.copy(step = Step.TIME, time = null), "", menuPrefix = "O agendamento original foi mantido. Esse horário ficou indisponível.")
+            return Transition(
+                session.copy(step = Step.TIME, time = null),
+                "",
+                menuPrefix = "O agendamento original foi mantido. Esse horário ficou indisponível.",
+                menuRebuilt = true,
+            )
         }
         val service = db.dao().service(target.serviceId)
         val serviceName = service?.name ?: "Serviço"
@@ -1281,7 +1317,9 @@ class PersistentConversationCoordinator(
             }
         }
         val startsAt = slot(session.date, session.time)
-        if (startsAt == null || startsAt <= now) return Transition(session.copy(step = Step.TIME, time = null), "", menuPrefix = "Esse horário já passou.")
+        if (startsAt == null || startsAt <= now) {
+            return Transition(session.copy(step = Step.TIME, time = null), "", menuPrefix = "Esse horário já passou.", menuRebuilt = true)
+        }
         for (professional in professionals) {
             val booking = AppointmentEntity(
                 bookingKey,
@@ -1313,7 +1351,7 @@ class PersistentConversationCoordinator(
                 return Transition(session.copy(step = Step.COMPLETE, professional = professional.id), details, messageKey = "confirmed")
             }
         }
-        return Transition(session.copy(step = Step.TIME, time = null), "", menuPrefix = text("occupied_time_confirm"))
+        return Transition(session.copy(step = Step.TIME, time = null), "", menuPrefix = text("occupied_time_confirm"), menuRebuilt = true)
     }
 
     private suspend fun confirmedClientName(clientId: String): String? =
@@ -1507,7 +1545,7 @@ class PersistentConversationCoordinator(
                 prefix = prefix,
                 menusOnly = menusOnly,
                 nonEmptyNotice = text("no_slots_warning"),
-            )
+            ).let { it.copy(menuRebuilt = it.session.step == Step.DATE) }
         }
         val pages = paginateTimeSlots(allSlots)
         var noFurtherSlots = false
