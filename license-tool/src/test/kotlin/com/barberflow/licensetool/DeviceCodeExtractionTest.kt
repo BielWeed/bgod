@@ -61,6 +61,11 @@ class DeviceCodeExtractionTest {
         assertEquals(firstDeviceId, parseDeviceCodeInput(spacesAndLineBreak))
         assertEquals(firstDeviceId, parseDeviceCodeInput(forwardedBubble))
         assertEquals(firstDeviceId, parseDeviceCodeInput(repeatedSameCode))
+        // Palavra de 4 letras antes do código separado por espaço: a janela deslocada não pode vencer a certa.
+        val spaced = firstCode.replace("-", " ")
+        assertEquals(firstDeviceId, parseDeviceCodeInput("aqui $spaced"))
+        assertEquals(firstDeviceId, parseDeviceCodeInput("$spaced fim"))
+        assertEquals(firstDeviceId, parseDeviceCodeInput("meu codigo novo aqui $spaced pode ser"))
     }
 
     @Test

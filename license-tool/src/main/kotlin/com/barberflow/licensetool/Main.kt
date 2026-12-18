@@ -24,8 +24,10 @@ private const val MAX_DEVICE_CODE_INPUT_CHARS = 4_096
  * Uma sequência de 7 grupos de 4 caracteres alfanuméricos ASCII separados por hífen ou espaço/quebra de linha.
  * Usa fronteira alfanumérica (e não `\b`) para aceitar marcações do WhatsApp (`*`, `_`, `~`) ao redor do código.
  */
+// Lookahead de largura zero: devolve TODAS as janelas candidatas, inclusive sobrepostas ("aqui 1111 ... 7777"
+// gera "aqui ... 6666" e "1111 ... 7777"); só vale a que passar na conferência de DeviceCode.parse.
 private val EMBEDDED_DEVICE_CODE_REGEX = Regex(
-    "(?<![A-Za-z0-9])(?<![A-Za-z0-9]-)[A-Za-z0-9]{4}(?:(?:[\\s\\u00A0\\u200B\\uFEFF]*-[\\s\\u00A0\\u200B\\uFEFF]*|[\\s\\u00A0\\u200B\\uFEFF]+)[A-Za-z0-9]{4}){6}(?![A-Za-z0-9])(?![-][A-Za-z0-9])",
+    "(?<![A-Za-z0-9])(?<![A-Za-z0-9]-)(?=([A-Za-z0-9]{4}(?:(?:[\\s\\u00A0\\u200B\\uFEFF]*-[\\s\\u00A0\\u200B\\uFEFF]*|[\\s\\u00A0\\u200B\\uFEFF]+)[A-Za-z0-9]{4}){6})(?![A-Za-z0-9])(?![-][A-Za-z0-9]))",
 )
 private val DEVICE_CODE_SEPARATORS_REGEX = Regex("[-\\s\\u00A0\\u200B\\uFEFF]+")
 
@@ -302,13 +304,23 @@ private fun handleGenerate(
 internal fun parseDeviceCodeInput(raw: String): UUID? {
     DeviceCode.parse(raw)?.let { return it }
     if (raw.length > MAX_DEVICE_CODE_INPUT_CHARS) return null
-    val matches = EMBEDDED_DEVICE_CODE_REGEX.findAll(raw)
-        .map { it.value.replace(DEVICE_CODE_SEPARATORS_REGEX, "").uppercase(Locale.ROOT) }
-        .distinct()
-        .take(2)
+    // Todas as janelas candidatas (sobrepostas) passam pela conferência; aceita só se exatamente UM aparelho sobrar.
+    // Janela que NÃO se sobrepõe à vencedora e traz outra sequência (outro código, mesmo com erro de digitação)
+    // deixa tudo inválido: nunca escolher entre dois códigos colados juntos.
+    val windows = EMBEDDED_DEVICE_CODE_REGEX.findAll(raw)
+        .mapNotNull { match ->
+            val group = match.groups[1] ?: return@mapNotNull null
+            Triple(group.range, group.value.replace(DEVICE_CODE_SEPARATORS_REGEX, "").uppercase(Locale.ROOT), match)
+        }
+        .take(256)
         .toList()
-    if (matches.size != 1) return null
-    return DeviceCode.parse(matches.single())
+    val accepted = windows.mapNotNull { (range, text, _) -> DeviceCode.parse(text)?.let { Triple(range, text, it) } }
+    val device = accepted.map { it.third }.distinct().singleOrNull() ?: return null
+    val winners = accepted.filter { it.third == device }
+    val conflicting = windows.any { (range, text, _) ->
+        text !in winners.map { it.second } && winners.none { w -> range.first <= w.first.last && w.first.first <= range.last }
+    }
+    return if (conflicting) null else device
 }
 
 private fun handleUpdateKeys(

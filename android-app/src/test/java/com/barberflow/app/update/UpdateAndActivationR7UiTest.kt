@@ -309,14 +309,8 @@ class UpdateAndActivationR7UiTest {
         // Ao reativar o canal nos Ajustes e voltar (ON_RESUME), a linha discreta desaparece.
         second.pause()
         settle(secondActivity)
+        // Recriar um canal apagado devolve o antigo (importância só baixa); apagar já deixa de contar como bloqueado.
         notifications.deleteNotificationChannel(UpdateNotification.CHANNEL_ID)
-        notifications.createNotificationChannel(
-            NotificationChannel(
-                UpdateNotification.CHANNEL_ID,
-                UpdateNotification.CHANNEL_NAME,
-                NotificationManager.IMPORTANCE_DEFAULT,
-            ),
-        )
         second.resume()
         settle(secondActivity)
         doesNotShow(secondActivity, UPDATE_ALERTS_OFF_TEXT, UPDATE_ALERTS_ACTION_LABEL)
