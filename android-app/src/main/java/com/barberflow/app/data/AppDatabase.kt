@@ -460,10 +460,13 @@ internal fun reminderClientIdFromRequestKey(requestKey: String): String? {
 
 class ReminderStore(private val db: AppDatabase) {
     /** A reminder is only a local operator task. No alarm or outbound message is scheduled. */
-    suspend fun create(appointmentId: String, dueAtEpochMs: Long, requestKey: String, now: Long): ReminderEntity? = db.withTransaction {
+    suspend fun create(appointmentId: String, dueAtEpochMs: Long, requestKey: String, now: Long, expectedStartsAtEpochMs: Long? = null): ReminderEntity? = db.withTransaction {
         if (appointmentId.isBlank() || dueAtEpochMs <= 0 || now < 0 || requestKey.isBlank() || requestKey.length > 128) return@withTransaction null
         val dao = db.dao()
         val appointment = dao.appointment(appointmentId) ?: return@withTransaction null
+        // A tela calculou o vencimento em cima do horário que ela viu; se o agendamento mudou de horário nesse meio-tempo
+        // (o robô remarcou), o vencimento não vale mais para o horário novo.
+        if (expectedStartsAtEpochMs != null && appointment.startsAtEpochMs != expectedStartsAtEpochMs) return@withTransaction null
         val scopedKey = scopedReminderRequestKey(requestKey, appointment.clientId, appointment.startsAtEpochMs)
         dao.reminderByKey(scopedKey)?.let { existing ->
             return@withTransaction existing.takeIf { it.appointmentId == appointmentId && it.dueAtEpochMs == dueAtEpochMs }
