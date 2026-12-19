@@ -52,6 +52,9 @@ fun AppEntry(
                 UpdateNotification.clearIfInstalled(context)
                 // Alarme inexato próprio de atualização (independe de robô/ativação).
                 UpdateBackgroundCheck.ensureAlarmArmed(context)
+                // Na versão Play, a sobra do atualizador do APK sai já na abertura: quem ainda está no "Vamos preparar
+                // sua barbearia" não passa pela tela Hoje (medido no emulador: o alarme ficava até sair e voltar).
+                UpdateRuntime.clearInheritedUpdaterIfDisabled(context)
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* a Instalação mostra o estado da ativação; o app continua abrindo */ }

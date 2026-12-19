@@ -53,6 +53,11 @@ flags de `BuildConfig` + `src/play/AndroidManifest.xml` (`tools:node="remove"`) 
   atualização some na Play; passo 1 da bateria com texto da lista geral; a abertura da Play cancela alarme e aviso de atualização
   herdados do APK; pacote Play sai como `android-app-play-*`; CI confere o manifesto mesclado da Play. ANTES DE CRESCER (dono):
   com mesma chave e numeração, a Play pode oferecer atualizar quem tem o APK de venda.
+- **Teste no emulador (19/12 ~21h50, API 34):** APK de venda (topo) e Play abrem sem travar; Play instalada por cima do
+  APK aceita (mesma chave). Achado: quem ainda está no "Vamos preparar" não passa pela tela Hoje, então o alarme do
+  atualizador herdado ficava armado até sair e voltar → a limpeza agora roda na abertura (AppEntry), teste com controle
+  (falha sem a correção) e conferido no emulador (alarme cancelado 1 s após abrir). Ativação na Play: sem "Enviar pelo
+  WhatsApp", texto com (34) 99958-8039; no APK de venda, o botão continua. Não testado: Android 16 (sem imagem API 36).
 - **T2 — Comportamento `play`.** Atualizador desligado e linha "Atualizações" escondida; bateria abre a lista geral
   (sem pedido direto); tela de ativação `play`: sem botão do WhatsApp, texto sem link com o número
   (`PLAY_CONTACT_TEXT`, a definir pelo dono), botão "Copiar código do aparelho". Testes por flag.
