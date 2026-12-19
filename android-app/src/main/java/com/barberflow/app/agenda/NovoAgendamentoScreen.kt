@@ -623,7 +623,7 @@ internal fun NovoAgendamentoScreen(
                             color = MaterialTheme.colorScheme.error,
                             textAlign = TextAlign.Center,
                             // Lido em voz alta pelo TalkBack, como a faixa fazia antes.
-                            modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+                            modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Assertive },
                         )
                     }
                     val canSave = !host.busy &&
