@@ -140,8 +140,8 @@ class PaidLicenseTest {
             initialize(ECGenParameterSpec("secp256r1"))
         }.generateKeyPair().public
         assertFalse(appVerifierAccepts(paid.token, deviceA, noon, key = otherKey))
-        // App ANTIGO (0.2.5/0.2.6): fixa o relógio em 9999-01-01, então plano com vencimento é recusado ali;
-        // o permanente continua passando com esse mesmo relógio (é por isso que o .bat avisa a versão 0.2.7).
+        // App ANTIGO (0.5.20 ou anterior): fixa o relógio em 9999-01-01, então plano com vencimento é recusado ali;
+        // o permanente continua passando com esse mesmo relógio (é por isso que o .bat avisa a versão 0.5.21).
         val oldAppClock = Instant.parse("9999-01-01T00:00:00Z")
         assertFalse(appVerifierAccepts(paid.token, deviceA, oldAppClock))
         assertTrue(appVerifierAccepts(issuerAt(noon).issue(deviceA), deviceA, oldAppClock))

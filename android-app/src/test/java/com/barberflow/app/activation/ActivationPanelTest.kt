@@ -120,7 +120,7 @@ class ActivationPanelTest {
     }
 
     @Test fun `the paid plan values come right after the trial ones, at the end of every enum`() {
-        // Lote 0.2.7: o que o plano pago acrescentou entra depois de tudo que já existia, nesta ordem.
+        // Lote 0.5.21: o que o plano pago acrescentou entra depois de tudo que já existia, nesta ordem.
         assertEquals(
             listOf("PAID_EXPIRED", "PAID_NOT_NEWER", "ALREADY_PAID", "PAID_ALREADY_PERMANENT"),
             ActivationResult.values().drop(8).map { it.name },
