@@ -1,5 +1,7 @@
 package com.barberflow.app.update
 
+import com.barberflow.app.BuildConfig
+
 /**
  * Texto de apoio exibido antes do botão principal quando há atualização disponível.
  * Explica em uma frase simples o fluxo dentro do próprio aplicativo.
@@ -9,6 +11,9 @@ internal const val UPDATE_INSTALL_HINT =
 
 internal const val UPDATE_PRIVACY_NOTE =
     "Ao procurar atualização, nenhum dado da barbearia ou dos clientes é enviado."
+
+/** Versão Google Play: quem atualiza é a própria loja (o atualizador do app fica desligado). */
+internal const val UPDATE_FROM_PLAY_MESSAGE = "As atualizações chegam pela Play Store."
 
 internal const val UPDATE_NOT_CONFIGURED_MESSAGE =
     "As atualizações automáticas ainda não foram ligadas neste aparelho. Quando houver versão nova, o suporte te envia."
@@ -265,12 +270,13 @@ internal fun classifyApkValidationFailure(error: ApkValidationError): UpdateFail
 internal fun presentUpdateState(
     state: UpdateCheckState,
     installedVersionName: String,
+    playDistribution: Boolean = BuildConfig.PLAY_DISTRIBUTION,
 ): UpdatePresentation {
     val version = formatInstalledVersion(installedVersionName)
     return when (state) {
         UpdateCheckState.NotConfigured -> UpdatePresentation(
             versionLabel = version,
-            statusMessage = UPDATE_NOT_CONFIGURED_MESSAGE,
+            statusMessage = if (playDistribution) UPDATE_FROM_PLAY_MESSAGE else UPDATE_NOT_CONFIGURED_MESSAGE,
             statusTone = UpdateStatusTone.GRAY,
             isChecking = false,
             progressFraction = null,
