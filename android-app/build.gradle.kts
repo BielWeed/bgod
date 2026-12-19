@@ -156,7 +156,7 @@ if (wantsReleaseBuild && releaseUpdatePublicKey.isEmpty()) {
 
 android {
     namespace = "com.barberflow.app"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "com.barberflow.app"
         minSdk = 26

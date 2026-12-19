@@ -1,0 +1,47 @@
+# Versão Google Play do Barber Flow — plano
+
+> Decisões do dono (19/12/2026, voz, aprovadas): D1 mesmo código de ativação, sem link de compra; D2 testadores
+> só com o teste grátis de 7 dias ("Um mês não. Sete dias é o máximo."); D3 mesmo `com.barberflow.app` + mesma
+> chave de assinatura (PEPK); D4 só Brasil + não comerciante. Memória:
+> `~/.claude/memoria/barber-flow-versao-play-decisoes-aprovadas-19-12.md`.
+
+**Objetivo:** gerar um AAB `playRelease` aceitável no teste fechado do Play, sem mudar NADA do APK que os clientes usam.
+
+**Arquitetura:** `productFlavors` `apk` (padrão, comportamento atual byte a byte) e `play`. Diferenças só por
+flags de `BuildConfig` + `src/play/AndroidManifest.xml` (`tools:node="remove"`) + no máximo 1–2 pontes em
+`src/apk`/`src/play`. Mapa completo: `C:/rt/gemini-play-mapa.out` (Gemini Neon, 19/12).
+
+## Restrições globais
+- `apk`: applicationId, chave, targetSdk 35, KEEP_ALIVE_FGS, atualizador, isenção direta de bateria: INTACTOS.
+- `play`: targetSdk **36** (exigido desde 31/08/2026); sem `REQUEST_INSTALL_PACKAGES`, `WRITE_SECURE_SETTINGS`,
+  `FOREGROUND_SERVICE*`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`; sem `RoboLigadoService`, `UpdateInstallReceiver`,
+  `UpdateCheckReceiver`; `UPDATE_MANIFEST_URL`/`UPDATE_PUBLIC_KEY` vazios (cuidado: `buildTypes.release` sobrescreve
+  campo de flavor — injetar por variante).
+- Nada de botão/link de compra, preço ou Pix na versão `play`.
+- Sem servidor, custo zero, sem tela/passo novo para o barbeiro.
+
+## Tarefas
+- **T0 — Ferramentas para API 36.** AGP 8.7.3 → 8.11.x (máx. API 36), Gradle wrapper → mínimo exigido pelo AGP
+  8.11, `compileSdk = 36`; `targetSdk` continua 35 no `apk`. Robolectric continua em SDK 35 nos testes
+  (`robolectric.properties`/`@Config`) até subir a versão. Prova: suíte de mensageria + `assembleRelease` iguais.
+- **T1 — Flavors + manifesto + flags + guardas de release + scripts/CI.** `flavorDimensions("distribution")`;
+  flags `KEEP_ALIVE_FGS`, `SELF_UPDATE_ENABLED`, `DIRECT_BATTERY_EXEMPTION`, `PLAY_DISTRIBUTION`;
+  `src/play/AndroidManifest.xml`; guarda `apkRelease` exige keystore + `chave-atualizacao.pub` (como hoje),
+  `playRelease` exige keystore e NÃO a chave de atualização; `ManifestContractTest` atualizado (deixa de proibir
+  flavors, passa a provar que o manifesto mesclado do `apk` é idêntico ao de hoje e o do `play` não tem nada
+  proibido); `scripts/*.sh`, `scripts/barber-flow.ps1`, `ci.yml`, receita de release (`rel05xx.sh`, caminho do APK
+  passa a `outputs/apk/apk/release/android-app-apk-release.apk`). CI: suíte inteira no `apk` + compilar e rodar os
+  testes de contrato no `play`.
+- **T2 — Comportamento `play`.** Atualizador desligado e linha "Atualizações" escondida; bateria abre a lista geral
+  (sem pedido direto); tela de ativação `play`: sem botão do WhatsApp, texto sem link com o número
+  (`PLAY_CONTACT_TEXT`, a definir pelo dono), botão "Copiar código do aparelho". Testes por flag.
+- **T3 — Código do revisor (licença, risco alto → Opus).** Novo tipo de licença no gerador que vale em qualquer
+  aparelho por 12 meses, aceito pelo `LicenseVerifier`; nunca aceito no `apk`? (decidir no desenho: aceitar nos
+  dois é mais simples; o vazamento só dá robô grátis por ≤12 meses e o código-fonte já é público).
+- **T4 — Android 16 (target 36) no `play`.** Ler mudanças de comportamento do Android 16 que afetam o app
+  (edge-to-edge sem opt-out, voltar preditivo, alarmes, listener) e corrigir o que quebrar.
+- **T5 — AAB.** `bundlePlayRelease` assinado com a chave atual (upload = mesma chave, PEPK é passo do dono).
+  Conferir com `bundletool` que o manifesto do AAB não tem permissão proibida.
+- **T6 — Conteúdo do app no Console** (passo do dono, guiado): política de privacidade (URL pública — publicar é
+  decisão dele), Segurança dos dados, classificação, público-alvo, acesso do revisor (código do T3), países = Brasil.
+- **T7 — `diretor`:** o conjunto ainda é o que o Gabriel pediu? O APK dos clientes ficou intacto?
