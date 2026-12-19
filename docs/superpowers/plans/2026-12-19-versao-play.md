@@ -37,6 +37,17 @@ flags de `BuildConfig` + `src/play/AndroidManifest.xml` (`tools:node="remove"`) 
 - **T1 FEITO 1c09cfe** (chave `-Pdistribuicao=play` no lugar de flavors; manifesto `src/play/AndroidManifest.xml`).
 - **T2 FEITO 3266a24** (ativação sem botão de enviar, texto com o WhatsApp (34) 99958-8039, tela de atualizações diz Play Store). Ainda não feito do T2: esconder a linha "Atualizações"/banner e avaliar tirar INTERNET no play.
 - **T3 FEITO b62dc55, Opus APROVADO** (`gerar --revisor`; anotado: tratar o código como segredo; `--meses` aceita o aparelho do revisor e suja o registro, inofensivo).
+- **T2 resto FEITO (19/12 ~17:45):** a linha "Atualizações" FICA na versão Play (decisão: é o único lugar que mostra
+  a versão instalada, que o suporte pede pelo WhatsApp; lá ela diz "As atualizações chegam pela Play Store" e não tem
+  botão). O aviso "versão nova" da tela Hoje não acende na Play nem com cache herdado do APK (teste em
+  `UpdateRuntimeTest`). INTERNET sai do manifesto Play: só o pacote `update/` usa rede (teste de contrato prende).
+  `DistributionFlagsTest` confere as flags contra `-Dbarberflow.distribuicao` (as duas chamadas). CI: job `play`.
+- **T4 FEITO (19/12, doc oficial behavior-changes-16 + behavior-changes-all lidas):** nada exige código. Edge-to-edge
+  já é `enableEdgeToEdge()` sem opt-out; voltar só por `BackHandler`/`OnBackPressedDispatcher` (activity 1.10.0),
+  nenhum `onBackPressed`/`KEYCODE_BACK`; sem trava de orientação; sem `elegantTextHeight`, `scheduleAtFixedRate`,
+  JobScheduler/WorkManager, multiprocesso; "intents mais seguros" é opt-in (`intentMatchingFlags`, não usamos) e não
+  vale dentro do mesmo app; nada novo para NotificationListener, alarmes, wake lock. Robolectric 4.14.1 vai até 35:
+  `src/test/resources/robolectric.properties` fixa `sdk=35` (no APK é o mesmo de antes).
 - **T2 — Comportamento `play`.** Atualizador desligado e linha "Atualizações" escondida; bateria abre a lista geral
   (sem pedido direto); tela de ativação `play`: sem botão do WhatsApp, texto sem link com o número
   (`PLAY_CONTACT_TEXT`, a definir pelo dono), botão "Copiar código do aparelho". Testes por flag.

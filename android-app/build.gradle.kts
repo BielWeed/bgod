@@ -227,6 +227,9 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     testOptions { unitTests.isIncludeAndroidResources = true }
+    // Na versão Play o RoboLigadoService sai do manifesto e nunca é iniciado (KEEP_ALIVE_FGS = false, só KeepAlive
+    // o liga): o aviso de startForeground sem foregroundServiceType é sobre um serviço que não existe ali.
+    if (playBuild) lint { disable += "ForegroundServiceType" }
 }
 
 // Teste que trava não pode mais consumir o CI inteiro em silêncio: no CI (Linux) a tarefa travou 30 min sem
@@ -248,6 +251,8 @@ tasks.withType<Test>().configureEach {
     // Na máquina local continua 1, para não pesar o PC.
     if (System.getenv("CI") == "true") maxParallelForks = 2
     systemProperty("robolectric.logging.enabled", "true")
+    // DistributionFlagsTest confere as flags compiladas contra a distribuição desta chamada (apk ou play).
+    systemProperty("barberflow.distribuicao", distribuicao)
     testLogging {
         events("started", "passed", "skipped", "failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

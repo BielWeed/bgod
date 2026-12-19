@@ -116,6 +116,7 @@ class ManifestContractTest {
             .toSet()
 
         val expectedRemovedPermissions = setOf(
+            "android.permission.INTERNET",
             "android.permission.REQUEST_INSTALL_PACKAGES",
             "android.permission.WRITE_SECURE_SETTINGS",
             "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
@@ -177,7 +178,6 @@ class ManifestContractTest {
             "POST_NOTIFICATIONS",
             "RECEIVE_BOOT_COMPLETED",
             "WAKE_LOCK",
-            "INTERNET",
             "MainActivity",
             "WhatsAppNotificationService",
             "ReturnToRobotReceiver",
@@ -185,6 +185,17 @@ class ManifestContractTest {
         )) {
             assertFalse("src/play/AndroidManifest.xml não pode tocar em $essential", essential in playText)
         }
+    }
+
+    @Test fun `only the self-updater talks to the network, so the play build can drop INTERNET`() {
+        // A versão Play tira a permissão INTERNET (src/play/AndroidManifest.xml). Qualquer rede fora do pacote
+        // update/ (que fica desligado na Play) quebraria lá com SecurityException.
+        val network = Regex("""\b(?:HttpURLConnection|HttpsURLConnection|URLConnection|java\.net\.URL|openConnection|okhttp3|WebView)\b|\bURL\(|\bSocket\(""")
+        val offenders = sources
+            .filterNot { it.invariantSeparatorsPath.contains("/com/barberflow/app/update/") }
+            .filter { network.containsMatchIn(it.readText()) }
+            .map { it.name }
+        assertEquals("só o pacote update/ pode usar rede", emptyList<String>(), offenders)
     }
 
     @Test fun `compiled distribution flags are mutually consistent`() {

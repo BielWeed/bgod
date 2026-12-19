@@ -769,6 +769,11 @@ class UpdateRuntimeTest {
             assertEquals(UpdateCheckState.NotConfigured, UpdateRuntime.initialStateFromBuildConfig())
 
             val candidate = sampleUpdate(versionCode = BuildConfig.VERSION_CODE + 1)
+            // Quem instala a versão Play por cima do APK herda as preferências: uma atualização guardada pelo
+            // atualizador antigo não pode acender o aviso "versão nova" (ele levaria a uma tela sem botão).
+            SharedPrefsUpdateCheckStore(app).writeCachedUpdate(candidate)
+            UpdateRuntime.ensureStartupCleanup(app)
+            assertNull("cache herdado do APK não acende o aviso na versão Play", UpdateRuntime.availableBannerUpdate.value)
             UpdateRuntime.runStartupTasks(app)
             UpdateRuntime.checkForUpdates(app)
             UpdateRuntime.startUpdate(app, candidate)
