@@ -26,7 +26,8 @@ class MemoryActivationClockStore(@Volatile private var value: Instant? = null) :
 
 /**
  * Um número (milissegundos desde 1970, em texto ASCII) gravado de forma atômica em `noBackupFilesDir`: não vai
- * para backup de nuvem nem para outro aparelho, e sobrevive a "sair" e a "apagar dados" do app (que não mexem nele).
+ * para backup de nuvem nem para outro aparelho, e sobrevive a fechar e reabrir o app. "Apagar dados" (limpar o
+ * armazenamento) apaga o arquivo junto: limite aceito de um app sem servidor.
  */
 class FileActivationClockStore(private val file: File) : ActivationClockStore {
     override fun read(): Instant? = synchronized(lock) {
