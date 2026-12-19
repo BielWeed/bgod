@@ -209,7 +209,9 @@ tasks.withType<Test>().configureEach {
     // 16/12/2026 23h: com 779 testes, 1 GB também encheu no CI (OutOfMemoryError + estouro dos 15 min). Um JVM
     // novo a cada 50 classes devolve a memória das sandboxes antigas; 2 GB dá folga dentro de cada lote.
     maxHeapSize = "2g"
-    forkEvery = 25
+    // 19/12/2026: o runner do CI (16 GB) chegou a 1 GB livre e caiu sem log aos ~14 min. Cada JVM de teste so
+    // devolve memoria ao morrer; com lote menor o heap de cada uma cresce menos antes de ser trocada.
+    forkEvery = 12
     // 18/12/2026: a suíte (1.404 testes) rodava em UMA fila só: 13,8 min de 15 de teto desta tarefa, porque o
     // Gradle usa 1 processo de teste por padrão. O CI (Linux, 4 núcleos, 16 GB) roda 2 processos ao mesmo tempo
     // (2 x 2 GB cabem com folga; cada processo é um JVM separado, sem estado estático compartilhado).
