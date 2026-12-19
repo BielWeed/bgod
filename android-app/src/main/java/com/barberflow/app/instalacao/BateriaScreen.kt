@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.barberflow.app.BuildConfig
 
 private val IllustrationStripBackground = Color(0xFFECE8E2)
 private val IllustrationSideBackground = Color(0xFFE6E1D9)
@@ -65,6 +66,10 @@ private val IllustrationLineMuted = Color(0xFFD0C9BE)
 /** Gancho mínimo para testes simularem o fabricante do aparelho sem alterar `Build.MANUFACTURER`. */
 @Volatile
 internal var bateriaManufacturerProvider: () -> String = { Build.MANUFACTURER.orEmpty() }
+
+/** Gancho mínimo para testes simularem a ausência de pedido direto de isenção de bateria (distribuição Play). */
+@Volatile
+internal var directBatteryExemptionEnabled: () -> Boolean = { BuildConfig.DIRECT_BATTERY_EXEMPTION }
 
 /**
  * Tela "Deixar o robô sempre ligado" (desenhos 08 e 08b aprovados):
@@ -456,17 +461,25 @@ private fun lerBateriaLivre(context: Context): Boolean? = try {
 }
 
 @SuppressLint("BatteryLife")
-private fun abrirLiberacaoBateria(context: Context): Boolean {
-    val packageUri = Uri.parse("package:${context.packageName}")
-    return tryStartAny(
-        context = context,
-        intents = listOf(
-            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri),
-            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri),
-        ),
-    )
+internal fun intentsLiberacaoBateria(
+    packageName: String,
+    directExemption: Boolean = directBatteryExemptionEnabled(),
+): List<Intent> {
+    val packageUri = Uri.parse("package:$packageName")
+    return buildList(3) {
+        if (directExemption) {
+            add(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri))
+        }
+        add(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+    }
 }
+
+private fun abrirLiberacaoBateria(context: Context): Boolean =
+    tryStartAny(
+        context = context,
+        intents = intentsLiberacaoBateria(context.packageName),
+    )
 
 internal fun intentParaTelaPasso2(packageName: String, tela: TelaAjustePasso2): Intent = when (tela) {
     TelaAjustePasso2.AUTOSTART -> Intent().setComponent(

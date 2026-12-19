@@ -7,7 +7,10 @@
 
 **Objetivo:** gerar um AAB `playRelease` aceitável no teste fechado do Play, sem mudar NADA do APK que os clientes usam.
 
-**Arquitetura:** `productFlavors` `apk` (padrão, comportamento atual byte a byte) e `play`. Diferenças só por
+**Arquitetura (revista 19/12):** propriedade Gradle `-Pdistribuicao=apk|play` (padrão `apk` = build de hoje),
+NÃO `productFlavors`: flavors renomeiam todas as tarefas e caminhos de saída e quebrariam scripts, CI e a receita de
+release que publica o APK dos clientes — o que já funciona é o bem maior. Custo aceito: o play se testa numa chamada
+Gradle separada (`-Pdistribuicao=play`). Diferenças só por
 flags de `BuildConfig` + `src/play/AndroidManifest.xml` (`tools:node="remove"`) + no máximo 1–2 pontes em
 `src/apk`/`src/play`. Mapa completo: `C:/rt/gemini-play-mapa.out` (Gemini Neon, 19/12).
 
@@ -21,8 +24,7 @@ flags de `BuildConfig` + `src/play/AndroidManifest.xml` (`tools:node="remove"`) 
 - Sem servidor, custo zero, sem tela/passo novo para o barbeiro.
 
 ## Tarefas
-- **T0 — Ferramentas para API 36.** AGP 8.7.3 → 8.11.x (máx. API 36), Gradle wrapper → mínimo exigido pelo AGP
-  8.11, `compileSdk = 36`; `targetSdk` continua 35 no `apk`. Robolectric continua em SDK 35 nos testes
+- **T0 — Ferramentas para API 36.** FEITO 1c43dbe: AGP 8.13.2 + Gradle 8.13 (o 8.11 já exige Gradle 8.13), `compileSdk = 36`; `targetSdk` continua 35 no `apk`. Robolectric continua em SDK 35 nos testes
   (`robolectric.properties`/`@Config`) até subir a versão. Prova: suíte de mensageria + `assembleRelease` iguais.
 - **T1 — Flavors + manifesto + flags + guardas de release + scripts/CI.** `flavorDimensions("distribution")`;
   flags `KEEP_ALIVE_FGS`, `SELF_UPDATE_ENABLED`, `DIRECT_BATTERY_EXEMPTION`, `PLAY_DISTRIBUTION`;
