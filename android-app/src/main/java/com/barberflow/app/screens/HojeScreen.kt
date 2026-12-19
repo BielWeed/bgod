@@ -63,8 +63,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.activation.TRIAL_EXPIRED_MESSAGE
+import com.barberflow.app.activation.paidBannerText
+import com.barberflow.app.activation.paidExpiredMessage
 import com.barberflow.app.activation.shareDeviceCode
 import com.barberflow.app.activation.trialBannerText
+import com.barberflow.app.data.DEFAULT_STORE_ZONE
 import com.barberflow.app.messaging.RobotStatus
 import com.barberflow.app.messaging.UNSUPPORTED_ANDROID_ROBOT_MESSAGE
 import com.barberflow.app.instalacao.ALERTS_OFF_TEXT
@@ -156,6 +159,7 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             item(key = "robot-status") {
                 RobotStatusBanner(
                     status = robot,
+                    zone = data.zone,
                     onOpenAtivacao = openAtivacao,
                     onOpenConversas = openConversas,
                     onOpenRoboGuia = openRoboGuia,
@@ -164,6 +168,7 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             }
 
             // Teste grátis em andamento: faixa fixa com o dia em que termina (destaque faltando 2 dias ou menos).
+            // Plano pago: a mesma faixa, só nos últimos 5 dias e sempre em destaque.
             buildTrialBanner(robot, data.zone)?.let { banner ->
                 item(key = "trial-banner") {
                     TrialBanner(model = banner, onClick = openAtivacao)
@@ -232,24 +237,34 @@ internal data class RobotBannerModel(
     /** Só no banner ATIVO: o robô responde, mas se parar a dona não fica sabendo (avisos desligados). */
     val alertsOffText: String? = null,
     val alertsActionLabel: String? = null,
-    /** Teste vencido: o toque abre o "Enviar pelo WhatsApp" do código do aparelho em vez de só abrir a Ativação. */
+    /** Teste ou plano vencido: o toque abre o "Enviar pelo WhatsApp" do código do aparelho em vez de só abrir a Ativação. */
     val sharesDeviceCode: Boolean = false,
 )
 
-/** Faixa do teste grátis ATIVO na tela Hoje: a data de término no fuso do negócio, em destaque com 2 dias ou menos. */
+/**
+ * Faixa de plano com prazo ATIVO na tela Hoje, com a data de término no fuso do negócio: teste grátis sempre (em
+ * destaque com 2 dias ou menos); plano pago só nos últimos 5 dias, sempre em destaque.
+ */
 internal data class TrialBannerModel(val text: String, val actionLabel: String, val highlighted: Boolean)
 
 internal fun buildTrialBanner(status: RobotStatus?, zone: ZoneId): TrialBannerModel? {
-    val endsAt = status?.trialEndsAt ?: return null
-    if (status.trialExpired) return null
-    return TrialBannerModel(
-        text = trialBannerText(endsAt, zone),
-        actionLabel = "Ver",
-        highlighted = status.trialEndingSoon,
-    )
+    if (status == null) return null
+    val trialEnd = status.trialEndsAt
+    if (trialEnd != null && !status.trialExpired) {
+        return TrialBannerModel(
+            text = trialBannerText(trialEnd, zone),
+            actionLabel = "Ver",
+            highlighted = status.trialEndingSoon,
+        )
+    }
+    val paidEnd = status.paidEndsAt
+    if (paidEnd != null && status.paidEndingSoon && !status.paidExpired) {
+        return TrialBannerModel(text = paidBannerText(paidEnd, zone), actionLabel = "Ver", highlighted = true)
+    }
+    return null
 }
 
-internal fun buildRobotBannerModel(status: RobotStatus?): RobotBannerModel {
+internal fun buildRobotBannerModel(status: RobotStatus?, zone: ZoneId = DEFAULT_STORE_ZONE): RobotBannerModel {
     if (status == null) {
         return RobotBannerModel(
             kind = RobotBannerKind.CHECKING,
@@ -278,6 +293,16 @@ internal fun buildRobotBannerModel(status: RobotStatus?): RobotBannerModel {
             return RobotBannerModel(
                 kind = RobotBannerKind.MISSING_ACTIVATION,
                 text = TRIAL_EXPIRED_MESSAGE,
+                actionLabel = if (canShare) "Enviar meu código" else "Ativar",
+                sharesDeviceCode = canShare,
+            )
+        }
+        if (status.paidExpired) {
+            // Plano pago vencido: mesma estrutura do fim do teste, com o dia em que terminou no fuso do negócio.
+            val canShare = status.deviceCode != null
+            return RobotBannerModel(
+                kind = RobotBannerKind.MISSING_ACTIVATION,
+                text = paidExpiredMessage(status.paidEndsAt, zone),
                 actionLabel = if (canShare) "Enviar meu código" else "Ativar",
                 sharesDeviceCode = canShare,
             )
@@ -311,12 +336,13 @@ internal fun buildRobotBannerModel(status: RobotStatus?): RobotBannerModel {
 @Composable
 private fun RobotStatusBanner(
     status: RobotStatus?,
+    zone: ZoneId,
     onOpenAtivacao: () -> Unit,
     onOpenConversas: () -> Unit,
     onOpenRoboGuia: () -> Unit,
     onEnableAlerts: () -> Unit,
 ) {
-    val model = buildRobotBannerModel(status)
+    val model = buildRobotBannerModel(status, zone)
     val context = LocalContext.current
     when (model.kind) {
         RobotBannerKind.CHECKING -> {
