@@ -34,6 +34,9 @@ flags de `BuildConfig` + `src/play/AndroidManifest.xml` (`tools:node="remove"`) 
   proibido); `scripts/*.sh`, `scripts/barber-flow.ps1`, `ci.yml`, receita de release (`rel05xx.sh`, caminho do APK
   passa a `outputs/apk/apk/release/android-app-apk-release.apk`). CI: suíte inteira no `apk` + compilar e rodar os
   testes de contrato no `play`.
+- **T1 FEITO 1c09cfe** (chave `-Pdistribuicao=play` no lugar de flavors; manifesto `src/play/AndroidManifest.xml`).
+- **T2 FEITO 3266a24** (ativação sem botão de enviar, texto com o WhatsApp (34) 99958-8039, tela de atualizações diz Play Store). Ainda não feito do T2: esconder a linha "Atualizações"/banner e avaliar tirar INTERNET no play.
+- **T3 FEITO b62dc55, Opus APROVADO** (`gerar --revisor`; anotado: tratar o código como segredo; `--meses` aceita o aparelho do revisor e suja o registro, inofensivo).
 - **T2 — Comportamento `play`.** Atualizador desligado e linha "Atualizações" escondida; bateria abre a lista geral
   (sem pedido direto); tela de ativação `play`: sem botão do WhatsApp, texto sem link com o número
   (`PLAY_CONTACT_TEXT`, a definir pelo dono), botão "Copiar código do aparelho". Testes por flag.
