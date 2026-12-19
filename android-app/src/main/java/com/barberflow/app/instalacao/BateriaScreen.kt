@@ -200,7 +200,7 @@ fun BateriaScreen(
                     GuiaStepCard(
                         number = 1,
                         title = "Liberar a bateria",
-                        explanation = "Toque e responda Permitir.",
+                        explanation = bateriaPasso1Explicacao(),
                         state = estadoPasso1,
                         errorMessage = if (atual == 1) erroPasso1 else null,
                         actionContent = {
@@ -459,6 +459,10 @@ private fun lerBateriaLivre(context: Context): Boolean? = try {
 } catch (_: Exception) {
     null
 }
+
+/** Passo 1: com o pedido direto o Android pergunta "Permitir"; sem ele (versão Play) abre a lista geral. */
+internal fun bateriaPasso1Explicacao(directExemption: Boolean = directBatteryExemptionEnabled()): String =
+    if (directExemption) "Toque e responda Permitir." else "Na lista, escolha Barber Flow e marque Não otimizar."
 
 @SuppressLint("BatteryLife")
 internal fun intentsLiberacaoBateria(

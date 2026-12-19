@@ -99,6 +99,20 @@ jobs:
               --tests 'com.barberflow.app.update.UpdateRuntimeTest.when SELF_UPDATE_ENABLED is false*' \
               --tests 'com.barberflow.app.ui.BateriaScreenTest' \
             :android-app:lintDebug :android-app:assembleDebug
+      - name: Play merged manifest has no forbidden permission or component
+        run: |
+          m=$(find android-app/build/intermediates -path '*debug*' -name AndroidManifest.xml -path '*merged_manifest*' | head -1)
+          test -n "$m" || { echo "manifesto mesclado da Play nao encontrado"; exit 1; }
+          echo "manifesto: $m"
+          grep -o 'android:targetSdkVersion="[0-9]*"' "$m" | grep -q '"36"' || { echo "targetSdk da Play nao e 36"; exit 1; }
+          for proibido in permission.INTERNET REQUEST_INSTALL_PACKAGES REQUEST_IGNORE_BATTERY_OPTIMIZATIONS \
+            WRITE_SECURE_SETTINGS FOREGROUND_SERVICE RoboLigadoService UpdateInstallReceiver UpdateCheckReceiver; do
+            if grep -q "$proibido" "$m"; then echo "PROIBIDO na Play: $proibido"; exit 1; fi
+          done
+          for essencial in WhatsAppNotificationService POST_NOTIFICATIONS RECEIVE_BOOT_COMPLETED WAKE_LOCK RobotWatchdogReceiver; do
+            grep -q "$essencial" "$m" || { echo "FALTA na Play: $essencial"; exit 1; }
+          done
+          echo "manifesto mesclado da Play ok"
       - name: Upload play reports
         if: always()
         uses: actions/upload-artifact@v4

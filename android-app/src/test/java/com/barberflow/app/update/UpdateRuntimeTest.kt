@@ -1,6 +1,8 @@
 package com.barberflow.app.update
 
 import android.app.AlarmManager
+import androidx.core.app.NotificationCompat
+import android.app.NotificationManager
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -742,6 +744,18 @@ class UpdateRuntimeTest {
             val alarmManager = app.getSystemService(AlarmManager::class.java)
             shadowOf(alarmManager).scheduledAlarms.clear()
 
+            // O APK de venda deixou o alarme de ~4 h armado e um aviso de versão nova na bandeja; a versão Play
+            // instalada por cima (mesma chave) precisa apagar os dois na abertura.
+            UpdateRuntime.selfUpdateEnabled = { true }
+            UpdateBackgroundCheck.armAlarm(app)
+            assertTrue("pré-condição: alarme herdado do APK", shadowOf(alarmManager).scheduledAlarms.isNotEmpty())
+            val notifications = app.getSystemService(NotificationManager::class.java)
+            notifications.notify(
+                UpdateNotification.NOTIFICATION_ID,
+                NotificationCompat.Builder(app, "x").setSmallIcon(android.R.drawable.stat_sys_download_done).build(),
+            )
+            assertEquals(1, shadowOf(notifications).allNotifications.size)
+
             UpdateRuntime.selfUpdateEnabled = { false }
             UpdateRuntime.manifestFetcher = {
                 fetchCalls.incrementAndGet()
@@ -775,6 +789,8 @@ class UpdateRuntimeTest {
             UpdateRuntime.ensureStartupCleanup(app)
             assertNull("cache herdado do APK não acende o aviso na versão Play", UpdateRuntime.availableBannerUpdate.value)
             UpdateRuntime.runStartupTasks(app)
+            assertTrue("alarme herdado do APK cancelado na abertura", shadowOf(alarmManager).scheduledAlarms.isEmpty())
+            assertTrue("aviso herdado do APK sai da bandeja", shadowOf(notifications).allNotifications.isEmpty())
             UpdateRuntime.checkForUpdates(app)
             UpdateRuntime.startUpdate(app, candidate)
             UpdateRuntime.openPermissionSettings(app)

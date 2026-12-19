@@ -48,6 +48,11 @@ flags de `BuildConfig` + `src/play/AndroidManifest.xml` (`tools:node="remove"`) 
   JobScheduler/WorkManager, multiprocesso; "intents mais seguros" é opt-in (`intentMatchingFlags`, não usamos) e não
   vale dentro do mesmo app; nada novo para NotificationListener, alarmes, wake lock. Robolectric 4.14.1 vai até 35:
   `src/test/resources/robolectric.properties` fixa `sdk=35` (no APK é o mesmo de antes).
+- **Revisão do lote (19/12 ~18h):** Opus APROVADO_COM_RESSALVAS em 46ce5a5; Gemini Neon achou o banner da Hoje (teste/plano
+  vencido) abrindo "Enviar pelo WhatsApp" na Play. Corrigido junto com as ressalvas: banner → "Ativar" na Play; "Ligar avisos" de
+  atualização some na Play; passo 1 da bateria com texto da lista geral; a abertura da Play cancela alarme e aviso de atualização
+  herdados do APK; pacote Play sai como `android-app-play-*`; CI confere o manifesto mesclado da Play. ANTES DE CRESCER (dono):
+  com mesma chave e numeração, a Play pode oferecer atualizar quem tem o APK de venda.
 - **T2 — Comportamento `play`.** Atualizador desligado e linha "Atualizações" escondida; bateria abre a lista geral
   (sem pedido direto); tela de ativação `play`: sem botão do WhatsApp, texto sem link com o número
   (`PLAY_CONTACT_TEXT`, a definir pelo dono), botão "Copiar código do aparelho". Testes por flag.

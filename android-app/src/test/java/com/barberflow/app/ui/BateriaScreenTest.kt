@@ -185,7 +185,7 @@ class BateriaScreenTest : ShellHarness() {
             settingsActivityLauncher = { _, intent -> launched += intent }
 
             val activity = launch(AppNavigationState().navigate(Destination.Bateria))
-            activity.shows("Passo 1 de 3", "Liberar a bateria", "Toque e responda Permitir.", "Liberar")
+            activity.shows("Passo 1 de 3", "Liberar a bateria", "Na lista, escolha Barber Flow e marque Não otimizar.", "Liberar")
 
             activity.click("Liberar")
             assertFalse(activity.isFinishing)

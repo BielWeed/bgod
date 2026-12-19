@@ -232,6 +232,10 @@ android {
     if (playBuild) lint { disable += "ForegroundServiceType" }
 }
 
+// O pacote da Play sai com outro nome (android-app-play-release.aab/.apk): assim ele nunca se passa pelo APK de venda
+// (android-app-release.apk) na receita de release nem no manifesto de atualização dos clientes.
+if (playBuild) base { archivesName.set("android-app-play") }
+
 // Teste que trava não pode mais consumir o CI inteiro em silêncio: no CI (Linux) a tarefa travou 30 min sem
 // imprimir nada. Nome de cada teste ao começar/terminar + teto de 15 min + log de download do Robolectric.
 tasks.withType<Test>().configureEach {

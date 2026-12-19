@@ -216,7 +216,13 @@ object UpdateRuntime {
 
     private fun executeStartupTasks(appContext: Context) {
         ensureStartupCleanup(appContext)
-        if (!selfUpdateEnabled()) return
+        if (!selfUpdateEnabled()) {
+            // Versão Play instalada por cima do APK (mesma chave): apaga o alarme de ~4 h e o aviso de versão nova
+            // que o atualizador antigo deixou; os dois nunca mais teriam quem os atendesse.
+            UpdateBackgroundCheck.cancelAlarm(appContext)
+            runCatching { UpdateNotification(appContext).clear() }
+            return
+        }
         val activeConfig = configProvider() ?: return
         val store = SharedPrefsUpdateCheckStore(appContext)
         var fetchSucceeded = false
