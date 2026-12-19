@@ -804,7 +804,7 @@ class LocalDataTransferTest {
         val snapshotBefore = JSONObject(valid).getJSONObject("tables").toString()
 
         // 1) Versão mais nova do app.
-        val newer = JSONObject(valid).put("databaseVersion", 14).toString()
+        val newer = JSONObject(valid).put("databaseVersion", 15).toString()
         val newerError = runCatching { transfer.restoreJson(newer) }.exceptionOrNull() as? BackupValidationException
         assertNotNull(newerError)
         assertEquals(BackupValidationError.NEWER_APP_VERSION, newerError!!.error)
@@ -1588,7 +1588,7 @@ class LocalDataTransferTest {
         val exported = transfer.exportJson()
         val parsed = JSONObject(exported)
         assertEquals("Barber Flow", parsed.getString("application"))
-        assertEquals(13, parsed.getInt("databaseVersion"))
+        assertEquals(14, parsed.getInt("databaseVersion"))
         assertTrue(parsed.getString("exportedAt").isNotBlank())
         val tables = parsed.getJSONObject("tables")
         assertEquals(16, tables.length())
@@ -1776,7 +1776,7 @@ class LocalDataTransferTest {
         val transfer = LocalDataTransfer(db)
         val exported = transfer.exportJson()
         val root = JSONObject(exported)
-        assertEquals(13, root.getInt("databaseVersion"))
+        assertEquals(14, root.getInt("databaseVersion"))
         val exportedAppointments = root.getJSONObject("tables").getJSONArray("appointments")
         val exportedPricesById = (0 until exportedAppointments.length()).associate { i ->
             val row = exportedAppointments.getJSONObject(i)
@@ -1835,6 +1835,55 @@ class LocalDataTransferTest {
             mutated.getJSONObject("tables").getJSONArray("appointments").getJSONObject(0).put("priceCents", badPrice)
             assertRejectedPreservingData(db, mutated.toString())
         }
+    }
+
+    @Test(timeout = 30_000)
+    fun `export omits pausedAt and restore sets pausedAt to restore time for paused unblocked bindings only`() = withDatabase { db ->
+        seedBackup(db)
+        db.dao().saveClient(ClientEntity("c2", "Carlos", ""))
+        db.dao().saveClient(ClientEntity("c3", "Bloqueado", ""))
+        val pausedChat = "wa:" + "1".repeat(64)
+        val activeChat = "wa:" + "2".repeat(64)
+        val blockedChat = "wa:" + "3".repeat(64)
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(pausedChat, "Pausada", "client", paused = true, lastSeenAt = 100L, pausedAt = 123_456L),
+        )
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(activeChat, "Ativa", "c2", paused = false, lastSeenAt = 200L, pausedAt = 0L),
+        )
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(blockedChat, "Bloqueada", "c3", paused = true, lastSeenAt = 300L, blocked = true, pausedAt = 0L),
+        )
+
+        val exportNow = 1_700_000_000_000L
+        val restoreNow = 1_700_050_000_000L
+        val exported = LocalDataTransfer(db, now = { exportNow }).exportJson()
+        val root = JSONObject(exported)
+        assertEquals(14, root.getInt("databaseVersion"))
+        val exportedBindings = root.getJSONObject("tables").getJSONArray("messaging_bindings")
+        assertTrue(exportedBindings.length() >= 3)
+        for (i in 0 until exportedBindings.length()) {
+            assertFalse("pausedAt não deve entrar no arquivo de cópia", exportedBindings.getJSONObject(i).has("pausedAt"))
+        }
+
+        val restoreTransfer = LocalDataTransfer(db, now = { restoreNow })
+        restoreTransfer.erase()
+        restoreTransfer.restoreJson(exported)
+
+        val restoredPaused = requireNotNull(db.dao().messagingBinding(pausedChat))
+        assertTrue(restoredPaused.paused)
+        assertFalse(restoredPaused.blocked)
+        assertEquals(restoreNow, restoredPaused.pausedAt)
+
+        val restoredActive = requireNotNull(db.dao().messagingBinding(activeChat))
+        assertFalse(restoredActive.paused)
+        assertFalse(restoredActive.blocked)
+        assertEquals(0L, restoredActive.pausedAt)
+
+        val restoredBlocked = requireNotNull(db.dao().messagingBinding(blockedChat))
+        assertTrue(restoredBlocked.paused)
+        assertTrue(restoredBlocked.blocked)
+        assertEquals(0L, restoredBlocked.pausedAt)
     }
 
     private fun withDatabase(block: suspend (AppDatabase) -> Unit) = runBlocking {
