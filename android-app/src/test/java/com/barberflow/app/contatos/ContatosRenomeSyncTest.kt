@@ -30,6 +30,9 @@ import org.robolectric.annotation.Config
 /**
  * Aprender o nome novo do contato ao abrir Clientes. Elenco inventado do desenho (mudancas.md): nada aqui é gente de
  * verdade. Os contatos vêm de uma fonte de mentira (só o que o teste mandou) e o banco é o Room de verdade, em memória.
+ *
+ * O cliente trazido dos contatos só é renomeado pela CHAVE do contato (o hash dela vai em `clients.source`); o telefone
+ * só serve para achar o contato de um marcador de bloqueio.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
@@ -66,8 +69,9 @@ class ContatosRenomeSyncTest {
         ContatosRenomeSync(db, FonteFalsa(leitura), { temPermissao }).sincronizar()
     }
 
-    private fun trazido(id: String, nome: String, telefone: String, nomeNoWhatsApp: String?, apelido: String? = null) =
-        ClientEntity(id, nome, telefone, encodeOrigem(OrigemCliente.Contatos(nomeNoWhatsApp, apelido)))
+    /** Cliente trazido dos contatos. [chave] é a LOOKUP_KEY do contato (o que a T13 grava); sem ela é o formato antigo. */
+    private fun trazido(id: String, nome: String, telefone: String, nomeNoWhatsApp: String?, apelido: String? = null, chave: String? = null) =
+        ClientEntity(id, nome, telefone, encodeOrigem(OrigemCliente.Contatos(nomeNoWhatsApp, apelido, chave?.let { preBlockId(it) })))
 
     private fun origemDe(clientId: String): OrigemCliente.Contatos =
         decodeOrigem(runBlocking { dao.client(clientId) }!!.source) as OrigemCliente.Contatos
@@ -83,24 +87,26 @@ class ContatosRenomeSyncTest {
     private fun concluido(resultado: ResultadoRenomeSync) = resultado as ResultadoRenomeSync.Concluido
 
     private fun todasAsLinhas(): Pair<List<ClientEntity>, List<MessagingBindingEntity>> = runBlocking {
-        val bindings = clientes.contactPreBlocks() + listOf("wa:conversa-real", "wa:" + "9".repeat(64)).mapNotNull { dao.messagingBinding(it) }
-        val ids = listOf("c-carlos", "c-diego", "c-gustavo", "c-paulo", "c-mae", "c-rafael", "c-manual", "c-robo", "c-escreveu")
-        ids.mapNotNull { dao.client(it) } to bindings.distinctBy { it.conversationId }.sortedBy { it.conversationId }
+        val reais = listOf("wa:conversa-real", "wa:outra-conversa").mapNotNull { dao.messagingBinding(it) }
+        val ids = listOf("c-carlos", "c-diego", "c-gustavo", "c-paulo", "c-mae", "c-rafael", "c-manual", "c-robo", "c-escreveu", "c-outro")
+        ids.mapNotNull { dao.client(it) } to (clientes.contactPreBlocks() + reais).distinctBy { it.conversationId }.sortedBy { it.conversationId }
     }
 
     // ------------------------------------------------------------------ o caso feliz
 
     @Test
     fun `renamed contact updates pending name and keeps old as alias`() = runBlocking {
-        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes"))
+        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes", chave = "k-carlos"))
 
-        val r = concluido(sincronizar(lidos(contato("k-carlos", "Carlos Mendes Filho", "+55 34 99877-1203"))))
+        // O contato mudou de nome (e de telefone): quem manda é a chave dele, o telefone não conta.
+        val r = concluido(sincronizar(lidos(contato("k-carlos", "Carlos Mendes Filho", "(34) 90000-0000"))))
 
         assertEquals(1, r.clientesAtualizados)
         assertEquals(0, r.marcadoresAtualizados)
         val origem = origemDe("c-carlos")
         assertEquals("Carlos Mendes Filho", origem.nomeNoWhatsApp)
         assertEquals("Carlos Mendes", origem.apelido)
+        assertEquals(preBlockId("k-carlos"), origem.chaveHash)
         // O nome e o telefone que o dono vê no cliente não mudam: só o que o robô aprende.
         val carlos = requireNotNull(dao.client("c-carlos"))
         assertEquals("Carlos", carlos.name)
@@ -109,7 +115,7 @@ class ContatosRenomeSyncTest {
 
     @Test
     fun `renamed blocked contact keeps blocking under new name`() = runBlocking {
-        dao.saveClient(trazido("c-diego", "Diego", "(34) 99811-2020", nomeNoWhatsApp = "Diego Costa"))
+        dao.saveClient(trazido("c-diego", "Diego", "(34) 99811-2020", nomeNoWhatsApp = "Diego Costa", chave = "k-diego"))
         assertTrue(acoes.preBloquearCliente("c-diego", "Diego Costa"))
         val idDoMarcador = preBlockId("cliente:c-diego")
 
@@ -153,7 +159,7 @@ class ContatosRenomeSyncTest {
 
     @Test
     fun `marker seeded by an old lookup key is recreated under the new key and stays the only one`() = runBlocking {
-        dao.saveClient(trazido("c-rafael", "Rafael", "(34) 99444-5566", nomeNoWhatsApp = "Rafael Antigo"))
+        dao.saveClient(trazido("c-rafael", "Rafael", "(34) 99444-5566", nomeNoWhatsApp = "Rafael Antigo", chave = "k-nova"))
         val idAntigo = preBlockId("k-velha")
         dao.saveMessagingBinding(marcador(idAntigo, "Rafael Antigo", "c-rafael"))
 
@@ -171,7 +177,7 @@ class ContatosRenomeSyncTest {
 
     @Test
     fun `without permission does nothing`() = runBlocking {
-        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes"))
+        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes", chave = "k-carlos"))
         dao.saveMessagingBinding(marcador(preBlockId("k-gelo"), "Distribuidora Gelo"))
         val antes = todasAsLinhas()
         val fonte = FonteFalsa(lidos(contato("k-carlos", "Carlos Novo", "+55 34 99877-1203"), contato("k-gelo", "Gelo Novo", "(34) 3232-1100")))
@@ -195,11 +201,12 @@ class ContatosRenomeSyncTest {
 
     @Test
     fun `nothing to learn does not even read the contacts`() = runBlocking {
-        // Cliente cadastrado à mão, cliente que já escreveu e cliente sem nome pendente: não há nome a aprender.
+        // Cliente cadastrado à mão, cliente que já escreveu e cliente de formato antigo (sem a chave do contato):
+        // não há nome a aprender, porque ninguém é achado sem a chave.
         dao.saveClient(ClientEntity("c-manual", "Marcos Silva", "(34) 99555-1010", null))
-        dao.saveClient(ClientEntity("c-escreveu", "Gustavo Reis", "(34) 99321-4455", encodeOrigem(OrigemCliente.Contatos())))
-        dao.saveClient(trazido("c-paulo", "Paulo", "", nomeNoWhatsApp = "Paulo Freitas"))
-        val fonte = FonteFalsa(lidos(contato("k-1", "Outro Nome", "(34) 99555-1010")))
+        dao.saveClient(ClientEntity("c-escreveu", "Gustavo Reis", "(34) 99321-4455", encodeOrigem(OrigemCliente.Contatos(chaveHash = preBlockId("k-g")))))
+        dao.saveClient(trazido("c-paulo", "Paulo", "(34) 99877-1203", nomeNoWhatsApp = "Paulo Freitas"))
+        val fonte = FonteFalsa(lidos(contato("k-1", "Outro Nome", "(34) 99877-1203")))
 
         assertEquals(ResultadoRenomeSync.Concluido(0, 0), ContatosRenomeSync(db, fonte, { true }).sincronizar())
         assertEquals(0, fonte.chamadas)
@@ -220,7 +227,7 @@ class ContatosRenomeSyncTest {
                 Phone.NUMBER to "(34) 99877-1203", Phone.NORMALIZED_NUMBER to "+5534998771203", Phone.TYPE to Phone.TYPE_MOBILE, Phone.LABEL to null,
             ),
         )
-        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes"))
+        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes", chave = "k-carlos"))
 
         // Sem a permissão: nenhuma consulta aos contatos e nada muda.
         shadowOf(app).denyPermissions(Manifest.permission.READ_CONTACTS)
@@ -242,24 +249,24 @@ class ContatosRenomeSyncTest {
 
     @Test
     fun `client that already wrote is never touched`() = runBlocking {
-        // Já escreveu: o nome pendente foi limpo (source = "contatos") ou o cliente tem conversa de verdade.
-        dao.saveClient(ClientEntity("c-escreveu", "Gustavo Reis", "(34) 99321-4455", encodeOrigem(OrigemCliente.Contatos())))
-        dao.saveClient(trazido("c-gustavo", "Gustavo", "(34) 99123-0000", nomeNoWhatsApp = "Gustavo Velho"))
+        // Já escreveu: o nome pendente foi limpo (a chave fica) ou o cliente tem conversa de verdade.
+        dao.saveClient(ClientEntity("c-escreveu", "Gustavo Reis", "(34) 99321-4455", encodeOrigem(OrigemCliente.Contatos(chaveHash = preBlockId("k-escreveu")))))
+        dao.saveClient(trazido("c-gustavo", "Gustavo", "(34) 99123-0000", nomeNoWhatsApp = "Gustavo Velho", chave = "k-gustavo"))
         dao.saveMessagingBinding(conversa("wa:conversa-real", "Gustavo Velho", "c-gustavo"))
         val antes = todasAsLinhas()
 
         val r = concluido(
             sincronizar(
                 lidos(
-                    contato("k-gustavo", "Gustavo Novo", "(34) 99321-4455"),
-                    contato("k-gustavo2", "Gustavo Outro", "(34) 99123-0000"),
+                    contato("k-escreveu", "Gustavo Novo", "(34) 99321-4455"),
+                    contato("k-gustavo", "Gustavo Outro", "(34) 99123-0000"),
                 ),
             ),
         )
 
         assertEquals(0, r.clientesAtualizados)
         assertEquals(antes, todasAsLinhas())
-        assertEquals(OrigemCliente.Contatos(), origemDe("c-escreveu"))
+        assertEquals(OrigemCliente.Contatos(chaveHash = preBlockId("k-escreveu")), origemDe("c-escreveu"))
         assertEquals("Gustavo Velho", origemDe("c-gustavo").nomeNoWhatsApp)
     }
 
@@ -293,7 +300,7 @@ class ContatosRenomeSyncTest {
     @Test
     fun `client with a marker but no conversation still learns the name`() = runBlocking {
         // O marcador também liga ao cliente (bindingsOfClientAll o conta), mas não é conversa: não impede aprender.
-        dao.saveClient(trazido("c-diego", "Diego", "(34) 99811-2020", nomeNoWhatsApp = "Diego Costa"))
+        dao.saveClient(trazido("c-diego", "Diego", "(34) 99811-2020", nomeNoWhatsApp = "Diego Costa", chave = "k-diego"))
         dao.saveMessagingBinding(marcador(preBlockId("cliente:c-diego"), "Diego Costa", "c-diego"))
 
         val r = concluido(sincronizar(lidos(contato("k-diego", "Diego C. Costa", "(34) 99811-2020"))))
@@ -302,97 +309,74 @@ class ContatosRenomeSyncTest {
         assertEquals("Diego C. Costa", origemDe("c-diego").nomeNoWhatsApp)
     }
 
-    // ------------------------------------------------------------------ dúvida nunca renomeia
+    // ------------------------------------------------------------------ o cliente só se renomeia pela chave
 
     @Test
-    fun `two contacts with the client phone is a doubt and nothing changes`() = runBlocking {
-        dao.saveClient(trazido("c-mae", "Mãe", "(34) 3232-1100", nomeNoWhatsApp = "Mãe"))
-        dao.saveMessagingBinding(marcador(preBlockId("cliente:c-mae"), "Mãe", "c-mae"))
+    fun `a deleted contact and another one with the same phone never renames the client`() = runBlocking {
+        // A Mãe foi apagada da agenda; sobrou o Pai, que tem o mesmo telefone fixo de casa. Pelo telefone, o cliente
+        // "Mãe" viraria "Pai": um estranho virando o cliente. Pela chave, a Mãe simplesmente não está mais lá.
+        dao.saveClient(trazido("c-mae", "Mãe", "(34) 3232-1100", nomeNoWhatsApp = "Mãe", chave = "k-mae"))
         val antes = todasAsLinhas()
 
-        val r = concluido(sincronizar(lidos(contato("k-a", "Dona Lúcia", "(34) 3232-1100"), contato("k-b", "Seu Hélio", "+55 34 3232-1100"))))
+        val r = concluido(sincronizar(lidos(contato("k-pai", "Pai", "(34) 3232-1100"))))
 
         assertEquals(0, r.clientesAtualizados)
-        assertEquals(0, r.marcadoresAtualizados)
         assertEquals(antes, todasAsLinhas())
+        assertEquals("Mãe", origemDe("c-mae").nomeNoWhatsApp)
+        assertNull(origemDe("c-mae").apelido)
     }
 
     @Test
-    fun `the old name still in the contacts means nobody was renamed`() = runBlocking {
-        // A Mãe continua nos contatos; o Pai tem o mesmo telefone fixo de casa. Não é renomeio: é outra pessoa.
-        dao.saveClient(trazido("c-mae", "Mãe", "(34) 3232-1100", nomeNoWhatsApp = "Mãe"))
-        dao.saveMessagingBinding(marcador(preBlockId("cliente:c-mae"), "Mãe", "c-mae"))
-        val antes = todasAsLinhas()
-
-        sincronizar(lidos(contato("k-mae", "Mãe", "(34) 99888-0000"), contato("k-pai", "Pai", "(34) 3232-1100")))
-
-        assertEquals(antes, todasAsLinhas())
-    }
-
-    @Test
-    fun `a number without area code never renames a client with area code`() = runBlocking {
-        dao.saveClient(trazido("c-paulo", "Paulo", "(11) 99877-1203", nomeNoWhatsApp = "Paulo Freitas"))
-        dao.saveMessagingBinding(marcador(preBlockId("cliente:c-paulo"), "Paulo Freitas", "c-paulo"))
-        val antes = todasAsLinhas()
-
-        // O contato guardou o número sem DDD: o app o acha parecido, mas trocar o nome de alguém por isso é arriscado demais.
-        sincronizar(lidos(contato("k-outro", "Dona Maria", "99877-1203")))
-
-        assertEquals(antes, todasAsLinhas())
-    }
-
-    @Test
-    fun `a client phone without area code never finds a contact`() = runBlocking {
-        dao.saveClient(trazido("c-paulo", "Paulo", "99877-1203", nomeNoWhatsApp = "Paulo Freitas"))
-        val antes = todasAsLinhas()
-
-        sincronizar(lidos(contato("k-paulo", "Paulo F.", "(34) 99877-1203")))
-
-        assertEquals(antes, todasAsLinhas())
-    }
-
-    @Test
-    fun `a marker whose label is not a name the client knows is left alone`() = runBlocking {
-        // O marcador (de uma chave velha) está ligado ao Carlos, mas o rótulo dele não é nenhum nome que o Carlos conheça:
-        // o telefone sozinho não basta para trocar o nome de um bloqueio. O cliente, esse sim, aprende o nome.
+    fun `a client from the old format without the contact key is never renamed`() = runBlocking {
         dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes"))
-        val id = preBlockId("k-velha")
-        dao.saveMessagingBinding(marcador(id, "Outro Nome", "c-carlos"))
+        val antes = todasAsLinhas()
 
-        val r = concluido(sincronizar(lidos(contato("k-nova", "Carlos Novo", "(34) 99877-1203"))))
+        // Telefone certo, único, com DDD, nome antigo sumido: no formato antigo isso não basta.
+        val r = concluido(sincronizar(lidos(contato("k-novo", "Carlos Novo", "(34) 99877-1203"))))
+
+        assertEquals(0, r.clientesAtualizados)
+        assertEquals(antes, todasAsLinhas())
+        assertNull(origemDe("c-carlos").chaveHash)
+    }
+
+    @Test
+    fun `client without phone is still found by the contact key`() = runBlocking {
+        dao.saveClient(trazido("c-paulo", "Paulo", "", nomeNoWhatsApp = "Paulo Freitas", chave = "k-paulo"))
+
+        val r = concluido(sincronizar(lidos(contato("k-paulo", "Paulo F.", "(34) 99877-1203"))))
 
         assertEquals(1, r.clientesAtualizados)
-        assertEquals(0, r.marcadoresAtualizados)
-        assertEquals("Outro Nome", dao.messagingBinding(id)!!.displayLabel)
-        assertEquals(listOf(id), clientes.contactPreBlocks().map { it.conversationId })
-    }
-
-    @Test
-    fun `client without phone has no contact to find`() = runBlocking {
-        dao.saveClient(trazido("c-paulo", "Paulo", "", nomeNoWhatsApp = "Paulo Freitas"))
-        val antes = todasAsLinhas()
-
-        sincronizar(lidos(contato("k-paulo", "Paulo F.", "(34) 99877-1203")))
-
-        assertEquals(antes, todasAsLinhas())
+        assertEquals("Paulo F.", origemDe("c-paulo").nomeNoWhatsApp)
+        assertEquals("", dao.client("c-paulo")!!.phone)
     }
 
     @Test
     fun `a new name shared with another contact never becomes a pending name`() = runBlocking {
         // Nome repetido: nenhuma ligação automática (o robô perguntaria quem é, e o dono usa "É um cliente que já tenho").
-        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes"))
+        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes", chave = "k-carlos"))
         val antes = todasAsLinhas()
 
-        sincronizar(lidos(contato("k-1", "Rafael", "(34) 99877-1203"), contato("k-2", "Rafael", "(34) 99000-0001")))
+        sincronizar(lidos(contato("k-carlos", "Rafael", "(34) 99877-1203"), contato("k-2", "Rafael", "(34) 99000-0001")))
+
+        assertEquals(antes, todasAsLinhas())
+    }
+
+    @Test
+    fun `a new name that another client already uses never becomes a pending name`() = runBlocking {
+        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes", chave = "k-carlos"))
+        dao.saveClient(ClientEntity("c-manual", "Rafael", "(34) 99555-1010", null))
+        val antes = todasAsLinhas()
+
+        sincronizar(lidos(contato("k-carlos", "Rafael", "(34) 99877-1203")))
 
         assertEquals(antes, todasAsLinhas())
     }
 
     @Test
     fun `a new name that cannot identify anyone is not learned`() = runBlocking {
-        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes"))
-        dao.saveClient(trazido("c-diego", "Diego", "(34) 99811-2020", nomeNoWhatsApp = "Diego Costa"))
-        dao.saveClient(trazido("c-paulo", "Paulo", "(34) 99444-5566", nomeNoWhatsApp = "Paulo Freitas"))
+        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes", chave = "k-carlos"))
+        dao.saveClient(trazido("c-diego", "Diego", "(34) 99811-2020", nomeNoWhatsApp = "Diego Costa", chave = "k-diego"))
+        dao.saveClient(trazido("c-paulo", "Paulo", "(34) 99444-5566", nomeNoWhatsApp = "Paulo Freitas", chave = "k-paulo"))
         dao.saveMessagingBinding(marcador(preBlockId("cliente:c-diego"), "Diego Costa", "c-diego"))
         val antes = todasAsLinhas()
 
@@ -408,13 +392,168 @@ class ContatosRenomeSyncTest {
         assertEquals(antes, todasAsLinhas())
     }
 
+    // ------------------------------------------------------------------ o marcador por telefone: dúvida nunca renomeia
+
     @Test
-    fun `a cut list never renames by phone because the old name may be in the part not read`() = runBlocking {
-        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes"))
-        dao.saveClient(trazido("c-diego", "Diego", "(34) 99811-2020", nomeNoWhatsApp = "Diego Costa"))
+    fun `two contacts with the client phone is a doubt and the marker stays`() = runBlocking {
+        dao.saveClient(trazido("c-mae", "Mãe", "(34) 3232-1100", nomeNoWhatsApp = "Mãe", chave = "k-mae"))
+        dao.saveMessagingBinding(marcador(preBlockId("cliente:c-mae"), "Mãe", "c-mae"))
+        val antes = todasAsLinhas()
+
+        val r = concluido(sincronizar(lidos(contato("k-a", "Dona Lúcia", "(34) 3232-1100"), contato("k-b", "Seu Hélio", "+55 34 3232-1100"))))
+
+        assertEquals(0, r.clientesAtualizados)
+        assertEquals(0, r.marcadoresAtualizados)
+        assertEquals(antes, todasAsLinhas())
+    }
+
+    @Test
+    fun `the old name still in the contacts means nobody was renamed`() = runBlocking {
+        // A Mãe continua nos contatos (com outro número); o Pai tem o mesmo telefone fixo de casa. É outra pessoa.
+        dao.saveClient(trazido("c-mae", "Mãe", "(34) 3232-1100", nomeNoWhatsApp = "Mãe", chave = "k-mae"))
+        dao.saveMessagingBinding(marcador(preBlockId("cliente:c-mae"), "Mãe", "c-mae"))
+        val antes = todasAsLinhas()
+
+        sincronizar(lidos(contato("k-mae", "Mãe", "(34) 99888-0000"), contato("k-pai", "Pai", "(34) 3232-1100")))
+
+        assertEquals(antes, todasAsLinhas())
+    }
+
+    @Test
+    fun `the old long name still in the contacts means nobody was renamed`() = runBlocking {
+        // O nome guardado tem 120 caracteres e o da agenda tem mais: continua sendo o mesmo nome, e a pessoa continua lá.
+        val longo = "Ana " + "b".repeat(130)
+        val gravado = requireNotNull(nomeParaOrigem(longo))
+        dao.saveClient(trazido("c-mae", "Mãe", "(34) 3232-1100", nomeNoWhatsApp = gravado, chave = "k-ana"))
+        dao.saveMessagingBinding(marcador(preBlockId("cliente:c-mae"), gravado, "c-mae"))
+        val antes = todasAsLinhas()
+
+        sincronizar(lidos(contato("k-ana", longo, "(34) 99888-0000"), contato("k-pai", "Pai", "(34) 3232-1100")))
+
+        assertEquals(antes, todasAsLinhas())
+    }
+
+    @Test
+    fun `a number without area code never renames a marker of a client with area code`() = runBlocking {
+        dao.saveClient(trazido("c-paulo", "Paulo", "(11) 99877-1203", nomeNoWhatsApp = "Paulo Freitas", chave = "k-paulo"))
+        dao.saveMessagingBinding(marcador(preBlockId("cliente:c-paulo"), "Paulo Freitas", "c-paulo"))
+        val antes = todasAsLinhas()
+
+        // O contato guardou o número sem DDD: o app o acha parecido, mas trocar o nome de um bloqueio por isso é arriscado demais.
+        sincronizar(lidos(contato("k-outro", "Dona Maria", "99877-1203")))
+
+        assertEquals(antes, todasAsLinhas())
+    }
+
+    @Test
+    fun `a client phone without area code never finds a contact for the marker`() = runBlocking {
+        dao.saveClient(trazido("c-paulo", "Paulo", "99877-1203", nomeNoWhatsApp = "Paulo Freitas", chave = "k-paulo"))
+        dao.saveMessagingBinding(marcador(preBlockId("cliente:c-paulo"), "Paulo Freitas", "c-paulo"))
+        val antes = todasAsLinhas()
+
+        sincronizar(lidos(contato("k-outro", "Paulo F.", "(34) 99877-1203")))
+
+        assertEquals(antes, todasAsLinhas())
+    }
+
+    @Test
+    fun `a marker whose label is not a name the client knows is left alone`() = runBlocking {
+        // O marcador (de uma chave velha) está ligado ao Carlos, mas o rótulo dele não é nenhum nome que o Carlos conheça:
+        // o telefone sozinho não basta para trocar o nome de um bloqueio. O cliente, esse sim, aprende o nome (pela chave).
+        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes", chave = "k-nova"))
+        val id = preBlockId("k-velha")
+        dao.saveMessagingBinding(marcador(id, "Outro Nome", "c-carlos"))
+
+        val r = concluido(sincronizar(lidos(contato("k-nova", "Carlos Novo", "(34) 99877-1203"))))
+
+        assertEquals(1, r.clientesAtualizados)
+        assertEquals(0, r.marcadoresAtualizados)
+        assertEquals("Outro Nome", dao.messagingBinding(id)!!.displayLabel)
+        assertEquals(listOf(id), clientes.contactPreBlocks().map { it.conversationId })
+    }
+
+    // ------------------------------------------------------------------ o marcador não acompanha um nome repetido
+
+    @Test
+    fun `a blocked contact renamed to a name another contact has keeps the old label`() = runBlocking {
+        // Acompanhar viraria bloqueio do outro "Rafael" e liberaria a Gelo: o marcador fica com o rótulo antigo.
+        val id = preBlockId("k-gelo")
+        dao.saveMessagingBinding(marcador(id, "Distribuidora Gelo"))
+
+        val r = concluido(sincronizar(lidos(contato("k-gelo", "Rafael", "(34) 3232-1100"), contato("k-rafael", "Rafael", "(34) 99000-0001"))))
+
+        assertEquals(0, r.marcadoresAtualizados)
+        assertEquals("Distribuidora Gelo", dao.messagingBinding(id)!!.displayLabel)
+        assertTrue(dao.messagingBinding(id)!!.blocked)
+    }
+
+    @Test
+    fun `a blocked contact renamed to the name of another client keeps the old label`() = runBlocking {
+        val id = preBlockId("k-gelo")
+        dao.saveMessagingBinding(marcador(id, "Distribuidora Gelo"))
+        dao.saveClient(ClientEntity("c-rafael", "Rafael", "(34) 99000-0001", null))
+
+        val r = concluido(sincronizar(lidos(contato("k-gelo", "Rafael", "(34) 3232-1100"))))
+
+        assertEquals(0, r.marcadoresAtualizados)
+        assertEquals("Distribuidora Gelo", dao.messagingBinding(id)!!.displayLabel)
+    }
+
+    @Test
+    fun `a blocked contact renamed to the alias of another client keeps the old label`() = runBlocking {
+        val id = preBlockId("k-gelo")
+        dao.saveMessagingBinding(marcador(id, "Distribuidora Gelo"))
+        dao.saveClient(trazido("c-outro", "Outro", "(34) 99000-0002", nomeNoWhatsApp = "Rafa Silva", apelido = "Rafael"))
+
+        val r = concluido(sincronizar(lidos(contato("k-gelo", "Rafael", "(34) 3232-1100"))))
+
+        assertEquals(0, r.marcadoresAtualizados)
+        assertEquals("Distribuidora Gelo", dao.messagingBinding(id)!!.displayLabel)
+    }
+
+    @Test
+    fun `a blocked contact renamed to the label of another conversation keeps the old label`() = runBlocking {
+        val id = preBlockId("k-gelo")
+        dao.saveMessagingBinding(marcador(id, "Distribuidora Gelo"))
+        dao.saveClient(ClientEntity("c-outro", "Outro", "(34) 99000-0002", "whatsapp", nameConfirmed = false))
+        dao.saveMessagingBinding(conversa("wa:outra-conversa", "Rafael", "c-outro"))
+
+        val r = concluido(sincronizar(lidos(contato("k-gelo", "Rafael", "(34) 3232-1100"))))
+
+        assertEquals(0, r.marcadoresAtualizados)
+        assertEquals("Distribuidora Gelo", dao.messagingBinding(id)!!.displayLabel)
+        // Nem por telefone: o cliente do marcador não vira dono do nome repetido.
+        val idPorTelefone = preBlockId("cliente:c-rafael")
+        dao.saveClient(trazido("c-rafael", "Rafa", "(34) 99444-5566", nomeNoWhatsApp = "Rafa Antigo", chave = "k-velho"))
+        dao.saveMessagingBinding(marcador(idPorTelefone, "Rafa Antigo", "c-rafael"))
+        sincronizar(lidos(contato("k-novo", "Rafael", "(34) 99444-5566")))
+        assertEquals("Rafa Antigo", dao.messagingBinding(idPorTelefone)!!.displayLabel)
+    }
+
+    @Test
+    fun `the own client and own conversations never make a name repeated`() = runBlocking {
+        // O cliente da pessoa já se chama "Rafael": renomear o contato para "Rafael" é ela mesma, não é repetido.
+        dao.saveClient(trazido("c-rafael", "Rafael", "(34) 99444-5566", nomeNoWhatsApp = "Rafa Antigo", chave = "k-rafa"))
+        dao.saveMessagingBinding(conversa("wa:conversa-real", "Rafael", "c-rafael"))
+        val id = preBlockId("cliente:c-rafael")
+        dao.saveMessagingBinding(marcador(id, "Rafa Antigo", "c-rafael"))
+
+        // (a conversa de verdade impede o cliente de aprender o nome; o marcador, não.)
+        val r = concluido(sincronizar(lidos(contato("k-rafa", "Rafael", "(34) 99444-5566"))))
+
+        assertEquals(1, r.marcadoresAtualizados)
+        assertEquals("Rafael", dao.messagingBinding(id)!!.displayLabel)
+        assertTrue(dao.messagingBinding(id)!!.blocked)
+    }
+
+    // ------------------------------------------------------------------ lista cortada
+
+    @Test
+    fun `a cut list still renames by key but never by phone`() = runBlocking {
+        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes", chave = "k-carlos"))
+        dao.saveClient(trazido("c-diego", "Diego", "(34) 99811-2020", nomeNoWhatsApp = "Diego Costa", chave = "k-velho"))
         dao.saveMessagingBinding(marcador(preBlockId("cliente:c-diego"), "Diego Costa", "c-diego"))
         dao.saveMessagingBinding(marcador(preBlockId("k-gelo"), "Distribuidora Gelo"))
-        val antes = todasAsLinhas()
 
         val r = concluido(
             sincronizar(
@@ -427,33 +566,21 @@ class ContatosRenomeSyncTest {
             ),
         )
 
-        // Pelo telefone não: o contato antigo pode estar no pedaço que não foi lido. Pela chave do contato sim: é a mesma pessoa.
-        assertEquals(0, r.clientesAtualizados)
+        // Pela chave sim (é a mesma pessoa). Pelo telefone não: o contato antigo pode estar no pedaço que não foi lido.
+        assertEquals(1, r.clientesAtualizados)
         assertEquals(1, r.marcadoresAtualizados)
-        assertEquals("Carlos Mendes", origemDe("c-carlos").nomeNoWhatsApp)
+        assertEquals("Carlos Novo", origemDe("c-carlos").nomeNoWhatsApp)
+        assertEquals("Diego Costa", origemDe("c-diego").nomeNoWhatsApp)
         assertEquals("Diego Costa", dao.messagingBinding(preBlockId("cliente:c-diego"))!!.displayLabel)
         assertEquals("Gelo Distribuidora", dao.messagingBinding(preBlockId("k-gelo"))!!.displayLabel)
-        assertEquals(antes.first, todasAsLinhas().first)
-    }
-
-    @Test
-    fun `a blocked contact renamed to a name another contact has stays blocked under the new name`() = runBlocking {
-        // Aqui o lado seguro é bloquear: o mesmo nome visível de outra pessoa também cai (regra (d) do plano).
-        val id = preBlockId("k-gelo")
-        dao.saveMessagingBinding(marcador(id, "Distribuidora Gelo"))
-
-        sincronizar(lidos(contato("k-gelo", "Rafael", "(34) 3232-1100"), contato("k-rafael", "Rafael", "(34) 99000-0001")))
-
-        assertEquals("Rafael", dao.messagingBinding(id)!!.displayLabel)
-        assertTrue(dao.messagingBinding(id)!!.blocked)
     }
 
     // ------------------------------------------------------------------ repetir, falhar no meio, nunca escrever
 
     @Test
     fun `running twice changes nothing the second time`() = runBlocking {
-        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes"))
-        dao.saveClient(trazido("c-diego", "Diego", "(34) 99811-2020", nomeNoWhatsApp = "Diego Costa"))
+        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes", chave = "k-carlos"))
+        dao.saveClient(trazido("c-diego", "Diego", "(34) 99811-2020", nomeNoWhatsApp = "Diego Costa", chave = "k-diego"))
         dao.saveMessagingBinding(marcador(preBlockId("cliente:c-diego"), "Diego Costa", "c-diego"))
         val leitura = lidos(contato("k-carlos", "Carlos Novo", "(34) 99877-1203"), contato("k-diego", "Diego Novo", "(34) 99811-2020"))
 
@@ -472,8 +599,8 @@ class ContatosRenomeSyncTest {
 
     @Test
     fun `a write that fails in the middle leaves nothing half done`() = runBlocking {
-        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes"))
-        dao.saveClient(trazido("c-diego", "Diego", "(34) 99811-2020", nomeNoWhatsApp = "Diego Costa"))
+        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes", chave = "k-carlos"))
+        dao.saveClient(trazido("c-diego", "Diego", "(34) 99811-2020", nomeNoWhatsApp = "Diego Costa", chave = "k-diego"))
         dao.saveMessagingBinding(marcador(preBlockId("cliente:c-diego"), "Diego Costa", "c-diego"))
         // O banco recusa a gravação do marcador (a última da sincronização): o cliente já atualizado tem de voltar atrás.
         db.openHelper.writableDatabase.execSQL(
@@ -492,7 +619,7 @@ class ContatosRenomeSyncTest {
 
     @Test
     fun `sync never touches the sessions and never changes name or phone of anyone`() = runBlocking {
-        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes"))
+        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes", chave = "k-carlos"))
         dao.saveClient(ClientEntity("c-manual", "Marcos Silva", "(34) 99555-1010", null))
         val sessao = ConversationSessionEntity("wa:conversa-real", "c-manual", "SERVICE", null, null, null, null, false, 7L, "k")
         dao.saveMessagingBinding(conversa("wa:conversa-real", "Marcos Silva", "c-manual"))
@@ -506,5 +633,48 @@ class ContatosRenomeSyncTest {
         assertEquals("Carlos", carlos.name)
         assertEquals("(34) 99877-1203", carlos.phone)
         assertNotNull(dao.client("c-manual"))
+    }
+
+    // ------------------------------------------------------------------ nome com mais de 120 caracteres
+
+    @Test
+    fun `a name longer than 120 characters is cut the same way on both sides and never renamed again`() = runBlocking {
+        val longo = "Ana " + "b".repeat(130)
+        val gravado = requireNotNull(nomeParaOrigem(longo))
+        // Cliente e marcador guardam o nome cortado em 120; a agenda tem o nome inteiro: é o mesmo nome.
+        dao.saveClient(trazido("c-carlos", "Ana", "(34) 99877-1203", nomeNoWhatsApp = gravado, chave = "k-ana"))
+        val outroLongo = "Bia " + "b".repeat(130)
+        dao.saveMessagingBinding(marcador(preBlockId("k-ana2"), requireNotNull(nomeParaOrigem(outroLongo))))
+        val antes = todasAsLinhas()
+
+        val r = concluido(sincronizar(lidos(contato("k-ana", longo, "(34) 99877-1203"), contato("k-ana2", outroLongo, "(34) 99000-0001"))))
+
+        assertEquals(0, r.clientesAtualizados)
+        assertEquals(0, r.marcadoresAtualizados)
+        assertEquals(antes, todasAsLinhas())
+        assertNull(origemDe("c-carlos").apelido)
+    }
+
+    @Test
+    fun `renaming to a name longer than 120 characters stores the cut name once`() = runBlocking {
+        val longo = "Ana " + "c".repeat(130)
+        val gravado = requireNotNull(nomeParaOrigem(longo))
+        dao.saveClient(trazido("c-carlos", "Ana", "(34) 99877-1203", nomeNoWhatsApp = "Ana Antiga", chave = "k-ana"))
+        dao.saveMessagingBinding(marcador(preBlockId("k-ana2"), "Gelo Antigo"))
+        val outroLongo = "Bia " + "d".repeat(130)
+        val leitura = lidos(contato("k-ana", longo, "(34) 99877-1203"), contato("k-ana2", outroLongo, "(34) 99000-0001"))
+
+        val primeira = concluido(sincronizar(leitura))
+        val depois = todasAsLinhas()
+        val segunda = concluido(sincronizar(leitura))
+
+        assertEquals(1, primeira.clientesAtualizados)
+        assertEquals(1, primeira.marcadoresAtualizados)
+        assertEquals(gravado, origemDe("c-carlos").nomeNoWhatsApp)
+        assertEquals("Ana Antiga", origemDe("c-carlos").apelido)
+        assertEquals(120, dao.messagingBinding(preBlockId("k-ana2"))!!.displayLabel.length)
+        assertEquals(0, segunda.clientesAtualizados)
+        assertEquals(0, segunda.marcadoresAtualizados)
+        assertEquals(depois, todasAsLinhas())
     }
 }
