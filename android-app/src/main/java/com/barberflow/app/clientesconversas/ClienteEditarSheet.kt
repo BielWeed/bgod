@@ -19,7 +19,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,6 +41,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -224,7 +229,10 @@ internal fun ClienteEditarSheet(
                     erro = null
                 },
                 label = { Text(ClientesTextos.CAMPO_TELEFONE) },
-                placeholder = { Text(if (editando) ClientesTextos.SEM_TELEFONE else ClientesTextos.TELEFONE_EXEMPLO) },
+                // Na edição, telefone vazio mostra "Sem telefone" já no campo (04g). O texto vem de uma transformação visual, e
+                // não de um placeholder, porque o placeholder só aparece com o campo em foco e com a etiqueta levantada.
+                placeholder = if (editando) null else ({ Text(ClientesTextos.TELEFONE_EXEMPLO) }),
+                visualTransformation = if (editando) SemTelefone(cores.outline) else VisualTransformation.None,
                 singleLine = true,
                 isError = erroTelefone,
                 supportingText = if (erroTelefone) {
@@ -330,35 +338,48 @@ internal fun ClienteEditarSheet(
     }
 
     if (confirmandoRemocao && cliente != null) {
-        AlertDialog(
-            onDismissRequest = { if (!host.busy) confirmandoRemocao = false },
-            title = { Text(ClientesTextos.removerTitulo(cliente.name)) },
-            text = { Text(ClientesTextos.REMOVER_MENSAGEM) },
-            confirmButton = {
-                TextButton(
-                    enabled = !host.busy,
-                    onClick = {
-                        confirmandoRemocao = false
-                        erro = null
-                        host.execute {
-                            runInsideOverlay(onError = { erro = it }) {
-                                when (val r = acoes.removerCliente(cliente.id, clientesNowEpochMs())) {
-                                    ResultadoRemocao.Removido -> {
-                                        withContext(Dispatchers.Main) { onFechar() }
-                                        ClientesTextos.CLIENTE_REMOVIDO
-                                    }
-                                    is ResultadoRemocao.Recusado -> {
-                                        recusaAgora = textoRemocaoRecusada(r.motivo, zone)
-                                        ""
-                                    }
-                                }
+        ConfirmacaoPilula(
+            titulo = ClientesTextos.removerTitulo(cliente.name),
+            mensagem = ClientesTextos.REMOVER_MENSAGEM,
+            confirmar = ClientesTextos.REMOVER_CONFIRMAR,
+            destrutiva = true,
+            ocupado = host.busy,
+            onCancelar = { confirmandoRemocao = false },
+            onConfirmar = {
+                confirmandoRemocao = false
+                erro = null
+                host.execute {
+                    runInsideOverlay(onError = { erro = it }) {
+                        when (val r = acoes.removerCliente(cliente.id, clientesNowEpochMs())) {
+                            ResultadoRemocao.Removido -> {
+                                withContext(Dispatchers.Main) { onFechar() }
+                                ClientesTextos.CLIENTE_REMOVIDO
+                            }
+                            is ResultadoRemocao.Recusado -> {
+                                recusaAgora = textoRemocaoRecusada(r.motivo, zone)
+                                ""
                             }
                         }
-                    },
-                ) { Text(ClientesTextos.REMOVER_CONFIRMAR, color = MaterialTheme.colorScheme.error) }
+                    }
+                }
             },
-            dismissButton = {
-                TextButton(enabled = !host.busy, onClick = { confirmandoRemocao = false }) { Text(ClientesTextos.CANCELAR) }
+        )
+    }
+}
+
+/**
+ * Mostra "Sem telefone" no campo vazio (04g) sem mudar o que o campo guarda. Com a etiqueta levantada pelo texto
+ * "transformado" o campo parece preenchido, mas quem digita começa do zero: o mapa de posições manda o cursor para 0.
+ */
+private class SemTelefone(private val cor: Color) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        if (text.isNotEmpty()) return TransformedText(text, OffsetMapping.Identity)
+        val aviso = AnnotatedString(ClientesTextos.SEM_TELEFONE, SpanStyle(color = cor))
+        return TransformedText(
+            aviso,
+            object : OffsetMapping {
+                override fun originalToTransformed(offset: Int) = 0
+                override fun transformedToOriginal(offset: Int) = 0
             },
         )
     }

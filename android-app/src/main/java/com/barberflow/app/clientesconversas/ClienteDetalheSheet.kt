@@ -64,8 +64,10 @@ import com.barberflow.app.contatos.contactNameKey
 import com.barberflow.app.contatos.decodeOrigem
 import com.barberflow.app.contatos.isContactPreBlock
 import com.barberflow.app.contatos.isMatchableLabel
-import com.barberflow.app.conversas.BlockConfirmationDialog
-import com.barberflow.app.conversas.SeparateConfirmationDialog
+import com.barberflow.app.conversas.BLOCK_CONFIRMATION_MESSAGE
+import com.barberflow.app.conversas.blockConfirmationTitle
+import com.barberflow.app.conversas.separateConfirmationMessage
+import com.barberflow.app.conversas.separateConfirmationTitle
 import com.barberflow.app.conversas.safeContactName
 import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.ClientEntity
@@ -139,6 +141,8 @@ internal data class ClienteDetalheModelo(
     val bloquearConversaIds: List<String>,
     /** As linhas bloqueadas (conversa ou marcador) que o botão Desbloquear solta; vazio: sem o botão. */
     val desbloquearConversaIds: List<String>,
+    /** Desbloquear uma conversa de quem TEM outra ativa faz o robô parar na ativa: pede confirmação antes. */
+    val desbloquearPedeConfirmacao: Boolean,
     val bloquearAntes: BloquearAntes?,
     /** "É um cliente que já tenho": a conversa de quem escreveu e não é cliente. */
     val jaTenhoConversaId: String?,
@@ -230,10 +234,11 @@ internal fun montarDetalhe(
         nome = nome,
         subtitulos = subtitulos(cliente, linha, minhas, logica, appointments, now, zone),
         podeEditar = cliente != null,
-        status = status(estado, naoECliente, primeiroNome, zone),
+        status = status(estado, naoECliente, primeiroNome, zone, bloqueadasReais = bloqueadas.count { !isContactPreBlock(it) }),
         devolverConversaId = devolver,
         bloquearConversaIds = ativas.map { it.conversationId },
         desbloquearConversaIds = bloqueadas.map { it.conversationId },
+        desbloquearPedeConfirmacao = bloqueadas.any { !isContactPreBlock(it) } && ativas.any { !isContactPreBlock(it) },
         bloquearAntes = bloquearAntes,
         jaTenhoConversaId = if (naoECliente) reaisAtivas.firstOrNull()?.conversationId else null,
         dicaSemConversa = if (cliente != null && semConversa && origem !is OrigemCliente.Contatos) ClientesTextos.DICA_SEM_CONVERSA else null,
@@ -289,7 +294,7 @@ private fun subtitulos(
     return listOf(primeira, segunda)
 }
 
-private fun status(estado: ConversaEstado, naoECliente: Boolean, primeiroNome: String, zone: ZoneId): StatusDetalhe {
+private fun status(estado: ConversaEstado, naoECliente: Boolean, primeiroNome: String, zone: ZoneId, bloqueadasReais: Int): StatusDetalhe {
     if (estado is ConversaEstado.RoboDesligadoParaTodos) {
         return StatusDetalhe(
             icone = null,
@@ -320,7 +325,7 @@ private fun status(estado: ConversaEstado, naoECliente: Boolean, primeiroNome: S
         ConversaEstado.DuasConversas ->
             StatusDetalhe(ConversaIcone.BALOES, null, ClientesTextos.DUAS_CONVERSAS, ClientesTextos.STATUS_DUAS_TEXTO, null)
         ConversaEstado.Bloqueado, ConversaEstado.BloqueadoSemEscrever ->
-            StatusDetalhe(ConversaIcone.PROIBIDO, null, ClientesTextos.STATUS_BLOQUEADO_TITULO, ClientesTextos.STATUS_BLOQUEADO_TEXTO, null)
+            StatusDetalhe(ConversaIcone.PROIBIDO, null, ClientesTextos.STATUS_BLOQUEADO_TITULO, ClientesTextos.statusBloqueadoTexto(bloqueadasReais), null)
         ConversaEstado.AindaNaoEscreveu ->
             StatusDetalhe(null, PontoStatus.CLARO, ClientesTextos.STATUS_AINDA_NAO_TITULO, ClientesTextos.STATUS_AINDA_NAO_TEXTO, null)
         ConversaEstado.RoboResponde -> StatusDetalhe(
@@ -367,6 +372,7 @@ internal fun ClienteDetalheSheet(
     var escolhendo by rememberSaveable { mutableStateOf<String?>(null) }
     var escolhido by rememberSaveable { mutableStateOf<String?>(null) }
     var pedindoBloquear by rememberSaveable { mutableStateOf(false) }
+    var pedindoDesbloquear by rememberSaveable { mutableStateOf(false) }
     var separando by rememberSaveable { mutableStateOf<String?>(null) }
     var erro by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -382,6 +388,12 @@ internal fun ClienteDetalheSheet(
     fun rodar(bloco: suspend () -> String) {
         erro = null
         host.execute { runInsideOverlay(onError = { erro = it }, block = bloco) }
+    }
+
+    suspend fun desbloquear(ids: List<String>): String {
+        if (acoes.desbloquear(ids, clientesNowEpochMs()) == 0) throw FeedbackNotice(ClientesTextos.CONVERSA_NAO_ENCONTRADA)
+        withContext(Dispatchers.Main) { onFechar() }
+        return ClientesTextos.DESBLOQUEADA
     }
 
     val sheetState = rememberModalBottomSheetState(
@@ -426,10 +438,11 @@ internal fun ClienteDetalheSheet(
                     onBloquear = { pedindoBloquear = true },
                     onBloquearAntes = onBloquearAntes,
                     onDesbloquear = { ids ->
-                        rodar {
-                            if (acoes.desbloquear(ids, clientesNowEpochMs()) == 0) throw FeedbackNotice(ClientesTextos.CONVERSA_NAO_ENCONTRADA)
-                            withContext(Dispatchers.Main) { onFechar() }
-                            ClientesTextos.DESBLOQUEADA
+                        // O robô vai parar na outra conversa ativa: pergunta antes. Nos outros casos desbloqueia direto.
+                        if (detalhe.desbloquearPedeConfirmacao) {
+                            pedindoDesbloquear = true
+                        } else {
+                            rodar { desbloquear(ids) }
                         }
                     },
                     onJaTenho = { id ->
@@ -490,10 +503,13 @@ internal fun ClienteDetalheSheet(
     }
 
     if (pedindoBloquear) {
-        BlockConfirmationDialog(
-            name = detalhe.nome,
-            busy = host.busy,
-            onConfirm = {
+        ConfirmacaoPilula(
+            titulo = blockConfirmationTitle(detalhe.nome),
+            mensagem = BLOCK_CONFIRMATION_MESSAGE,
+            confirmar = ClientesTextos.BOTAO_BLOQUEAR,
+            destrutiva = true,
+            ocupado = host.busy,
+            onConfirmar = {
                 pedindoBloquear = false
                 rodar {
                     // Foto e bloqueio numa transação só: uma mensagem entre os dois não pode sumir no Desfazer.
@@ -507,17 +523,33 @@ internal fun ClienteDetalheSheet(
                     ""
                 }
             },
-            onDismiss = { pedindoBloquear = false },
+            onCancelar = { pedindoBloquear = false },
+        )
+    }
+    if (pedindoDesbloquear) {
+        ConfirmacaoPilula(
+            titulo = ClientesTextos.desbloquearTitulo(detalhe.nome),
+            mensagem = ClientesTextos.DESBLOQUEAR_AVISO,
+            confirmar = ClientesTextos.BOTAO_DESBLOQUEAR,
+            destrutiva = false,
+            ocupado = host.busy,
+            onConfirmar = {
+                pedindoDesbloquear = false
+                rodar { desbloquear(detalhe.desbloquearConversaIds) }
+            },
+            onCancelar = { pedindoDesbloquear = false },
         )
     }
     val idParaSeparar = separando
     if (idParaSeparar != null) {
         val item = itens.firstOrNull { it.id == idParaSeparar }
-        SeparateConfirmationDialog(
-            contactName = item?.nomeNoWhatsApp.orEmpty(),
-            clientName = detalhe.nome,
-            busy = host.busy,
-            onConfirm = {
+        ConfirmacaoPilula(
+            titulo = separateConfirmationTitle(item?.nomeNoWhatsApp.orEmpty(), detalhe.nome),
+            mensagem = separateConfirmationMessage(detalhe.nome),
+            confirmar = ClientesTextos.SEPARAR,
+            destrutiva = false,
+            ocupado = host.busy,
+            onConfirmar = {
                 separando = null
                 rodar {
                     if (!bindings.separate(idParaSeparar, clientesNowEpochMs())) throw FeedbackNotice(ClientesTextos.SEPARAR_FALHOU)
@@ -525,7 +557,7 @@ internal fun ClienteDetalheSheet(
                     ClientesTextos.CONVERSA_SEPARADA
                 }
             },
-            onDismiss = { separando = null },
+            onCancelar = { separando = null },
         )
     }
 }

@@ -65,16 +65,8 @@ class ClientesAcoes(
     private val dao get() = db.dao()
     private val clientes get() = db.clientesDao()
 
-    /** Guarda como a conversa está ANTES de bloquear. Nulo se ela não existe ou já está bloqueada (nada a desfazer). */
-    internal suspend fun fotografarAntesDeBloquear(id: String): FotoBloqueio? = db.withTransaction {
-        val binding = dao.messagingBinding(id) ?: return@withTransaction null
-        if (binding.blocked) return@withTransaction null
-        FotoBloqueio(binding, dao.conversation(id))
-    }
-
     /**
-     * Bloqueia as conversas [ids] e fotografa cada uma NA MESMA transação (o que a tela usa; [fotografarAntesDeBloquear] só
-     * existe para quem fotografa sozinho). Fotografar numa transação e bloquear em outra deixava uma janela: uma mensagem do
+     * Bloqueia as conversas [ids] e fotografa cada uma NA MESMA transação (o que a tela usa). Fotografar numa transação e bloquear em outra deixava uma janela: uma mensagem do
      * cliente, ou o dono respondendo, entre as duas entrava no bloqueio e sumia no Desfazer. Aqui a foto é a linha que foi
      * bloqueada, nem uma mais velha.
      *

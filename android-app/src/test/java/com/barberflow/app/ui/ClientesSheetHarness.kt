@@ -189,6 +189,14 @@ abstract class ClientesSheetHarness : ClientesHarness() {
         settle()
     }
 
+    /** O texto que o campo DESENHA (com a transformação visual): "Sem telefone" no campo vazio não está no valor, está no desenho. */
+    protected fun textoDesenhadoDoCampo(rotulo: String): String {
+        val resultados = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        val acao = campo(rotulo).config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action ?: error("sem layout do campo '$rotulo'")
+        acao.invoke(resultados)
+        return resultados.first().layoutInput.text.text
+    }
+
     protected fun valorDoCampo(rotulo: String): String = campo(rotulo).config.getOrNull(SemanticsProperties.EditableText)?.text.orEmpty()
 
     protected fun desligado(texto: String): Boolean = !clickableWithText(texto).isEnabled()

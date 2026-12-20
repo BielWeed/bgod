@@ -69,6 +69,8 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
             "Salvar cliente", "Remover cliente", "Só dá para remover quem nunca teve horário.", "Cancelar",
         )
         assertEquals("Gustavo Reis", valorDoCampo("Nome"))
+        // Telefone vazio: o campo mostra "Sem telefone" (04g); o teste de salvar abaixo prova que o valor guardado continua vazio.
+        assertEquals("Sem telefone", textoDesenhadoDoCampo("Telefone"))
     }
 
     @Test
@@ -103,6 +105,7 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         semear(listOf(bruno), horarios = listOf(horaDe(bruno.id, "10:00", "2026-12-03")))
         abrir(bruno)
         mostra("Editar cliente", "Tem horários no histórico. Não dá para remover.", "Salvar cliente")
+        assertEquals("com telefone o campo mostra o número, não o aviso", "(34) 99702-3344", textoDesenhadoDoCampo("Telefone"))
         naoMostra("Remover cliente", "Só dá para remover quem nunca teve horário.")
     }
 
@@ -182,6 +185,16 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         esperar("o nome mudou") { clienteNoBanco(bruno.id)?.name == "Bruno Lima Souza" }
         assertEquals("(34) 99702-3344", clienteNoBanco(bruno.id)?.phone)
         esperar("a folha fechou") { !aberta }
+    }
+
+    @Test
+    fun `saving a client without phone keeps the phone empty and never saves the sem telefone text`() {
+        semear(listOf(gustavo))
+        abrir(gustavo)
+        digitar("Nome", "Gustavo Reis Neto")
+        clicar("Salvar cliente")
+        esperar("o nome mudou") { clienteNoBanco(gustavo.id)?.name == "Gustavo Reis Neto" }
+        assertEquals("", clienteNoBanco(gustavo.id)?.phone)
     }
 
     @Test

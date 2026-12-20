@@ -137,6 +137,19 @@ internal object ClientesTextos {
     const val STATUS_BLOQUEADO_TITULO = "Bloqueado"
     const val STATUS_BLOQUEADO_TEXTO =
         "O robô não responde esta pessoa. Se desbloquear, ele volta a responder na próxima mensagem."
+
+    /** Com 2+ conversas bloqueadas, desbloquear traz todas de volta e o robô não responde até o dono corrigir (D2). */
+    fun statusBloqueadoTexto(conversas: Int): String =
+        if (conversas < 2) {
+            STATUS_BLOQUEADO_TEXTO
+        } else {
+            "Se desbloquear, as $conversas conversas voltam e você indica qual é dele em Corrigir; até lá o robô não responde."
+        }
+
+    /** Desbloquear quem também tem uma conversa ativa: o robô para nela até o dono corrigir. */
+    fun desbloquearTitulo(nome: String): String = "Desbloquear $nome?"
+    const val DESBLOQUEAR_AVISO =
+        "Esta pessoa tem outra conversa ativa. Ao desbloquear, o robô vai parar de responder até você indicar em Corrigir qual conversa é dele."
     const val STATUS_DESLIGADO_TEXTO = "Ligue no topo de Clientes. Enquanto estiver desligado, ninguém recebe resposta."
     const val STATUS_DUAS_TEXTO =
         "Para ninguém ver o horário de outra pessoa, o robô parou nas duas. Toque em Corrigir na conversa que não é dele."
@@ -161,6 +174,7 @@ internal object ClientesTextos {
     fun corrigirEstaConversa(nomeNoWhatsApp: String): String = "ESTA CONVERSA APARECE COMO “${nomeNoWhatsApp.uppercase()}”"
     const val OUTRO_CLIENTE = "É outro cliente"
     const val OUTRO_CLIENTE_SUB = "Escolher o cliente certo"
+    const val SEPARAR = "Separar"
     fun separarDe(nome: String): String = "Separar de $nome"
     const val SEPARAR_SUB = "O robô pergunta o nome de novo"
 

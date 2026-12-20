@@ -160,6 +160,56 @@ class ClienteDetalheModeloTest {
     }
 
     @Test
+    fun `blocked text tells the truth when unblocking brings back two conversations`() {
+        val rodrigo = cliente("Rodrigo Alves", "(34) 99258-6610")
+        // Uma conversa só: desbloquear volta a responder na próxima mensagem (texto de sempre).
+        val uma = detalhe(Mundo(listOf(rodrigo), listOf(conversa("d1", "Rodrigo Alves", rodrigo.id, blocked = true, paused = true))), "Rodrigo Alves")
+        assertEquals(ClientesTextos.STATUS_BLOQUEADO_TEXTO, uma.status.texto)
+        assertFalse(uma.desbloquearPedeConfirmacao)
+
+        // Duas bloqueadas do mesmo cliente: desbloquear traz as DUAS de volta e o robô não responde até o dono corrigir.
+        val duas = detalhe(
+            Mundo(
+                listOf(rodrigo),
+                listOf(
+                    conversa("d1", "Rodrigo Alves", rodrigo.id, blocked = true, paused = true),
+                    conversa("d2", "Rodrigo", rodrigo.id, blocked = true, paused = true),
+                ),
+            ),
+            "Rodrigo Alves",
+        )
+        assertEquals(
+            "Se desbloquear, as 2 conversas voltam e você indica qual é dele em Corrigir; até lá o robô não responde.",
+            duas.status.texto,
+        )
+        assertFalse("sem conversa ativa, nada para parar: não pede confirmação", duas.desbloquearPedeConfirmacao)
+    }
+
+    @Test
+    fun `unblocking asks first only when the person also has an active conversation`() {
+        val marcos = cliente("Marcos Silva", "(34) 99633-1290")
+        val mista = detalhe(
+            Mundo(
+                listOf(marcos),
+                listOf(conversa("m1", "Marcos Silva", marcos.id), conversa("m2", "Marcos", marcos.id, blocked = true, paused = true)),
+            ),
+            "Marcos Silva",
+        )
+        assertTrue(mista.desbloquearPedeConfirmacao)
+
+        val soAtiva = detalhe(Mundo(listOf(marcos), listOf(conversa("m1", "Marcos Silva", marcos.id))), "Marcos Silva")
+        assertFalse(soAtiva.desbloquearPedeConfirmacao)
+
+        // O marcador de "bloquear antes de escrever" não é conversa: apagá-lo não faz o robô parar em nada.
+        val diego = contato("Diego Costa", "Diego Costa")
+        val marcador = MessagingBindingEntity(
+            conversationId = preBlockId("cliente:${diego.id}"), displayLabel = "Diego Costa", clientId = diego.id, paused = true,
+            lastSeenAt = 0L, blocked = true, pausedAt = 0L,
+        )
+        assertFalse(detalhe(Mundo(listOf(diego), listOf(marcador)), "Diego Costa").desbloquearPedeConfirmacao)
+    }
+
+    @Test
     fun `two active conversations show two lines each with corrigir and bloquear blocks both`() {
         val marcos = cliente("Marcos Silva", "(34) 99633-1290")
         val a = conversa("m1", "Marcos", marcos.id, paused = true)

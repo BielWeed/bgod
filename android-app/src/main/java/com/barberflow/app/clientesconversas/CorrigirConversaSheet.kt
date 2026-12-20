@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -107,6 +108,8 @@ internal fun CorrigirConversaConteudo(
     )
     OpcaoCorrigir(Icons.Outlined.SwapHoriz, ClientesTextos.OUTRO_CLIENTE, ClientesTextos.OUTRO_CLIENTE_SUB, !ocupado, onOutroCliente)
     if (!item.bloqueada) {
+        // A linha começa depois do círculo (como no desenho): 44 do círculo + 16 de vão.
+        HorizontalDivider(modifier = Modifier.padding(start = 60.dp), color = cores.surfaceVariant)
         OpcaoCorrigir(Icons.Outlined.LinkOff, ClientesTextos.separarDe(nomeDoCliente), ClientesTextos.SEPARAR_SUB, !ocupado, onSeparar)
     }
     ErroDaFolha(erro)
@@ -123,9 +126,10 @@ private fun OpcaoCorrigir(icone: ImageVector, titulo: String, sub: String, habil
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Surface(shape = CircleShape, color = cores.primaryContainer, modifier = Modifier.size(44.dp)) {
+        // Círculo bege (o do avatar da lista), não o rosado dos botões: é o do desenho 06b.
+        Surface(shape = CircleShape, color = cores.surfaceVariant, modifier = Modifier.size(44.dp)) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(icone, contentDescription = null, tint = cores.onPrimaryContainer, modifier = Modifier.size(22.dp))
+                Icon(icone, contentDescription = null, tint = cores.onSurfaceVariant, modifier = Modifier.size(22.dp))
             }
         }
         Spacer(Modifier.width(16.dp))

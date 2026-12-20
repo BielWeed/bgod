@@ -186,6 +186,23 @@ class ClienteSheetsLetraGrandeTest : ClientesSheetHarness() {
         capturar("t6-06b-escolher-2x")
     }
 
+    @Test
+    fun `confirmation pills at 2x stack under each other cut no word and keep 48dp`() {
+        brunoComVoce()
+        abrirDetalhe("Bruno Lima", escala = 2f)
+        clicar("Bloquear")
+        mostra("Bloquear Bruno Lima?", "Cancelar")
+        confereTextos("confirmação 2x")
+        confereToque("confirmação 2x")
+        val cancelar = clickableWithText("Cancelar")
+        val bloquear = clickableWithText("Bloquear")
+        assertTrue(
+            "em 2x os botões ficam um embaixo do outro: cancelar termina em ${cancelar.boundsInRoot.bottom}, bloquear começa em ${bloquear.boundsInRoot.top}",
+            bloquear.boundsInRoot.top >= cancelar.boundsInRoot.bottom - 1f,
+        )
+        capturar("t6p-05-confirmar-bloquear-2x")
+    }
+
     // ---- As fotos do desenho (só com BF_CAPTURAS) ------------------------------------------------------------------------------
 
     @Test
@@ -291,7 +308,7 @@ class ClienteSheetsLetraGrandeTest : ClientesSheetHarness() {
     fun `foto 04g editar e remover`() {
         comFoto()
         semear(listOf(gustavo))
-        abrirEditar(gustavo)
+        abrirEditar(gustavo, nomeNoWhatsApp = "Gustavo Reis")
         capturar("t6-04g-editar-remover-cliente")
     }
 
@@ -310,5 +327,39 @@ class ClienteSheetsLetraGrandeTest : ClientesSheetHarness() {
         semear(listOf(bruno), horarios = listOf(horaDe(bruno.id, "10:00", "2026-12-03")))
         abrirEditar(bruno)
         capturar("t6-04i-remover-recusado")
+    }
+
+    @Test
+    fun `foto bloqueado com duas conversas`() {
+        comFoto()
+        val b1 = conversa("d1", "Rodrigo Alves", rodrigo, paused = true, blocked = true)
+        val b2 = conversa("d2", "Rodrigo", rodrigo, paused = true, blocked = true)
+        semear(listOf(rodrigo), listOf(b1, b2), horarios = listOf(horaDe(rodrigo.id, "10:00", "2026-10-14")))
+        abrirDetalhe("Rodrigo Alves")
+        capturar("t6p-04d-bloqueado-duas-conversas")
+    }
+
+    @Test
+    fun `foto desbloquear de quem tem conversa ativa pede confirmacao`() {
+        comFoto()
+        semear(
+            listOf(marcos),
+            listOf(conversa("m1", "Marcos Silva", marcos), conversa("m2", "Marcos", marcos, paused = true, blocked = true)),
+            horarios = listOf(horaDe(marcos.id, "10:00", "2026-11-30")),
+        )
+        abrirDetalhe("Marcos Silva")
+        capturar("t6p-desbloquear-mista-detalhe")
+        clicar("Desbloquear")
+        capturar("t6p-desbloquear-mista-confirmacao")
+    }
+
+    @Test
+    fun `foto confirmar separar`() {
+        comFoto()
+        semear(listOf(marcos), listOf(conversa("m1", "Marcos", marcos, paused = true), conversa("m2", "Marcos Silva", marcos, paused = true)))
+        abrirDetalhe("Marcos Silva")
+        clicar("Corrigir")
+        clicar("Separar de Marcos Silva")
+        capturar("t6p-06b-confirmar-separar")
     }
 }

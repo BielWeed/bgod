@@ -134,7 +134,9 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
         mostra("Bloqueado", "Desbloquear")
         naoMostra("Bloquear", "Devolver ao robô")
 
+        // Uma conversa só e nenhuma ativa: não há o que avisar, desbloqueia direto.
         clicar("Desbloquear")
+        naoMostra("Desbloquear Rodrigo Alves?")
         esperar("desbloqueou") { binding(conversaRodrigo.conversationId)?.blocked == false }
         esperar("a folha fechou") { !aberta }
         assertEquals(listOf("Conversa desbloqueada."), mensagens.toList())
@@ -148,6 +150,23 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
         abrir("Marcos Silva")
         mostra("Desbloquear", "Bloquear")
 
+        // O robô vai parar na ativa: pergunta antes, e "Cancelar" não grava nada.
+        clicar("Desbloquear")
+        mostra(
+            "Desbloquear Marcos Silva?",
+            "Esta pessoa tem outra conversa ativa. Ao desbloquear, o robô vai parar de responder até você indicar em Corrigir qual conversa é dele.",
+            "Cancelar",
+        )
+        assertTrue("só perguntar não desbloqueia", binding(bloqueada.conversationId)!!.blocked)
+        clicar("Cancelar")
+        settle()
+        assertTrue("cancelar não grava nada", binding(bloqueada.conversationId)!!.blocked)
+        assertEquals(binding(ativa.conversationId)!!.pausedAt, at("09:00"))
+        assertTrue(mensagens.isEmpty())
+        assertTrue(aberta)
+        naoMostra("Desbloquear Marcos Silva?")
+
+        clicar("Desbloquear")
         clicar("Desbloquear")
         esperar("desbloqueou a bloqueada") { binding(bloqueada.conversationId)?.blocked == false }
         val daAtiva = binding(ativa.conversationId)!!
@@ -172,6 +191,18 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
         esperar("a folha fechou") { !aberta }
         assertNotNull("o cliente continua cadastrado", clienteNoBanco(diego.id))
         assertEquals(listOf("Conversa desbloqueada."), mensagens.toList())
+    }
+
+    @Test
+    fun `blocked person with two conversations says they come back as two and unblocks without asking`() {
+        val a = conversa("d1", "Rodrigo Alves", rodrigo, paused = true, blocked = true)
+        val b = conversa("d2", "Rodrigo", rodrigo, paused = true, blocked = true)
+        semear(listOf(rodrigo), listOf(a, b))
+        abrir("Rodrigo Alves")
+        mostra("Se desbloquear, as 2 conversas voltam e você indica qual é dele em Corrigir; até lá o robô não responde.")
+        naoMostra("O robô não responde esta pessoa. Se desbloquear, ele volta a responder na próxima mensagem.")
+        clicar("Desbloquear")
+        esperar("as duas desbloquearam") { binding(a.conversationId)?.blocked == false && binding(b.conversationId)?.blocked == false }
     }
 
     // ---- 05: bloquear, numa transação, com a foto do Desfazer ---------------------------------------------------------

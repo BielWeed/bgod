@@ -2,6 +2,7 @@ package com.barberflow.app.clientesconversas
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.contatos.isContactPreBlock
 import com.barberflow.app.contatos.preBlockId
@@ -68,6 +69,16 @@ class ClientesAcoesTest {
     @After fun tearDown() = db.close()
 
     private val dao get() = db.dao()
+
+    /**
+     * A foto de ANTES de bloquear, tirada à parte: os testes do desfazer bloqueiam com o [ConversationBindings] direto para
+     * simular o que mexeu na conversa entre o bloqueio e o desfazer. Nulo se não existe ou já está bloqueada.
+     */
+    private suspend fun fotografar(id: String): FotoBloqueio? = db.withTransaction {
+        val binding = dao.messagingBinding(id) ?: return@withTransaction null
+        if (binding.blocked) return@withTransaction null
+        FotoBloqueio(binding, dao.conversation(id))
+    }
     private val clientes get() = db.clientesDao()
 
     private fun cliente(
@@ -113,7 +124,7 @@ class ClientesAcoesTest {
         dao.saveConversation(pedido)
 
         // Bruno: bloquear zera a pausa e apaga a sessão; desfazer devolve tudo.
-        val fotoBruno = requireNotNull(acoes.fotografarAntesDeBloquear(brunoId))
+        val fotoBruno = requireNotNull(fotografar(brunoId))
         assertTrue(bindings.block(brunoId))
         val bloqueado = requireNotNull(dao.messagingBinding(brunoId))
         assertTrue(bloqueado.blocked)
@@ -135,7 +146,7 @@ class ClientesAcoesTest {
         )
 
         // Felipe: o pedido do barbeiro (sessão HUMAN) volta como era.
-        val fotoFelipe = requireNotNull(acoes.fotografarAntesDeBloquear(felipeId))
+        val fotoFelipe = requireNotNull(fotografar(felipeId))
         assertTrue(bindings.block(felipeId))
         assertNull(dao.conversation(felipeId))
         assertTrue(acoes.desfazerBloqueio(fotoFelipe, at("09:12")))
@@ -157,12 +168,12 @@ class ClientesAcoesTest {
         dao.saveMessagingBinding(conversa(brunoId, "Bruno Lima", "c-bruno", paused = true, pausedAt = at("08:58")))
 
         // Já bloqueada, não há o que fotografar; conversa que não existe também não.
-        assertNull(acoes.fotografarAntesDeBloquear("wa:" + "9".repeat(64)))
-        val foto = requireNotNull(acoes.fotografarAntesDeBloquear(brunoId))
+        assertNull(fotografar("wa:" + "9".repeat(64)))
+        val foto = requireNotNull(fotografar(brunoId))
 
         // (a) Alguém desbloqueou: o desfazer não pode bloquear nem pausar de novo, e a conversa fica como o desbloqueio deixou.
         assertTrue(bindings.block(brunoId))
-        assertNull(acoes.fotografarAntesDeBloquear(brunoId))
+        assertNull(fotografar(brunoId))
         assertTrue(bindings.unblock(brunoId, at("09:11")))
         val aposDesbloqueio = requireNotNull(dao.messagingBinding(brunoId))
         assertFalse(acoes.desfazerBloqueio(foto, at("09:12")))
@@ -178,7 +189,7 @@ class ClientesAcoesTest {
 
         // (c) A conversa foi ligada a outro cliente enquanto estava bloqueada.
         dao.saveClient(cliente("c-outro", "Outro Cliente"))
-        val foto2 = requireNotNull(acoes.fotografarAntesDeBloquear(criaFelipe()))
+        val foto2 = requireNotNull(fotografar(criaFelipe()))
         assertTrue(bindings.block(felipeId))
         dao.saveMessagingBinding(requireNotNull(dao.messagingBinding(felipeId)).copy(clientId = "c-outro"))
         assertFalse(acoes.desfazerBloqueio(foto2, at("09:14")))
@@ -187,7 +198,7 @@ class ClientesAcoesTest {
         // (d) O cliente foi removido enquanto estava bloqueado.
         dao.saveClient(cliente("c-gustavo", "Gustavo Reis"))
         dao.saveMessagingBinding(conversa(gustavoId, "Gustavo", "c-gustavo"))
-        val foto3 = requireNotNull(acoes.fotografarAntesDeBloquear(gustavoId))
+        val foto3 = requireNotNull(fotografar(gustavoId))
         assertTrue(bindings.block(gustavoId))
         clientes.deleteClient("c-gustavo")
         assertFalse(acoes.desfazerBloqueio(foto3, at("09:15")))
@@ -198,14 +209,14 @@ class ClientesAcoesTest {
         val lucasA = "wa:" + "5".repeat(64)
         val lucasB = "wa:" + "6".repeat(64)
         dao.saveMessagingBinding(conversa(lucasA, "Lucas", "c-lucas"))
-        val foto5 = requireNotNull(acoes.fotografarAntesDeBloquear(lucasA))
+        val foto5 = requireNotNull(fotografar(lucasA))
         assertTrue(bindings.block(lucasA))
         dao.saveMessagingBinding(conversa(lucasB, "Lucas Andrade", "c-lucas"))
         assertFalse(acoes.desfazerBloqueio(foto5, at("09:15")))
         assertTrue(requireNotNull(dao.messagingBinding(lucasA)).blocked)
 
         // (e) A conversa sumiu.
-        val foto4 = requireNotNull(acoes.fotografarAntesDeBloquear(outraIdCriada()))
+        val foto4 = requireNotNull(fotografar(outraIdCriada()))
         clientes.deleteMessagingBinding(outraId)
         assertFalse(acoes.desfazerBloqueio(foto4, at("09:16")))
         assertNull(dao.messagingBinding(outraId))
@@ -227,7 +238,7 @@ class ClientesAcoesTest {
     fun `undo after the return hour passed leaves the conversation back with the robot`() = runBlocking {
         dao.saveClient(cliente("c-bruno", "Bruno Lima", "34997023344"))
         dao.saveMessagingBinding(conversa(brunoId, "Bruno Lima", "c-bruno", paused = true, pausedAt = at("08:58")))
-        val foto = requireNotNull(acoes.fotografarAntesDeBloquear(brunoId))
+        val foto = requireNotNull(fotografar(brunoId))
         assertTrue(bindings.block(brunoId))
 
         // Ficou bloqueado até 10:30: a hora de voltar (09:58) já passou.
@@ -248,7 +259,7 @@ class ClientesAcoesTest {
     fun `two undos at the same time restore the conversation only once`() = runBlocking {
         dao.saveClient(cliente("c-bruno", "Bruno Lima", "34997023344"))
         dao.saveMessagingBinding(conversa(brunoId, "Bruno Lima", "c-bruno", paused = true, pausedAt = at("08:58")))
-        val foto = requireNotNull(acoes.fotografarAntesDeBloquear(brunoId))
+        val foto = requireNotNull(fotografar(brunoId))
         assertTrue(bindings.block(brunoId))
         val resultados = List(2) { async(Dispatchers.Default) { acoes.desfazerBloqueio(foto, at("09:12")) } }.awaitAll()
         assertEquals(listOf(false, true), resultados.sorted())
