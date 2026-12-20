@@ -97,7 +97,7 @@ class ContatosPermissaoTest {
 
         controle.aoContinuar()
         assertEquals(1, celular.pedidos)
-        assertTrue("o pedido foi feito: guarda que já pediu", celular.pediuAntes)
+        assertFalse("abrir a janela não marca nada: só a resposta do Android diz se foi negado", celular.pediuAntes)
     }
 
     @Test fun `granted permission at entry never asks and never marks that it asked`() {
@@ -184,6 +184,67 @@ class ContatosPermissaoTest {
         assertEquals("respondido o primeiro, um novo toque pede de novo", 2, celular.pedidos)
     }
 
+    @Test fun `dismissing the system dialog is not denied for good`() {
+        // Android 11+: tocar fora da janela ou apertar voltar devolve "negada" SEM sinal nenhum, e o Android pergunta de novo depois.
+        val celular = Celular()
+        val controle = celular.controle()
+        controle.aoContinuar()
+        controle.aoResponder(concedida = false)
+        assertEquals(ContatosPermissaoTela.NEGOU_UMA_VEZ, controle.tela)
+        assertFalse("fechar a janela não é negar: nada fica marcado", celular.pediuAntes)
+        assertEquals(
+            "voltar a esta funcionalidade começa na explicação, não nos passos das configurações",
+            ContatosPermissaoTela.EXPLICACAO,
+            celular.controle().tela,
+        )
+        controle.aoContinuar()
+        assertEquals("Tentar de novo pergunta outra vez", 2, celular.pedidos)
+    }
+
+    @Test fun `a second dismissal in a row with no sign from the system goes to the settings steps`() {
+        val celular = Celular()
+        val controle = celular.controle()
+        controle.aoContinuar()
+        controle.aoResponder(concedida = false)
+        controle.aoContinuar()
+        controle.aoResponder(concedida = false)
+        assertEquals("a janela nem aparece mais: girar em falso não ajuda", ContatosPermissaoTela.NEGOU_DE_VEZ, controle.tela)
+        assertTrue(celular.pediuAntes)
+        controle.aoContinuar()
+        assertEquals(2, celular.pedidos)
+        assertEquals("nas configurações a janela não é pedida", ContatosPermissaoTela.NEGOU_DE_VEZ, controle.tela)
+    }
+
+    @Test fun `two dismissals are only counted when they are in a row`() {
+        val celular = Celular()
+        val controle = celular.controle()
+        controle.aoContinuar()
+        controle.aoResponder(concedida = false)
+        assertEquals(ContatosPermissaoTela.NEGOU_UMA_VEZ, controle.tela)
+
+        celular.androidAindaPergunta = true
+        controle.aoContinuar()
+        controle.aoResponder(concedida = false)
+        assertEquals("negou de verdade, com o sinal do Android", ContatosPermissaoTela.NEGOU_UMA_VEZ, controle.tela)
+        assertTrue(celular.pediuAntes)
+
+        celular.androidAindaPergunta = false
+        controle.aoContinuar()
+        controle.aoResponder(concedida = false)
+        assertEquals("o fechamento anterior foi desfeito pela negativa de verdade", ContatosPermissaoTela.NEGOU_UMA_VEZ, controle.tela)
+    }
+
+    @Test fun `a dismissal then a grant opens the list`() {
+        val celular = Celular()
+        val controle = celular.controle()
+        controle.aoContinuar()
+        controle.aoResponder(concedida = false)
+        celular.concedida = true
+        controle.aoContinuar()
+        assertEquals(ContatosPermissaoTela.LIBERADA, controle.tela)
+        assertEquals(1, celular.pedidos)
+    }
+
     @Test fun `if the phone cannot open the request it is not recorded as asked and the next tap tries again`() {
         val celular = Celular(pedidoFalha = true)
         val controle = celular.controle()
@@ -194,7 +255,6 @@ class ContatosPermissaoTest {
         celular.pedidoFalha = false
         controle.aoContinuar()
         assertEquals(1, celular.pedidos)
-        assertTrue(celular.pediuAntes)
     }
 
     @Test fun `a granted answer opens the list even if nothing was asked by this screen`() {

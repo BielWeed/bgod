@@ -23,6 +23,9 @@ internal object ContatosTextos {
     const val GUARDADO_TITULO = "Só quem você escolher fica guardado no app"
     const val GUARDADO_TEXTO = "O resto continua só nos contatos do celular."
 
+    /** Diz qual dado é lido e para onde vai (aviso em destaque da Play): logo abaixo dos benefícios, antes do botão. */
+    const val DADOS_LIDOS = "O app lê só o nome e o telefone dos seus contatos. Nada sai do seu celular."
+
     const val AVISO_ANDROID = "O Android vai perguntar. Toque em Permitir."
 
     // ---- 08: negou uma vez

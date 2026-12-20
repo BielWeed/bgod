@@ -22,7 +22,7 @@ class ContatosPrivacidadeTest {
         val dasDuasPastas = daPasta("contatos") + daPasta("clientesconversas")
         assertTrue("nenhuma fonte achada: o teste não estaria vigiando nada", daPasta("contatos").size >= 4 && daPasta("clientesconversas").size >= 10)
         val infracoes = dasDuasPastas.flatMap { arquivo -> infracoesDePrivacidade(arquivo.readText()).map { "${arquivo.name}: $it" } }
-        assertEquals("contatos e clientes não podem aparecer em registro, impressão, rede, nem ser escritos", emptyList<String>(), infracoes)
+        assertEquals("contatos e clientes não podem aparecer em registro, impressão, rede, arquivo, compartilhamento, nem ser escritos", emptyList<String>(), infracoes)
     }
 
     @Test fun `the scanner really catches each kind of violation and lets the ordinary code through`() {
@@ -46,6 +46,21 @@ class ContatosPrivacidadeTest {
             "Intent(Intent.ACTION_INSERT_OR_EDIT)" to "escrita",
             "Intent(Intent.ACTION_EDIT, uri)" to "escrita",
             "val v = ContentValues()" to "escrita",
+            "import android.util.Log as Registro" to "registro",
+            "lista.forEach(android.util.Log::w)" to "registro",
+            "Log .d(\"x\", y)" to "registro",
+            "Log\n.d(\"x\", y)" to "registro",
+            "lista.forEach(::println)" to "impressão",
+            "lista.forEach(::print)" to "impressão",
+            "File(pasta, \"contatos.txt\").writeText(nome)" to "arquivo",
+            "arquivo.appendText(telefone)" to "arquivo",
+            "arquivo.writeBytes(dados)" to "arquivo",
+            "FileOutputStream(arquivo)" to "arquivo",
+            "context.openFileOutput(\"x\", 0)" to "arquivo",
+            "val fluxo = endereco.openStream()" to "rede",
+            "Intent(Intent.ACTION_SEND)" to "saída",
+            "Intent(Intent.ACTION_SENDTO, uri)" to "saída",
+            "Intent.ACTION_SEND_MULTIPLE" to "saída",
             "val r: ContentResolver = x; r.insert(uri, v)" to "escrita",
             "HttpClient.newHttpClient()" to "rede",
         )
@@ -61,6 +76,12 @@ class ContatosPrivacidadeTest {
             "resolver.query(Phone.CONTENT_URI, PROJECAO, null, null, null)",
             "dao.update(cliente)",
             "val urlDoDesenho = 3",
+            "val openStreamCount = 2",
+            "val writeTextoCount = 1",
+            "val textoLido = arquivo.readText()",
+            "Intent(Intent.ACTION_VIEW, uri)",
+            "val sendoUsado = true",
+            "val registroDeVisitas = 3",
             "Uri.fromParts(\"package\", pacote, null)",
             "Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri)",
         )
@@ -90,9 +111,11 @@ class ContatosPrivacidadeTest {
     /** Cada coisa que o código dos contatos e dos clientes nunca pode fazer, devolvida como texto para a mensagem do teste. */
     private fun infracoesDePrivacidade(codigo: String): List<String> {
         val regras = listOf(
-            "registro" to Regex("""\bLog\.|\bTimber\b|\bLogger\b|\blogcat\b"""),
-            "impressão" to Regex("""\bprintln\(|\bprint\(|\bSystem\.(?:out|err)\b|\bprintStackTrace\b"""),
-            "rede" to Regex("""\b(?:HttpURLConnection|HttpsURLConnection|URLConnection|java\.net\.URL|openConnection|okhttp3|retrofit2|ktor|HttpClient|InetAddress|ServerSocket|DatagramSocket|WebView)\b|\bURL\(|\bSocket\("""),
+            "registro" to Regex("""\bLog\s*(?:\.|::)|\bandroid\.util\.Log\b|\bTimber\b|\bLogger\b|\blogcat\b"""),
+            "impressão" to Regex("""\bprintln\(|\bprint\(|::\s*print(?:ln)?\b|\bSystem\.(?:out|err)\b|\bprintStackTrace\b"""),
+            "rede" to Regex("""\b(?:HttpURLConnection|HttpsURLConnection|URLConnection|java\.net\.URL|openConnection|okhttp3|retrofit2|ktor|HttpClient|InetAddress|ServerSocket|DatagramSocket|WebView)\b|\bURL\(|\bSocket\(|\.\s*openStream\s*\("""),
+            "arquivo" to Regex("""\.\s*(?:writeText|appendText|writeBytes|appendBytes)\s*\(|\bFileOutputStream\b|\bFileWriter\b|\bopenFileOutput\b"""),
+            "saída" to Regex("""\bACTION_SEND(?:TO|_MULTIPLE)?\b"""),
             "escrita" to Regex(
                 """\b\w*[rR]esolver\w*\s*\.\s*(?:insert|update|delete|bulkInsert|applyBatch|call)\s*\(""" +
                     """|\bContentProviderOperation\b|\bContentValues\b|\bWRITE_CONTACTS\b|\bACTION_INSERT(?:_OR_EDIT)?\b|\bACTION_EDIT\b""",

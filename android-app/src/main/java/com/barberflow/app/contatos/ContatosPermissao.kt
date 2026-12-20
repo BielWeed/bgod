@@ -61,7 +61,7 @@ internal fun telaAposResposta(concedida: Boolean, podePerguntarDeNovo: Boolean):
 }
 
 /**
- * "Este app já pediu a permissão dos contatos alguma vez?". O Android não conta isso: antes do primeiro pedido e depois de
+ * "A dona já NEGOU a permissão dos contatos alguma vez?". O Android não conta isso: antes do primeiro pedido e depois de
  * "negar de vez" ele responde igual (não deixa perguntar de novo), então sem esta marca os dois casos se confundem.
  */
 internal interface PediuAntes {
@@ -105,6 +105,15 @@ internal class ContatosPermissaoControle(
     /** Há um pedido aberto esperando a resposta do Android: toques repetidos esperam, para não perguntar duas vezes. */
     private var pedindo = false
 
+    /** O Android ainda deixava perguntar no instante em que o pedido saiu (guardado antes de abrir a janela). */
+    private var podiaPerguntarAntes = false
+
+    /**
+     * A resposta anterior foi "negada" SEM sinal nenhum (nem antes nem depois deixava perguntar de novo). No Android 11 ou mais
+     * é o que acontece quando a janela é fechada por fora ou pelo voltar: não é "negar de vez", o Android pergunta depois.
+     */
+    private var ultimaNegativaSemSinal = false
+
     /** "Continuar" (07) e "Tentar de novo" (08). Na tela das configurações não há o que pedir. */
     fun aoContinuar() {
         if (concedida()) {
@@ -113,6 +122,7 @@ internal class ContatosPermissaoControle(
         }
         if (tela != ContatosPermissaoTela.EXPLICACAO && tela != ContatosPermissaoTela.NEGOU_UMA_VEZ) return
         if (pedindo) return
+        podiaPerguntarAntes = podePerguntarDeNovo()
         pedindo = true
         try {
             pedir()
@@ -120,15 +130,33 @@ internal class ContatosPermissaoControle(
             pedindo = false
             throw falha
         }
-        // Só depois de o pedido sair: se o celular não conseguiu abrir a janela, nada foi perguntado e não pode virar "já pediu".
-        memoria.pediuAntes = true
+        // "pediu_antes" NÃO se grava aqui: abrir a janela não diz nada. Só a resposta mostra se a dona negou (ver aoResponder).
     }
 
-    /** A resposta do Android ao pedido. */
+    /**
+     * A resposta do Android ao pedido. "Negada" só vira negativa de verdade quando o Android deu algum sinal (antes ou depois
+     * ainda deixava perguntar): aí se grava "pediu_antes". Negada sem sinal nenhum pode ser só a janela fechada por fora:
+     * a primeira vez fica em "Tentar de novo", sem marcar nada; a segunda seguida vai aos passos das configurações.
+     */
     fun aoResponder(concedida: Boolean) {
         pedindo = false
-        if (!concedida) memoria.pediuAntes = true
-        tela = telaAposResposta(concedida, podePerguntarDeNovo())
+        if (concedida) {
+            ultimaNegativaSemSinal = false
+            tela = ContatosPermissaoTela.LIBERADA
+            return
+        }
+        val aindaPergunta = podePerguntarDeNovo()
+        if (aindaPergunta || podiaPerguntarAntes) {
+            ultimaNegativaSemSinal = false
+            memoria.pediuAntes = true
+            tela = telaAposResposta(concedida = false, podePerguntarDeNovo = aindaPergunta)
+        } else if (ultimaNegativaSemSinal) {
+            memoria.pediuAntes = true
+            tela = ContatosPermissaoTela.NEGOU_DE_VEZ
+        } else {
+            ultimaNegativaSemSinal = true
+            tela = ContatosPermissaoTela.NEGOU_UMA_VEZ
+        }
     }
 
     /** O app voltou à frente (depois da janela do Android ou das configurações). Se agora tem a permissão, a lista abre. */

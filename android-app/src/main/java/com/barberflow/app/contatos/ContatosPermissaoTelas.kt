@@ -159,6 +159,12 @@ internal fun ContatosExplicacaoTela(
         Column(Modifier.padding(top = 36.dp), verticalArrangement = Arrangement.spacedBy(31.dp)) {
             for (beneficio in beneficios) LinhaDeBeneficio(beneficio)
         }
+        Text(
+            text = ContatosTextos.DADOS_LIDOS,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 32.dp, bottom = 8.dp).fillMaxWidth(),
+        )
     }
 }
 
