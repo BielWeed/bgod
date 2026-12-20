@@ -219,6 +219,8 @@ internal object RobotWatchdog {
             // O robô responde: um aviso de queda ou de permissão que ficou na bandeja (postado numa corrida com a
             // reconexão) perdeu o sentido. Pausado: o aviso continua valendo, `clearIfRunning` confere.
             RobotAlerts(app).clearIfRunning(settings, licensed = true)
+            // Versão simples sem "robô ligado": bateria com otimização é o que mais mata o robô (Xiaomi). Nunca lança.
+            if (!settings.paused) BatteryReminder(app).check(RobotDiary.readBatteryFree(app))
             return
         }
         when (listenerAccess(app)) {

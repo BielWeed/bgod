@@ -173,6 +173,21 @@ class RobotWatchdogTest {
         assertNull(alert())
     }
 
+    @Test fun `a connected robot with battery optimization on gets the battery reminder, never while paused`() {
+        context.getSharedPreferences(BatteryReminder.PREFS_FILE, Context.MODE_PRIVATE).edit().clear().commit()
+        fun reminder() = shadowOf(notifications).getNotification(BatteryReminder.NOTIFICATION_ID)
+        MessagingSettings(context).setListenerConnected(true)
+        MessagingSettings(context).paused = true
+        RobotWatchdog.run(context)
+        assertNull("pausado pela dona: sem lembrete", reminder())
+        MessagingSettings(context).paused = false
+        RobotWatchdog.run(context)
+        assertNotNull("bateria com otimização: lembra", reminder())
+        shadowOf(context.getSystemService(android.os.PowerManager::class.java)).setIgnoringBatteryOptimizations(context.packageName, true)
+        RobotWatchdog.run(context)
+        assertNull("bateria liberada: o lembrete sai da bandeja", reminder())
+    }
+
     @Test fun `disconnected with permission - first run recovers and stays quiet, second run still down raises DESCONECTADO`() {
         RobotWatchdog.run(context)
         assertEquals(1, rebinds)
