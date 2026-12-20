@@ -1,8 +1,5 @@
 package com.barberflow.app.screens
 
-import com.barberflow.app.messaging.setPausedByOwner
-import com.barberflow.app.messaging.RobotWatchdog
-import com.barberflow.app.messaging.KeepAlive
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -47,7 +44,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -58,7 +54,6 @@ import com.barberflow.app.OperationsHistoryPanel
 import com.barberflow.app.SettingsPanel
 import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.activation.ActivationPanel
-import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.instalacao.ChecklistItemRow
 import com.barberflow.app.instalacao.CopiaPanel
@@ -72,26 +67,21 @@ import com.barberflow.app.instalacao.InstalacaoDivider
 import com.barberflow.app.instalacao.InstalacaoSectionHeader
 import com.barberflow.app.instalacao.InstalacaoSummaryCard
 import com.barberflow.app.instalacao.InstallationHealth
-import com.barberflow.app.instalacao.MotivoNaoPodeLigarRobo
 import com.barberflow.app.instalacao.RobotToggleRow
 import com.barberflow.app.instalacao.buildChecklistItems
 import com.barberflow.app.instalacao.etapasPendentes
 import com.barberflow.app.instalacao.evaluateRobotSwitch
 import com.barberflow.app.instalacao.formatConversationCounts
 import com.barberflow.app.instalacao.funcionamentoStatusLabel
-import com.barberflow.app.instalacao.motivoNaoPodeLigarRobo
-import com.barberflow.app.instalacao.podeLigarRobo
 import com.barberflow.app.instalacao.readInstallationHealth
 import com.barberflow.app.instalacao.rotuloBotao
 import com.barberflow.app.instalacao.shouldShowSummaryCard
 import com.barberflow.app.instalacao.startSettingsActivitySafely
 import com.barberflow.app.instalacao.summarizeConversations
 import com.barberflow.app.instalacao.summarizeInstallation
-import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.RobotStatus
-import com.barberflow.app.messaging.UNSUPPORTED_ANDROID_ROBOT_MESSAGE
-import com.barberflow.app.messaging.isAndroidSupportedForRobot
-import com.barberflow.app.messaging.isWhatsAppBusinessInstalled
+import com.barberflow.app.messaging.desligarRobo
+import com.barberflow.app.messaging.ligarRobo
 import com.barberflow.app.messaging.readRobotStatus
 import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.ui.FeedbackNotice
@@ -215,51 +205,11 @@ internal fun InstalacaoScreen(
         InstallStatus.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    // Mesma escrita que OperationalConversationsPanel usa em Dispatchers.IO (via host.execute).
+    // A mesma porta de Clientes: messaging/RobotToggle.kt (em Dispatchers.IO, via host.execute).
     // Nunca altera operationalEnabled (aceite no passo a passo ou Conversas) nem bot_settings.paused.
     val toggleRobot: (Boolean) -> Unit = { turnOn ->
         host.execute {
-            val settings = MessagingSettings(context)
-            var notice: String? = null
-            val feedback = if (!turnOn) {
-                settings.setPausedByOwner(context, true)
-                "Automação pausada."
-            } else {
-                val activation = ActivationRuntime.get(context).also { it.initialize() }
-                val permission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
-                val licencaAtiva = activation.view().automationAllowed
-                val whatsappBusinessInstalado = isWhatsAppBusinessInstalled(context)
-                val androidSuportado = isAndroidSupportedForRobot()
-                val motivo = motivoNaoPodeLigarRobo(
-                    termoAceito = settings.operationalEnabled,
-                    notificacoesLiberadas = permission,
-                    licencaAtiva = licencaAtiva,
-                    whatsappBusinessInstalado = whatsappBusinessInstalado,
-                    androidSuportado = androidSuportado,
-                )
-                if (!podeLigarRobo(settings.operationalEnabled, permission, licencaAtiva, whatsappBusinessInstalado, androidSuportado)) {
-                    notice = when (motivo) {
-                        MotivoNaoPodeLigarRobo.ANDROID_NAO_SUPORTADO -> UNSUPPORTED_ANDROID_ROBOT_MESSAGE
-                        MotivoNaoPodeLigarRobo.FALTA_ATIVACAO -> "Ative o aparelho primeiro."
-                        MotivoNaoPodeLigarRobo.FALTA_WHATSAPP_BUSINESS ->
-                            "Instale o WhatsApp Business para o robô responder."
-                        MotivoNaoPodeLigarRobo.FALTA_PASSO_A_PASSO, null ->
-                            "Termine o passo a passo “Ligar o robô” aqui na Instalação."
-                    }
-                    ""
-                } else if (!settings.listenerConnected) {
-                    settings.setPausedByOwner(context, false)
-                    RobotWatchdog.ensureArmed(context)
-                    KeepAlive.start(context)
-                    notice = "Serviço de notificações desconectado. O robô não responde até reconectar no passo a passo “Ligar o robô”."
-                    ""
-                } else {
-                    settings.setPausedByOwner(context, false)
-                    RobotWatchdog.ensureArmed(context)
-                    KeepAlive.start(context)
-                    "Robô ligado."
-                }
-            }
+            val resultado = if (turnOn) ligarRobo(context) else desligarRobo(context)
             val refreshed = try {
                 readRobotStatus(context, db)
             } catch (cancelled: CancellationException) {
@@ -271,8 +221,8 @@ internal fun InstalacaoScreen(
                 toggledRobot = refreshed
                 healthRefresh++
             }
-            notice?.let { throw FeedbackNotice(it) }
-            feedback
+            if (resultado.aviso) throw FeedbackNotice(resultado.mensagem)
+            resultado.mensagem
         }
     }
 
