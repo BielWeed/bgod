@@ -119,13 +119,21 @@ internal object RobotWatchdog {
         try {
             val currentTime = clock()
             val watchState = RobotWatchState(app, now = clock)
+            val expectedAt = watchState.nextTickAt
             // O alarme que disparou esta rodada já foi consumido: zera o carimbo para ensureArmed saber que não há outro.
             watchState.nextTickAt = 0L
             // Sinal de vida: só se a instância viva do serviço NESTE processo está conectada (marca em memória, nunca disco).
             // Continua gravando mesmo com o robô desligado ou pausado.
-            if (WhatsAppNotificationService.isLiveListenerConnected()) {
+            val listenerUp = WhatsAppNotificationService.isLiveListenerConnected()
+            if (listenerUp) {
                 watchState.recordAlive(currentTime)
             }
+            RobotDiary(app, now = clock).recordTick(
+                lateMs = if (expectedAt > 0L) (currentTime - expectedAt).coerceAtLeast(0L) else -1L,
+                bucket = RobotDiary.readBucket(app),
+                batteryFree = RobotDiary.readBatteryFree(app),
+                listenerUp = listenerUp,
+            )
             watchState.clearBlindWindowIfExpired(currentTime)
             val settings = MessagingSettings(app)
             if (!settings.operationalEnabled) {
