@@ -64,7 +64,10 @@ class ReconhecerNaPrimeiraMensagemTest {
         }
     }
 
+    private var fonteDoApp: ContatosFonte? = null
+
     @Before fun setUp() = runBlocking {
+        fonteDoApp = FonteDeContatos.atual
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
         bindings = ConversationBindings(db)
         fonte = FonteFalsa()
@@ -98,6 +101,10 @@ class ReconhecerNaPrimeiraMensagemTest {
         return id
     }
     private suspend fun clientCount() = db.dao().clients().first().size
+
+    @Test fun `the app installs the real source of contacts at startup`() {
+        assertTrue("o app põe a fonte da agenda ao abrir", fonteDoApp is AndroidContatosFonte)
+    }
 
     // ---- Marcador de bloqueio ----------------------------------------------------------------------------------------
 
