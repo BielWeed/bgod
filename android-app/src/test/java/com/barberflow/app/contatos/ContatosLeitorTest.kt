@@ -277,4 +277,86 @@ class ContatosLeitorTest {
         assertTrue(lidos.contatos.isEmpty())
         assertFalse(lidos.truncado)
     }
+
+    @Test
+    fun `the cut at 5000 never separates two contacts with the same name`() {
+        fun contato(i: Int) = linha(i.toLong(), "k$i", "Contato %04d".format(i), "(34) 9%08d".format(i))
+        val base = (0 until 4999).map(::contato)
+        val ze1 = linha(9001, "k-ze-1", "Zé Silva", "(34) 99000-9001")
+        val ze2 = linha(9002, "k-ze-2", "zé silva", "(34) 99000-9002")
+
+        // Os dois Zé são o 5000º e o 5001º: o corte cairia no meio deles, então os dois entram.
+        ContatosProviderFalso.linhas = (base + ze1 + ze2).reversed()
+        val juntos = lidos()
+        assertEquals(5001, juntos.contatos.size)
+        assertFalse("ninguém ficou de fora", juntos.truncado)
+        assertEquals(listOf("k-ze-1", "k-ze-2"), juntos.contatos.takeLast(2).map { it.chave })
+
+        // Com mais um contato depois deles, esse sim fica de fora e o aviso liga.
+        val zulmira = linha(9003, "k-zulmira", "Zulmira Teste", "(34) 99000-9003")
+        ContatosProviderFalso.linhas = base + ze1 + ze2 + zulmira
+        val comSobra = lidos()
+        assertEquals(5001, comSobra.contatos.size)
+        assertTrue(comSobra.truncado)
+        assertEquals("zé silva", comSobra.contatos.last().nome)
+        assertTrue(comSobra.contatos.none { it.chave == "k-zulmira" })
+    }
+
+    @Test
+    fun `operator code number is kept through the normalized number`() {
+        ContatosProviderFalso.linhas = listOf(
+            // O celular guarda o número com o código da operadora; o formato internacional vem limpo.
+            linha(1, "k-a", "André Souza", "015 34 99811-2020", "+5534998112020"),
+            // Aqui o NUMBER nem é aceito (+55 com 16 dígitos): sem o normalizado o contato sumia.
+            linha(2, "k-b", "Carlos Mendes", "+55 015 34 99321-4455", "+5534993214455"),
+            // O mesmo telefone escrito direito e com a operadora é UM número só.
+            linha(3, "k-c", "Paulo Freitas", "(34) 99876-1122", "+5534998761122"),
+            linha(3, "k-c", "Paulo Freitas", "015 34 99876-1122", "+5534998761122"),
+            // Um número de verdade diferente continua sendo outro.
+            linha(3, "k-c", "Paulo Freitas", "015 34 3214-5566", "+553432145566"),
+        )
+
+        val contatos = lidos().contatos.associateBy { it.chave }
+
+        assertEquals(listOf("015 34 99811-2020"), contatos.getValue("k-a").numeros.map { it.numero })
+        assertEquals("+5534998112020", contatos.getValue("k-a").numeros.single().numeroNormalizado)
+        assertEquals(listOf("+5534993214455"), contatos.getValue("k-b").numeros.map { it.numero })
+        assertEquals(listOf("(34) 99876-1122", "015 34 3214-5566"), contatos.getValue("k-c").numeros.map { it.numero })
+    }
+
+    @Test
+    fun `a normalized number is only trusted when it starts with plus and has enough digits`() {
+        ContatosProviderFalso.linhas = listOf(
+            linha(1, "k-a", "André Souza", "(34) 99811-2020", "5534998112020"),
+            linha(2, "k-b", "Carlos Mendes", "(34) 99321-4455", "+12"),
+            // Sem normalizado válido e com o NUMBER recusado, o contato continua sem número e some.
+            linha(3, "k-c", "Paulo Freitas", "+55 015 34 99876-1122", "5534998761122"),
+        )
+
+        val contatos = lidos().contatos
+
+        assertEquals(listOf("André Souza", "Carlos Mendes"), contatos.map { it.nome })
+        assertTrue(contatos.all { it.numeros.single().numeroNormalizado == null })
+    }
+
+    @Test
+    fun `same phone with and without area code in one contact is a single number`() {
+        ContatosProviderFalso.linhas = listOf(
+            linha(1, "k-a", "André Souza", "99811-2020"),
+            linha(1, "k-a", "André Souza", "(34) 99811-2020"),
+            linha(2, "k-b", "Carlos Mendes", "(34) 99321-4455"),
+            linha(2, "k-b", "Carlos Mendes", "99321-4455"),
+            // DDD diferente é outro número, mesmo com o resto igual.
+            linha(3, "k-c", "Paulo Freitas", "(34) 99876-1122"),
+            linha(3, "k-c", "Paulo Freitas", "(31) 99876-1122"),
+            linha(3, "k-c", "Paulo Freitas", "99876-1122"),
+        )
+
+        val contatos = lidos().contatos.associateBy { it.chave }
+
+        // Fica o número mais completo (o com DDD), qualquer que seja a ordem em que chegaram.
+        assertEquals(listOf("(34) 99811-2020"), contatos.getValue("k-a").numeros.map { it.numero })
+        assertEquals(listOf("(34) 99321-4455"), contatos.getValue("k-b").numeros.map { it.numero })
+        assertEquals(listOf("(34) 99876-1122", "(31) 99876-1122"), contatos.getValue("k-c").numeros.map { it.numero })
+    }
 }

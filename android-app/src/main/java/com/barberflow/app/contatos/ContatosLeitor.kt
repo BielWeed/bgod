@@ -3,7 +3,10 @@ package com.barberflow.app.contatos
 import android.content.ContentResolver
 import android.database.Cursor
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import com.barberflow.app.barbearia.MIN_PHONE_DIGITS
+import com.barberflow.app.barbearia.digitsOnly
 import com.barberflow.app.barbearia.phoneComparisonKey
+import com.barberflow.app.barbearia.phonesMatchForComparison
 import java.text.Collator
 import java.util.Locale
 import java.util.concurrent.CancellationException
@@ -40,6 +43,47 @@ internal data class ContatoCelular(
     val numeros: List<NumeroContato>,
 )
 
+/**
+ * O número no formato internacional que o celular calcula (`NORMALIZED_NUMBER`), só quando dá para confiar: começa com "+" e
+ * tem dígitos de um telefone. Serve apenas para COMPARAR: nunca é gravado nos contatos nem vira o telefone do cliente por si.
+ */
+internal fun numeroNormalizadoConfiavel(bruto: String?): String? {
+    val texto = bruto?.trim().orEmpty()
+    if (!texto.startsWith("+")) return null
+    if (digitsOnly(texto).length < MIN_PHONE_DIGITS) return null
+    return texto.takeIf { phoneComparisonKey(it).isNotEmpty() }
+}
+
+/** As formas de um número que o app sabe comparar: o que o dono vê (se der) e o normalizado confiável (se houver). */
+internal fun NumeroContato.formasParaComparar(): List<String> {
+    val formas = ArrayList<String>(2)
+    if (phoneComparisonKey(numero).isNotEmpty()) formas += numero
+    val normalizado = numeroNormalizadoConfiavel(numeroNormalizado)
+    if (normalizado != null && normalizado != numero) formas += normalizado
+    return formas
+}
+
+private fun NumeroContato.temDdd(): Boolean = formasParaComparar().any { phoneComparisonKey(it).length >= 10 }
+
+/** O mesmo telefone: alguma forma de um bate com alguma forma do outro (máscara, +55, 9º dígito, falta do DDD, operadora). */
+internal fun mesmoTelefone(a: NumeroContato, b: NumeroContato): Boolean {
+    val formasB = b.formasParaComparar()
+    return a.formasParaComparar().any { fa -> formasB.any { fb -> phonesMatchForComparison(fa, fb) } }
+}
+
+/**
+ * Põe [novo] na lista sem repetir telefone. Repetido: fica o que já estava, a não ser que ele não tenha DDD e o novo tenha
+ * (o mais completo vence, na mesma posição). Número sem nenhuma forma comparável não entra.
+ */
+internal fun juntarNumero(lista: MutableList<NumeroContato>, novo: NumeroContato) {
+    if (novo.formasParaComparar().isEmpty()) return
+    val i = lista.indexOfFirst { mesmoTelefone(it, novo) }
+    when {
+        i < 0 -> lista += novo
+        !lista[i].temDdd() && novo.temDdd() -> lista[i] = novo
+    }
+}
+
 internal sealed interface LeituraContatos {
     /** [truncado]: havia mais de [TETO_CONTATOS] contatos; ficam os primeiros pelo nome. */
     data class Lidos(val contatos: List<ContatoCelular>, val truncado: Boolean) : LeituraContatos
@@ -69,7 +113,6 @@ private val PROJECAO = arrayOf(
 
 private class PessoaEmLeitura(val contactId: Long, val chave: String, var nome: String) {
     val numeros = ArrayList<NumeroContato>()
-    val chavesDeNumero = HashSet<String>()
 }
 
 /**
@@ -102,7 +145,11 @@ internal class AndroidContatosFonte(
             ContatoCelular(pessoa.contactId, pessoa.chave, nome, pessoa.numeros.toList())
         }
         val ordenados = todos.sortedWith(porNome())
-        return LeituraContatos.Lidos(ordenados.take(TETO_CONTATOS), truncado = ordenados.size > TETO_CONTATOS)
+        // O corte nunca separa dois contatos com o mesmo nome: se visse só um, o reconhecimento ligaria o telefone dele
+        // à conversa que também é do outro.
+        var fim = minOf(TETO_CONTATOS, ordenados.size)
+        while (fim in 1 until ordenados.size && contactNameKey(ordenados[fim].nome) == contactNameKey(ordenados[fim - 1].nome)) fim++
+        return LeituraContatos.Lidos(ordenados.subList(0, fim).toList(), truncado = fim < ordenados.size)
     }
 
     private fun acumular(cursor: Cursor, pessoas: MutableMap<Long, PessoaEmLeitura>) {
@@ -121,15 +168,18 @@ internal class AndroidContatosFonte(
                 PessoaEmLeitura(id, chave, cursor.getString(iNome).orEmpty())
             }
             if (pessoa.nome.isBlank()) pessoa.nome = cursor.getString(iNome).orEmpty()
-            val numero = cursor.getString(iNumero)?.trim().orEmpty().ifEmpty { cursor.getString(iNormalizado)?.trim().orEmpty() }
-            // Número que o app não consegue comparar (sem dígitos, +55 quebrado) não serve para reconhecer nem guardar.
-            val comparacao = phoneComparisonKey(numero)
-            if (comparacao.isEmpty() || !pessoa.chavesDeNumero.add(comparacao)) continue
-            pessoa.numeros += NumeroContato(
-                numero = numero,
-                numeroNormalizado = cursor.getString(iNormalizado)?.trim()?.takeIf { it.isNotEmpty() },
-                tipo = if (cursor.isNull(iTipo)) Phone.TYPE_OTHER else cursor.getInt(iTipo),
-                rotulo = cursor.getString(iRotulo)?.trim()?.takeIf { it.isNotEmpty() },
+            val bruto = cursor.getString(iNumero)?.trim().orEmpty().ifEmpty { cursor.getString(iNormalizado)?.trim().orEmpty() }
+            val normalizado = numeroNormalizadoConfiavel(cursor.getString(iNormalizado))
+            // NUMBER que o app não entende (sem dígitos, +55 quebrado): vale o formato internacional, se o celular deu um bom.
+            val numero = if (phoneComparisonKey(bruto).isEmpty()) normalizado ?: continue else bruto
+            juntarNumero(
+                pessoa.numeros,
+                NumeroContato(
+                    numero = numero,
+                    numeroNormalizado = normalizado,
+                    tipo = if (cursor.isNull(iTipo)) Phone.TYPE_OTHER else cursor.getInt(iTipo),
+                    rotulo = cursor.getString(iRotulo)?.trim()?.takeIf { it.isNotEmpty() },
+                ),
             )
         }
     }

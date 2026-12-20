@@ -321,4 +321,67 @@ class ContatosReconhecimentoTest {
         // O teste só vale se houve casamentos de verdade, em vários formatos.
         assertTrue("achados=$achados", achados > 20)
     }
+
+    @Test
+    fun `operator code number is recognized through the normalized number`() {
+        val resultado = reconhecer(
+            ContatoCelular(1, "k-a", "Dedé", listOf(NumeroContato("015 34 99811-2020", "+5534998112020", 2, null))),
+            // O NUMBER já veio trocado pelo normalizado porque o original era recusado.
+            ContatoCelular(2, "k-b", "Dedé 2", listOf(NumeroContato("+5534998112020", "+5534998112020", 2, null))),
+        )
+
+        assertEquals(Reconhecimento.JaECliente("c-andre"), resultado[0].reconhecimento)
+        assertEquals(Reconhecimento.JaECliente("c-andre"), resultado[1].reconhecimento)
+    }
+
+    @Test
+    fun `normalized number never creates a match with the wrong area code`() {
+        val resultado = reconhecer(
+            // Operadora + DDD 31: o André é DDD 34.
+            ContatoCelular(1, "k-a", "Dedé", listOf(NumeroContato("015 31 99811-2020", "+5531998112020", 2, null))),
+            // Normalizado sem o "+" não vale, mesmo apontando para o telefone do André.
+            ContatoCelular(2, "k-b", "Dedé 2", listOf(NumeroContato("(31) 99811-2020", "5534998112020", 2, null))),
+            // Normalizado de outro país.
+            ContatoCelular(3, "k-c", "Dedé 3", listOf(NumeroContato("015 99811-2020", "+14155550143", 2, null))),
+        )
+
+        assertTrue(resultado.all { it.reconhecimento == Reconhecimento.Livre })
+    }
+
+    @Test
+    fun `same phone written two ways in one contact is not two numbers`() {
+        val resultado = reconhecer(
+            ContatoCelular(1, "k-a", "André (a)", listOf(NumeroContato("99811-2020", null, 2, null), NumeroContato("(34) 99811-2020", null, 2, null))),
+            ContatoCelular(2, "k-b", "André (b)", listOf(NumeroContato("(34) 99811-2020", null, 2, null), NumeroContato("015 34 99811-2020", "+5534998112020", 2, null))),
+            ContatoCelular(3, "k-c", "Paulo", listOf(NumeroContato("(34) 99811-2020", null, 2, null), NumeroContato("(31) 99811-2020", null, 2, null))),
+        )
+
+        assertFalse(resultado[0].doisNumeros)
+        assertFalse(resultado[1].doisNumeros)
+        assertTrue(resultado[2].doisNumeros)
+    }
+
+    @Test
+    fun `contact with a block marker brings the marker id without changing the category`() {
+        val marcadorDoCarlos = conversa(preBlockId("k-carlos"), "Carlos Mendes", visto = 0, bloqueada = true)
+        val marcadorDoAndre = conversa(preBlockId("cliente:c-andre"), "André Souza", clientId = "c-andre", visto = 0, bloqueada = true)
+        // Conversa de verdade com o mesmo id não é marcador (lastSeenAt maior que zero).
+        val conversaComIdDeMarcador = conversa(preBlockId("k-thiago"), "Thiago", visto = 10, bloqueada = true)
+
+        val resultado = reconhecer(
+            contato("k-carlos", "Carlos Mendes", "(34) 99321-4455"),
+            contato("k-andre", "André Souza", "(34) 99811-2020"),
+            contato("k-thiago", "Thiago", "(34) 99102-7744"),
+            contato("k-livre", "Fulano de Tal", "(34) 99000-0001"),
+            conversas = conversas + marcadorDoCarlos + marcadorDoAndre + conversaComIdDeMarcador,
+        )
+
+        assertEquals(preBlockId("k-carlos"), resultado[0].marcadorId)
+        assertEquals(Reconhecimento.Livre, resultado[0].reconhecimento)
+        // Quem já é cliente e foi bloqueado pelo cliente: o marcador tem a semente do cliente.
+        assertEquals(preBlockId("cliente:c-andre"), resultado[1].marcadorId)
+        assertEquals(Reconhecimento.JaECliente("c-andre"), resultado[1].reconhecimento)
+        assertEquals(null, resultado[2].marcadorId)
+        assertEquals(null, resultado[3].marcadorId)
+    }
 }

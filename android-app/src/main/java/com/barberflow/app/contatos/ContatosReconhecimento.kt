@@ -36,6 +36,8 @@ internal data class ContatoReconhecido(
      * de verdade em vez de criar um marcador.
      */
     val conversaId: String?,
+    /** Marcador de "bloquear antes de escrever" deste contato, se já existir. Não muda a categoria. */
+    val marcadorId: String?,
     /** "2 com este nome": outro contato tem o mesmo nome. */
     val nomeRepetido: Boolean,
     /** "2 números": o contato tem mais de um número diferente. */
@@ -73,13 +75,13 @@ private class ProcuraPorTelefone(clientes: List<ClientEntity>) {
 
     fun cliente(contato: ContatoCelular): ClientEntity? {
         var melhor: ClientEntity? = null
-        for (numero in contato.numeros) {
-            val chave = phoneComparisonKey(numero.numero)
+        for (forma in contato.numeros.flatMap { it.formasParaComparar() }) {
+            val chave = phoneComparisonKey(forma)
             if (chave.isEmpty()) continue
             val candidatos = if (chave.length < SUFIXO) todos else (porSufixo[sufixoDaChave(chave)].orEmpty() + curtos)
             for (cliente in candidatos) {
                 if (melhor != null && melhor.id <= cliente.id) continue
-                if (phonesMatchForComparison(cliente.phone, numero.numero)) melhor = cliente
+                if (phonesMatchForComparison(cliente.phone, forma)) melhor = cliente
             }
         }
         return melhor
@@ -112,6 +114,7 @@ internal fun reconhecerContatos(
         .filter { !isContactPreBlock(it) && isMatchableLabel(it.displayLabel) }
         .groupBy { contactNameKey(it.displayLabel) }
         .mapValues { (_, lista) -> lista.sortedBy { it.conversationId } }
+    val marcadores: Set<String> = conversas.filter { isContactPreBlock(it) }.map { it.conversationId }.toSet()
     val contatosPorNome: Map<String, Int> = contatos.groupingBy { contactNameKey(it.nome) }.eachCount()
 
     return contatos.map { contato ->
@@ -132,14 +135,31 @@ internal fun reconhecerContatos(
                 }
             }
         }
+        val clienteDoContato = when (reconhecimento) {
+            is Reconhecimento.JaECliente -> reconhecimento.clientId
+            is Reconhecimento.JaEClientePeloWhatsApp -> reconhecimento.clientId
+            else -> null
+        }
+        val marcadorId = if (marcadores.isEmpty()) null else {
+            preBlockId(contato.chave).takeIf { it in marcadores }
+                ?: clienteDoContato?.let { preBlockId("cliente:$it").takeIf { id -> id in marcadores } }
+        }
         ContatoReconhecido(
             contato = contato,
             reconhecimento = reconhecimento,
             conversaId = conversasDoNome.firstOrNull()?.conversationId,
+            marcadorId = marcadorId,
             nomeRepetido = repetido,
-            doisNumeros = contato.numeros.map { phoneComparisonKey(it.numero).ifEmpty { it.numero } }.toSet().size > 1,
+            doisNumeros = numerosDiferentes(contato) > 1,
         )
     }
+}
+
+/** Quantos telefones diferentes o contato tem (o mesmo telefone com e sem DDD, +55 ou operadora conta uma vez). */
+private fun numerosDiferentes(contato: ContatoCelular): Int {
+    val lista = ArrayList<NumeroContato>(contato.numeros.size)
+    for (numero in contato.numeros) juntarNumero(lista, numero)
+    return lista.size
 }
 
 /** Os números nas abas da lista. Todos e Já conversaram acompanham a busca; Escolhidos não (09b). */
