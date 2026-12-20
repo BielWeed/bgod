@@ -87,11 +87,11 @@ internal const val EXPORT_OUT_OF_MEMORY_MESSAGE =
 internal const val RESTORE_COMPLETE_MESSAGE =
     "Catálogo e agenda restaurados. Automação pausada; respostas antigas não serão reenviadas."
 internal const val RESTORE_PREFERENCES_CLEANUP_NOTICE =
-    "Catálogo e agenda restaurados. A automação permanece pausada, mas não foi possível limpar suas preferências. Confira o consentimento em Instalação › Conversas / Ligar o robô antes de reativar."
+    "Catálogo e agenda restaurados. A automação permanece pausada, mas não foi possível limpar suas preferências. Confira o consentimento em Instalação › Ligar o robô antes de reativar."
 internal const val ERASE_COMPLETE_MESSAGE =
     "Dados excluídos. Automação pausada e consentimento removido."
 internal const val ERASE_PREFERENCES_CLEANUP_NOTICE =
-    "Dados excluídos. A automação permanece pausada, mas não foi possível limpar suas preferências. Confira o consentimento em Instalação › Conversas / Ligar o robô antes de reativar."
+    "Dados excluídos. A automação permanece pausada, mas não foi possível limpar suas preferências. Confira o consentimento em Instalação › Ligar o robô antes de reativar."
 
 internal fun exportBackupFailureMessage(error: Throwable): String = when (error) {
     is OutOfMemoryError -> EXPORT_OUT_OF_MEMORY_MESSAGE

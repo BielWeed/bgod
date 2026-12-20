@@ -144,7 +144,7 @@ class RobotToggleTest {
 
         val resultado = ligar()
 
-        assertEquals(ResultadoRobo("Termine o passo a passo “Ligar o robô” aqui na Instalação.", aviso = true), resultado)
+        assertEquals(ResultadoRobo("Termine o passo a passo “Ligar o robô”.", aviso = true), resultado)
         assertTrue("continua pausado", settings.paused)
         assertEquals("quem não ligou não apaga os avisos nem as quedas", 2, RobotWatchState(context).disconnectedStrikes)
         assertTrue("sem ligar, nada de vigia", alarmes().isEmpty())
@@ -155,7 +155,7 @@ class RobotToggleTest {
         tudoPronto()
         Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners", "")
         val resultado = ligar()
-        assertEquals(ResultadoRobo("Termine o passo a passo “Ligar o robô” aqui na Instalação.", aviso = true), resultado)
+        assertEquals(ResultadoRobo("Termine o passo a passo “Ligar o robô”.", aviso = true), resultado)
         assertTrue(settings.paused)
         assertTrue(pedidosDeServico.isEmpty())
     }
@@ -198,7 +198,7 @@ class RobotToggleTest {
         instalarWhatsAppBusiness()
         settings.operationalEnabled = false
         settings.paused = true
-        assertEquals("Termine o passo a passo “Ligar o robô” aqui na Instalação.", ligar().mensagem)
+        assertEquals("Termine o passo a passo “Ligar o robô”.", ligar().mensagem)
     }
 
     @Test fun `turning on with listener disconnected unpauses and warns`() {

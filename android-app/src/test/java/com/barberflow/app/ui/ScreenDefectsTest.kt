@@ -190,6 +190,7 @@ class ScreenDefectsTest : ShellHarness() {
         val clientes = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
         clientes.shows("Maria")
         clientes.click("Maria")
+        clientes.click("Editar")
         clientes.shows("Editar cliente", "Salvar cliente")
         val clientesRotated = recreateActivity()
         clientesRotated.shows("Editar cliente", "Salvar cliente")
@@ -329,9 +330,10 @@ class ScreenDefectsTest : ShellHarness() {
 
         // 1) ClientesScreen
         val clientes = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
-        clientes.click("Novo cliente")
+        // Catálogo vazio: a tela não tem o botão flutuante, o caminho é "Cadastrar à mão".
+        clientes.click("Cadastrar à mão")
         clientes.shows("Adicionar cliente")
-        clientes.setText("Nome do cliente", "João")
+        clientes.setText("Nome", "João")
 
         for (invalid in listOf("abc", "1", "---")) {
             clientes.setText("Telefone", invalid)

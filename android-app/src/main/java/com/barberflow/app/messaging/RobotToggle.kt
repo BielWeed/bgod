@@ -52,7 +52,7 @@ internal suspend fun ligarRobo(context: Context): ResultadoRobo {
             MotivoNaoPodeLigarRobo.ANDROID_NAO_SUPORTADO -> UNSUPPORTED_ANDROID_ROBOT_MESSAGE
             MotivoNaoPodeLigarRobo.FALTA_ATIVACAO -> "Ative o aparelho primeiro."
             MotivoNaoPodeLigarRobo.FALTA_WHATSAPP_BUSINESS -> "Instale o WhatsApp Business para o robô responder."
-            MotivoNaoPodeLigarRobo.FALTA_PASSO_A_PASSO, null -> "Termine o passo a passo “Ligar o robô” aqui na Instalação."
+            MotivoNaoPodeLigarRobo.FALTA_PASSO_A_PASSO, null -> "Termine o passo a passo “Ligar o robô”."
         }
         return ResultadoRobo(texto, aviso = true)
     }

@@ -123,6 +123,14 @@ abstract class ClientesHarness {
         return activity
     }
 
+    /** Gira a tela: a activity é destruída e recriada com o estado salvo (`rememberSaveable`), como a rotação do aparelho. */
+    protected fun recriar() {
+        val aberto = checkNotNull(controller) { "nada aberto para recriar" }
+        aberto.recreate()
+        activity = aberto.get()
+        settle()
+    }
+
     protected val density: Float get() = activity.resources.displayMetrics.density
 
     /** Anda o relógio e esvazia a medida pendente do Compose (o Robolectric nunca desenha). Ver `ShellHarness.settle`. */

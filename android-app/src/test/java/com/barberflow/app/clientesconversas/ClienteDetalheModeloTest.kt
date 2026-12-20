@@ -210,6 +210,21 @@ class ClienteDetalheModeloTest {
     }
 
     @Test
+    fun `a marker plus an active conversation of the same client unblocks without asking`() {
+        // O marcador não é conversa de verdade: apagá-lo não muda nada para a conversa ativa. Sem este caso, trocar
+        // "bloqueada de verdade" por "qualquer bloqueada" no cálculo passava em todos os outros testes.
+        val diego = contato("Diego Costa", "Diego Costa")
+        val marcador = MessagingBindingEntity(
+            conversationId = preBlockId("cliente:${diego.id}"), displayLabel = "Diego Costa", clientId = diego.id, paused = true,
+            lastSeenAt = 0L, blocked = true, pausedAt = 0L,
+        )
+        val ativa = conversa("d1", "Diego Costa", diego.id)
+        val d = detalhe(Mundo(listOf(diego), listOf(marcador, ativa)), "Diego Costa")
+        assertEquals("o marcador continua sendo oferecido para desbloquear", listOf(marcador.conversationId), d.desbloquearConversaIds)
+        assertFalse(d.desbloquearPedeConfirmacao)
+    }
+
+    @Test
     fun `two active conversations show two lines each with corrigir and bloquear blocks both`() {
         val marcos = cliente("Marcos Silva", "(34) 99633-1290")
         val a = conversa("m1", "Marcos", marcos.id, paused = true)

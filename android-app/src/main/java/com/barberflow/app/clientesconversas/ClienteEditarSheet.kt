@@ -109,7 +109,9 @@ internal fun ClienteEditarSheet(
     onUsarCliente: (String) -> Unit,
 ) {
     val ocupadoAgora by rememberUpdatedState(host.busy)
-    val nomeInicial = cliente?.name.orEmpty()
+    // O nome de quando a folha abriu: se o robô renomear o cliente enquanto a folha está aberta, salvar só o telefone não pode
+    // desfazer o nome novo (mergeEditedClient compara o nome enviado com ESTE, não com o que o banco tem agora).
+    val nomeInicial = rememberSaveable(cliente?.id) { cliente?.name.orEmpty() }
     var nome by rememberSaveable { mutableStateOf(nomeInicial) }
     var telefone by rememberSaveable { mutableStateOf(cliente?.phone.orEmpty()) }
     var erroNome by rememberSaveable { mutableStateOf(false) }

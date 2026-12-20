@@ -222,4 +222,16 @@ internal object ClientesTextos {
     // ---- Faixa depois de bloquear (03d)
     fun bloqueadoAviso(nome: String): String = "$nome bloqueado."
     const val DESFAZER = "Desfazer"
+
+    // ---- Tela Clientes: busca, cartão "Esperando o barbeiro" e faixa Desfazer
+    const val DESCRICAO_BUSCA = "Buscar cliente por nome ou telefone"
+    const val LIMPAR_BUSCA = "Limpar busca"
+    const val SEM_RESULTADO_TITULO = "Nenhum cliente encontrado"
+    const val SEM_RESULTADO_TEXTO = "Tente buscar por outro nome ou número de telefone."
+    fun esperandoTitulo(quantos: Int): String = "Esperando o barbeiro ($quantos)"
+    const val ESPERANDO_AJUDA = "Pediram para falar com uma pessoa. O robô não responde eles até você devolver."
+    const val ESPERANDO_JA_NAO = "Essa conversa já não está esperando o barbeiro."
+    const val AGUARDE_COPIA = "Espere a cópia ou o apagamento de dados terminar e tente de novo."
+    const val BLOQUEIO_DESFEITO = "Bloqueio desfeito."
+    const val DESFAZER_RECUSADO = "Não deu para desfazer: a conversa mudou nesse meio tempo. Se quiser, desbloqueie pela pessoa."
 }
