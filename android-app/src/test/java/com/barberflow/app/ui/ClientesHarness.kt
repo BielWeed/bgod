@@ -158,6 +158,18 @@ abstract class ClientesHarness {
 
     protected fun allNodes(): List<SemanticsNode> = roots().flatMap { it.walk().toList() }
 
+    /** A árvore SEM fundir os filhos: aqui cada texto é um nó próprio (com o layout, a caixa e as linhas dele). */
+    @OptIn(InternalComposeUiApi::class)
+    protected fun allUnmergedNodes(): List<SemanticsNode> =
+        windows().mapNotNull { findRoot(it)?.semanticsOwner?.unmergedRootSemanticsNode }.flatMap { it.walk().toList() }
+
+    /** O nó de texto próprio (árvore sem fundir) com este texto exato cuja caixa fica DENTRO de [dentro]. */
+    protected fun unmergedTextInside(texto: String, dentro: androidx.compose.ui.geometry.Rect): SemanticsNode =
+        allUnmergedNodes().firstOrNull { no ->
+            no.config.getOrNull(SemanticsProperties.Text).orEmpty().singleOrNull()?.text == texto &&
+                no.boundsInRoot.center.let { it.x in dentro.left..dentro.right && it.y in dentro.top..dentro.bottom }
+        } ?: error("nenhum texto '$texto' dentro de $dentro")
+
     protected fun texts(): List<String> =
         allNodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { text -> text.text } }
 
