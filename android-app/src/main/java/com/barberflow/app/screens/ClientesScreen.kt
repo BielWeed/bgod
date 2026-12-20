@@ -42,8 +42,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +66,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -115,9 +120,12 @@ import com.barberflow.app.messaging.desligarRobo
 import com.barberflow.app.messaging.ligarRobo
 import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.ui.FeedbackNotice
+import com.barberflow.app.ui.LocalFeedbackBottomReserve
 import com.barberflow.app.ui.shell.TabHeader
 import com.barberflow.app.ui.theme.BarberColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private const val CLOCK_REFRESH_MS = 30_000L
 private val CLIENTS_LIST_HORIZONTAL_PADDING = 24.dp
@@ -207,6 +215,8 @@ internal fun ClientesTela(db: AppDatabase, data: AppData, host: ScreenHost, robo
     // O desfazer vive só na memória (ver FotoBloqueio): quem gira a tela ou fecha o app perde a faixa, e isso é o certo.
     var aviso by remember { mutableStateOf<String?>(null) }
     var fotos by remember { mutableStateOf<List<FotoBloqueio>>(emptyList()) }
+    // Muda a cada bloqueio: dois bloqueios com o MESMO texto ("Bruno Lima bloqueado.") são dois avisos, cada um com os seus 10 s.
+    var avisoId by remember { mutableIntStateOf(0) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var nowEpochMs by remember { mutableLongStateOf(clientesNowEpochMs()) }
@@ -238,6 +248,15 @@ internal fun ClientesTela(db: AppDatabase, data: AppData, host: ScreenHost, robo
             filtro = filtro,
             busca = query,
         )
+    }
+    // Sem nenhum cadastrado nem bloqueado os filtros somem (só há "Nenhum cliente ainda"): quem estava num filtro quando isso
+    // aconteceu (desbloqueou o último bloqueado) voltaria a ver uma lista vazia sem chips para sair dela. Só depois de os
+    // dados chegarem: ao girar a tela eles vêm vazios por um instante e isto apagaria o filtro escolhido.
+    LaunchedEffect(carregando, modelo.mostraFiltros, filtro) {
+        if (!carregando && !modelo.mostraFiltros && filtro != FiltroClientes.TODOS) {
+            filtro = FiltroClientes.TODOS
+            queEscreveramAberto = false
+        }
     }
     // Quem pediu o barbeiro e está parado esperando: cartão no topo. Um cliente pode ter mais de uma conversa.
     val waiting = remember(data.messagingBindings, data.conversations, data.clients, nowEpochMs) {
@@ -288,6 +307,15 @@ internal fun ClientesTela(db: AppDatabase, data: AppData, host: ScreenHost, robo
         editarClienteId = null
         editarAberto = true
     }
+
+    // O aviso geral do host (FeedbackBanner) sobe acima da faixa Desfazer em vez de cobri-la: a tela diz quanto ocupa no pé.
+    val reservaDoPe = LocalFeedbackBottomReserve.current
+    val densidade = LocalDensity.current
+    var alturaDoPePx by remember { mutableIntStateOf(0) }
+    // Lido AQUI (e não dentro do SideEffect) para a tela recompor quando a faixa entra, sai ou muda de altura.
+    val reservaAgora = if (aviso != null) with(densidade) { alturaDoPePx.toDp() } + 8.dp else 0.dp
+    SideEffect { reservaDoPe?.value = reservaAgora }
+    DisposableEffect(reservaDoPe) { onDispose { reservaDoPe?.value = 0.dp } }
 
     val fontScale = LocalDensity.current.fontScale
     val cardBackgroundColor = MaterialTheme.colorScheme.surface
@@ -395,10 +423,13 @@ internal fun ClientesTela(db: AppDatabase, data: AppData, host: ScreenHost, robo
             }
 
             if (modelo.vazio == null) {
-                val estranhos = if (queEscreveramAberto) modelo.queEscreveram else modelo.queEscreveramNoResumo
+                // Buscando, todos os que escreveram e batem com a busca aparecem (o contador "N resultados" os inclui) e o atalho
+                // "Ver todos" não faz sentido.
+                val buscando = query.isNotBlank()
+                val estranhos = if (queEscreveramAberto || buscando) modelo.queEscreveram else modelo.queEscreveramNoResumo
                 val itens = buildList {
                     estranhos.forEach { add(ItemCartao.Pessoa(it)) }
-                    modelo.verTodos?.let { add(ItemCartao.Atalho(if (queEscreveramAberto) ClientesTextos.MOSTRAR_MENOS else it, abrir = !queEscreveramAberto)) }
+                    modelo.verTodos?.takeUnless { buscando }?.let { add(ItemCartao.Atalho(if (queEscreveramAberto) ClientesTextos.MOSTRAR_MENOS else it, abrir = !queEscreveramAberto)) }
                     modelo.linhas.forEach { add(ItemCartao.Pessoa(it)) }
                 }
                 itemsIndexed(
@@ -470,11 +501,19 @@ internal fun ClientesTela(db: AppDatabase, data: AppData, host: ScreenHost, robo
         if (modelo.vazio != VazioClientes.TODOS || aviso != null) {
             FabOuAvisoDesfazer(
                 aviso = aviso,
+                avisoId = avisoId,
+                ocupado = host.busy,
                 onDesfazer = {
                     val paraDesfazer = fotos
-                    aviso = null
-                    fotos = emptyList()
+                    // A faixa só sai quando o host de fato RODA o bloco: se havia outra gravação em andamento o toque é recusado em
+                    // silêncio, e apagar a faixa antes deixaria a pessoa bloqueada sem aviso e sem como desfazer.
                     host.execute {
+                        withContext(Dispatchers.Main) {
+                            if (fotos === paraDesfazer) {
+                                aviso = null
+                                fotos = emptyList()
+                            }
+                        }
                         if (acoes.desfazerBloqueios(paraDesfazer, clientesNowEpochMs())) {
                             ClientesTextos.BLOQUEIO_DESFEITO
                         } else {
@@ -497,7 +536,8 @@ internal fun ClientesTela(db: AppDatabase, data: AppData, host: ScreenHost, robo
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(start = CLIENTS_LIST_HORIZONTAL_PADDING, end = CLIENTS_LIST_HORIZONTAL_PADDING, bottom = 16.dp),
+                    .padding(start = CLIENTS_LIST_HORIZONTAL_PADDING, end = CLIENTS_LIST_HORIZONTAL_PADDING, bottom = 16.dp)
+                    .onSizeChanged { alturaDoPePx = it.height },
             )
         }
     }
@@ -532,6 +572,7 @@ internal fun ClientesTela(db: AppDatabase, data: AppData, host: ScreenHost, robo
             onBloqueou = { texto, bloqueadas ->
                 aviso = texto
                 fotos = bloqueadas
+                avisoId++
             },
             // "Bloquear antes de escrever" só nasce com a leitura dos contatos (T12/T13): sem o gancho o botão não aparece.
             onBloquearAntes = null,
@@ -539,26 +580,29 @@ internal fun ClientesTela(db: AppDatabase, data: AppData, host: ScreenHost, robo
     }
 
     if (editarAberto && (editarClienteId == null || clienteEmEdicao != null)) {
-        ClienteEditarSheet(
-            cliente = clienteEmEdicao,
-            clientes = data.clients,
-            nomeNoWhatsApp = clienteEmEdicao?.let { nomeNoWhatsAppDe(it, data.messagingBindings) },
-            remocao = clienteEmEdicao?.let { podeRemoverDe(it.id, data.appointments, nowEpochMs) } ?: PodeRemover.Pode,
-            zone = data.zone,
-            db = db,
-            acoes = acoes,
-            host = host,
-            onFechar = {
-                editarAberto = false
-                editarClienteId = null
-            },
-            onUsarCliente = { nome ->
-                query = nome
-                filtro = FiltroClientes.TODOS
-                editarAberto = false
-                editarClienteId = null
-            },
-        )
+        // Uma folha por cliente (ou a de "novo"): o rascunho digitado numa não pode aparecer na outra.
+        key(editarClienteId ?: "novo") {
+            ClienteEditarSheet(
+                cliente = clienteEmEdicao,
+                clientes = data.clients,
+                nomeNoWhatsApp = clienteEmEdicao?.let { nomeNoWhatsAppDe(it, data.messagingBindings) },
+                remocao = clienteEmEdicao?.let { podeRemoverDe(it.id, data.appointments, nowEpochMs) } ?: PodeRemover.Pode,
+                zone = data.zone,
+                db = db,
+                acoes = acoes,
+                host = host,
+                onFechar = {
+                    editarAberto = false
+                    editarClienteId = null
+                },
+                onUsarCliente = { nome ->
+                    query = nome
+                    filtro = FiltroClientes.TODOS
+                    editarAberto = false
+                    editarClienteId = null
+                },
+            )
+        }
     }
 }
 

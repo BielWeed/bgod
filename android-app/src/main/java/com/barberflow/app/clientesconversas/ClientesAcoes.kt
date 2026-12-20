@@ -5,6 +5,7 @@ import com.barberflow.app.contatos.contactDisplayName
 import com.barberflow.app.contatos.isContactPreBlock
 import com.barberflow.app.contatos.isMatchableLabel
 import com.barberflow.app.contatos.preBlockId
+import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.ClientEntity
@@ -16,8 +17,11 @@ import com.barberflow.app.messaging.nextGeneration
 /**
  * O que o dono tinha antes de bloquear, guardado SÓ em memória para "Desfazer" (a faixa de 03d some em segundos).
  * Nunca vai para o disco: quem fecha o app perde o desfazer, e isso é o certo.
+ *
+ * [menu] é o menu numerado que o robô tinha mandado ("1 = Remarcar..."): o bloqueio o apaga junto com a sessão, e sem ele o "1"
+ * do cliente depois do Desfazer não teria a que se referir.
  */
-internal class FotoBloqueio(val binding: MessagingBindingEntity, val session: ConversationSessionEntity?)
+internal class FotoBloqueio(val binding: MessagingBindingEntity, val session: ConversationSessionEntity?, val menu: ConversationMenuEntity? = null)
 
 /** Por que um cliente pode ou não ser removido (D4: qualquer linha de horário, de qualquer estado, impede). */
 internal sealed interface PodeRemover {
@@ -80,7 +84,7 @@ class ClientesAcoes(
             for (id in ids.distinct()) {
                 val binding = dao.messagingBinding(id) ?: continue
                 if (binding.blocked) continue
-                val foto = FotoBloqueio(binding, dao.conversation(id))
+                val foto = FotoBloqueio(binding, dao.conversation(id), db.menus().get(id))
                 // O ConversationBindings interno não avisa ninguém (ver [religarELimpar]): o aviso é nosso, depois da transação.
                 if (ConversationBindings(db).block(id)) bloqueadas += foto
             }
@@ -99,7 +103,7 @@ class ClientesAcoes(
      * (desbloquear e bloquear de novo mudam a geração), mesmo cliente, cliente ainda existe e ninguém FORA do grupo
      * ficou com ele. Qualquer dúvida em qualquer uma recusa o grupo todo e não muda nada: o dono pode desbloquear à mão.
      *
-     * O que NÃO volta: o aviso do celular que o bloqueio tirou, o menu e as mensagens pendentes canceladas (eram
+     * O que NÃO volta: o aviso do celular que o bloqueio tirou e as mensagens pendentes canceladas (eram
      * respostas a uma conversa que o dono acabou de cortar; mandá-las agora seria o robô falando fora de hora).
      * A pausa de 1 hora volta com a hora ORIGINAL: se já passou, o robô retoma sozinho na próxima mensagem.
      */
@@ -137,8 +141,11 @@ class ClientesAcoes(
                 lastProcessedAt = atual.lastProcessedAt.coerceAtMost(now),
             ),
         )
-        val sessao = foto.session ?: return
-        if (dao.conversation(atual.conversationId) == null && dao.client(sessao.clientId) != null) dao.saveConversation(sessao)
+        val sessao = foto.session
+        if (sessao != null && dao.conversation(atual.conversationId) == null && dao.client(sessao.clientId) != null) dao.saveConversation(sessao)
+        // O menu volta com a mesma regra da sessão (só se não existir) e só junto de uma sessão: menu sem sessão não tem a que servir.
+        val menu = foto.menu
+        if (menu != null && db.menus().get(atual.conversationId) == null && dao.conversation(atual.conversationId) != null) db.menus().save(menu)
     }
 
     /**

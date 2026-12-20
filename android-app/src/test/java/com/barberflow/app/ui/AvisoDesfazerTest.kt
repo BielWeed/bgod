@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
@@ -32,6 +33,8 @@ import kotlin.coroutines.cancellation.CancellationException
 @Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
 class AvisoDesfazerTest : ClientesHarness() {
     private var aviso by mutableStateOf<String?>(null)
+    private var avisoId by mutableStateOf(0)
+    private var ocupado by mutableStateOf(false)
     private var desfez = 0
     private var sumiu = 0
 
@@ -59,6 +62,8 @@ class AvisoDesfazerTest : ClientesHarness() {
     private fun espaco(escala: Float? = null) = mostrar(fontScale = escala) {
         FabOuAvisoDesfazer(
             aviso = aviso,
+            avisoId = avisoId,
+            ocupado = ocupado,
             onDesfazer = { desfez++ },
             onSumir = { sumiu++ },
             fab = { Text("Novo cliente") },
@@ -127,6 +132,40 @@ class AvisoDesfazerTest : ClientesHarness() {
         mostra("Felipe Ramos bloqueado.")
         passaOTempo(1)
         assertEquals(1, sumiu)
+    }
+
+    @Test
+    fun `a second block with the very same text restarts the ten seconds`() {
+        aviso = "Bruno Lima bloqueado."
+        espaco()
+        assertEquals(1, esperas.size)
+        // O mesmo texto (o dono bloqueou, desfez por fora e bloqueou de novo): só o contador do aviso muda.
+        avisoId += 1
+        settle()
+        assertEquals("a espera do primeiro foi cancelada e a do segundo começou", 1, canceladas)
+        assertEquals(2, esperas.size)
+        passaOTempo(0) // o portão do primeiro já foi cancelado: abrir não faz nada
+        assertEquals("o tempo do primeiro não apaga o aviso do segundo", 0, sumiu)
+        passaOTempo(1)
+        assertEquals(1, sumiu)
+    }
+
+    @Test
+    fun `while another save is running undo is off and does nothing, and it comes back afterwards`() {
+        aviso = "Bruno Lima bloqueado."
+        ocupado = true
+        espaco()
+        assertTrue("o Desfazer fica desligado enquanto há outra gravação", clickableWithText("Desfazer").config.contains(SemanticsProperties.Disabled))
+        // Desligado pode nem expor a ação de toque; se expuser (o leitor de tela chama), o código também recusa.
+        clickableWithText("Desfazer").config.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
+        settle()
+        assertEquals("o toque durante outra gravação não chega ao dono do aviso", 0, desfez)
+        mostra("Bruno Lima bloqueado.", "Desfazer")
+        ocupado = false
+        settle()
+        assertTrue("terminou a outra gravação: volta a valer", !clickableWithText("Desfazer").config.contains(SemanticsProperties.Disabled))
+        tocar(clickableWithText("Desfazer"), "Desfazer")
+        assertEquals(1, desfez)
     }
 
     @Test

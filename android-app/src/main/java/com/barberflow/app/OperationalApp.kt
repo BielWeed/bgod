@@ -48,6 +48,7 @@ import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackBanner
 import com.barberflow.app.ui.FeedbackKind
 import com.barberflow.app.ui.FeedbackNotice
+import com.barberflow.app.ui.LocalFeedbackBottomReserve
 import com.barberflow.app.ui.feedbackAutoDismissMs
 import com.barberflow.app.ui.operationalExecute
 import com.barberflow.app.ui.parseFeedbackKind
@@ -494,6 +495,8 @@ internal fun OperationalApp(
     val tabStates = rememberSaveableStateHolder()
     // Exportar, restaurar ou apagar em andamento: o voltar (Android e seta) não tira o usuário da Cópia de segurança no meio.
     val backBlocked = busy && destination == Destination.InstalacaoItem(InstallItem.COPIA)
+    // A tela aberta pode ocupar o pé (a faixa Desfazer de Clientes): o aviso geral sobe esse tanto em vez de cobri-la.
+    val feedbackBottomReserve = remember { mutableStateOf(0.dp) }
     AppShell(state = nav, onStateChange = onShellStateChange, backBlocked = backBlocked) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -509,7 +512,7 @@ internal fun OperationalApp(
                 is Destination.Tab -> tabStates.SaveableStateProvider("tab-${destination.tab.name}") { when (destination.tab) {
                     MainTab.HOJE -> HojeScreen(db, data, host)
                     MainTab.AGENDA -> AgendaScreen(db, data, host)
-                    MainTab.CLIENTES -> ClientesScreen(db, data, host)
+                    MainTab.CLIENTES -> CompositionLocalProvider(LocalFeedbackBottomReserve provides feedbackBottomReserve) { ClientesScreen(db, data, host) }
                     MainTab.BARBEARIA -> BarbeariaScreen(db, data, host, nav.barbeariaSection, barbeariaSectionRequest)
                 } }
                 is Destination.NovoAgendamento -> NovoAgendamentoScreen(db, data, host, destination, onBack = { nav.onBack()?.let(go) })
@@ -549,7 +552,7 @@ internal fun OperationalApp(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .imePadding()
-                        .padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
+                        .padding(start = 24.dp, end = 24.dp, bottom = 16.dp + feedbackBottomReserve.value),
                 )
             }
         }

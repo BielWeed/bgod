@@ -1,5 +1,6 @@
 package com.barberflow.app.ui
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.barberflow.app.clientesconversas.ClientesTextos
@@ -342,4 +343,118 @@ class ClientesScreenTest : ClientesTelaHarness() {
         assertTrue("o bloqueio continua valendo", binding(conversaBruno.conversationId)!!.blocked)
         mostra("Novo cliente")
     }
+
+    // ---- Correções da revisão do T7 ------------------------------------------------------------------------------------------
+
+    @Test
+    fun `unblocking the last blocked stranger with nobody registered brings todos back instead of an empty blocked filter`() {
+        semear(conversas = listOf(estranhoBloqueado))
+        abrirTela()
+        clicar("Bloqueados")
+        mostra("+55 34 98811-0022", "Bloquear dos contatos")
+        clicar("+55 34 98811-0022")
+        clicar("Desbloquear")
+        esperar("desbloqueou") { binding(estranhoBloqueado.conversationId)?.blocked == false }
+        // Sem cadastrado nem bloqueado os filtros somem: a tela tem de voltar para Todos, com a pessoa à vista.
+        esperar("a tela voltou para Todos") { texts().contains("Buscar por nome ou telefone") }
+        mostra("+55 34 98811-0022")
+        naoMostra("Ninguém bloqueado", "Bloquear dos contatos")
+        assertNull("os filtros sumiram porque não há o que filtrar", nodeWithDescriptionOrNull("Todos"))
+    }
+
+    @Test
+    fun `rotation with the blocked filter chosen keeps it while the data is still loading`() {
+        semear(listOf(andre, rodrigo), listOf(conversaAndre, conversaRodrigo))
+        abrirTela()
+        clicar("Bloqueados")
+        mostra("Rodrigo Alves")
+        // Depois de girar a tela os dados chegam vazios por um instante: o filtro escolhido não pode ser apagado por isso.
+        dados = lerDados(carregado = false).copy(clients = emptyList(), messagingBindings = emptyList(), conversations = emptyList())
+        recriar()
+        dados = lerDados()
+        settle()
+        assertTrue("o filtro continua em Bloqueados", filtroSelecionado("Bloqueados, 1") == true)
+    }
+
+    private fun bloquearBruno() {
+        clicar("Bruno Lima")
+        clicar("Bloquear")
+        clicar("Bloquear")
+        esperar("o bloqueio foi gravado") { binding(conversaBruno.conversationId)?.blocked == true }
+        esperar("a faixa apareceu") { texts().contains("Desfazer") }
+    }
+
+    private fun desfazerEstaDesligado(): Boolean =
+        clickableWithText("Desfazer").config.contains(SemanticsProperties.Disabled)
+
+    @Test
+    fun `while another save is running the undo strip stays, is off, and works when the save ends`() {
+        semearElenco()
+        abrirTela()
+        bloquearBruno()
+        ocupado = true
+        settle()
+        assertTrue("desligado enquanto há outra gravação", desfazerEstaDesligado())
+        clickableWithText("Desfazer").config.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
+        settle()
+        mostra("Bruno Lima bloqueado.", "Desfazer")
+        assertTrue("nada foi desfeito", binding(conversaBruno.conversationId)!!.blocked)
+        ocupado = false
+        settle()
+        clicar("Desfazer")
+        esperar("desfez") { binding(conversaBruno.conversationId)?.blocked == false }
+        esperar("a faixa saiu") { !texts().contains("Desfazer") }
+    }
+
+    @Test
+    fun `an undo tap the host drops keeps the strip so the person is never left blocked without a way back`() {
+        semearElenco()
+        abrirTela()
+        bloquearBruno()
+        descartaBlocos = true
+        clicar("Desfazer")
+        mostra("Bruno Lima bloqueado.", "Desfazer")
+        assertTrue("o bloqueio continua", binding(conversaBruno.conversationId)!!.blocked)
+        // A outra gravação termina: o Desfazer volta a valer e agora o host roda o bloco.
+        descartaBlocos = false
+        ocupado = true
+        settle()
+        ocupado = false
+        settle()
+        clicar("Desfazer")
+        esperar("desfez") { binding(conversaBruno.conversationId)?.blocked == false }
+        esperar("a faixa saiu depois de rodar") { !texts().contains("Desfazer") }
+    }
+
+    @Test
+    fun `searching in todos shows every stranger that matches and the counter agrees with the list`() {
+        val rafaelA = conversa("e1", "Rafael Dias", null, lastSeenAt = at("09:05"))
+        val rafaelB = conversa("e2", "Rafael Souza", null, lastSeenAt = at("09:01"))
+        val rafaelC = conversa("e3", "Rafael Lima", null, lastSeenAt = at("08:30"))
+        semear(listOf(andre), listOf(conversaAndre, rafaelA, rafaelB, rafaelC))
+        abrirTela()
+        mostra("Ver todos que escreveram (3)")
+        buscar("Rafael")
+        mostra("3 resultados em Todos", "Rafael Dias", "Rafael Souza", "Rafael Lima")
+        naoMostra("Ver todos que escreveram (3)", "André Souza")
+        buscar("")
+        mostra("Ver todos que escreveram (3)", "André Souza")
+        naoMostra("Rafael Souza")
+    }
+
+    @Test
+    fun `a draft typed in one edit sheet never leaks into the sheet for another client or a new one`() {
+        semear(listOf(andre), listOf(conversaAndre))
+        abrirTela()
+        clicar("André Souza")
+        clicar("Editar")
+        mostra("Editar cliente")
+        digitar("Nome", "Rascunho que não é do próximo")
+        // O botão por baixo da folha, chamado direto (como um leitor de tela poderia): a folha de "novo" tem de nascer limpa.
+        clicar("Novo cliente")
+        mostra("Adicionar cliente")
+        assertEquals("o rascunho do outro cliente não vaza", "", valorDoCampoNome())
+    }
+
+    private fun valorDoCampoNome(): String = valorDoCampo("Nome")
 }

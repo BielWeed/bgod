@@ -7,12 +7,19 @@ import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.contatos.isContactPreBlock
 import com.barberflow.app.contatos.preBlockId
 import com.barberflow.app.conversation.ConversationMenuEntity
+import com.barberflow.app.conversation.PersistentConversationCoordinator
+import com.barberflow.app.conversation.Step
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.AppointmentEntity
+import com.barberflow.app.data.BookingStore
+import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.data.OutboxEntity
+import com.barberflow.app.data.ProfessionalEntity
+import com.barberflow.app.data.ServiceEntity
+import com.barberflow.app.data.WorkingHoursEntity
 import com.barberflow.app.messaging.ConversationBindings
 import com.barberflow.app.messaging.ConversationDisplayState
 import com.barberflow.app.messaging.conversationDisplayState
@@ -77,7 +84,7 @@ class ClientesAcoesTest {
     private suspend fun fotografar(id: String): FotoBloqueio? = db.withTransaction {
         val binding = dao.messagingBinding(id) ?: return@withTransaction null
         if (binding.blocked) return@withTransaction null
-        FotoBloqueio(binding, dao.conversation(id))
+        FotoBloqueio(binding, dao.conversation(id), db.menus().get(id))
     }
     private val clientes get() = db.clientesDao()
 
@@ -551,6 +558,60 @@ class ClientesAcoesTest {
         assertFalse(bruno.blocked)
         assertEquals(at("08:58"), bruno.pausedAt)
         assertEquals(sessaoBruno, dao.conversation(brunoId))
+    }
+
+    @Test
+    fun `block with photo keeps the menu in the same transaction and undo puts it back only when none exists`() = runBlocking {
+        dao.saveClient(cliente("c-bruno", "Bruno Lima", "34997023344"))
+        dao.saveMessagingBinding(conversa(brunoId, "Bruno Lima", "c-bruno"))
+        dao.saveConversation(sessao(brunoId, "c-bruno", "SERVICE", at("08:50")))
+        val menu = ConversationMenuEntity(brunoId, "TIME", "{\"items\":[]}", at("08:50"))
+        db.menus().save(menu)
+
+        val fotos = acoes.bloquearComFotos(listOf(brunoId))
+        assertEquals("a foto leva o menu que o bloqueio apagou", menu, fotos.single().menu)
+        assertNull(db.menus().get(brunoId))
+
+        assertTrue(acoes.desfazerBloqueios(fotos, at("09:12")))
+        assertEquals("o desfazer devolve o menu", menu, db.menus().get(brunoId))
+
+        // Se já existe um menu (o robô falou de novo antes), o do desfazer NÃO o sobrescreve.
+        val fotos2 = acoes.bloquearComFotos(listOf(brunoId))
+        assertNull(db.menus().get(brunoId))
+        val novoMenu = menu.copy(itemsJson = "{\"items\":[1]}", createdAt = at("09:13"))
+        db.menus().save(novoMenu)
+        assertTrue(acoes.desfazerBloqueios(fotos2, at("09:14")))
+        assertEquals(novoMenu, db.menus().get(brunoId))
+    }
+
+    @Test
+    fun `undo after block lets the clients 1 on the menu follow the same flow as before`() = runBlocking {
+        val agora = java.time.Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
+        val minuto = 60_000L
+        dao.saveSettings(BotSettingsEntity(paused = false))
+        dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
+        dao.saveProfessional(ProfessionalEntity("barber", "João"))
+        dao.saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 9 * 60, 18 * 60))
+        dao.saveClient(cliente("c-bruno", "Bruno Lima", "34997023344"))
+        dao.saveMessagingBinding(conversa(brunoId, "Bruno Lima", "c-bruno"))
+        assertTrue(BookingStore(db).reserve(AppointmentEntity("mine", "c-bruno", "barber", "cut", agora + 60 * minuto, agora + 90 * minuto, "CONFIRMED")))
+        val coordinator = PersistentConversationCoordinator(db)
+        var evento = 0
+        suspend fun enviar(texto: String) = coordinator.process("evento${evento++}", brunoId, "c-bruno", texto, agora)
+
+        enviar("agendamentos")
+        val menuAntes = requireNotNull(db.menus().get(brunoId))
+
+        val fotos = acoes.bloquearComFotos(listOf(brunoId))
+        assertNull("o bloqueio apaga o menu", db.menus().get(brunoId))
+        assertTrue(acoes.desfazerBloqueios(fotos, agora + 1_000L))
+        assertEquals(menuAntes, db.menus().get(brunoId))
+
+        // O "1" válido do cliente escolhe o primeiro agendamento e o "2" arma o cancelamento, como sem o bloqueio no meio.
+        val primeiro = enviar("1")
+        assertFalse("não pode dizer que o agendamento sumiu: ${primeiro.reply}", primeiro.reply.orEmpty().contains("não encontrado"))
+        assertEquals(Step.REVIEW, enviar("2").session.step)
+        assertEquals("CONFIRMED", requireNotNull(dao.appointment("mine")).status)
     }
 
     @Test

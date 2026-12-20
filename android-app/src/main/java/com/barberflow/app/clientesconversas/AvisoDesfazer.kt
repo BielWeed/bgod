@@ -13,6 +13,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,7 +38,9 @@ internal const val AVISO_DESFAZER_MS = 10_000L
  * O lugar do botão flutuante "Novo cliente": mostra o botão, ou, enquanto houver [aviso], a faixa "Bruno Lima bloqueado.
  * Desfazer" NO LUGAR dele (tela 03d), para nada cobrir a última pessoa da lista. Quem usa decide quando o aviso entra e sai:
  * [onSumir] vem depois de [AVISO_DESFAZER_MS], [onDesfazer] vem do toque, e depois de qualquer um dos dois o dono do aviso
- * o troca ou o apaga (a faixa não se apaga sozinha ao desfazer).
+ * o troca ou o apaga (a faixa não se apaga sozinha ao desfazer). [avisoId] muda a cada bloqueio: um segundo bloqueio com o
+ * MESMO texto reinicia os 10 s em vez de herdar o cronômetro do primeiro. [ocupado] (há outra gravação em andamento)
+ * desliga o Desfazer: tocar nele agora não faria nada e o dono perderia a chance.
  */
 @Composable
 internal fun FabOuAvisoDesfazer(
@@ -46,17 +49,22 @@ internal fun FabOuAvisoDesfazer(
     onSumir: () -> Unit,
     fab: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    avisoId: Int = 0,
+    ocupado: Boolean = false,
     esperar: suspend (Long) -> Unit = { delay(it) },
 ) {
     Box(modifier) {
         if (aviso != null) {
-            AvisoDesfazer(
-                mensagem = aviso,
-                onDesfazer = onDesfazer,
-                onSumir = onSumir,
-                modifier = Modifier.fillMaxWidth(),
-                esperar = esperar,
-            )
+            key(avisoId) {
+                AvisoDesfazer(
+                    mensagem = aviso,
+                    onDesfazer = onDesfazer,
+                    onSumir = onSumir,
+                    modifier = Modifier.fillMaxWidth(),
+                    ocupado = ocupado,
+                    esperar = esperar,
+                )
+            }
         } else {
             Box(Modifier.align(Alignment.CenterEnd)) { fab() }
         }
@@ -67,7 +75,8 @@ internal fun FabOuAvisoDesfazer(
  * A faixa escura com a mensagem e o Desfazer. O leitor de tela anuncia a mensagem quando ela aparece (liveRegion). Uma
  * mensagem nova reinicia a contagem: quem foi bloqueado por último ganha os seus 10 s inteiros. Com o serviço de acessibilidade
  * ligado o tempo cresce, como no Snackbar do Material. [esperar] é o relógio (só o teste troca). O Desfazer tem 48 dp de toque e só vale uma vez por aviso: duas batidas
- * seguidas não desfazem duas vezes.
+ * seguidas não desfazem duas vezes. Com [ocupado] ele fica desligado; se a gravação que ocupava terminar e a faixa ainda
+ * estiver aí (o toque foi recusado), ele volta a valer.
  */
 @Composable
 internal fun AvisoDesfazer(
@@ -75,12 +84,15 @@ internal fun AvisoDesfazer(
     onDesfazer: () -> Unit,
     onSumir: () -> Unit,
     modifier: Modifier = Modifier,
+    ocupado: Boolean = false,
     esperar: suspend (Long) -> Unit = { delay(it) },
 ) {
     val cores = MaterialTheme.colorScheme
     val sumir by rememberUpdatedState(onSumir)
     val acessibilidade = LocalAccessibilityManager.current
     var usado by remember(mensagem) { mutableStateOf(false) }
+    // Um toque que o host recusou (já havia outra gravação) deixa a faixa no ar: quando a fila esvazia ela volta a valer.
+    LaunchedEffect(ocupado) { if (!ocupado) usado = false }
     LaunchedEffect(mensagem) {
         val espera = acessibilidade?.calculateRecommendedTimeoutMillis(
             AVISO_DESFAZER_MS,
@@ -113,9 +125,9 @@ internal fun AvisoDesfazer(
             Box(
                 modifier = Modifier
                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                    .clickable(enabled = !usado, role = Role.Button) {
+                    .clickable(enabled = !usado && !ocupado, role = Role.Button) {
                         // Também aqui, não só no enabled: duas batidas no mesmo quadro chegam antes de a tela recompor.
-                        if (!usado) {
+                        if (!usado && !ocupado) {
                             usado = true
                             onDesfazer()
                         }
@@ -126,7 +138,7 @@ internal fun AvisoDesfazer(
                 Text(
                     text = ClientesTextos.DESFAZER,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                    color = cores.primaryContainer,
+                    color = cores.primaryContainer.copy(alpha = if (ocupado) 0.5f else 1f),
                 )
             }
         }

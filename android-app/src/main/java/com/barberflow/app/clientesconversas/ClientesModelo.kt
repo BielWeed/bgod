@@ -320,7 +320,7 @@ private fun pessoaCliente(
         dataVisita = visita.first,
         dataVisitaHoje = visita.second,
         dataConversa = dataDaConversa(maisRecente, now, zone),
-        busca = conversas.map { contactDisplayName(it.displayLabel) },
+        busca = conversas.map { contactDisplayName(it.displayLabel) }.filterNot { it.startsWith("wa:", ignoreCase = true) },
     )
 }
 
@@ -343,7 +343,8 @@ private fun pessoaSemCadastro(binding: MessagingBindingEntity, estado: ConversaE
         dataVisita = null,
         dataVisitaHoje = false,
         dataConversa = dataDaConversa(binding.lastSeenAt, now, zone),
-        busca = listOf(rotulo),
+        // O que a tela mostra ("Contato"), nunca o rótulo cru "wa:…": buscar pelo código técnico acharia quem a tela não nomeia.
+        busca = listOf(nome),
     )
 }
 

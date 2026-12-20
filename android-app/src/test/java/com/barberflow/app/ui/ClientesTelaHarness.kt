@@ -37,11 +37,15 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
     protected val destinos = CopyOnWriteArrayList<Destination>()
     protected var escopoTela = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** Liga o que o host de verdade faz quando já há outra gravação em andamento: o bloco é jogado fora em silêncio. */
+    protected var descartaBlocos = false
+
     @Before
     fun abreTela() {
         escopoTela = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         robo = robotLigado()
         dados = null
+        descartaBlocos = false
     }
 
     @After
@@ -73,7 +77,7 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
     internal fun hostTela() = ScreenHost(
         busy = ocupado,
         execute = { bloco ->
-            escopoTela.launch {
+            if (!descartaBlocos) escopoTela.launch {
                 runCatching { bloco() }
                     .onSuccess { mensagens += it }
                     .onFailure { avisosDoTopo += it.message.orEmpty() }

@@ -236,6 +236,20 @@ class ClientesModeloTest {
     }
 
     @Test
+    fun `search never matches the raw wa code of a conversation the screen shows as contato`() {
+        val semNome = conversa("e9", "wa:" + "9".repeat(20), null, at("09:01"))
+        val m = montar(conversas = listOf(semNome), busca = "")
+        assertEquals("a tela chama de Contato", listOf("Contato"), m.queEscreveram.map { it.nome })
+        // Buscar o código técnico não acha ninguém; buscar o que a tela mostra, acha.
+        assertEquals(emptyList<String>(), montar(conversas = listOf(semNome), busca = "wa:999").queEscreveram.map { it.nome })
+        assertEquals(listOf("Contato"), montar(conversas = listOf(semNome), busca = "contato").queEscreveram.map { it.nome })
+        // O mesmo vale para a conversa técnica de um cliente: ele se acha pelo nome e telefone, não por "wa:".
+        val clienteComCodigo = conversa("e8", "wa:" + "8".repeat(20), cid("André Souza"), at("09:01"))
+        assertEquals(emptyList<String>(), nomes(montar(conversas = listOf(clienteComCodigo), busca = "wa:888")))
+        assertEquals(listOf("André Souza"), nomes(montar(conversas = listOf(clienteComCodigo), busca = "andré")))
+    }
+
+    @Test
     fun `read error hides numbers in filters`() {
         val m = montar(erro = true)
         assertEquals(VazioClientes.ERRO, m.vazio)
