@@ -423,6 +423,14 @@ class RobotWatchdogTest {
         assertEquals(1, alarms().size)
     }
 
+    @Test fun `a late alarm is measured in the robot diary even though the receiver clears the tick time first`() {
+        context.getSharedPreferences("robot_diary", Context.MODE_PRIVATE).edit().clear().commit()
+        RobotWatchState(context).nextTickAt = System.currentTimeMillis() - 20 * 60_000L
+        RobotWatchdogReceiver().onReceive(context, Intent(RobotWatchdog.ACTION_TICK))
+        val late = RobotDiary(context).events().single { it.type == RobotDiary.VIGIA_ATRASOU }
+        assertTrue("atraso de ~20 min medido, veio ${late.value}", late.value in 19 * 60_000L..21 * 60_000L)
+    }
+
     @Test fun `boot and package replaced arm the watchdog and start the keep-alive when the robot is configured`() {
         for (action in listOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) {
             shadowOf(alarmManager).scheduledAlarms.clear()

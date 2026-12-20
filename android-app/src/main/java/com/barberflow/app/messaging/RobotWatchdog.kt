@@ -113,13 +113,14 @@ internal object RobotWatchdog {
     }
 
     /** Uma rodada do vigia. Roda FORA da thread principal. Nunca lança. */
-    fun run(context: Context) {
+    fun run(context: Context, expectedTickAt: Long? = null) {
         val app = context.applicationContext
         var robotActive = false
         try {
             val currentTime = clock()
             val watchState = RobotWatchState(app, now = clock)
-            val expectedAt = watchState.nextTickAt
+            // O recebedor do alarme já zerou o carimbo e passa o valor lido antes; chamada direta lê aqui.
+            val expectedAt = expectedTickAt ?: watchState.nextTickAt
             // O alarme que disparou esta rodada já foi consumido: zera o carimbo para ensureArmed saber que não há outro.
             watchState.nextTickAt = 0L
             // Sinal de vida: só se a instância viva do serviço NESTE processo está conectada (marca em memória, nunca disco).
@@ -309,8 +310,14 @@ internal object RobotWatchdog {
 class RobotWatchdogReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
+        // Hora prevista deste alarme, lida antes de zerar abaixo: o diário mede quanto o Android atrasou o vigia.
+        val expectedAt = if (action == RobotWatchdog.ACTION_TICK) {
+            try { RobotWatchState(context).nextTickAt } catch (_: Exception) { 0L }
+        } else {
+            0L
+        }
         val work: () -> Unit = when (action) {
-            RobotWatchdog.ACTION_TICK -> { { RobotWatchdog.run(context) } }
+            RobotWatchdog.ACTION_TICK -> { { RobotWatchdog.run(context, expectedAt) } }
             Intent.ACTION_BOOT_COMPLETED -> { { RobotWatchdog.onBootOrUpdate(context, rebooted = true) } }
             Intent.ACTION_MY_PACKAGE_REPLACED -> { { RobotWatchdog.onBootOrUpdate(context) } }
             else -> return
