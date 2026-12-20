@@ -210,9 +210,9 @@ class PersistentConversationCoordinator(
         }
         val preferences = dao.conversationPreferences() ?: ConversationPreferencesEntity()
         val withEmojis = ConversationStyles.usesDecorativeEmojis(preferences.stylePresetId)
-        val engine = ConversationEngine(menuQuestion = text("menu_question"))
         // WhatsApp automation always operates through numbered menus (menusOnly column retained in Room).
         val menusOnly = true
+        val engine = ConversationEngine(menuQuestion = text("menu_question"), menusOnly = menusOnly)
         val timedOut = stored != null && now - stored.updatedAt > preferences.timeoutMinutes * 60_000L
         val expired = timedOut && current.step != Step.COMPLETE
         val pendingPrompt = if (preservePendingPrompt && stored != null && !timedOut) {
@@ -1064,7 +1064,10 @@ class PersistentConversationCoordinator(
         }
         return Transition(
             Session(step = Step.START),
-            "Não é possível remarcar este agendamento porque $reason. Você pode cancelar o horário pelo menu ou digitar *atendente* para falar com a barbearia." + menusFooter(menusOnly),
+            "Não é possível remarcar este agendamento porque $reason. " +
+                (if (menusOnly) "Volte ao menu principal: escolha *2* para cancelar o horário ou *3* para falar com a barbearia."
+                else "Você pode cancelar o horário pelo menu ou digitar *atendente* para falar com a barbearia.") +
+                menusFooter(menusOnly),
         )
     }
 
@@ -1219,10 +1222,14 @@ class PersistentConversationCoordinator(
                         extractFirstName(fullName)?.let { put("name", it) }
                     }
                 }
-                return Transition(session.copy(step = Step.COMPLETE), styledText("cancelled_details", preferences, values), messageKey = "cancelled")
+                return Transition(session.copy(step = Step.COMPLETE), styledText(if (menusOnly) "cancelled_details_menus" else "cancelled_details", preferences, values), messageKey = "cancelled")
             }
             db.menus().delete(conversationId)
-            return Transition(Session(step = Step.START), "Não foi possível cancelar. Consulte seus agendamentos.${menusFooter(menusOnly)}")
+            return Transition(
+                Session(step = Step.START),
+                (if (menusOnly) "Não foi possível cancelar. Para consultar seus agendamentos, escolha *2* no menu principal."
+                else "Não foi possível cancelar. Consulte seus agendamentos.") + menusFooter(menusOnly),
+            )
         }
         inactiveRescheduleRefusal(conversationId, target.serviceId, target.professionalId, menusOnly)?.let { return it }
         val startsAt = slot(session.date, session.time)
@@ -1269,7 +1276,7 @@ class PersistentConversationCoordinator(
         }
         return Transition(
             session.copy(step = Step.COMPLETE),
-            styledText("rescheduled_details", preferences, detailsValues),
+            styledText("rescheduled_details", preferences, detailsValues) + menusFooter(menusOnly),
             messageKey = "rescheduled",
         )
     }
@@ -1404,7 +1411,7 @@ class PersistentConversationCoordinator(
                         put("pix", preferences.pixKey.trim())
                     }
                 }
-                val details = styledText("confirmed_details", preferences, detailsValues)
+                val details = styledText(if (menusOnly) "confirmed_details_menus" else "confirmed_details", preferences, detailsValues)
                 return Transition(session.copy(step = Step.COMPLETE, professional = professional.id), details, messageKey = "confirmed")
             }
         }
@@ -1511,7 +1518,7 @@ class PersistentConversationCoordinator(
             db.menus().delete(id)
             return Transition(
                 Session(step = Step.START),
-                "Nenhum serviço disponível no momento. Digite *atendente* para pedir ajuda." + menusFooter(menusOnly),
+                "Nenhum serviço disponível no momento. ${MenuCopy.helpHint(menusOnly)}" + menusFooter(menusOnly),
             )
         }
         saveMenu(id, now, menu)
@@ -1538,7 +1545,7 @@ class PersistentConversationCoordinator(
             db.menus().delete(id)
             return Transition(
                 Session(step = Step.START),
-                "Nenhum profissional disponível no momento. Digite *atendente* para pedir ajuda." + menusFooter(menusOnly),
+                "Nenhum profissional disponível no momento. ${MenuCopy.helpHint(menusOnly)}" + menusFooter(menusOnly),
             )
         }
         saveMenu(id, now, menu)
@@ -1619,7 +1626,7 @@ class PersistentConversationCoordinator(
                 Session(step = Step.START),
                 joinBlocks(
                     prefix.orEmpty(),
-                    "Nenhum dia disponível nos próximos 7 dias. Digite *atendente* para pedir ajuda." + menusFooter(menusOnly),
+                    "Nenhum dia disponível nos próximos 7 dias. ${MenuCopy.helpHint(menusOnly)}" + menusFooter(menusOnly),
                 ),
                 menuRendered = true,
             )
@@ -1857,7 +1864,7 @@ class PersistentConversationCoordinator(
     private suspend fun appointmentsMenu(id: String, clientId: String, now: Long, menusOnly: Boolean, page: Int = 0): Transition {
         if (businessZone() == null) {
             db.menus().delete(id)
-            return Transition(Session(), "O estabelecimento precisa conferir seu fuso horário. Digite *atendente* para pedir ajuda.")
+            return Transition(Session(), "O estabelecimento precisa conferir seu fuso horário. ${MenuCopy.helpHint(menusOnly)}${menusFooter(menusOnly)}")
         }
         val bookings = db.dao().upcoming(clientId, now)
         val menu = buildAppointmentsSnapshot(bookings, page)
@@ -1874,7 +1881,8 @@ class PersistentConversationCoordinator(
             joinBlocks(
                 menu.lines(),
                 instruction +
-                    (if (bookings.size > 20) "\nExibindo os primeiros 20. Fale com o atendente para consultar os demais." else "") +
+                    (if (bookings.size <= 20) "" else if (menusOnly) "\nExibindo os primeiros 20. Para consultar os demais, fale com o atendente: escolha *3* no menu principal."
+                    else "\nExibindo os primeiros 20. Fale com o atendente para consultar os demais.") +
                     menusFooter(menusOnly),
             )
         }
@@ -1891,7 +1899,8 @@ class PersistentConversationCoordinator(
         db.menus().delete(id)
         return Transition(
             Session(step = Step.START),
-            "Esse agendamento mudou ou não está disponível. Digite agendamentos para consultar a lista atualizada.${menusFooter(menusOnly)}",
+            (if (menusOnly) "Esse agendamento mudou ou não está disponível. Para ver a lista atualizada, escolha *2* no menu principal."
+            else "Esse agendamento mudou ou não está disponível. Digite agendamentos para consultar a lista atualizada.") + menusFooter(menusOnly),
         )
     }
     private fun serviceChoice(value: ServiceEntity) = MenuChoice(

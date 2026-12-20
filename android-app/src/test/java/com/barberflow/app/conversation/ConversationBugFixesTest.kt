@@ -147,7 +147,7 @@ class ConversationBugFixesTest {
         assertEquals(Step.START, refusedService.session.step)
         assertNull(db.menus().get("chat-svc"))
         assertTrue(refusedService.reply!!.contains("cancelar", ignoreCase = true))
-        assertTrue(refusedService.reply!!.contains("*atendente*"))
+        assertTrue(refusedService.reply!!.contains("*3* para falar com a barbearia"))
         assertTrue(refusedService.reply!!.contains("0️⃣ Menu principal"))
 
         // Próximo "0" volta limpo ao menu principal.
@@ -165,7 +165,7 @@ class ConversationBugFixesTest {
         assertEquals(Step.START, refusedProf.session.step)
         assertNull(db.menus().get("chat-prof"))
         assertTrue(refusedProf.reply!!.contains("cancelar", ignoreCase = true))
-        assertTrue(refusedProf.reply!!.contains("*atendente*"))
+        assertTrue(refusedProf.reply!!.contains("*3* para falar com a barbearia"))
         assertTrue(refusedProf.reply!!.contains("0️⃣ Menu principal"))
 
         // Cancelar esse mesmo agendamento continua funcionando normalmente.
