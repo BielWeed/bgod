@@ -1,5 +1,6 @@
 package com.barberflow.app.messaging
 
+import com.barberflow.app.contatos.reconhecerNaPrimeiraMensagem
 import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.conversation.OutboxSend
 import kotlinx.coroutines.currentCoroutineContext
@@ -67,6 +68,9 @@ class ConversationBindings(
         val current = dao.messagingBinding(id)
         if (current != null && current.lastSeenAt > now) return@withTransaction
         dao.pruneUnknownBindings(now - 7 * 86_400_000L)
+        // Conversa que o app ainda não conhece: reconhece quem o dono já trouxe ou bloqueou pelo nome. Antes da cota, porque
+        // quem nasce ligado ou bloqueado não é um desconhecido e não ocupa vaga.
+        if (current == null && reconhecerNaPrimeiraMensagem(db, id, label.take(120), now)) return@withTransaction
         if (current == null && dao.unknownBindingCount() >= 100) return@withTransaction
         val incomingLabel = label.take(120)
         val preservedLabel = if (
