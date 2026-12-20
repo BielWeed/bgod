@@ -1,22 +1,14 @@
 package com.barberflow.app.ui
 
 import android.annotation.SuppressLint
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.instalacao.ERRO_ABRIR_AJUSTE_BATERIA
 import com.barberflow.app.instalacao.KEY_PASSO2_FEITO
 import com.barberflow.app.instalacao.PREFS_BATERIA
-import com.barberflow.app.instalacao.SAMSUNG_ACTIVITY_TYPE_NEVER_SLEEPING
-import com.barberflow.app.instalacao.SAMSUNG_DEVICE_CARE_PACKAGE
-import com.barberflow.app.instalacao.SAMSUNG_EXTRA_ACTIVITY_TYPE
-import com.barberflow.app.instalacao.SAMSUNG_NEVER_SLEEPING_ACTION
-import com.barberflow.app.instalacao.XIAOMI_AUTOSTART_ACTIVITY
-import com.barberflow.app.instalacao.XIAOMI_SECURITY_CENTER_PACKAGE
 import com.barberflow.app.instalacao.bateriaManufacturerProvider
 import com.barberflow.app.instalacao.directBatteryExemptionEnabled
 import com.barberflow.app.instalacao.intentsLiberacaoBateria
@@ -82,9 +74,6 @@ class BateriaScreenTest : ShellHarness() {
             val powerManager = context.getSystemService(PowerManager::class.java)
             shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, true)
             bateriaManufacturerProvider = { "Xiaomi" }
-            shadowOf(context.packageManager).addActivityIfNotPresent(
-                ComponentName(XIAOMI_SECURITY_CENTER_PACKAGE, XIAOMI_AUTOSTART_ACTIVITY),
-            )
             settingsActivityLauncher = { _, intent ->
                 tried += intent
                 if (intent.component?.packageName == "com.miui.securitycenter") {
