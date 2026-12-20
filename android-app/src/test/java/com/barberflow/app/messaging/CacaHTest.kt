@@ -339,7 +339,6 @@ class CacaHTest : BarberWaitingTestBase() {
         }
     }
 
-    @Ignore("caca H: defeito extra 4 reproduzido, aguardando correcao")
     @Test fun `caca H extra4 - restore - a pause that fails before writing leaves the robot memory alone`() = runBlocking {
         var resets = 0
         val hook: () -> Unit = { resets++ }
@@ -360,7 +359,6 @@ class CacaHTest : BarberWaitingTestBase() {
         }
     }
 
-    @Ignore("caca H: defeito extra 4 reproduzido, aguardando correcao")
     @Test fun `caca H extra4 - erase all - a pause that fails before writing leaves the robot memory alone`() = runBlocking {
         var resets = 0
         val hook: () -> Unit = { resets++ }
