@@ -116,7 +116,9 @@ private fun destinoDoMotivo(robot: RobotStatus): Destination =
 
 private val CARTAO_CHAVE = RoundedCornerShape(28.dp)
 private val CARTAO_ATENCAO = RoundedCornerShape(20.dp)
-private const val DESCRICAO_CHAVE = "Robô para todos"
+
+/** Desta escala de letra para cima (2x é a maior do Android) o Resolver desce para baixo do motivo. É o mesmo limiar de `ClienteLinha`. */
+private const val ESCALA_RESOLVER_EMBAIXO = 1.6f
 
 /**
  * O robô geral no topo de Clientes. Burro de propósito: recebe o estado pronto e devolve o toque. Desligar SEMPRE pergunta
@@ -225,7 +227,7 @@ private fun CartaoDaChave(
                 modifier = Modifier
                     .sizeIn(minWidth = 52.dp, minHeight = 48.dp)
                     .toggleable(value = ligada, enabled = habilitada, role = Role.Switch, onValueChange = onMudar)
-                    .semantics { contentDescription = DESCRICAO_CHAVE },
+                    .semantics { contentDescription = ClientesTextos.DESCRICAO_CHAVE },
                 contentAlignment = Alignment.Center,
             ) {
                 Switch(
@@ -262,6 +264,9 @@ private fun CartaoFaltaPasso(
 ) {
     val cores = MaterialTheme.colorScheme
     val alturaDaLinha = with(LocalDensity.current) { LINHA_MOTIVO.toDp() }
+    // Letra muito grande: o botão desce para baixo do motivo, senão o texto fica só com a sobra da linha e parte "notificações".
+    val empilha = LocalDensity.current.fontScale >= ESCALA_RESOLVER_EMBAIXO
+    val destino = estado.resolver
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = CARTAO_ATENCAO,
@@ -283,32 +288,14 @@ private fun CartaoFaltaPasso(
                     color = cores.onSurface,
                     modifier = Modifier.weight(1f).padding(vertical = 4.dp),
                 )
-                val destino = estado.resolver
-                if (destino != null) {
+                if (destino != null && !empilha) {
                     Spacer(Modifier.width(12.dp))
-                    Box(
-                        modifier = Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .clickable(enabled = !busy, role = Role.Button) { onResolver(destino) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Surface(
-                            modifier = Modifier.heightIn(min = 40.dp),
-                            shape = RoundedCornerShape(20.dp),
-                            color = cores.surface,
-                            border = BorderStroke(1.5.dp, BarberColors.WaitingBorder),
-                        ) {
-                            Box(Modifier.padding(horizontal = 24.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = ClientesTextos.BOTAO_RESOLVER,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = BarberColors.WaitingText,
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                    }
+                    BotaoResolver(destino, busy, onResolver)
                 }
+            }
+            if (destino != null && empilha) {
+                // Alinhado com o texto do motivo (ponto de 8 dp + vão de 8 dp).
+                Box(Modifier.padding(start = 16.dp)) { BotaoResolver(destino, busy, onResolver) }
             }
             if (estado.podeDesligar) {
                 Row(
@@ -332,6 +319,34 @@ private fun CartaoFaltaPasso(
                         modifier = Modifier.padding(end = 8.dp),
                     )
                 }
+            }
+        }
+    }
+}
+
+/** O Resolver: pílula de 40 dp desenhada, com área de toque de 48 dp. */
+@Composable
+private fun BotaoResolver(destino: Destination, busy: Boolean, onResolver: (Destination) -> Unit) {
+    val cores = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .clickable(enabled = !busy, role = Role.Button) { onResolver(destino) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier = Modifier.heightIn(min = 40.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = cores.surface,
+            border = BorderStroke(1.5.dp, BarberColors.WaitingBorder),
+        ) {
+            Box(Modifier.padding(horizontal = 24.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    text = ClientesTextos.BOTAO_RESOLVER,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = BarberColors.WaitingText,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }

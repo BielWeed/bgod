@@ -202,6 +202,57 @@ class RoboGeralCardTest : ClientesHarness() {
         assertTrue("a chave precisa de 48dp; veio ${chave.heightDp()} x ${chave.widthDp()}", chave.heightDp() >= 48f && chave.widthDp() >= 48f)
     }
 
+    /** As palavras que uma quebra de linha partiu no meio: o fim de uma linha cai entre duas letras, sem espaço nem hífen. */
+    private fun palavrasCortadas(layout: TextLayoutResult, texto: String): List<String> {
+        val cortadas = mutableListOf<String>()
+        for (linha in 0 until layout.lineCount - 1) {
+            val fim = layout.getLineEnd(linha)
+            if (fim in 1 until texto.length && texto[fim - 1].isLetterOrDigit() && texto[fim].isLetterOrDigit()) {
+                val comeco = texto.lastIndexOf(' ', fim - 1) + 1
+                val termino = texto.indexOf(' ', fim).let { if (it < 0) texto.length else it }
+                cortadas += texto.substring(comeco, termino)
+            }
+        }
+        return cortadas
+    }
+
+    private val motivoReal = "Falta liberar as notificações no passo a passo."
+
+    @Test
+    fun `missing step at 2x stacks resolver under the reason and cuts no word`() {
+        cartaEm(2f, RoboGeralEstado.FaltaPasso(motivoReal, Destination.RoboGuia, podeDesligar = true))
+        val layout = layoutDo(motivoReal)
+        assertEquals("nenhuma palavra do motivo é partida no meio", emptyList<String>(), palavrasCortadas(layout, motivoReal))
+        assertFalse("nenhuma linha é cortada", layout.didOverflowHeight || layout.didOverflowWidth)
+        val motivo = nodeWithText(motivoReal)
+        val resolver = clickableWithText("Resolver")
+        assertTrue(
+            "em 2x o Resolver fica embaixo do motivo: motivo termina em ${motivo.boundsInRoot.bottom}, botão começa em ${resolver.boundsInRoot.top}",
+            resolver.boundsInRoot.top >= motivo.boundsInRoot.bottom - 1f,
+        )
+        assertTrue("o Resolver tem 48dp; veio ${resolver.heightDp()} x ${resolver.widthDp()}", resolver.heightDp() >= 48f && resolver.widthDp() >= 48f)
+        val link = clickableWithText("Desligar o robô")
+        assertTrue("o link tem 48dp; veio ${link.heightDp()}", link.heightDp() >= 48f)
+        capturar("t5a-01c-fonte-2x")
+        clicar("Resolver")
+        assertEquals(listOf<Destination>(Destination.RoboGuia), resolveu)
+    }
+
+    @Test
+    fun `missing step at 1_3x keeps resolver beside the reason and cuts no word`() {
+        cartaEm(1.3f, RoboGeralEstado.FaltaPasso(motivoReal, Destination.RoboGuia, podeDesligar = true))
+        val layout = layoutDo(motivoReal)
+        assertEquals(emptyList<String>(), palavrasCortadas(layout, motivoReal))
+        val motivo = nodeWithText(motivoReal)
+        val resolver = clickableWithText("Resolver")
+        assertTrue(
+            "em 1,3x o Resolver continua ao lado do motivo: botão começa em ${resolver.boundsInRoot.top}, motivo termina em ${motivo.boundsInRoot.bottom}",
+            resolver.boundsInRoot.top < motivo.boundsInRoot.bottom,
+        )
+        assertTrue("o Resolver tem 48dp; veio ${resolver.heightDp()} x ${resolver.widthDp()}", resolver.heightDp() >= 48f && resolver.widthDp() >= 48f)
+        capturar("t5a-01c-fonte-1-3x")
+    }
+
     // ---- O estado sai da MESMA regra da Instalação (RobotStatus), sem inventar motivo.
     private fun robo(
         licensed: Boolean = true,

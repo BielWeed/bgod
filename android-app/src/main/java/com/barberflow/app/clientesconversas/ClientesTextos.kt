@@ -21,6 +21,8 @@ internal object ClientesTextos {
         1 -> "1 CADASTRADO"
         else -> "$total CADASTRADOS"
     }
+    /** O que o leitor de tela fala na chave do robô geral. */
+    const val DESCRICAO_CHAVE = "Robô para todos"
     const val ROBO_LIGADO = "Robô ligado"
     fun roboLigadoAtendendo(agora: Int): String = if (agora <= 0) ROBO_LIGADO else "Robô ligado · atendendo $agora agora"
     const val ROBO_DESLIGADO = "Robô desligado para todos"
