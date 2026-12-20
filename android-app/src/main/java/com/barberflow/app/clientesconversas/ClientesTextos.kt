@@ -1,0 +1,174 @@
+package com.barberflow.app.clientesconversas
+
+/**
+ * "Pediu o barbeiro" volta sozinho depois de 1 hora? NÃO. A espera sem prazo foi decisão do dono em 18/12/2026: o robô só
+ * volta quando o dono devolve. A tela mostra essa verdade. A tarefa opcional T-R (só com OK do dono) muda o robô e liga
+ * esta chave; é o único lugar que muda no texto.
+ */
+internal const val PEDIDO_BARBEIRO_VOLTA_SOZINHO = false
+
+/**
+ * TODOS os textos fixos da tela Clientes com conversas, copiados do desenho (docs/design/2026-12-clientes-conversas,
+ * `fonte/telas.py`). É a fonte única: o Salão em Dia e a Adega Flow trocam só este arquivo ao portar. O que muda com o
+ * dado (nome, hora, contagem) é função; o resto é constante. Hora é sempre "HH:mm", já formatada por quem chama.
+ */
+internal object ClientesTextos {
+    const val CANCELAR = "Cancelar"
+
+    // ---- Topo: cabeçalho e robô geral (telas 01 a 01d, 05b)
+    fun cadastrados(total: Int): String = when (total) {
+        0 -> "NENHUM CADASTRADO"
+        1 -> "1 CADASTRADO"
+        else -> "$total CADASTRADOS"
+    }
+    const val ROBO_LIGADO = "Robô ligado"
+    fun roboLigadoAtendendo(agora: Int): String = if (agora <= 0) ROBO_LIGADO else "Robô ligado · atendendo $agora agora"
+    const val ROBO_DESLIGADO = "Robô desligado para todos"
+    const val ROBO_CONFERINDO = "Conferindo…"
+    const val BOTAO_RESOLVER = "Resolver"
+    const val LINK_DESLIGAR_ROBO = "Desligar o robô"
+    const val DESLIGAR_TITULO = "Desligar o robô para todos?"
+    const val DESLIGAR_MENSAGEM =
+        "Ninguém recebe resposta do robô até você ligar de novo. Para parar só uma pessoa, toque nela na lista."
+    const val DESLIGAR_CONFIRMAR = "Desligar"
+
+    // ---- Busca, filtros e atalhos
+    const val BUSCA_TODOS = "Buscar por nome ou telefone"
+    const val BUSCA_COM_VOCE = "Buscar em Com você"
+    const val BUSCA_BLOQUEADOS = "Buscar em Bloqueados"
+    const val FILTRO_TODOS = "Todos"
+    const val FILTRO_COM_VOCE = "Com você"
+    const val FILTRO_BLOQUEADOS = "Bloqueados"
+
+    /** Descrição para leitor de tela: "Com você, 6". Sem número (erro de leitura) é só o nome do filtro. */
+    fun filtroDescricao(nome: String, quantos: Int?): String = if (quantos == null) nome else "$nome, $quantos"
+    fun resultadosEm(quantos: Int, filtro: String): String =
+        if (quantos == 1) "1 resultado em $filtro" else "$quantos resultados em $filtro"
+    const val LINK_TRAZER_DOS_CONTATOS = "Trazer dos contatos"
+    const val LINK_BLOQUEAR_DOS_CONTATOS = "Bloquear dos contatos"
+    const val BOTAO_CADASTRAR_A_MAO = "Cadastrar à mão"
+    const val BOTAO_NOVO_CLIENTE = "Novo cliente"
+    const val BLOQUEADOS_LEGENDA = "O robô não responde estas pessoas."
+
+    // ---- Quem escreveu e não é cliente (D3, D6)
+    fun verTodosQueEscreveram(quantos: Int): String = "Ver todos que escreveram ($quantos)"
+    const val MOSTRAR_MENOS = "Mostrar menos"
+
+    /** [quando]: "há 5 min", "ontem", "às 08:40". */
+    fun escreveuNaoECliente(quando: String): String = "Escreveu $quando · não é cliente"
+
+    // ---- Origem e datas da linha do cliente
+    const val ORIGEM_MANUAL = "Cadastrado por você"
+    const val ORIGEM_ROBO = "Cadastrado pelo robô"
+    const val ORIGEM_CONTATOS = "Trazido dos contatos"
+    const val AINDA_NAO_VEIO = "Ainda não veio"
+    fun ultimaVisita(data: String): String = "Última visita $data"
+    fun veio(data: String): String = "Veio $data"
+    fun escreveuEm(data: String): String = "Escreveu $data"
+
+    // ---- Telas vazias e erro (01e, 02c, 03b, 02d)
+    const val VAZIO_TODOS_TITULO = "Nenhum cliente ainda"
+    const val VAZIO_TODOS_TEXTO = "Traga os clientes dos contatos do celular. Quem escrever no WhatsApp, o robô cadastra sozinho."
+    const val VAZIO_COM_VOCE_TITULO = "Ninguém esperando você"
+    const val VAZIO_COM_VOCE_TEXTO = "O robô está cuidando de todas as conversas."
+    const val VAZIO_BLOQUEADOS_TITULO = "Ninguém bloqueado"
+    const val VAZIO_BLOQUEADOS_TEXTO =
+        "Bloqueie quem não é cliente, como fornecedor ou família. O robô não responde essas pessoas."
+    const val ERRO_TITULO = "Não deu para carregar agora"
+    const val ERRO_TEXTO = "Nada foi apagado. Seus clientes continuam guardados."
+    const val ERRO_TENTAR_DE_NOVO = "Tentar de novo"
+
+    // ---- Selos e linhas de estado (lista, telas 01 a 03)
+    const val COM_VOCE = "Com você"
+    const val PEDIU_BARBEIRO = "Pediu o barbeiro"
+    const val DUAS_CONVERSAS = "2 conversas neste cliente"
+    const val VOCE_CORRIGIU = "Você corrigiu a conversa"
+    const val VOCE_RESPONDEU = "Você respondeu"
+    const val ROBO_NAO_ENTENDEU = "O robô não entendeu"
+    const val BLOQUEADO = "Bloqueado"
+    fun comVoceVolta(hora: String): String = "Com você · volta $hora"
+    fun voltaSozinho(hora: String): String = "Volta sozinho às $hora"
+    const val SO_VOLTA_QUANDO_DEVOLVER = "Só volta quando você devolver"
+    const val RESOLVA_EM_CORRIGIR = "Resolva em Corrigir"
+
+    /** Segunda linha com o robô desligado para todos (04e). [nome] é o primeiro nome. */
+    fun quandoLigarContinuaAte(nome: String, hora: String): String = "Quando ligar, $nome continua com você até $hora"
+    fun quandoLigarContinuaAteDevolver(nome: String): String = "Quando ligar, $nome continua com você até você devolver"
+    fun quandoLigarJaVolta(nome: String): String = "Quando ligar, $nome já volta ao robô"
+
+    // ---- Detalhe da pessoa (04 a 06c)
+    const val SECAO_ROBO = "ROBÔ PARA ESTA PESSOA"
+    const val SECAO_WHATSAPP = "NO WHATSAPP"
+    const val BOTAO_EDITAR = "Editar"
+    const val BOTAO_DEVOLVER = "Devolver ao robô"
+    const val BOTAO_BLOQUEAR = "Bloquear"
+    const val BOTAO_DESBLOQUEAR = "Desbloquear"
+    const val BOTAO_JA_TENHO = "É um cliente que já tenho"
+
+    const val STATUS_COM_VOCE_TITULO = "Com você — robô pausado"
+    fun statusComVoceTexto(hora: String): String = "Você respondeu no WhatsApp, então o robô parou. Ele volta sozinho às $hora."
+    fun statusComVoceNaoClienteTexto(hora: String): String = "Você respondeu no WhatsApp. O robô volta sozinho às $hora."
+    const val STATUS_PEDIU_TITULO = "Pediu o barbeiro"
+
+    /** [hora] nula: o pedido ainda sem resposta não volta sozinho (D1). Com hora, é o texto do desenho. */
+    fun statusPediuTexto(hora: String?): String =
+        if (hora == null) {
+            "O robô parou e espera você. Só volta quando você devolver."
+        } else {
+            "O robô parou e espera você. Se ninguém responder, ele volta sozinho às $hora."
+        }
+    const val STATUS_RESPONDE_TITULO = "Respondendo"
+    const val STATUS_RESPONDE_TEXTO = "O robô responde esta pessoa sozinho."
+    const val STATUS_RESPONDE_NOVO_TEXTO = "Na próxima mensagem, o robô pergunta o nome e cadastra."
+    const val STATUS_AINDA_NAO_TITULO = "Ainda não escreveu"
+    const val STATUS_AINDA_NAO_TEXTO = "O robô responde quando ele escrever pela primeira vez."
+    const val STATUS_BLOQUEADO_TITULO = "Bloqueado"
+    const val STATUS_BLOQUEADO_TEXTO =
+        "O robô não responde esta pessoa. Se desbloquear, ele volta a responder na próxima mensagem."
+    const val STATUS_DESLIGADO_TEXTO = "Ligue no topo de Clientes. Enquanto estiver desligado, ninguém recebe resposta."
+    const val STATUS_DUAS_TEXTO =
+        "Para ninguém ver o horário de outra pessoa, o robô parou nas duas. Toque em Corrigir na conversa que não é dele."
+
+    fun apareceComo(nome: String): String = "Aparece como “$nome”"
+    const val CORRIGIR = "Corrigir"
+    const val NOME_NO_APP = "Nome no app"
+    const val NOME_NO_WHATSAPP = "Nome no WhatsApp"
+    const val RECONHECE_PELO_NOME =
+        "O robô reconhece pelo nome dos contatos do celular. Mudou o nome de alguém nos contatos? Abra Clientes uma vez para o robô aprender o nome novo."
+
+    /** D9: cliente cadastrado à mão que nunca escreveu não tem Bloquear (o robô não sabe o nome dele no WhatsApp). */
+    const val DICA_SEM_CONVERSA = "Quando ele escrever, você pode bloquear aqui"
+
+    // ---- Corrigir conversa (06b)
+    const val CORRIGIR_TITULO = "Corrigir conversa"
+    fun corrigirIntro(nome: String): String =
+        "$nome tem 2 conversas no WhatsApp. Para ninguém ver o horário de outra pessoa, o robô parou nas duas."
+    fun corrigirEstaConversa(nomeNoWhatsApp: String): String = "ESTA CONVERSA APARECE COMO “${nomeNoWhatsApp.uppercase()}”"
+    const val OUTRO_CLIENTE = "É outro cliente"
+    const val OUTRO_CLIENTE_SUB = "Escolher o cliente certo"
+    fun separarDe(nome: String): String = "Separar de $nome"
+    const val SEPARAR_SUB = "O robô pergunta o nome de novo"
+
+    // ---- Editar e remover cliente (04g a 04i)
+    const val EDITAR_TITULO = "Editar cliente"
+    const val CAMPO_NOME = "Nome"
+    const val CAMPO_TELEFONE = "Telefone"
+    const val SEM_TELEFONE = "Sem telefone"
+    fun noWhatsAppApareceComo(nome: String): String =
+        "No WhatsApp aparece como “$nome”. Mudar o nome aqui não muda isso: o robô continua reconhecendo."
+    const val SALVAR_CLIENTE = "Salvar cliente"
+    const val REMOVER_CLIENTE = "Remover cliente"
+    const val REMOVER_AVISO = "Só dá para remover quem nunca teve horário."
+    fun removerTitulo(nome: String): String = "Remover $nome?"
+    const val REMOVER_MENSAGEM =
+        "Ele sai de Clientes. Se escrever de novo, volta a aparecer como “não é cliente” e o robô pergunta o nome."
+    const val REMOVER_CONFIRMAR = "Remover"
+    const val REMOVER_RECUSADO_HISTORICO = "Tem horários no histórico. Não dá para remover."
+
+    /** D4: depois de cancelar, a linha do horário continua, então a recusa vale também; o texto não manda cancelar. */
+    fun removerRecusadoFuturo(dia: Int): String = "Tem horário dia $dia. Não dá para remover."
+
+    // ---- Faixa depois de bloquear (03d)
+    fun bloqueadoAviso(nome: String): String = "$nome bloqueado."
+    const val DESFAZER = "Desfazer"
+}
