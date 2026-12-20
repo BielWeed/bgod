@@ -766,18 +766,16 @@ internal suspend fun eraseAllLocalData(
     clearPreferences: () -> Unit,
     undoPauseOnFailure: () -> Unit = {},
 ): RestoreCompletion = DataMaintenanceLock.withMaintenance {
-    pauseBeforeWrite()
-    val eraseCompletion = undoPauseIfItFailed(undoPauseOnFailure) { erase() }
+    // A pausa roda DENTRO do desfazer: se ela falhar, o banco continua intocado e a memória do robô não pode ser zerada.
+    val eraseCompletion = undoPauseIfItFailed(undoPauseOnFailure) { pauseBeforeWrite(); erase() }
     val cleanupCompletion = try {
         clearPreferences()
         RestoreCompletion.COMPLETE
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
-    } catch (_: OutOfMemoryError) {
-        // The database deletion has already committed. Never claim rollback here.
-        RestoreCompletion.PREFERENCES_CLEANUP_PENDING
-    } catch (_: Exception) {
-        // The database deletion has already committed. Never claim rollback here.
+    } catch (_: Throwable) {
+        // The database deletion has already committed. Never claim rollback here: any failure (an Error that is not
+        // out of memory, like NoClassDefFoundError, included) is cleanup pending, never a crash.
         RestoreCompletion.PREFERENCES_CLEANUP_PENDING
     }
     if (eraseCompletion == RestoreCompletion.PREFERENCES_CLEANUP_PENDING ||

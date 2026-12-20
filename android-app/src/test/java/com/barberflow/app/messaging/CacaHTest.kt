@@ -385,7 +385,6 @@ class CacaHTest : BarberWaitingTestBase() {
 
     // ---------- Extras do Salao: restauracao/apagar dados e aviso de versao retirada ----------
 
-    @Ignore("caca H: defeito extra 1 reproduzido, aguardando correcao")
     @Test fun `caca H extra1 - restore - an Error that is not out of memory while clearing preferences after the commit reports cleanup pending`() = runBlocking {
         val result = runCatching {
             restoreThenClearPreferences(restore = {}, clearPreferences = { throw NoClassDefFoundError("falha ao limpar as preferencias") })
@@ -393,7 +392,6 @@ class CacaHTest : BarberWaitingTestBase() {
         assertEquals("o banco ja gravou: nunca pode escapar como falha", RestoreCompletion.PREFERENCES_CLEANUP_PENDING, result.getOrNull())
     }
 
-    @Ignore("caca H: defeito extra 1 reproduzido, aguardando correcao")
     @Test fun `caca H extra1 - erase all - an Error that is not out of memory while clearing preferences after the commit reports cleanup pending`() = runBlocking {
         val result = runCatching {
             eraseAllLocalData(
@@ -405,7 +403,6 @@ class CacaHTest : BarberWaitingTestBase() {
         assertEquals("o banco ja apagou: nunca pode escapar como falha", RestoreCompletion.PREFERENCES_CLEANUP_PENDING, result.getOrNull())
     }
 
-    @Ignore("caca H: defeito extra 3 reproduzido, aguardando correcao")
     @Test fun `caca H extra3 - opening the app with the update withdrawn takes the notice off the tray`() = runBlocking {
         shadowOf(context as android.app.Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val prefs = context.getSharedPreferences(SharedPrefsUpdateCheckStore.PREFS_NAME, android.content.Context.MODE_PRIVATE)
@@ -449,7 +446,6 @@ class CacaHTest : BarberWaitingTestBase() {
         }
     }
 
-    @Ignore("caca H: defeito extra 4 reproduzido, aguardando correcao")
     @Test fun `caca H extra4 - restore - a pause that fails before writing leaves the robot memory alone`() = runBlocking {
         var resets = 0
         val hook: () -> Unit = { resets++ }
@@ -470,7 +466,6 @@ class CacaHTest : BarberWaitingTestBase() {
         }
     }
 
-    @Ignore("caca H: defeito extra 4 reproduzido, aguardando correcao")
     @Test fun `caca H extra4 - erase all - a pause that fails before writing leaves the robot memory alone`() = runBlocking {
         var resets = 0
         val hook: () -> Unit = { resets++ }
