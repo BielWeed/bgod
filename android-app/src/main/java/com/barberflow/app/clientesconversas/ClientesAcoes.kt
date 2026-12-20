@@ -6,6 +6,7 @@ import com.barberflow.app.contatos.isContactPreBlock
 import com.barberflow.app.contatos.isMatchableLabel
 import com.barberflow.app.contatos.preBlockId
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
@@ -38,11 +39,24 @@ internal sealed interface ResultadoRemocao {
 }
 
 /**
+ * A mesma regra de [ClientesAcoes.podeRemover], lida dos horários que a tela JÁ carregou (a folha de editar mostra a
+ * recusa sem esperar o banco e se atualiza quando um horário entra). Só informa; quem manda é [ClientesAcoes.removerCliente],
+ * que confere de novo dentro da transação. Não sabe se o cliente existe: quem chama sabe.
+ */
+internal fun podeRemoverDe(clientId: String, appointments: List<AppointmentEntity>, now: Long): PodeRemover {
+    val doCliente = appointments.filter { it.clientId == clientId }
+    if (doCliente.isEmpty()) return PodeRemover.Pode
+    val proximo = doCliente.filter { it.status == "CONFIRMED" && it.startsAtEpochMs >= now }.minByOrNull { it.startsAtEpochMs }
+    return if (proximo != null) PodeRemover.TemFuturo(proximo.startsAtEpochMs) else PodeRemover.TemHistorico
+}
+
+/**
  * As ações de dados da tela Clientes com conversas. Mesmo desenho do [ConversationBindings]: cada ação é UMA transação
  * e [onLeftWaiting] roda DEPOIS dela, para tirar do celular o aviso de "pediu o barbeiro" de quem deixou de esperar.
  *
  * Não cria tabela nem coluna e não mexe no robô: só chama o que o [ConversationBindings] já faz e escreve nas tabelas
- * que existem. Fica de fora de propósito: bloquear, desbloquear, devolver e separar (já existem em [ConversationBindings]).
+ * que existem. Devolver e separar ficam de fora de propósito (já existem em [ConversationBindings]); bloquear e desbloquear
+ * entram aqui só no que a tela Clientes precisa a mais (a foto do Desfazer na mesma transação, e o marcador que se apaga).
  */
 class ClientesAcoes(
     private val db: AppDatabase,
@@ -59,27 +73,68 @@ class ClientesAcoes(
     }
 
     /**
-     * Desfaz UM bloqueio, só se a conversa continua exatamente como o bloqueio a deixou: ainda bloqueada, mesma geração
-     * de automação (desbloquear e bloquear de novo mudam a geração), mesmo cliente, cliente ainda existe e ninguém mais
-     * ficou com ele. Qualquer dúvida recusa e não muda nada: o dono pode desbloquear à mão.
+     * Bloqueia as conversas [ids] e fotografa cada uma NA MESMA transação (o que a tela usa; [fotografarAntesDeBloquear] só
+     * existe para quem fotografa sozinho). Fotografar numa transação e bloquear em outra deixava uma janela: uma mensagem do
+     * cliente, ou o dono respondendo, entre as duas entrava no bloqueio e sumia no Desfazer. Aqui a foto é a linha que foi
+     * bloqueada, nem uma mais velha.
+     *
+     * Quem já está bloqueado (inclusive o marcador de "bloquear antes de escrever"), não existe ou aparece repetido fica de
+     * fora e não gera foto. Tudo ou nada: se um bloqueio falha, nenhum vale e a falha chega a quem chamou. O aviso do celular
+     * ("pediu o barbeiro") sai só depois de gravar. Devolve as fotos de quem foi mesmo bloqueado (vazio: nada mudou).
+     */
+    internal suspend fun bloquearComFotos(ids: List<String>): List<FotoBloqueio> {
+        val fotos = db.withTransaction {
+            val bloqueadas = mutableListOf<FotoBloqueio>()
+            for (id in ids.distinct()) {
+                val binding = dao.messagingBinding(id) ?: continue
+                if (binding.blocked) continue
+                val foto = FotoBloqueio(binding, dao.conversation(id))
+                // O ConversationBindings interno não avisa ninguém (ver [religarELimpar]): o aviso é nosso, depois da transação.
+                if (ConversationBindings(db).block(id)) bloqueadas += foto
+            }
+            bloqueadas
+        }
+        fotos.forEach { onLeftWaiting(it.binding.conversationId) }
+        return fotos
+    }
+
+    /** Desfaz UM bloqueio (ver [desfazerBloqueios]). */
+    internal suspend fun desfazerBloqueio(foto: FotoBloqueio, now: Long): Boolean = desfazerBloqueios(listOf(foto), now)
+
+    /**
+     * Desfaz o bloqueio de um GRUPO de conversas (a pessoa com duas conversas é bloqueada nas duas), tudo ou nada. Só
+     * volta se cada conversa continua exatamente como o bloqueio a deixou: ainda bloqueada, mesma geração de automação
+     * (desbloquear e bloquear de novo mudam a geração), mesmo cliente, cliente ainda existe e ninguém FORA do grupo
+     * ficou com ele. Qualquer dúvida em qualquer uma recusa o grupo todo e não muda nada: o dono pode desbloquear à mão.
      *
      * O que NÃO volta: o aviso do celular que o bloqueio tirou, o menu e as mensagens pendentes canceladas (eram
      * respostas a uma conversa que o dono acabou de cortar; mandá-las agora seria o robô falando fora de hora).
      * A pausa de 1 hora volta com a hora ORIGINAL: se já passou, o robô retoma sozinho na próxima mensagem.
      */
-    internal suspend fun desfazerBloqueio(foto: FotoBloqueio, now: Long): Boolean = db.withTransaction {
+    internal suspend fun desfazerBloqueios(fotos: List<FotoBloqueio>, now: Long): Boolean = db.withTransaction {
         require(now >= 0)
+        if (fotos.isEmpty()) return@withTransaction false
+        val grupo = fotos.mapTo(HashSet()) { it.binding.conversationId }
+        // Foto repetida é pedido torto: restaurar duas vezes a mesma linha não faz sentido.
+        if (grupo.size != fotos.size) return@withTransaction false
+        for (foto in fotos) if (!podeDesfazer(foto, grupo)) return@withTransaction false
+        for (foto in fotos) restaurar(foto, now)
+        true
+    }
+
+    private suspend fun podeDesfazer(foto: FotoBloqueio, grupo: Set<String>): Boolean {
         val antes = foto.binding
-        val atual = dao.messagingBinding(antes.conversationId) ?: return@withTransaction false
-        if (!atual.blocked || atual.automationSince != antes.automationSince || atual.clientId != antes.clientId) {
-            return@withTransaction false
-        }
-        val clientId = antes.clientId
-        if (clientId != null) {
-            if (dao.client(clientId) == null) return@withTransaction false
-            // Enquanto estava bloqueada, outra conversa pode ter ficado com o cliente (bloqueada não conta como dona).
-            if (dao.bindingsForClient(clientId).any { it.conversationId != atual.conversationId }) return@withTransaction false
-        }
+        val atual = dao.messagingBinding(antes.conversationId) ?: return false
+        if (!atual.blocked || atual.automationSince != antes.automationSince || atual.clientId != antes.clientId) return false
+        val clientId = antes.clientId ?: return true
+        if (dao.client(clientId) == null) return false
+        // Enquanto estava bloqueada, outra conversa pode ter ficado com o cliente (bloqueada não conta como dona).
+        return dao.bindingsForClient(clientId).none { it.conversationId !in grupo }
+    }
+
+    private suspend fun restaurar(foto: FotoBloqueio, now: Long) {
+        val antes = foto.binding
+        val atual = requireNotNull(dao.messagingBinding(antes.conversationId))
         dao.saveMessagingBinding(
             atual.copy(
                 blocked = false,
@@ -90,14 +145,36 @@ class ClientesAcoes(
                 lastProcessedAt = atual.lastProcessedAt.coerceAtMost(now),
             ),
         )
-        val sessao = foto.session
-        if (sessao != null) {
-            val semSessao = dao.conversation(atual.conversationId) == null
-            if (semSessao) {
-                if (dao.client(sessao.clientId) != null) dao.saveConversation(sessao)
+        val sessao = foto.session ?: return
+        if (dao.conversation(atual.conversationId) == null && dao.client(sessao.clientId) != null) dao.saveConversation(sessao)
+    }
+
+    /**
+     * Desbloqueia as linhas [ids] de qualquer tipo, para o botão Desbloquear da tela: o marcador de "bloquear antes de
+     * escrever" é APAGADO (virar linha ativa sem cliente faria o robô se calar para o cliente e contar "2 conversas"), a
+     * conversa de verdade é desbloqueada como sempre ([ConversationBindings.unblock]). Linha que NÃO está bloqueada fica
+     * como está: desbloquear de uma conversa ativa apagaria a pausa e a sessão de quem acabou de ser devolvido ou assumido.
+     * Tudo numa transação; devolve quantas linhas foram desbloqueadas.
+     */
+    internal suspend fun desbloquear(ids: List<String>, now: Long): Int {
+        val desbloqueadas = mutableListOf<String>()
+        val feitos = db.withTransaction {
+            desbloqueadas.clear()
+            var feitos = 0
+            for (id in ids.distinct()) {
+                val binding = dao.messagingBinding(id) ?: continue
+                if (!binding.blocked) continue
+                if (isContactPreBlock(binding)) {
+                    if (clientes.deleteMessagingBinding(id) == 1) feitos++
+                } else if (ConversationBindings(db).unblock(id, now)) {
+                    desbloqueadas += id
+                    feitos++
+                }
             }
+            feitos
         }
-        true
+        desbloqueadas.forEach(onLeftWaiting)
+        return feitos
     }
 
     /** Pode remover? Leitura só; [removerCliente] confere de novo dentro da transação. */

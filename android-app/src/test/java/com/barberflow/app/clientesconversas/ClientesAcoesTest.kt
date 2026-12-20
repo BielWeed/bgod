@@ -516,4 +516,173 @@ class ClientesAcoesTest {
         assertTrue(acoes.religarELimpar(gustavoId, "prov-1", now))
         assertNotNull(dao.client("prov-1"))
     }
+
+    // ------------------------------------------------------------------ T6: bloquear junto com a foto, numa transação só
+
+    @Test
+    fun `block with photo is one transaction and the photo is the state that was blocked`() = runBlocking {
+        dao.saveClient(cliente("c-bruno", "Bruno Lima", "34997023344"))
+        dao.saveMessagingBinding(conversa(brunoId, "Bruno Lima", "c-bruno", paused = true, pausedAt = at("08:58")))
+        val sessaoBruno = sessao(brunoId, "c-bruno", "SERVICE", at("08:50"))
+        dao.saveConversation(sessaoBruno)
+
+        val fotos = acoes.bloquearComFotos(listOf(brunoId))
+        assertEquals(1, fotos.size)
+        val bloqueado = requireNotNull(dao.messagingBinding(brunoId))
+        // A foto é exatamente a linha que foi bloqueada: não existe janela entre fotografar e bloquear.
+        assertEquals(fotos.single().binding.copy(blocked = true, paused = true, invalidStreak = 0, pausedAt = 0L), bloqueado)
+        assertEquals(sessaoBruno, fotos.single().session)
+        assertNull(dao.conversation(brunoId))
+        assertEquals(listOf(brunoId), saiuDaEspera)
+
+        assertTrue(acoes.desfazerBloqueios(fotos, at("09:12")))
+        val bruno = requireNotNull(dao.messagingBinding(brunoId))
+        assertFalse(bruno.blocked)
+        assertEquals(at("08:58"), bruno.pausedAt)
+        assertEquals(sessaoBruno, dao.conversation(brunoId))
+    }
+
+    @Test
+    fun `block with photo that fails halfway blocks nothing and tells nobody`() = runBlocking {
+        dao.saveClient(cliente("c-marcos", "Marcos Silva", "34996331290"))
+        val marcosA = "wa:" + "a".repeat(64)
+        val marcosB = "wa:" + "b".repeat(64)
+        dao.saveMessagingBinding(conversa(marcosA, "Marcos", "c-marcos", paused = true))
+        dao.saveMessagingBinding(conversa(marcosB, "Marcos Silva", "c-marcos", paused = true))
+        dao.saveConversation(sessao(marcosA, "c-marcos", "TIME"))
+        dao.enqueue(OutboxEntity("o-1", marcosA, "Escolha o horário", "dk-1"))
+        val antesA = requireNotNull(dao.messagingBinding(marcosA))
+        // A segunda conversa falha ao bloquear: a primeira (que já tinha sido bloqueada na transação) tem de voltar atrás.
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER nao_bloqueia_b BEFORE UPDATE ON messaging_bindings WHEN NEW.conversationId = '$marcosB' AND NEW.blocked = 1 " +
+                "BEGIN SELECT RAISE(ABORT, 'falha de teste'); END",
+        )
+        val falhou = runCatching { acoes.bloquearComFotos(listOf(marcosA, marcosB)) }
+        assertTrue("a falha tem de chegar a quem chamou", falhou.isFailure)
+
+        assertEquals(antesA, dao.messagingBinding(marcosA))
+        assertFalse(requireNotNull(dao.messagingBinding(marcosB)).blocked)
+        assertNotNull(dao.conversation(marcosA))
+        assertEquals("PENDING", dao.outboxMessage("o-1")?.state)
+        assertTrue("o aviso só sai depois de gravar", saiuDaEspera.isEmpty())
+    }
+
+    @Test
+    fun `block with photo skips what is already blocked or missing and two at once block once`() = runBlocking {
+        dao.saveClient(cliente("c-bruno", "Bruno Lima", "34997023344"))
+        dao.saveMessagingBinding(conversa(brunoId, "Bruno Lima", "c-bruno"))
+        dao.saveMessagingBinding(conversa(felipeId, "Felipe", null, blocked = true, paused = true))
+        val naoExiste = "wa:" + "9".repeat(64)
+        val antesFelipe = requireNotNull(dao.messagingBinding(felipeId))
+
+        assertTrue(acoes.bloquearComFotos(emptyList()).isEmpty())
+        assertTrue(acoes.bloquearComFotos(listOf(felipeId, naoExiste)).isEmpty())
+        assertEquals(antesFelipe, dao.messagingBinding(felipeId))
+        assertTrue(saiuDaEspera.isEmpty())
+
+        val resultados = List(2) { async(Dispatchers.Default) { acoes.bloquearComFotos(listOf(brunoId, brunoId)).size } }.awaitAll()
+        assertEquals("bloqueou uma vez só, mesmo com o id repetido e duas batidas", listOf(0, 1), resultados.sorted())
+        assertEquals(listOf(brunoId), saiuDaEspera)
+    }
+
+    @Test
+    fun `undo of the group restores both conversations of a shared client and one by one cannot`() = runBlocking {
+        dao.saveClient(cliente("c-marcos", "Marcos Silva", "34996331290"))
+        val marcosA = "wa:" + "a".repeat(64)
+        val marcosB = "wa:" + "b".repeat(64)
+        dao.saveMessagingBinding(conversa(marcosA, "Marcos", "c-marcos", paused = true))
+        dao.saveMessagingBinding(conversa(marcosB, "Marcos Silva", "c-marcos", paused = true))
+
+        val fotos = acoes.bloquearComFotos(listOf(marcosA, marcosB))
+        assertEquals(2, fotos.size)
+        assertTrue(requireNotNull(dao.messagingBinding(marcosA)).blocked && requireNotNull(dao.messagingBinding(marcosB)).blocked)
+
+        // Uma de cada vez, a segunda é recusada (a primeira já voltou e o cliente já tem conversa): só o grupo volta inteiro.
+        assertTrue(acoes.desfazerBloqueio(fotos[0], at("09:12")))
+        assertFalse(acoes.desfazerBloqueio(fotos[1], at("09:12")))
+        assertTrue("a segunda continua bloqueada", requireNotNull(dao.messagingBinding(marcosB)).blocked)
+
+        // Bloqueia a primeira de novo e desfaz as duas em grupo.
+        val outraRodada = acoes.bloquearComFotos(listOf(marcosA, marcosB))
+        assertEquals(1, outraRodada.size)
+        val fotosGrupo = outraRodada + fotos[1]
+        assertTrue(acoes.desfazerBloqueios(fotosGrupo, at("09:13")))
+        for (id in listOf(marcosA, marcosB)) {
+            val volta = requireNotNull(dao.messagingBinding(id))
+            assertFalse(volta.blocked)
+            assertTrue(volta.paused)
+            assertEquals("c-marcos", volta.clientId)
+        }
+        assertEquals(
+            ConversaEstado.DuasConversas,
+            estadoDaConversa(dao.messagingBinding(marcosA), null, sharedClientIds(dao.messagingBindings().first()), at("09:13"), roboGeralLigado = true),
+        )
+    }
+
+    @Test
+    fun `undo of the group is all or nothing`() = runBlocking {
+        dao.saveClient(cliente("c-marcos", "Marcos Silva", "34996331290"))
+        val marcosA = "wa:" + "a".repeat(64)
+        val marcosB = "wa:" + "b".repeat(64)
+        dao.saveMessagingBinding(conversa(marcosA, "Marcos", "c-marcos", paused = true))
+        dao.saveMessagingBinding(conversa(marcosB, "Marcos Silva", "c-marcos", paused = true))
+        val fotos = acoes.bloquearComFotos(listOf(marcosA, marcosB))
+
+        // Enquanto estavam bloqueadas, a segunda foi desbloqueada por outro caminho: o grupo inteiro é recusado.
+        assertTrue(bindings.unblock(marcosB, at("09:11")))
+        val antesA = requireNotNull(dao.messagingBinding(marcosA))
+        assertFalse(acoes.desfazerBloqueios(fotos, at("09:12")))
+        assertEquals("a primeira continua bloqueada: nada foi escrito", antesA, dao.messagingBinding(marcosA))
+        // Lista vazia e foto repetida não fazem nada.
+        assertFalse(acoes.desfazerBloqueios(emptyList(), at("09:12")))
+        assertFalse(acoes.desfazerBloqueios(listOf(fotos[0], fotos[0]), at("09:12")))
+        assertEquals(antesA, dao.messagingBinding(marcosA))
+    }
+
+    // ------------------------------------------------------------------ T6: Desbloquear de qualquer linha (marcador ou conversa)
+
+    @Test
+    fun `unblock sends a marker to deletion and a real conversation to unblock and never touches an active one`() = runBlocking {
+        dao.saveClient(cliente("c-diego", "Diego Costa", "34996547788", source = "contatos"))
+        assertTrue(acoes.preBloquearCliente("c-diego", "Diego Costa"))
+        val marcador = preBlockId("cliente:c-diego")
+        dao.saveClient(cliente("c-bruno", "Bruno Lima", "34997023344"))
+        dao.saveMessagingBinding(conversa(brunoId, "Bruno Lima", "c-bruno", blocked = true, paused = true))
+        dao.saveClient(cliente("c-andre", "André Souza", "34998112020"))
+        dao.saveMessagingBinding(conversa(felipeId, "André Souza", "c-andre", paused = true, pausedAt = at("08:58")))
+        dao.saveConversation(sessao(felipeId, "c-andre", "SERVICE"))
+        val andreAntes = requireNotNull(dao.messagingBinding(felipeId))
+
+        val feitos = acoes.desbloquear(listOf(marcador, brunoId, felipeId, "wa:" + "9".repeat(64)), at("09:12"))
+
+        assertEquals("o marcador e a conversa de verdade; a ativa e a que não existe ficam de fora", 2, feitos)
+        assertNull("o marcador é apagado, nunca vira linha ativa", dao.messagingBinding(marcador))
+        val bruno = requireNotNull(dao.messagingBinding(brunoId))
+        assertFalse(bruno.blocked)
+        assertFalse(bruno.paused)
+        assertEquals(andreAntes, dao.messagingBinding(felipeId))
+        assertNotNull("a pausa de quem não estava bloqueado não é apagada", dao.conversation(felipeId))
+        assertEquals(listOf(brunoId), saiuDaEspera)
+        assertTrue(dao.messagingBindings().first().none { it.clientId == null && !it.blocked })
+    }
+
+    // ------------------------------------------------------------------ T6: pode remover, lido dos horários que a tela já tem
+
+    @Test
+    fun `can remove read from the loaded appointments agrees with the database check`() = runBlocking {
+        dao.saveClient(cliente("c-sem", "Gustavo Reis"))
+        dao.saveClient(cliente("c-passado", "Bruno Lima"))
+        dao.saveClient(cliente("c-futuro", "Felipe Ramos"))
+        dao.saveClient(cliente("c-cancelado", "Lucas Andrade"))
+        dao.insertAppointment(horario("h-1", "c-passado", at("08:00", "2026-12-03")))
+        dao.insertAppointment(horario("h-2", "c-futuro", at("10:00", "2026-12-22")))
+        dao.insertAppointment(horario("h-3", "c-futuro", at("10:00", "2026-12-30")))
+        dao.insertAppointment(horario("h-4", "c-cancelado", at("10:00", "2026-12-22"), status = "CANCELLED"))
+        val todos = dao.appointments().first()
+        for (id in listOf("c-sem", "c-passado", "c-futuro", "c-cancelado")) {
+            assertEquals(id, acoes.podeRemover(id, now), podeRemoverDe(id, todos, now))
+        }
+        assertEquals(PodeRemover.TemFuturo(at("10:00", "2026-12-22")), podeRemoverDe("c-futuro", todos, now))
+        assertEquals(PodeRemover.TemHistorico, podeRemoverDe("c-cancelado", todos, now))
+    }
 }

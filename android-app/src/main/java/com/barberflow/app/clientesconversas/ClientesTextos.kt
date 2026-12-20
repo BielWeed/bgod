@@ -110,6 +110,16 @@ internal object ClientesTextos {
     const val STATUS_COM_VOCE_TITULO = "Com você — robô pausado"
     fun statusComVoceTexto(hora: String): String = "Você respondeu no WhatsApp, então o robô parou. Ele volta sozinho às $hora."
     fun statusComVoceNaoClienteTexto(hora: String): String = "Você respondeu no WhatsApp. O robô volta sozinho às $hora."
+    /** Conversa que você ligou ou corrigiu (`pausedAt = 0`): o desenho só mostra o caso "você respondeu", este é o irmão dele. */
+    const val STATUS_COM_VOCE_SEM_PRAZO_TEXTO = "Você assumiu esta conversa, então o robô parou. Só volta quando você devolver."
+
+    /** [hora] nula: a pausa do anti-laço não tem hora. */
+    fun statusNaoEntendeuTexto(hora: String?): String =
+        if (hora == null) {
+            "O robô não entendeu as últimas mensagens e parou. Só volta quando você devolver."
+        } else {
+            "O robô não entendeu as últimas mensagens e parou. Ele volta sozinho às $hora."
+        }
     const val STATUS_PEDIU_TITULO = "Pediu o barbeiro"
 
     /** [hora] nula: o pedido ainda sem resposta não volta sozinho (D1). Com hora, é o texto do desenho. */
@@ -138,6 +148,9 @@ internal object ClientesTextos {
     const val RECONHECE_PELO_NOME =
         "O robô reconhece pelo nome dos contatos do celular. Mudou o nome de alguém nos contatos? Abra Clientes uma vez para o robô aprender o nome novo."
 
+    /** Bloquear de quem nunca escreveu é por NOME (o robô só vê o nome no WhatsApp): com nome repetido bloquearia os dois. */
+    const val DICA_NOME_REPETIDO = "Mude um dos nomes nos contatos para escolher Bloquear"
+
     /** D9: cliente cadastrado à mão que nunca escreveu não tem Bloquear (o robô não sabe o nome dele no WhatsApp). */
     const val DICA_SEM_CONVERSA = "Quando ele escrever, você pode bloquear aqui"
 
@@ -151,8 +164,30 @@ internal object ClientesTextos {
     fun separarDe(nome: String): String = "Separar de $nome"
     const val SEPARAR_SUB = "O robô pergunta o nome de novo"
 
+    // ---- É outro cliente / É um cliente que já tenho (a lista para escolher, na mesma folha)
+    const val ESCOLHER_CLIENTE_TEXTO = "Escolha qual cliente cadastrado corresponde a esta conversa."
+    const val CONFIRMAR = "Confirmar"
+    const val VOLTAR = "Voltar"
+
+    // ---- O que as ações dizem no topo da tela (os mesmos textos do painel antigo)
+    const val DEVOLVIDA = "Conversa devolvida ao robô."
+    const val DEVOLVER_FALHOU = "Não foi possível devolver ao robô."
+    const val DESBLOQUEADA = "Conversa desbloqueada."
+    const val CONVERSA_NAO_ENCONTRADA = "Conversa não encontrada."
+    const val CLIENTE_ATUALIZADO = "Cliente da conversa atualizado."
+    const val TROCAR_FALHOU = "Não foi possível trocar o cliente."
+    const val CONVERSA_SEPARADA = "Conversa separada do cliente."
+    const val SEPARAR_FALHOU = "Não foi possível separar do cliente."
+    const val CLIENTE_SALVO = "Cliente salvo."
+    const val CLIENTE_REMOVIDO = "Cliente removido."
+
     // ---- Editar e remover cliente (04g a 04i)
     const val EDITAR_TITULO = "Editar cliente"
+    const val ADICIONAR_CLIENTE = "Adicionar cliente"
+    const val TELEFONE_EXEMPLO = "(34) 99999-9999"
+    const val INFORME_NOME = "Informe o nome do cliente."
+    const val USAR_ESSE_CLIENTE = "Usar esse cliente"
+    const val SALVAR_MESMO_ASSIM = "Salvar mesmo assim"
     const val CAMPO_NOME = "Nome"
     const val CAMPO_TELEFONE = "Telefone"
     const val SEM_TELEFONE = "Sem telefone"

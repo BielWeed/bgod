@@ -88,6 +88,13 @@ internal data class ClientesModelo(
     val queEscreveramNoResumo: List<ClienteLinhaModelo> get() = queEscreveram.take(1)
 }
 
+/**
+ * O cadastro provisório do robô (criado na primeira mensagem, nome ainda não confirmado) que tem conversa conta como
+ * "não é cliente" (D3). Sem conversa, continua cliente: ninguém que tenha horário some da lista.
+ */
+internal fun ClientEntity.ehProvisorioDoRoboComConversa(idsComConversa: Set<String>): Boolean =
+    source == "whatsapp" && !nameConfirmed && id in idsComConversa
+
 private const val JANELA_ATENDENDO_MS = 30 * 60_000L
 private const val MINUTO_MS = 60_000L
 private const val HORA_MS = 3_600_000L
@@ -139,7 +146,7 @@ internal fun montarClientes(
     val compartilhados = sharedClientIds(bindings)
     val idsComConversa = bindings.mapNotNullTo(HashSet()) { it.clientId }
 
-    fun provisorioComConversa(c: ClientEntity) = c.source == "whatsapp" && !c.nameConfirmed && c.id in idsComConversa
+    fun provisorioComConversa(c: ClientEntity) = c.ehProvisorioDoRoboComConversa(idsComConversa)
 
     val estadoDaConversaPorId = HashMap<String, ConversaEstado>(bindings.size * 2)
     for (b in bindings) {
@@ -414,7 +421,7 @@ private fun dataDaConversa(epochMs: Long, now: Long, zone: ZoneId): String? {
 }
 
 /** "agora", "há 5 min", "há 2 h", "ontem" ou "em 28 nov": o pedaço que completa "Escreveu … · não é cliente". */
-private fun quandoEscreveu(epochMs: Long, now: Long, zone: ZoneId): String {
+internal fun quandoEscreveu(epochMs: Long, now: Long, zone: ZoneId): String {
     // Conversa de verdade sempre tem hora; sem ela (dado antigo), não inventa um horário.
     if (epochMs <= 0L) return "antes"
     val diff = now - epochMs
