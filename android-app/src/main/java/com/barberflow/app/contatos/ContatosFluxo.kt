@@ -21,6 +21,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.MessagingBindingEntity
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.launch
@@ -115,6 +116,20 @@ internal class ContatosFluxo : ViewModel() {
         recibo = null
         falhouAoSalvar = false
         ultimasEscolhas = null
+    }
+
+    /**
+     * Restaurar uma cópia ou apagar os dados TERMINOU: o recibo, as escolhas e a lista são de um banco que já não é este. O caminho
+     * fecha e o Desfazer morre (F1b). O gancho roda na thread da manutenção; o estado da tela só muda na principal.
+     */
+    private val aoTerminarManutencao: () -> Unit = { viewModelScope.launch { encerrarTudo() } }
+
+    init {
+        DataMaintenanceLock.addMaintenanceHook(aoTerminarManutencao)
+    }
+
+    override fun onCleared() {
+        DataMaintenanceLock.removeMaintenanceHook(aoTerminarManutencao)
     }
 
     /** Os nomes dos contatos já foram relidos nesta volta à tela? Girar não zera; sair da tela, sim. */

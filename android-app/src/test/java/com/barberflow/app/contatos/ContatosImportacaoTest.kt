@@ -11,6 +11,7 @@ import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
+import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
@@ -75,9 +76,13 @@ class ContatosImportacaoTest {
         var chamadas = 0
         var entrou = CompletableDeferred<Unit>()
         var portao: CompletableDeferred<Unit>? = null
+
+        /** O que acontece enquanto a agenda é lida (depois do toque em Salvar, antes da escrita). */
+        var aoLer: (() -> Unit)? = null
         override suspend fun ler(): LeituraContatos {
             chamadas++
             entrou.complete(Unit)
+            aoLer?.invoke()
             portao?.await()
             return leitura
         }
@@ -1162,5 +1167,77 @@ class ContatosImportacaoTest {
         val repetida = cancelaNoMeio.gravar(escolhas) as ResultadoGravacao.Gravado
         assertEquals("a trava foi solta e repetir não cria ninguém de novo", 0, repetida.recibo.clientesNovos)
         assertEquals(2, clientes.allClients().size)
+    }
+
+    @Test
+    fun `F1b a maintenance that ended between the tap on Salvar and the write aborts the save and writes nothing`() {
+        val escolhas = daTela(listOf(carlos), cliqueCliente(carlos))
+        fonte.leitura = lidos(listOf(carlos))
+        // A cópia de segurança termina de ser restaurada depois do toque (a agenda é lida depois dele) e antes da escrita.
+        fonte.aoLer = { DataMaintenanceLock.notifyMaintenanceReset() }
+
+        val r = runBlocking { importacao.gravar(escolhas) }
+
+        assertSame("as escolhas eram do banco de antes", ResultadoGravacao.Falhou, r)
+        assertTrue(runBlocking { clientes.allClients() }.isEmpty())
+        assertTrue(avisos.isEmpty())
+        fonte.aoLer = null
+        assertEquals("o toque seguinte, já depois da manutenção, grava", 1, recibo(gravar(escolhas)).clientesNovos)
+    }
+
+    @Test
+    fun `F1b a save during a maintenance writes nothing`() {
+        val escolhas = daTela(listOf(carlos), cliqueCliente(carlos))
+        fonte.leitura = lidos(listOf(carlos))
+
+        val r = runBlocking { DataMaintenanceLock.withMaintenance { importacao.gravar(escolhas) } }
+
+        assertSame(ResultadoGravacao.Falhou, r)
+        assertTrue(runBlocking { clientes.allClients() }.isEmpty())
+        assertEquals("depois da manutenção o Salvar funciona", 1, recibo(gravar(escolhas)).clientesNovos)
+    }
+
+    @Test
+    fun `F1b while it writes the save holds the processing lock, so no maintenance starts in the middle`() {
+        var travado: Boolean? = null
+        val observando = ContatosImportacao(
+            db, fonte, agora = { agora },
+            novoId = { travado = DataMaintenanceLock.processingMutex.isLocked; "id-observado" },
+        )
+        val escolhas = daTela(listOf(carlos), cliqueCliente(carlos))
+        fonte.leitura = lidos(listOf(carlos))
+
+        runBlocking { observando.gravar(escolhas) }
+
+        assertEquals("a trava do robô estava segurada durante a escrita", true, travado)
+        assertFalse("e foi solta no fim", DataMaintenanceLock.processingMutex.isLocked)
+    }
+
+    @Test
+    fun `F1b an undo after a maintenance finished refuses and changes nothing`() {
+        val recibo = importarElenco()
+        val clientesAntes = runBlocking { clientes.allClients() }.sortedBy { it.id }
+        val conversasAntes = runBlocking { clientes.allMessagingBindings() }.sortedBy { it.conversationId }
+        // O recibo é de um banco que a cópia restaurada trocou (ou que "apagar dados" esvaziou).
+        DataMaintenanceLock.notifyMaintenanceReset()
+
+        val r = runBlocking { importacao.desfazer(recibo) }
+
+        assertSame(ResultadoDesfazer.Falhou, r)
+        assertNull("não vira 'desfeito'", recibo.desfeito)
+        assertEquals(clientesAntes, runBlocking { clientes.allClients() }.sortedBy { it.id })
+        assertEquals(conversasAntes, runBlocking { clientes.allMessagingBindings() }.sortedBy { it.conversationId })
+    }
+
+    @Test
+    fun `F1b an undo during a maintenance changes nothing and works after it`() {
+        val recibo = importarElenco()
+        val clientesAntes = runBlocking { clientes.allClients() }.sortedBy { it.id }
+
+        val r = runBlocking { DataMaintenanceLock.withMaintenance { importacao.desfazer(recibo) } }
+
+        assertSame(ResultadoDesfazer.Falhou, r)
+        assertEquals(clientesAntes, runBlocking { clientes.allClients() }.sortedBy { it.id })
+        assertNull(recibo.desfeito)
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.lifecycle.ViewModelProvider
 import com.barberflow.app.contatos.ContatoCelular
+import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.contatos.ContatosFluxo
 import com.barberflow.app.contatos.ContatosFonte
 import com.barberflow.app.contatos.ContatosTextos
@@ -291,5 +292,39 @@ class ClientesContatosFluxoTest : ClientesTelaHarness() {
         clicar("Trazer dos contatos")
         esperar("a lista abriu de novo") { texts().contains("Contatos do celular") }
         naoMostra("Ver clientes")
+    }
+
+    @Test
+    fun `a restore or erase finishing while the result is open closes the result and the undo`() {
+        abrirListaDeContatos()
+        salvarCarlos()
+        mostra("Ver clientes", ContatosTextos.DESFAZER_IMPORTACAO)
+
+        // O fim de "restaurar cópia" ou "apagar dados": o recibo é de um banco que já não existe.
+        DataMaintenanceLock.notifyMaintenanceReset()
+        esperar("o resultado fechou") { !texts().contains("Ver clientes") }
+
+        naoMostra(ContatosTextos.DESFAZER_IMPORTACAO, "Contatos do celular")
+        mostra("Clientes")
+        assertNull(fluxoDaTela().recibo)
+    }
+
+    @Test
+    fun `a restore finishing while saving writes nothing and shows neither result nor failure`() {
+        abrirListaDeContatos()
+        marcar("Cliente", "Carlos Mendes")
+        val portao = CompletableDeferred<Unit>()
+        agenda.portao = portao
+        clicar("Salvar escolhas")
+        esperar("a gravação chegou à agenda") { agenda.leituras.get() >= 2 }
+
+        DataMaintenanceLock.notifyMaintenanceReset()
+        portao.complete(Unit)
+        esperar("a gravação terminou") { !fluxoDaTela().salvando }
+        settle()
+
+        assertTrue("nada foi gravado: as escolhas eram do banco de antes", clientesDoBanco().none { it.name == "Carlos Mendes" })
+        naoMostra("Ver clientes", ContatosTextos.SALVAR_FALHOU_TITULO, "Contatos do celular", "Salvar escolhas")
+        mostra("Clientes")
     }
 }

@@ -7,9 +7,11 @@ import com.barberflow.app.clientesconversas.FotoBloqueio
 import com.barberflow.app.clientesconversas.ResultadoRemocao
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.MessagingBindingEntity
 import java.util.UUID
 import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -60,6 +62,21 @@ internal sealed interface LinhaImportacao {
     data class Pulado(override val nome: String, val motivo: MotivoPulo) : LinhaImportacao
 }
 
+/**
+ * Quantas manutenções do banco (restaurar cópia, apagar dados) já terminaram neste processo, contadas pelo mesmo gancho que o
+ * robô usa ([DataMaintenanceLock.addMaintenanceHook]: roda quando a manutenção acaba, e não roda se ela falhou antes de gravar).
+ * Quem guarda o número de ANTES e vê outro DEPOIS sabe que o banco que escolheu (ou que o recibo descreve) não é mais o de agora.
+ */
+internal object ManutencoesTerminadas {
+    private val total = AtomicInteger(0)
+
+    init {
+        DataMaintenanceLock.addMaintenanceHook { total.incrementAndGet() }
+    }
+
+    fun contar(): Int = total.get()
+}
+
 /** Um cliente como a importação o gravou: o desfazer só o remove se ele ainda estiver assim. */
 internal class ClienteGravado(val cliente: ClientEntity, val nomeContato: String)
 internal class TelefoneGravado(val clientId: String, val telefone: String, val nomeContato: String)
@@ -85,6 +102,9 @@ internal class ReciboImportacao internal constructor(
 
     /** Preenchido quando o Desfazer deu certo: a tela volta a mostrar o que foi desfeito, mesmo depois de girar. */
     @Volatile internal var desfeito: ResultadoDesfazer.Desfeito? = null
+
+    /** Quantas manutenções do banco tinham terminado quando o recibo nasceu (dentro da transação que gravou): o desfazer só vale no mesmo banco. */
+    internal val manutencoesAoGravar: Int = ManutencoesTerminadas.contar()
 }
 
 /** O que o Desfazer faz (ou fez): quem sai, quem é desbloqueado e quem fica. Nomes como o dono os vê. */
@@ -179,14 +199,16 @@ internal class ContatosImportacao(
 
     suspend fun gravar(escolhas: ContatosEscolhas): ResultadoGravacao {
         if (!trava.tryLock()) return ResultadoGravacao.EmAndamento
+        // O número de manutenções do momento do toque: se outro for visto na hora de escrever, as escolhas eram de outro banco.
+        val manutencoesNoToque = ManutencoesTerminadas.contar()
         try {
-            return withContext(io) { gravarComTrava(escolhas) }
+            return withContext(io) { gravarComTrava(escolhas, manutencoesNoToque) }
         } finally {
             trava.unlock()
         }
     }
 
-    private suspend fun gravarComTrava(escolhas: ContatosEscolhas): ResultadoGravacao {
+    private suspend fun gravarComTrava(escolhas: ContatosEscolhas, manutencoesNoToque: Int): ResultadoGravacao {
         if (escolhas.escolhas.isEmpty() && escolhas.completarTelefone.isEmpty()) return ResultadoGravacao.Gravado(ReciboImportacao(emptyList()))
         val lidos = when (val leitura = fonte.ler()) {
             is LeituraContatos.Lidos -> leitura
@@ -195,9 +217,20 @@ internal class ContatosImportacao(
         }
         return try {
             val gravacao = Gravacao(escolhas, lidos.contatos, agora())
-            val recibo = db.withTransaction { gravacao.executar() }
-            avisarOCelular(gravacao.avisos)
-            ResultadoGravacao.Gravado(recibo)
+            // Mesma exclusão do robô: com restaurar cópia ou apagar dados em andamento nada se grava, e a manutenção que chegar
+            // no meio espera esta transação acabar. Uma que JÁ terminou depois do toque também aborta: a transação volta atrás.
+            val recibo = DataMaintenanceLock.withProcessingIfIdle {
+                db.withTransaction {
+                    check(ManutencoesTerminadas.contar() == manutencoesNoToque) { "os dados foram trocados depois do toque" }
+                    gravacao.executar()
+                }
+            }
+            if (recibo == null) {
+                ResultadoGravacao.Falhou
+            } else {
+                avisarOCelular(gravacao.avisos)
+                ResultadoGravacao.Gravado(recibo)
+            }
         } catch (cancelado: CancellationException) {
             throw cancelado
         } catch (_: RuntimeException) {
@@ -493,7 +526,8 @@ internal class ContatosImportacao(
      * - conversas que a importação bloqueou: voltam como estavam (foto), TODAS as da mesma pessoa juntas ou nenhuma; se alguma
      *   mudou desde então (desbloqueada e bloqueada de novo, outro cliente, cliente apagado), a pessoa continua bloqueada.
      * [preverDesfazer] aplica as mesmas regras sem gravar, então o aviso de antes de desfazer é o que o desfazer faz.
-     * Repetir é seguro. Falha no meio: nada muda e [ResultadoDesfazer.Falhou].
+     * Repetir é seguro. Falha no meio: nada muda e [ResultadoDesfazer.Falhou]. É também [ResultadoDesfazer.Falhou] (sem escrever) quando
+     * uma manutenção do banco (restaurar cópia, apagar dados) está rodando ou terminou depois da importação: o recibo é de outro banco.
      */
     suspend fun desfazer(recibo: ReciboImportacao): ResultadoDesfazer {
         recibo.desfeito?.let { return it }
@@ -502,8 +536,14 @@ internal class ContatosImportacao(
             return withContext(io) {
                 recibo.desfeito?.let { return@withContext it }
                 try {
-                    val efeito = db.withTransaction { Desfazimento(recibo, agora(), executar = true).rodar() }
-                    ResultadoDesfazer.Desfeito(efeito).also { recibo.desfeito = it }
+                    // Mesma regra da gravação: nada se desfaz durante uma manutenção, nem com o recibo de um banco que ela trocou.
+                    val efeito = DataMaintenanceLock.withProcessingIfIdle {
+                        db.withTransaction {
+                            check(ManutencoesTerminadas.contar() == recibo.manutencoesAoGravar) { "os dados foram trocados depois da importação" }
+                            Desfazimento(recibo, agora(), executar = true).rodar()
+                        }
+                    }
+                    if (efeito == null) ResultadoDesfazer.Falhou else ResultadoDesfazer.Desfeito(efeito).also { recibo.desfeito = it }
                 } catch (cancelado: CancellationException) {
                     throw cancelado
                 } catch (_: RuntimeException) {
