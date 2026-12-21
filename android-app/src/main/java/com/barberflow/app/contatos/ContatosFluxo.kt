@@ -110,8 +110,19 @@ internal class ContatosFluxo : ViewModel() {
         ultimasEscolhas = null
     }
 
-    /** A dona saiu da tela Clientes (de verdade, não é rotação). */
-    fun aoSairDaTela() = fechar()
+    /** Os nomes dos contatos já foram relidos nesta volta à tela? Girar não zera; sair da tela, sim. */
+    var nomesAprendidosNestaVolta = false
+        private set
+
+    fun nomesAprendidos() {
+        nomesAprendidosNestaVolta = true
+    }
+
+    /** A dona saiu da tela Clientes (de verdade, não é rotação): a próxima volta relê os nomes de novo. */
+    fun aoSairDaTela() {
+        nomesAprendidosNestaVolta = false
+        fechar()
+    }
 
     fun fecharAvisoDeFalha() {
         falhouAoSalvar = false

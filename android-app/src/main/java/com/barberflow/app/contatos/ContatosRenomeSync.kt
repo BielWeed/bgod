@@ -286,7 +286,9 @@ internal suspend fun sincronizarNomesDosContatos(
     context: Context,
     db: AppDatabase,
     io: CoroutineDispatcher = Dispatchers.IO,
+    // A agenda do celular: só o teste troca (nulo = a de verdade).
+    fonte: ContatosFonte? = null,
 ): ResultadoRenomeSync {
     val app = context.applicationContext
-    return ContatosRenomeSync(db, AndroidContatosFonte(app.contentResolver, io), { temPermissaoDeContatos(app) }, io).sincronizar()
+    return ContatosRenomeSync(db, fonte ?: AndroidContatosFonte(app.contentResolver, io), { temPermissaoDeContatos(app) }, io).sincronizar()
 }

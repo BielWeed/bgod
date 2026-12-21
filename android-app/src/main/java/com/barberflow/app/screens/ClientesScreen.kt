@@ -116,6 +116,7 @@ import com.barberflow.app.contatos.ContatosCaminho
 import com.barberflow.app.contatos.ContatosFluxoTela
 import com.barberflow.app.contatos.ContatosFonte
 import com.barberflow.app.contatos.ContatosImportacao
+import com.barberflow.app.contatos.SincronizarNomesAoEntrar
 import com.barberflow.app.contatos.activityEstaGirando
 import com.barberflow.app.contatos.importacaoDosContatos
 import com.barberflow.app.contatos.rememberContatosFluxo
@@ -319,6 +320,8 @@ internal fun ClientesTela(
     DisposableEffect(fluxoContatos) {
         onDispose { if (!context.activityEstaGirando()) fluxoContatos.aoSairDaTela() }
     }
+    // T14: ao entrar na tela, o app relê os contatos e aprende o nome novo de quem foi renomeado (só com a permissão já dada).
+    SincronizarNomesAoEntrar(db = db, fonte = fonteDeContatos, fluxo = fluxoContatos)
 
     val carregando = !(data.clientsLoaded && data.messagingBindingsLoaded)
     val modelo = remember(data.clients, data.messagingBindings, data.conversations, data.appointments, data.zone, nowEpochMs, filtro, query) {
