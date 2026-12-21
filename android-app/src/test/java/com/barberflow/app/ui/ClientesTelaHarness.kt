@@ -40,12 +40,16 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
     /** Liga o que o host de verdade faz quando já há outra gravação em andamento: o bloco é jogado fora em silêncio. */
     protected var descartaBlocos = false
 
+    /** O relógio da faixa Desfazer: o `delay` de verdade não anda com o Looper do Robolectric, então o teste que precisa do tempo troca por um portão. */
+    protected var relogioDaFaixa: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) }
+
     @Before
     fun abreTela() {
         escopoTela = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         robo = robotLigado()
         dados = null
         descartaBlocos = false
+        relogioDaFaixa = { kotlinx.coroutines.delay(it) }
     }
 
     @After
@@ -93,7 +97,7 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
         dados = lerDados(carregado)
         mostrar(fontScale = escala) {
             val atuais = dados
-            if (atuais != null) ClientesTela(db = db, data = atuais, host = hostTela(), robot = robo)
+            if (atuais != null) ClientesTela(db = db, data = atuais, host = hostTela(), robot = robo, esperarAviso = { relogioDaFaixa(it) })
         }
     }
 

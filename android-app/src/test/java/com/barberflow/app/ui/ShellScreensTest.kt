@@ -32,7 +32,7 @@ class ShellScreensTest : ShellHarness() {
         val expected = mapOf(
             MainTab.HOJE to "PREVISTO NO DIA",
             MainTab.AGENDA to "Novo agendamento",
-            MainTab.CLIENTES to "Novo cliente",
+            MainTab.CLIENTES to "NENHUM CADASTRADO",
             MainTab.BARBEARIA to "+ Adicionar",
         )
         for ((tab, marker) in expected) {

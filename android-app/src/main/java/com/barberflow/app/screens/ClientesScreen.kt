@@ -205,7 +205,14 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
  * [ConversationBindings] (nenhum SQL novo aqui).
  */
 @Composable
-internal fun ClientesTela(db: AppDatabase, data: AppData, host: ScreenHost, robot: RobotStatus?) {
+internal fun ClientesTela(
+    db: AppDatabase,
+    data: AppData,
+    host: ScreenHost,
+    robot: RobotStatus?,
+    // O relógio da faixa Desfazer (só o teste troca; o padrão é o delay de verdade).
+    esperarAviso: suspend (Long) -> Unit = { delay(it) },
+) {
     var filtro by rememberSaveable { mutableStateOf(FiltroClientes.TODOS) }
     var query by rememberSaveable { mutableStateOf("") }
     var detalheChave by rememberSaveable { mutableStateOf<String?>(null) }
@@ -503,6 +510,7 @@ internal fun ClientesTela(db: AppDatabase, data: AppData, host: ScreenHost, robo
                 aviso = aviso,
                 avisoId = avisoId,
                 ocupado = host.busy,
+                esperar = esperarAviso,
                 onDesfazer = {
                     val paraDesfazer = fotos
                     // A faixa só sai quando o host de fato RODA o bloco: se havia outra gravação em andamento o toque é recusado em
