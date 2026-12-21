@@ -72,6 +72,31 @@ internal fun mesmoTelefone(a: NumeroContato, b: NumeroContato): Boolean {
 }
 
 /**
+ * Os telefones que já foram dados a alguém, para perguntar "algum deles é o mesmo telefone deste?" ([contem]) sem varrer a lista
+ * inteira a cada pergunta (o que gasta tempo ao quadrado com o número de contatos marcados).
+ *
+ * A resposta é a de `lista.any { mesmoTelefone(it, numero) }`: cada forma guardada vai para um balde pelos 8 últimos dígitos da
+ * chave de comparação, e a pergunta só compara, com [phonesMatchForComparison], as formas do MESMO balde. Isso não deixa
+ * ninguém de fora porque, para duas formas serem o mesmo telefone, ou as chaves são iguais, ou uma é a outra sem o DDD (o final
+ * de 8 ou 9 dígitos), ou os dois são internacionais com os mesmos dígitos: nos três casos os 8 últimos dígitos coincidem. Um
+ * teste confere a equivalência com a varredura em muitas escritas do mesmo número.
+ */
+internal class TelefonesVistos {
+    private val baldes = HashMap<String, ArrayList<String>>()
+
+    fun adicionar(numero: NumeroContato) {
+        for (forma in numero.formasParaComparar()) baldes.getOrPut(balde(forma)) { ArrayList(1) } += forma
+    }
+
+    fun contem(numero: NumeroContato): Boolean =
+        numero.formasParaComparar().any { forma ->
+            baldes[balde(forma)]?.any { guardada -> phonesMatchForComparison(guardada, forma) } == true
+        }
+
+    private fun balde(forma: String): String = phoneComparisonKey(forma).takeLast(8)
+}
+
+/**
  * Põe [novo] na lista sem repetir telefone. Repetido: fica o que já estava, a não ser que ele não tenha DDD e o novo tenha
  * (o mais completo vence, na mesma posição). Número sem nenhuma forma comparável não entra.
  */

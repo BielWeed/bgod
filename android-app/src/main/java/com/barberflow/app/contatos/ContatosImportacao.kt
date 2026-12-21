@@ -284,13 +284,14 @@ internal class ContatosImportacao(
         private val bloqueios = ArrayList<BloqueioGravado>()
 
         /**
-         * Os números que ESTA gravação já deu a alguém: um contato que traz o mesmo telefone não vira outro cliente. Guarda o
-         * [NumeroContato] e não só o texto, para comparar por todas as formas dele ([mesmoTelefone]: com e sem +55, "015" da
-         * operadora, o número internacional que o celular sabe), igual a como os contatos repetidos são juntados na leitura.
+         * Os números que ESTA gravação já deu a alguém: um contato que traz o mesmo telefone não vira outro cliente. Guarda todas as
+         * formas do [NumeroContato] e não só o texto, para comparar como [mesmoTelefone] (com e sem +55, "015" da operadora, o
+         * número internacional que o celular sabe), igual a como os contatos repetidos são juntados na leitura; o índice evita
+         * varrer a lista inteira a cada contato, que gastava tempo ao quadrado com o número de marcados.
          */
-        private val telefonesGravados = ArrayList<NumeroContato>()
+        private val telefonesGravados = TelefonesVistos()
 
-        private fun jaGravado(numero: NumeroContato): Boolean = telefonesGravados.any { mesmoTelefone(it, numero) }
+        private fun jaGravado(numero: NumeroContato): Boolean = telefonesGravados.contem(numero)
 
         private lateinit var todosClientes: List<ClientEntity>
         private lateinit var conversas: List<MessagingBindingEntity>
@@ -366,7 +367,7 @@ internal class ContatosImportacao(
                                 cliente == null || cliente.phone.isNotBlank() -> Unit
                                 else -> {
                                     check(clientes.updateClientPhone(clientId, telefone) == 1) { "telefone não gravado" }
-                                    telefonesGravados += numero
+                                    telefonesGravados.adicionar(numero)
                                     completados += TelefoneGravado(clientId, telefone, nome)
                                     linhasTelefones += LinhaImportacao.TelefoneCompletado(nome, clientId, telefone)
                                     completou = true
@@ -442,7 +443,7 @@ internal class ContatosImportacao(
                 nameConfirmed = true,
             )
             dao.saveClient(novo)
-            telefonesGravados += numero
+            telefonesGravados.adicionar(numero)
             criados += ClienteGravado(novo, nome)
             val conversa = when {
                 doNome.isEmpty() -> ConversaDoNovo.NAO_ESCREVEU
