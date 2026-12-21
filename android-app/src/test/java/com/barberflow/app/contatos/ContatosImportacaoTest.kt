@@ -1043,4 +1043,45 @@ class ContatosImportacaoTest {
         assertNull("o marcador some", runBlocking { dao.messagingBinding(preBlockId("k-longo")) })
         assertEquals(previsao, efeito)
     }
+
+    private fun resumoDaLinha(linha: LinhaImportacao): String = when (linha) {
+        is LinhaImportacao.ClienteNovo -> "novo ${linha.nome}"
+        is LinhaImportacao.TelefoneCompletado -> "telefone ${linha.nome}"
+        is LinhaImportacao.Bloqueado -> "bloqueado ${linha.nome} jaEstava=${linha.jaEstava}"
+        is LinhaImportacao.Pulado -> "pulado ${linha.nome} ${linha.motivo}"
+    }
+
+    /** O que sobra no banco e na tela de resultado, sem o que varia entre duas execuções (os ids sorteados). */
+    private fun retrato(banco: AppDatabase, recibo: ReciboImportacao): List<String> = runBlocking {
+        val clientesDoBanco = banco.clientesDao().allClients().map { "cliente ${it.name} ${it.phone}" }.sorted()
+        val marcadores = banco.clientesDao().contactPreBlocks().map { "marcador ${it.displayLabel}" }.sorted()
+        clientesDoBanco + marcadores + recibo.linhas.map(::resumoDaLinha)
+    }
+
+    @Test
+    fun `F3 a Bloquear and a Cliente with the same phone give the same result in either list order`() {
+        val anaTrabalho = contato("k-ana-trabalho", "Ana Trabalho", "(34) 99321-4455")
+        val lista = listOf(anaTrabalho, carlos)
+        fonte.leitura = lidos(lista)
+        val escolhas = daTela(lista, cliqueBloquear(anaTrabalho), cliqueCliente(carlos))
+        assertEquals("a tela oferece as duas escolhas", 2, escolhas.escolhas.size)
+        val invertidas = escolhas.copy(escolhas = escolhas.escolhas.reversed())
+        assertTrue("as duas ordens são diferentes de verdade", escolhas.escolhas.map { it.tipo } != invertidas.escolhas.map { it.tipo })
+
+        val primeira = recibo(gravar(escolhas))
+        val retratoPrimeira = retrato(db, primeira)
+        val outroBanco = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
+        try {
+            val outra = ContatosImportacao(outroBanco, fonte, agora = { agora }, novoId = { "outro-${++sequencia}" })
+            val segunda = (runBlocking { outra.gravar(invertidas) } as ResultadoGravacao.Gravado).recibo
+
+            assertEquals("a ordem da lista não muda o resultado", retratoPrimeira, retrato(outroBanco, segunda))
+        } finally {
+            outroBanco.close()
+        }
+        assertEquals(
+            listOf("cliente Carlos Mendes (34) 99321-4455", "novo Carlos Mendes", "pulado Ana Trabalho JA_E_CLIENTE"),
+            retratoPrimeira,
+        )
+    }
 }

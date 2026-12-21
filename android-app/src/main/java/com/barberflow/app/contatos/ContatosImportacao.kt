@@ -270,7 +270,9 @@ internal class ContatosImportacao(
 
             completarTelefones()
             val vistos = HashSet<String>()
-            for (escolha in escolhas.escolhas) {
+            // Quem vira Cliente é decidido ANTES de quem é bloqueado (a ordem de dentro de cada grupo não muda): o telefone de um
+            // cliente novo vence o Bloquear de outro contato com o mesmo telefone, esteja ele antes ou depois na lista (F3).
+            for (escolha in escolhas.escolhas.sortedBy { it.tipo != TipoEscolha.CLIENTE }) {
                 val pedido = escolha.contato
                 if (!vistos.add(pedido.chave)) continue
                 val nome = pedido.contato.nome
@@ -436,7 +438,8 @@ internal class ContatosImportacao(
                 is Reconhecimento.JaConversou, Reconhecimento.Livre -> Unit
             }
             // Um contato que traz o telefone de um cliente que ESTA importação acabou de criar também já é cliente: o reconhecimento
-            // da lista foi feito antes e não o viu (H3).
+            // da lista foi feito antes e não o viu (H3). Os clientes novos já foram criados (ver [executar]), então a ordem da lista
+            // não muda a resposta.
             if (atual.contato.numeros.any { jaGravado(it) }) return pular(nome, MotivoPulo.JA_E_CLIENTE)
             if (atual.nomeRepetido) return pular(nome, MotivoPulo.NOME_REPETIDO)
             val rotulo = rotuloGravado(nome)
