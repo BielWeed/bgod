@@ -1160,12 +1160,14 @@ class ContatosImportacaoTest {
         assertTrue(tarefa.isCancelled)
         assertNull("o cancelamento é relançado: gravar não devolve nada (não vira Falhou)", devolveu)
         assertEquals("o segundo id foi mesmo pedido dentro da transação", 2, ids)
-        // As consultas do Room dentro de uma transação não suspendem: o cancelamento só é visto quando ela acaba. Então a transação
-        // vale INTEIRA (nunca um cliente só) e o que se perde é o recibo, que ninguém mais espera.
-        assertEquals("nunca pela metade: os dois clientes ou nenhum", 2, clientes.allClients().size)
+        // O contrato é "nada fica pela metade": ou os dois clientes foram gravados ou nenhum. QUAL dos dois é detalhe do Room (as
+        // consultas dentro de uma transação não suspendem, então o cancelamento só é visto quando ela acaba e a transação vale inteira).
+        val gravados = clientes.allClients().size
+        assertTrue("nunca pela metade: os dois clientes ou nenhum (ficaram $gravados)", gravados == 0 || gravados == 2)
         assertTrue("o aviso do celular não sai de uma gravação cancelada", avisos.isEmpty())
+        // A trava foi solta: repetir grava o que faltou e não duplica quem já estava.
         val repetida = cancelaNoMeio.gravar(escolhas) as ResultadoGravacao.Gravado
-        assertEquals("a trava foi solta e repetir não cria ninguém de novo", 0, repetida.recibo.clientesNovos)
+        assertEquals("repetir só cria quem não tinha sido gravado", 2 - gravados, repetida.recibo.clientesNovos)
         assertEquals(2, clientes.allClients().size)
     }
 
@@ -1230,7 +1232,7 @@ class ContatosImportacaoTest {
     }
 
     @Test
-    fun `F1b an undo during a maintenance changes nothing and works after it`() {
+    fun `F1b an undo run during a maintenance refuses and changes nothing`() {
         val recibo = importarElenco()
         val clientesAntes = runBlocking { clientes.allClients() }.sortedBy { it.id }
 

@@ -743,7 +743,7 @@ class ClientesScreenTest : ClientesTelaHarness() {
     }
 
     @Test
-    fun `the rebind waits for the first read of the robot and does not happen when the listener is up or the permission is missing`() {
+    fun `the rebind waits for the first read of the robot and does not happen when the listener is up`() {
         val escuta = EscutaReligada()
         try {
             robo = null
@@ -758,8 +758,19 @@ class ClientesScreenTest : ClientesTelaHarness() {
             Thread.sleep(150)
             settle()
             assertEquals(0, escuta.chamadas.get())
-            // Sem a permissão o religamento não adianta (quem liga a permissão é o dono, no passo a passo).
+        } finally {
+            escuta.restaura()
+        }
+    }
+
+    @Test
+    fun `the rebind does not happen when the permission is missing even with the listener down`() {
+        val escuta = EscutaReligada()
+        try {
+            // Sem a permissão o religamento não adianta (quem liga a permissão é o dono, no passo a passo). A conferência é feita na
+            // PRIMEIRA leitura do robô de cada entrada, então esta leitura já chega sem a permissão e com o ouvinte caído.
             robo = robotLigado().copy(notificationPermission = false, listenerConnected = false)
+            abrirTela()
             settle()
             Thread.sleep(150)
             settle()
