@@ -255,12 +255,13 @@ object UpdateRuntime {
         )
         val candidate = checker.checkIfDue()
         if (fetchSucceeded) {
+            val readingStamp = reading?.issuedAt ?: ManifestReading.UNKNOWN_ISSUED_AT
             val nowMs = clockMillis()
             val validCandidate = candidate?.takeIf {
                 it.versionCode > installedVersionCodeProvider() && !isUpdateExpired(it, nowMs)
             }
-            runCatching { store.writeCachedUpdate(validCandidate) }
             if (validCandidate != null) {
+                runCatching { store.writeCachedUpdate(validCandidate, readingStamp) }
                 synchronized(scopeLock) {
                     if (!isOperationRunningLocked()) {
                         when (val current = _state.value) {
@@ -284,10 +285,13 @@ object UpdateRuntime {
                     }
                 }
             } else {
-                applyNoUpdateAvailable(nowMs)
+                // Só retira o que a leitura PROVA retirado (K3b): a abertura que leu o manifesto velho enquanto o vigia anunciava o novo
+                // não apaga a oferta, o cache nem o APK dele.
+                applyNoUpdateAvailable(nowMs, readingStamp)
+                clearCachedOfferIfWithdrawn(store, readingStamp)
                 // A consulta deu certo e o canal não oferece versão válida: o aviso da versão retirada sai da bandeja, como no
                 // vigia. Sem isto a consulta gravava `last_check`, o vigia pulava a rede e o aviso ficava até 1 h a mais.
-                clearWithdrawnNotice(appContext, reading?.issuedAt ?: ManifestReading.UNKNOWN_ISSUED_AT)
+                clearWithdrawnNotice(appContext, readingStamp)
             }
         } else {
             synchronized(scopeLock) {
@@ -325,11 +329,16 @@ object UpdateRuntime {
      * tela não reabre a confirmação. Só se chega aqui com uma consulta que DEU CERTO (falha de rede nunca chama isto), e uma operação
      * em curso (baixando, conferindo) não é interrompida: ela termina e a próxima consulta decide.
      */
-    private fun applyNoUpdateAvailable(nowMs: Long) {
+    private fun applyNoUpdateAvailable(nowMs: Long, readingIssuedAt: Long) {
         synchronized(scopeLock) {
             if (!isOperationRunningLocked()) {
+                val current = _state.value
+                // K3b: uma leitura MAIS VELHA que o manifesto que trouxe a oferta (CDN atrasado, consulta que começou antes de o vigia
+                // anunciar a versão) não prova que o canal a retirou: a oferta, o APK e a sessão do instalador ficam.
+                val onScreen = offerOnScreen(current) ?: _availableBannerUpdate.value
+                if (onScreen != null && !ManifestReading.provesWithdrawal(offerIssuedAt(onScreen), readingIssuedAt)) return
                 _availableBannerUpdate.value = null
-                when (val current = _state.value) {
+                when (current) {
                     is UpdateCheckState.Available -> {
                         awaitingPermissionSettingsReturn = false
                         discardWithdrawnOffer(current.update)
@@ -361,6 +370,32 @@ object UpdateRuntime {
         }
     }
 
+    /** A oferta que o estado da tela carrega, se carrega uma. */
+    private fun offerOnScreen(state: UpdateCheckState): VerifiedUpdate? = when (state) {
+        is UpdateCheckState.Available -> state.update
+        is UpdateCheckState.NeedsPermission -> state.update
+        is UpdateCheckState.InstallFailed -> state.update
+        is UpdateCheckState.AwaitingConfirmation -> state.update
+        else -> null
+    }
+
+    /** `issuedAt` do manifesto que trouxe [offer] (guardado com o cache dela); 0 quando não se sabe. */
+    private fun offerIssuedAt(offer: VerifiedUpdate): Long {
+        val target = lastAppContext ?: return ManifestReading.UNKNOWN_ISSUED_AT
+        return runCatching { SharedPrefsUpdateCheckStore(target).readCachedOfferIssuedAt(offer.versionCode) }
+            .getOrDefault(ManifestReading.UNKNOWN_ISSUED_AT)
+    }
+
+    /** Apaga a oferta do cache só se a leitura (que deu certo, sem versão válida) prova que o canal a retirou. Nunca lança. */
+    private fun clearCachedOfferIfWithdrawn(store: SharedPrefsUpdateCheckStore, readingIssuedAt: Long) {
+        runCatching {
+            val cached = store.readCachedUpdate()
+            if (cached == null || ManifestReading.provesWithdrawal(store.readCachedOfferIssuedAt(cached.versionCode), readingIssuedAt)) {
+                store.writeCachedUpdate(null)
+            }
+        }
+    }
+
     /** O canal retirou [update]: apaga a oferta guardada e o APK dela (o arquivo conferido que o "Tentar de novo" instalaria). Nunca lança. */
     private fun discardWithdrawnOffer(update: VerifiedUpdate) {
         clearCachedUpdate(null)
@@ -371,10 +406,12 @@ object UpdateRuntime {
      * O vigia consultou em segundo plano e a versão que ele tinha anunciado não está mais no canal: a oferta some da tela
      * também. Sem isto o aviso ficava até 1 h (a abertura do app não repete a rede dentro da janela de 1 h do vigia).
      */
-    internal fun publishBackgroundNoUpdate(context: Context) {
+    internal fun publishBackgroundNoUpdate(context: Context, readingIssuedAt: Long = ManifestReading.UNKNOWN_ISSUED_AT) {
         if (!selfUpdateEnabled()) return
-        lastAppContext = context.applicationContext ?: context
-        applyNoUpdateAvailable(clockMillis())
+        val appContext = context.applicationContext ?: context
+        lastAppContext = appContext
+        applyNoUpdateAvailable(clockMillis(), readingIssuedAt)
+        clearCachedOfferIfWithdrawn(SharedPrefsUpdateCheckStore(appContext), readingIssuedAt)
     }
 
     private fun hydrateCachedUpdate(appContext: Context) {
@@ -410,9 +447,9 @@ object UpdateRuntime {
         }
     }
 
-    private fun saveCachedUpdate(context: Context?, update: VerifiedUpdate) {
+    private fun saveCachedUpdate(context: Context?, update: VerifiedUpdate, manifestIssuedAt: Long) {
         val target = context?.let { it.applicationContext ?: it } ?: lastAppContext ?: return
-        runCatching { SharedPrefsUpdateCheckStore(target).writeCachedUpdate(update) }
+        runCatching { SharedPrefsUpdateCheckStore(target).writeCachedUpdate(update, manifestIssuedAt) }
     }
 
     private fun recordCheckDone(context: Context?) {
@@ -429,13 +466,17 @@ object UpdateRuntime {
         runCatching { SharedPrefsUpdateCheckStore(target).writeCachedUpdate(null) }
     }
 
-    internal fun publishBackgroundUpdate(context: Context, update: VerifiedUpdate) {
+    internal fun publishBackgroundUpdate(
+        context: Context,
+        update: VerifiedUpdate,
+        manifestIssuedAt: Long = ManifestReading.UNKNOWN_ISSUED_AT,
+    ) {
         if (!selfUpdateEnabled()) return
         val appContext = context.applicationContext ?: context
         lastAppContext = appContext
         val nowMs = clockMillis()
         if (update.versionCode <= installedVersionCodeProvider() || isUpdateExpired(update, nowMs)) return
-        runCatching { SharedPrefsUpdateCheckStore(appContext).writeCachedUpdate(update) }
+        runCatching { SharedPrefsUpdateCheckStore(appContext).writeCachedUpdate(update, manifestIssuedAt) }
         synchronized(scopeLock) {
             if (isOperationRunningLocked()) return
             when (val current = _state.value) {
@@ -520,7 +561,7 @@ object UpdateRuntime {
                                 withdrawnContext = targetContext
                             } else {
                                 _availableBannerUpdate.value = candidate
-                                saveCachedUpdate(targetContext, candidate)
+                                saveCachedUpdate(targetContext, candidate, reading.issuedAt)
                                 _state.value = UpdateCheckState.Available(candidate)
                             }
                         }
@@ -666,8 +707,18 @@ object UpdateRuntime {
         }
     }
 
+    /**
+     * A decisão (ler o estado da tela) e a ação (consultar, baixar, instalar) rodam sob [scopeLock], a mesma trava da retirada de uma
+     * oferta (K3c). Antes o estado era lido solto e só depois `startUpdate` pegava a trava: um toque velho em "Tentar de novo" que já
+     * tinha lido `InstallFailed` baixava e instalava a versão que o canal retirou no meio. A trava é reentrante: `startUpdate` e
+     * `checkForUpdates` seguem pegando a deles.
+     */
     fun onSecondaryAction(context: Context) {
         if (!selfUpdateEnabled()) return
+        synchronized(scopeLock) { onSecondaryActionLocked(context) }
+    }
+
+    private fun onSecondaryActionLocked(context: Context) {
         val appContext = context.applicationContext ?: context
         lastAppContext = appContext
         when (val current = _state.value) {
@@ -878,8 +929,18 @@ object UpdateRuntime {
         job.start()
     }
 
+    /**
+     * Evento do instalador do sistema. Confere a sessão e escreve o estado sob [scopeLock] (K3c): a retirada de uma oferta abandona a
+     * sessão e põe a tela em "atualizado" sob a mesma trava, e um evento atrasado que já tinha passado da conferência escrevia
+     * `InstallFailed`/`AwaitingConfirmation` da versão retirada por cima. Com a trava, ou ele vê a sessão abandonada (`-1`) e some, ou
+     * aplica antes da retirada e a retirada vem depois.
+     */
     private fun handleInstallEvent(event: InstallCallbackEvent) {
         if (!selfUpdateEnabled()) return
+        synchronized(scopeLock) { handleInstallEventLocked(event) }
+    }
+
+    private fun handleInstallEventLocked(event: InstallCallbackEvent) {
         val expectedSession = activeSessionId
         if (expectedSession == -1) {
             return
@@ -917,6 +978,9 @@ object UpdateRuntime {
             }
         }
     }
+
+    /** Costura de teste: segura a trava da tela, como a retirada de uma oferta em andamento. */
+    internal fun <T> withScopeLockForTest(block: () -> T): T = synchronized(scopeLock) { block() }
 
     internal fun resetForTest() {
         synchronized(scopeLock) {
