@@ -111,6 +111,15 @@ import com.barberflow.app.clientesconversas.montarDetalhe
 import com.barberflow.app.clientesconversas.nomeNoWhatsAppDe
 import com.barberflow.app.clientesconversas.podeRemoverDe
 import com.barberflow.app.clientesconversas.roboGeralEstado
+import com.barberflow.app.contatos.AndroidContatosFonte
+import com.barberflow.app.contatos.ContatosCaminho
+import com.barberflow.app.contatos.ContatosFluxoTela
+import com.barberflow.app.contatos.ContatosFonte
+import com.barberflow.app.contatos.ContatosImportacao
+import com.barberflow.app.contatos.activityEstaGirando
+import com.barberflow.app.contatos.importacaoDosContatos
+import com.barberflow.app.contatos.rememberContatosFluxo
+import com.barberflow.app.contatos.temPermissaoDeContatos
 import com.barberflow.app.conversas.WaitingForBarber
 import com.barberflow.app.conversas.formatAskedAgo
 import com.barberflow.app.conversas.waitingForBarber
@@ -234,6 +243,8 @@ internal fun ClientesTela(
     // [onComVoceAtendido] manda o app apagá-lo, senão girar a tela devolveria o filtro que a pessoa já tinha trocado.
     abrirComVoce: Boolean = false,
     onComVoceAtendido: () -> Unit = {},
+    // A agenda do celular: só o teste troca (nulo = a de verdade, que lê com a permissão que a dona deu).
+    fonteDeContatos: ContatosFonte? = null,
 ) {
     var filtro by rememberSaveable { mutableStateOf(FiltroClientes.TODOS) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -301,6 +312,14 @@ internal fun ClientesTela(
     val returnBindings = remember(db, alerts) { ConversationBindings(db, onLeftWaiting = { alerts.ownerReturned(it) }) }
     val acoes = remember(db, alerts) { ClientesAcoes(db, onLeftWaiting = { alerts.ownerReturned(it) }) }
 
+    // O caminho "Trazer dos contatos" / "Bloquear dos contatos" (07 a 10b). O recibo da importação fica FORA da composição (num
+    // ViewModel da Activity): girar a tela não o perde. Sair da tela de verdade (trocar de aba) encerra o caminho e o Desfazer.
+    val fluxoContatos = rememberContatosFluxo()
+    val agendaDoCelular = remember(fonteDeContatos, appContext) { fonteDeContatos ?: AndroidContatosFonte(appContext.contentResolver) }
+    DisposableEffect(fluxoContatos) {
+        onDispose { if (!context.activityEstaGirando()) fluxoContatos.aoSairDaTela() }
+    }
+
     val carregando = !(data.clientsLoaded && data.messagingBindingsLoaded)
     val modelo = remember(data.clients, data.messagingBindings, data.conversations, data.appointments, data.zone, nowEpochMs, filtro, query) {
         montarClientes(
@@ -366,9 +385,10 @@ internal fun ClientesTela(
         }
     }
 
-    // Os dois atalhos dos contatos do celular só ganham o fluxo nas tarefas T11/T12: até lá o toque não faz nada.
-    val trazerDosContatos: () -> Unit = {}
-    val bloquearDosContatos: () -> Unit = {}
+    // Os dois atalhos dos contatos do celular abrem o mesmo caminho; muda só a explicação da permissão (07 ou 07b). Com a
+    // permissão já dada a lista abre direto.
+    val trazerDosContatos: () -> Unit = { fluxoContatos.abrir(ContatosCaminho.TRAZER, temPermissaoDeContatos(appContext)) }
+    val bloquearDosContatos: () -> Unit = { fluxoContatos.abrir(ContatosCaminho.BLOQUEAR, temPermissaoDeContatos(appContext)) }
     val novoCliente: () -> Unit = {
         editarClienteId = null
         editarAberto = true
@@ -680,6 +700,23 @@ internal fun ClientesTela(
             )
         }
     }
+
+    ContatosFluxoTela(
+        fluxo = fluxoContatos,
+        db = db,
+        fonte = agendaDoCelular,
+        clientes = data.clients,
+        conversas = data.messagingBindings,
+        // O MESMO aviso do celular que a tela usa nas outras ações (ClientesAcoes): quem deixa de esperar sai da bandeja.
+        criarImportacao = {
+            val aviso: (String) -> Unit = { alerts.ownerReturned(it) }
+            if (fonteDeContatos == null) {
+                importacaoDosContatos(appContext, db, onLeftWaiting = aviso)
+            } else {
+                ContatosImportacao(db, fonteDeContatos, onLeftWaiting = aviso)
+            }
+        },
+    )
 }
 
 /** Uma linha do cartão da lista: uma pessoa, ou o atalho "Ver todos que escreveram (N)" / "Mostrar menos" (D6). */

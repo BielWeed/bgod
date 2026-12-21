@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import com.barberflow.app.clientesconversas.ClientesTextos
+import com.barberflow.app.contatos.ContatosFonte
 import com.barberflow.app.messaging.RobotStatus
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ClientesTela
@@ -45,6 +46,12 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
     protected var pedidoComVoce by mutableStateOf(false)
     protected val pedidosAtendidos = AtomicInteger()
 
+    /** A agenda do celular de mentira (T11 a T14). Nula: a tela usa a de verdade, que sem permissão nada lê. */
+    internal var fonteDeContatos: ContatosFonte? = null
+
+    /** Tirar e pôr a tela de volta é o que a troca de aba faz: a tela sai da composição e entra de novo (uma "volta à tela"). */
+    protected var telaVisivel by mutableStateOf(true)
+
     /** O relógio da faixa Desfazer: o `delay` de verdade não anda com o Looper do Robolectric, então o teste que precisa do tempo troca por um portão. */
     protected var relogioDaFaixa: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) }
 
@@ -56,6 +63,8 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
         descartaBlocos = false
         pedidoComVoce = false
         pedidosAtendidos.set(0)
+        fonteDeContatos = null
+        telaVisivel = true
         relogioDaFaixa = { kotlinx.coroutines.delay(it) }
     }
 
@@ -104,11 +113,12 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
         dados = lerDados(carregado)
         mostrar(fontScale = escala) {
             val atuais = dados
-            if (atuais != null) {
+            if (atuais != null && telaVisivel) {
                 ClientesTela(
                     db = db, data = atuais, host = hostTela(), robot = robo, esperarAviso = { relogioDaFaixa(it) },
                     abrirComVoce = pedidoComVoce,
                     onComVoceAtendido = { pedidosAtendidos.incrementAndGet(); pedidoComVoce = false },
+                    fonteDeContatos = fonteDeContatos,
                 )
             }
         }

@@ -159,6 +159,8 @@ internal object ContatosTextos {
     const val DESFAZER_IMPORTACAO = "Desfazer esta importação"
     const val DESFAZER_TITULO = "Desfazer a importação?"
     const val DESFAZER = "Desfazer"
+    const val SALVAR_FALHOU_TITULO = "Não deu para salvar"
+    const val SALVAR_FALHOU_TEXTO = "Nada foi guardado. Suas escolhas continuam marcadas. Tente de novo."
     const val DESFAZER_FALHOU = "Não deu para desfazer. Nada foi alterado. Tente de novo."
     const val RESULTADO_AVISO_RENOMEAR = "Mudou o nome de alguém nos contatos? Abra Clientes uma vez para o robô aprender o nome novo."
     const val RESULTADO_AVISO_DESFAZER = "Dá para desfazer só até você sair desta tela."
