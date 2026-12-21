@@ -65,21 +65,50 @@ internal sealed interface OrigemCliente {
     /** Cadastrado pelo robô (`source = "whatsapp"`): o limite de 2 horários vale só para ele. */
     object Robo : OrigemCliente
 
-    /** Trazido dos contatos do celular, com o nome no WhatsApp e o apelido (o nome antigo) quando houver. */
-    data class Contatos(val nomeNoWhatsApp: String? = null, val apelido: String? = null) : OrigemCliente
+    /**
+     * Trazido dos contatos do celular, com o nome no WhatsApp e o apelido (o nome antigo) quando houver.
+     *
+     * [chaveHash] é a identidade do contato no celular: o MESMO hash que o [preBlockId] faz da chave do contato (`LOOKUP_KEY`).
+     * É só por ela que a T14 reconhece o cliente quando o contato é renomeado; cliente sem ela (formato antigo) nunca é
+     * renomeado. Para criar o cliente, use [origemTrazidaDoContato], que já a grava.
+     */
+    data class Contatos(val nomeNoWhatsApp: String? = null, val apelido: String? = null, val chaveHash: String? = null) : OrigemCliente
 }
 
-private fun campoOrigem(valor: String?): String? =
-    valor?.filterNot { it == SEPARADOR_ORIGEM }?.trim()?.take(NOME_MAX)?.takeIf { it.isNotEmpty() }
+/** O formato do hash de [OrigemCliente.Contatos.chaveHash]: o de [preBlockId] ("wa:" + 64 hex minúsculos). */
+private val FORMATO_HASH = Regex("wa:[0-9a-f]{64}")
 
-/** O texto que vai em `clients.source`: `null`, "whatsapp", "contatos", "contatos⁣nome" ou "contatos⁣nome⁣apelido". */
+/**
+ * A origem de um cliente trazido do contato [contato], JÁ com a chave dele. É esta a função que a T13 chama ao criar o
+ * cliente; o `source` que ela gera (via [encodeOrigem]) é o que a T14 precisa para aprender o nome novo se o contato for
+ * renomeado. Quem limpar o nome pendente depois (o robô, ao reconhecer a primeira mensagem) deve fazer `copy(nomeNoWhatsApp = null)`
+ * e não montar um [OrigemCliente.Contatos] novo, senão perde a chave.
+ */
+internal fun origemTrazidaDoContato(contato: ContatoCelular, nomeNoWhatsApp: String?, apelido: String? = null): OrigemCliente.Contatos =
+    OrigemCliente.Contatos(nomeNoWhatsApp, apelido, preBlockId(contato.chave))
+
+/**
+ * Um nome como ele fica gravado em `clients.source`: sem o separador, sem espaço nas pontas e cortado em 120. Quem compara um nome
+ * da agenda com um nome já gravado passa os dois por aqui (nome com mais de 120 caracteres nunca bateria com a versão cortada).
+ */
+internal fun nomeParaOrigem(raw: String): String? = campoOrigem(raw)
+
+private fun campoOrigem(valor: String?): String? =
+    valor?.filterNot { it == SEPARADOR_ORIGEM }?.trim()?.take(NOME_MAX)?.trimEnd()?.takeIf { it.isNotEmpty() }
+
+/**
+ * O texto que vai em `clients.source`: `null`, "whatsapp", "contatos", "contatos⁣nome", "contatos⁣nome⁣apelido" ou, com a
+ * chave do contato, "contatos⁣nome⁣apelido⁣chave" (nome e apelido podem ficar vazios, a posição se mantém).
+ */
 internal fun encodeOrigem(origem: OrigemCliente): String? = when (origem) {
     OrigemCliente.Manual -> null
     OrigemCliente.Robo -> ORIGEM_ROBO
     is OrigemCliente.Contatos -> {
         val nome = campoOrigem(origem.nomeNoWhatsApp)
         val apelido = campoOrigem(origem.apelido)
+        val hash = origem.chaveHash?.takeIf { FORMATO_HASH.matches(it) }
         when {
+            hash != null -> "$ORIGEM_CONTATOS$SEPARADOR_ORIGEM${nome.orEmpty()}$SEPARADOR_ORIGEM${apelido.orEmpty()}$SEPARADOR_ORIGEM$hash"
             apelido != null -> "$ORIGEM_CONTATOS$SEPARADOR_ORIGEM${nome.orEmpty()}$SEPARADOR_ORIGEM$apelido"
             nome != null -> "$ORIGEM_CONTATOS$SEPARADOR_ORIGEM$nome"
             else -> ORIGEM_CONTATOS
@@ -87,16 +116,21 @@ internal fun encodeOrigem(origem: OrigemCliente): String? = when (origem) {
     }
 }
 
-/** Inverso de [encodeOrigem]. Texto que não é nosso cai em [OrigemCliente.Manual]: nunca vira "robô" por engano. */
+/**
+ * Inverso de [encodeOrigem]. Texto que não é nosso cai em [OrigemCliente.Manual]: nunca vira "robô" por engano. Os formatos de
+ * dois e três campos (de antes da chave) continuam lendo, com a chave nula.
+ */
 internal fun decodeOrigem(source: String?): OrigemCliente = when {
     source == null -> OrigemCliente.Manual
     source == ORIGEM_ROBO -> OrigemCliente.Robo
     source == ORIGEM_CONTATOS -> OrigemCliente.Contatos()
     source.startsWith("$ORIGEM_CONTATOS$SEPARADOR_ORIGEM") -> {
-        val partes = source.split(SEPARADOR_ORIGEM, limit = 3)
+        // limit = 4: com o limite de 3 a chave ficaria colada no apelido.
+        val partes = source.split(SEPARADOR_ORIGEM, limit = 4)
         OrigemCliente.Contatos(
             nomeNoWhatsApp = partes.getOrNull(1)?.takeIf { it.isNotBlank() },
             apelido = partes.getOrNull(2)?.takeIf { it.isNotBlank() },
+            chaveHash = partes.getOrNull(3)?.takeIf { FORMATO_HASH.matches(it) },
         )
     }
     else -> OrigemCliente.Manual

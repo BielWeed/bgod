@@ -131,6 +131,15 @@ abstract class ClientesHarness {
         settle()
     }
 
+    /** Gira o aparelho: a Activity é destruída e recriada com o estado salvo (é o que `rememberSaveable` tem de guardar). */
+    protected fun girar(): ClientesHarnessActivity {
+        val atual = requireNotNull(controller) { "mostre a tela antes de girar" }
+        atual.recreate()
+        activity = atual.get()
+        settle()
+        return activity
+    }
+
     protected val density: Float get() = activity.resources.displayMetrics.density
 
     /** Anda o relógio e esvazia a medida pendente do Compose (o Robolectric nunca desenha). Ver `ShellHarness.settle`. */
