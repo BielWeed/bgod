@@ -227,6 +227,16 @@ internal class ContatosImportacao(
     /** A chave de um nome como ele fica GUARDADO em `clients.source` (cortado em 120), para comparar com o que está gravado. */
     private fun chaveGravada(nome: String): String = contactNameKey(nomeParaOrigem(nome) ?: nome)
 
+    /** O rótulo como o marcador de bloqueio é GRAVADO: o nome limpo e cortado em 120. */
+    private fun rotuloGravado(nome: String): String = contactDisplayName(nome).take(NOME_MAX)
+
+    /**
+     * As chaves pelas quais o marcador de um contato pode ser reconhecido de volta: a do nome inteiro (a conversa que o robô cria
+     * quando a pessoa escreve) e a do rótulo cortado que ficou gravado (H7: comparar só com o nome inteiro nunca achava o marcador
+     * de um nome com mais de 120 caracteres, e o desfazer o deixava no lugar).
+     */
+    private fun chavesDoMarcador(nome: String): Set<String> = setOf(contactNameKey(nome), contactNameKey(rotuloGravado(nome)))
+
     private inner class Gravacao(
         private val escolhas: ContatosEscolhas,
         private val contatos: List<ContatoCelular>,
@@ -438,7 +448,7 @@ internal class ContatosImportacao(
             // da lista foi feito antes e não o viu (H3).
             if (atual.contato.numeros.any { jaGravado(it) }) return pular(nome, MotivoPulo.JA_E_CLIENTE)
             if (atual.nomeRepetido) return pular(nome, MotivoPulo.NOME_REPETIDO)
-            val rotulo = contactDisplayName(nome).take(NOME_MAX)
+            val rotulo = rotuloGravado(nome)
             if (!isMatchableLabel(rotulo)) return pular(nome, MotivoPulo.NOME_NAO_SERVE)
             val reais = conversasDoNome(nome)
             if (reais.isEmpty()) {
@@ -593,11 +603,11 @@ internal class ContatosImportacao(
         }
 
         private suspend fun desfazerMarcador(marcador: MarcadorGravado, idsComFoto: Set<String>): Desfecho {
-            val chaveDoNome = contactNameKey(marcador.nomeContato)
+            val chavesDoNome = chavesDoMarcador(marcador.nomeContato)
             val atual = dao.messagingBinding(marcador.id)
             if (atual != null) {
                 // Antes de apagar: tem de ser mesmo um marcador, e o nome dele tem de ser o do contato.
-                if (!isContactPreBlock(atual) || contactNameKey(atual.displayLabel) != chaveDoNome) return Desfecho.SEGUE
+                if (!isContactPreBlock(atual) || contactNameKey(atual.displayLabel) !in chavesDoNome) return Desfecho.SEGUE
                 if (executar) check(acoes.desbloquearMarcador(marcador.id)) { "marcador não apagado" }
                 return Desfecho.VOLTOU
             }
@@ -606,7 +616,7 @@ internal class ContatosImportacao(
             val nascidas = clientes.allMessagingBindings().filter {
                 !isContactPreBlock(it) && it.blocked && it.conversationId !in idsComFoto &&
                     it.conversationId !in marcador.conversasBloqueadasAoGravar &&
-                    isMatchableLabel(it.displayLabel) && contactNameKey(it.displayLabel) == chaveDoNome
+                    isMatchableLabel(it.displayLabel) && contactNameKey(it.displayLabel) in chavesDoNome
             }
             if (nascidas.isEmpty()) return Desfecho.NADA
             // Duas conversas bloqueadas com o mesmo nome: não há como saber qual é a do marcador. Desbloquear a errada solta o robô

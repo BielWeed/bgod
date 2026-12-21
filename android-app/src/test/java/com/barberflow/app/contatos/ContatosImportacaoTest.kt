@@ -1019,4 +1019,24 @@ class ContatosImportacaoTest {
         assertEquals("(34) 99321-4455", carlosDepois.phone)
         assertEquals("Carlos Mendes Junior", carlosDepois.name)
     }
+
+    @Test
+    fun `H7 a marker for a name longer than 120 characters is undone, and the preview says so`() {
+        val nomeLongo = "Bom Preco Atacado Distribuidor ".repeat(5).trim()
+        assertTrue("o nome do teste passa de 120", nomeLongo.length > 120)
+        val longo = contato("k-longo", nomeLongo, "(34) 3232-9900")
+        val lista = listOf(longo)
+        fonte.leitura = lidos(lista)
+        val recibo = recibo(gravar(daTela(lista, cliqueBloquear(longo))))
+        val marcador = requireNotNull(runBlocking { dao.messagingBinding(preBlockId("k-longo")) })
+        assertEquals("o rótulo fica gravado cortado em 120", 120, marcador.displayLabel.length)
+        val previsao = runBlocking { importacao.preverDesfazer(recibo) }
+
+        val efeito = desfazer(recibo)
+
+        assertEquals(listOf(nomeLongo), efeito.desbloqueados)
+        assertTrue(efeito.seguemBloqueados.isEmpty())
+        assertNull("o marcador some", runBlocking { dao.messagingBinding(preBlockId("k-longo")) })
+        assertEquals(previsao, efeito)
+    }
 }
