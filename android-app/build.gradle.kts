@@ -262,7 +262,7 @@ class InfoClasse(val nome: String, val superclasse: String?, val nativaDireta: B
 
 fun lerValorDeAnotacao(d: DataInputStream, utf8: Array<String?>, naGraphicsMode: Boolean): Boolean =
     when (d.readUnsignedByte().toChar()) {
-        'e' -> { d.readUnsignedShort(); naGraphicsMode && utf8[d.readUnsignedShort()] == "NATIVE" }
+        'e' -> { d.readUnsignedShort(); val valor = utf8[d.readUnsignedShort()]; naGraphicsMode && valor == "NATIVE" }
         '@' -> { lerAnotacao(d, utf8); false }
         '[' -> { repeat(d.readUnsignedShort()) { lerValorDeAnotacao(d, utf8, false) }; false }
         else -> { d.skipBytes(2); false }
