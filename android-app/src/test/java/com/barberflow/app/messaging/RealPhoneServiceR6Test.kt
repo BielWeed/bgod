@@ -19,6 +19,7 @@ import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
 import com.barberflow.app.data.WorkingHoursEntity
+import com.barberflow.app.validateAndRestoreWithCompletion
 import com.barberflow.licensing.DeviceCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -227,9 +228,16 @@ class RealPhoneServiceR6Test {
             operationalEnabled = true
             paused = false
         }
+        // O handler devolve null e o servico segue para o processamento real (`?:`): a fala do dono da 1a notificacao chega
+        // ao banco. Banco proprio, valido neste teste; o singleton AppDatabase.open pode ter ficado de outro teste, com a
+        // conexao do Robolectric ja invalida ("Illegal connection pointer"), e isso pausava o robo no meio do teste.
+        val memoryDb = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build().also {
+            it.openHelper.writableDatabase
+        }
         val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
         try {
             val service = controller.get()
+            service.databaseProvider = { memoryDb }
             service.profileSerialProvider = { 7L }
             service.activeNotificationsProvider = { emptyArray() }
             val handled = Channel<QueuedOperationalWork>(Channel.UNLIMITED)
@@ -299,6 +307,183 @@ class RealPhoneServiceR6Test {
             )
         } finally {
             controller.destroy()
+            memoryDb.close()
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `caca G5 - restore that fails before writing does not reset live service dispatcher ownMemory`() = runBlocking {
+        val settings = MessagingSettings(context).apply {
+            setListenerConnected(false)
+            clearLocalData()
+            operationalEnabled = true
+            paused = false
+        }
+        // O handler devolve null e o servico segue para o processamento real (`?:`): a fala do dono da 1a notificacao chega
+        // ao banco. Banco proprio, valido neste teste; o singleton AppDatabase.open pode ter ficado de outro teste, com a
+        // conexao do Robolectric ja invalida ("Illegal connection pointer"), e isso pausava o robo no meio do teste.
+        val memoryDb = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build().also {
+            it.openHelper.writableDatabase
+        }
+        val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        try {
+            val service = controller.get()
+            service.databaseProvider = { memoryDb }
+            service.profileSerialProvider = { 7L }
+            service.activeNotificationsProvider = { emptyArray() }
+            val handled = Channel<QueuedOperationalWork>(Channel.UNLIMITED)
+            service.operationalAttemptHandler = { work ->
+                handled.send(work)
+                null
+            }
+            service.onListenerConnected()
+
+            val now = System.currentTimeMillis()
+            val self = Person.Builder().setName("Loja").setKey("self").build()
+            val peer = Person.Builder().setName("Cliente").setKey("peer-1").build()
+            val sbnWithOwn = StatusBarNotification(
+                "com.whatsapp.w4b",
+                "com.whatsapp.w4b",
+                1,
+                null,
+                0,
+                0,
+                0,
+                Notification.Builder(context, "test")
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setShortcutId("chat-restore-1")
+                    .setStyle(
+                        Notification.MessagingStyle(self)
+                            .setGroupConversation(false)
+                            .addMessage(Notification.MessagingStyle.Message("oi", now - 2_000L, peer))
+                            .addMessage(Notification.MessagingStyle.Message("Resposta do robô", now - 1_000L, self)),
+                    )
+                    .build(),
+                Process.myUserHandle(),
+                now - 1_000L,
+            )
+            service.onNotificationPosted(sbnWithOwn)
+            val first = withTimeout(10_000) { handled.receive() }
+            assertTrue(first.batch.events.any { it.own })
+            delay(50)
+
+            // A troca de dados falha ANTES de gravar: o banco segue o mesmo, e a fala da dona que o robo lembra continua valendo.
+            runCatching {
+                validateAndRestoreWithCompletion(
+                    prepare = { "validada" },
+                    pauseBeforeWrite = {},
+                    restore = { throw IllegalStateException("disco cheio") },
+                    clearPreferences = {},
+                )
+            }
+
+            val sbnAfterRestore = StatusBarNotification(
+                "com.whatsapp.w4b",
+                "com.whatsapp.w4b",
+                1,
+                null,
+                0,
+                0,
+                0,
+                Notification.Builder(context, "test")
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setShortcutId("chat-restore-1")
+                    .setStyle(
+                        Notification.MessagingStyle(self)
+                            .setGroupConversation(false)
+                            .addMessage(Notification.MessagingStyle.Message("quero cortar", now, peer)),
+                    )
+                    .build(),
+                Process.myUserHandle(),
+                now,
+            )
+            service.onNotificationPosted(sbnAfterRestore)
+            val second = withTimeout(10_000) { handled.receive() }
+            assertEquals(first.batch.identityHash, second.batch.identityHash)
+            assertTrue(
+                "troca que falhou antes de gravar nao pode apagar a fala da dona que o servico lembra: ${second.carriedOwnEvents}",
+                second.carriedOwnEvents.any { it.own },
+            )
+        } finally {
+            controller.destroy()
+            memoryDb.close()
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `caca G3 - service - listener drops with the dismissed owner speech queued - pauses the chat from the speech and sends nothing`() = runBlocking {
+        val settings = MessagingSettings(context).apply {
+            setListenerConnected(false)
+            clearLocalData()
+            operationalEnabled = true
+            paused = false
+        }
+        val memoryDb = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build().also {
+            it.openHelper.writableDatabase
+        }
+        val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        try {
+            val service = controller.get()
+            service.databaseProvider = { memoryDb }
+            service.profileSerialProvider = { 7L }
+            // Bandeja vazia: a notificacao ja foi dispensada.
+            service.activeNotificationsProvider = { emptyArray() }
+            val handled = Channel<QueuedOperationalWork>(Channel.UNLIMITED)
+            service.operationalAttemptHandler = { work ->
+                // O ouvinte cai com o item ainda na fila: o servico segue para o processamento real (`?:`) com ele caido.
+                ConversationBindings(memoryDb).observe(work.batch.identityHash, "Cliente", System.currentTimeMillis())
+                settings.setListenerConnected(false)
+                handled.send(work)
+                null
+            }
+            service.onListenerConnected()
+
+            val now = System.currentTimeMillis()
+            val self = Person.Builder().setName("Loja").setKey("self").build()
+            val peer = Person.Builder().setName("Cliente").setKey("peer-1").build()
+            val ownAt = now - 1_000L
+            service.onNotificationPosted(
+                StatusBarNotification(
+                    "com.whatsapp.w4b", "com.whatsapp.w4b", 1, null, 0, 0, 0,
+                    Notification.Builder(context, "test")
+                        .setSmallIcon(android.R.drawable.ic_dialog_info)
+                        .setShortcutId("chat-g3-1")
+                        .setStyle(
+                            Notification.MessagingStyle(self)
+                                .setGroupConversation(false)
+                                .addMessage(Notification.MessagingStyle.Message("oi", now - 2_000L, peer))
+                                .addMessage(Notification.MessagingStyle.Message("Pode deixar que eu atendo", ownAt, self)),
+                        )
+                        .build(),
+                    Process.myUserHandle(),
+                    now - 1_000L,
+                ),
+            )
+            val work = withTimeout(10_000) { handled.receive() }
+            assertTrue(work.batch.events.any { it.own })
+            val id = work.batch.identityHash
+
+            var pausedAt = 0L
+            repeat(100) {
+                val binding = memoryDb.dao().messagingBinding(id)
+                if (binding != null && binding.paused) pausedAt = binding.pausedAt
+                if (pausedAt != 0L) return@repeat
+                delay(100)
+            }
+            assertEquals("a fala da dona precisa pausar a conversa mesmo com o ouvinte caido", ownAt, pausedAt)
+            assertTrue("so a fala da dona e gravada, nunca a mensagem do cliente", work.batch.events.filter { !it.own }.none {
+                memoryDb.openHelper.writableDatabase.query(
+                    androidx.sqlite.db.SimpleSQLiteQuery("SELECT 1 FROM inbound_events WHERE eventKey = ?", arrayOf<Any>(it.eventKey)),
+                ).use { c -> c.moveToFirst() }
+            })
+            assertTrue("nada e enviado", memoryDb.dao().pendingOutboxForConversation(id).isEmpty())
+        } finally {
+            controller.destroy()
+            memoryDb.close()
             settings.setListenerConnected(false)
             settings.clearLocalData()
         }
@@ -1190,6 +1375,90 @@ class RealPhoneServiceR6Test {
             }
             assertTrue(bindings.get(chatId)!!.paused)
             assertTrue(shadowOf(context).broadcastIntents.isEmpty())
+        } finally {
+            controller.destroy()
+            memoryDb.close()
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+            ActivationRuntime.resetForTest()
+            File(context.noBackupFilesDir, "activation.v1").delete()
+            keysDir.deleteRecursively()
+        }
+    }
+
+    // ---------- Caca E, achado 6: bandeja ilegivel nas 3 passadas nao pode engolir a fala do dono ----------
+
+    @Test(timeout = 60_000)
+    fun `caca E6 - tray unreadable on every attempt still records the owner speech on the last one`() = runBlocking {
+        File(context.noBackupFilesDir, "activation.v1").delete()
+        ActivationRuntime.resetForTest()
+        val keysDir = File(context.cacheDir, "e6-keys-${System.nanoTime()}").apply { mkdirs() }
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "0123456789abcdef")
+        val keys = TestKeys(keysDir)
+        val deviceId = DeviceCode.deviceIdFor("0123456789abcdef", context.packageName)
+        val activation = ActivationRuntime.newController(context, keys.verifier)
+        activation.initialize()
+        assertEquals(ActivationResult.ACTIVATED, activation.activate(keys.issuer().issue(deviceId)))
+        ActivationRuntime.setForTest(activation)
+
+        val settings = MessagingSettings(context).apply {
+            setListenerConnected(false)
+            clearLocalData()
+            operationalEnabled = true
+            paused = false
+        }
+        val memoryDb = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build().also {
+            it.openHelper.writableDatabase
+        }
+        val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        try {
+            val dao = memoryDb.dao()
+            dao.saveSettings(BotSettingsEntity(paused = true))
+            dao.saveClient(ClientEntity("client-e6", "João Silva", ""))
+            val now = System.currentTimeMillis()
+            val self = Person.Builder().setName("Loja").setKey("self").build()
+            val peer = Person.Builder().setName("João Silva").setKey("peer-e6").build()
+            val sbn = StatusBarNotification(
+                "com.whatsapp.w4b", "com.whatsapp.w4b", 1, null, 0, 0, 0,
+                Notification.Builder(context, "test")
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setShortcutId("chat-e6")
+                    .setStyle(
+                        Notification.MessagingStyle(self)
+                            .setGroupConversation(false)
+                            .addMessage(Notification.MessagingStyle.Message("oi", now - 6_000L, peer))
+                            .addMessage(Notification.MessagingStyle.Message("Pode deixar que eu atendo", now - 4_000L, self)),
+                    )
+                    .build(),
+                Process.myUserHandle(),
+                now - 4_000L,
+            )
+            val batch = requireNotNull(OperationalNotificationParser.parse("com.whatsapp.w4b", 7L, sbn.notification))
+            val chatId = batch.identityHash
+            val bindings = ConversationBindings(memoryDb)
+            bindings.observe(chatId, "João Silva", now - 30_000L)
+            assertTrue(bindings.link(chatId, "client-e6"))
+            assertTrue(bindings.resume(chatId, 0))
+
+            val service = controller.get()
+            service.databaseProvider = { memoryDb }
+            service.profileSerialProvider = { 7L }
+            service.activeNotificationsProvider = { emptyArray() }
+            service.onListenerConnected()
+
+            // A bandeja fica ilegivel (HyperOS religando o ouvinte) nas 3 passadas: o despachante descarta o pedido de
+            // nova leitura da ultima, e a fala do dono precisa ter ido ao banco ali.
+            val reads = AtomicInteger(0)
+            service.activeNotificationsProvider = {
+                reads.incrementAndGet()
+                throw SecurityException("ouvinte indisponível")
+            }
+            service.onNotificationPosted(sbn)
+            withTimeout(30_000) {
+                while (bindings.get(chatId)?.paused != true) delay(50)
+            }
+            assertTrue(bindings.get(chatId)!!.paused)
+            assertTrue("as 3 passadas leram a bandeja: ${reads.get()}", reads.get() >= 3)
         } finally {
             controller.destroy()
             memoryDb.close()

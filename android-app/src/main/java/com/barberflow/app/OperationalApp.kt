@@ -468,7 +468,7 @@ internal fun OperationalApp(
                     db = db,
                     uri = uri,
                     validateStream = { transfer.validateBackupStream(it) },
-                    pauseBeforeWrite = { messaging.paused = true },
+                    maintenancePause = MaintenancePause(messaging),
                     restoreValidated = { transfer.restoreValidated(it) },
                     clearPreferences = {
                         // O robô vai ficar desligado: o aviso de parada, o modo "robô ligado" e o vigia saem junto.
@@ -483,8 +483,10 @@ internal fun OperationalApp(
         onEraseConfirmed = {
             execute {
                 val messaging = com.barberflow.app.messaging.MessagingSettings(context)
+                val maintenancePause = MaintenancePause(messaging)
                 when (eraseAllLocalData(
-                    pauseBeforeWrite = { messaging.paused = true },
+                    pauseBeforeWrite = maintenancePause::pause,
+                    undoPauseOnFailure = maintenancePause::undo,
                     erase = { LocalDataTransfer(db).erase(context) },
                     clearPreferences = {
                         com.barberflow.app.messaging.clearLocalDataAndStopRobotExtras(context) { messaging.clearLocalData() }
@@ -721,9 +723,11 @@ internal suspend fun restoreBackupFromUri(
     validateStream: (InputStream) -> LocalDataTransfer.ValidatedBackup = { input ->
         LocalDataTransfer(db, context = context.applicationContext ?: context).validateBackupStream(input)
     },
-    pauseBeforeWrite: () -> Unit = {
-        com.barberflow.app.messaging.MessagingSettings(context.applicationContext ?: context).paused = true
-    },
+    maintenancePause: MaintenancePause = MaintenancePause(
+        com.barberflow.app.messaging.MessagingSettings(context.applicationContext ?: context),
+    ),
+    pauseBeforeWrite: () -> Unit = maintenancePause::pause,
+    undoPauseOnFailure: () -> Unit = maintenancePause::undo,
     restoreValidated: suspend (LocalDataTransfer.ValidatedBackup) -> RestoreCompletion = { validated ->
         LocalDataTransfer(db, context = context.applicationContext ?: context).restoreValidated(validated)
     },
@@ -751,23 +755,50 @@ internal suspend fun restoreBackupFromUri(
         },
         restore = restoreValidated,
         clearPreferences = clearPreferences,
+        undoPauseOnFailure = undoPauseOnFailure,
     )
+}
+
+/**
+ * A pausa do robô durante restaurar/apagar: guarda como o robô estava ANTES de pausar, para devolver se a troca dos dados
+ * falhar e o banco voltar atrás (a mensagem "Nada foi alterado" tem de ser verdade também para o robô).
+ */
+internal class MaintenancePause(private val messaging: com.barberflow.app.messaging.MessagingSettings) {
+    private var undoPause: (() -> Unit)? = null
+
+    fun pause() {
+        undoPause = messaging.pauseForMaintenance()
+    }
+
+    fun undo() {
+        undoPause?.invoke()
+        undoPause = null
+    }
 }
 
 internal suspend fun eraseAllLocalData(
     pauseBeforeWrite: () -> Unit,
-    erase: suspend () -> Unit,
+    erase: suspend () -> RestoreCompletion,
     clearPreferences: () -> Unit,
+    undoPauseOnFailure: () -> Unit = {},
 ): RestoreCompletion = DataMaintenanceLock.withMaintenance {
-    pauseBeforeWrite()
-    erase()
-    try {
+    // A pausa roda DENTRO do desfazer: se ela falhar, o banco continua intocado e a memória do robô não pode ser zerada.
+    val eraseCompletion = undoPauseIfItFailed(undoPauseOnFailure) { pauseBeforeWrite(); erase() }
+    val cleanupCompletion = try {
         clearPreferences()
         RestoreCompletion.COMPLETE
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
-    } catch (_: Exception) {
-        // The database deletion has already committed. Never claim rollback here.
+    } catch (_: Throwable) {
+        // The database deletion has already committed. Never claim rollback here: any failure (an Error that is not
+        // out of memory, like NoClassDefFoundError, included) is cleanup pending, never a crash.
         RestoreCompletion.PREFERENCES_CLEANUP_PENDING
+    }
+    if (eraseCompletion == RestoreCompletion.PREFERENCES_CLEANUP_PENDING ||
+        cleanupCompletion == RestoreCompletion.PREFERENCES_CLEANUP_PENDING
+    ) {
+        RestoreCompletion.PREFERENCES_CLEANUP_PENDING
+    } else {
+        RestoreCompletion.COMPLETE
     }
 }

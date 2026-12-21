@@ -38,6 +38,8 @@ class OperationalMessageProcessor(
     private val onOwnerNotice: suspend (OwnerNotice) -> Unit = {},
     // Pass by name only: devolve `(blindFrom, blindUntil)` ativos em `now` (limpando janela expirada). `(0L, 0L)` = sem janela.
     private val blindWindow: (Long) -> Pair<Long, Long> = { 0L to 0L },
+    // Pass by name only: primeira reconexão da janela ativa em `now` (janela juntada); 0 = sem registro, vale `blindUntil`.
+    private val blindResumeAt: (Long) -> Long = { 0L },
     // Pass by name only: coleta clientes nascidos no escuro que passaram de 60 min (aviso único por janela à dona).
     // `windowFrom` identifica a janela pelo INÍCIO: uma 2ª queda que junta as janelas avança o fim, não o início.
     private val onBlindOverdue: suspend (conversationId: String, displayName: String, windowFrom: Long) -> Unit = { _, _, _ -> },
@@ -112,9 +114,17 @@ class OperationalMessageProcessor(
         // Exceção de janela de cegueira: mensagem de texto nunca vista (sem linha em inbound_events) que nasceu entre
         // blindFrom e blindUntil e foi vista a partir de blindUntil vale até 60 min; acima disso entra na lista à dona.
         val (blindFrom, blindUntil) = blindWindow(currentTime)
+        val blindResumedAt = blindResumeAt(currentTime)
         val blindActive = OperationalEventAge.blindWindowActive(blindFrom, blindUntil, currentTime)
         val effectiveReceivedAt = resolveOperationalReceivedAt(db, batch.events + carriedOwnEvents, receivedAt)
         val blindOverdueEvents = mutableListOf<OperationalEvent>()
+        // Nova tentativa de um lote da janela de cegueira: basta UMA mensagem do lote ainda ter a resposta PENDING para o lote
+        // todo ser tratado como a tentativa que concluiu o envio. As outras já estão em inbound_events e entram como repetidas
+        // ("1" duas vezes não gera 2ª linha), mas precisam estar no lote: sem elas a última mensagem deixa de ser a que o
+        // vínculo já processou e a confirmação do horário gravado fica PENDING para sempre.
+        val blindRetryInProgress = blindActive && batch.events.any {
+            !it.own && !it.media && hasPendingReplyOutbox(batch.identityHash, "reply:${it.eventKey}")
+        }
         val answerableEvents = batch.events
             .filter { event ->
                 if (event.own) {
@@ -134,6 +144,7 @@ class OperationalMessageProcessor(
                             blindFrom = blindFrom,
                             blindUntil = blindUntil,
                             seenInDb = storedAt != null,
+                            resumedAt = blindResumedAt,
                         )
                         if (bornInDark) {
                             if (currentTime - event.timestamp <= OperationalEventAge.BLIND_ANSWER_LIMIT_MS) {
@@ -149,7 +160,7 @@ class OperationalMessageProcessor(
                             storedAt >= blindFrom &&
                             event.timestamp in blindFrom..blindUntil &&
                             currentTime - event.timestamp <= OperationalEventAge.BLIND_ANSWER_LIMIT_MS &&
-                            hasPendingReplyOutbox(batch.identityHash, "reply:${event.eventKey}")
+                            blindRetryInProgress
                         ) {
                             // Retry de uma resposta nascida no escuro que ficou PENDING na tentativa anterior:
                             // como eventKey já está em inbound_events, nunca gera 2ª resposta, apenas conclui o envio.
@@ -162,7 +173,9 @@ class OperationalMessageProcessor(
             }
         // Fala da dona nascida no escuro: com a janela ativa, a hora que conta é a da mensagem do cliente que o robô vai
         // responder, não a da reconexão. Uma fala de mais de 60 min "de agora" que ainda cobre essa mensagem (a pausa de 1 hora
-        // começou menos de 1 hora antes dela) precisa chegar ao robô, senão ele responde por cima da dona.
+        // começou menos de 1 hora antes dela) precisa chegar ao robô, senão ele responde por cima da dona. Sem limite inferior
+        // em blindFrom: a dona que falou 10 min ANTES da queda cobre a mensagem do cliente de 20 min depois dela, e a pausa de
+        // 1 hora dessa fala ainda a alcança (mesma conta de maybeCollectBlindOverdue). Fala já vista antes não pausa de novo.
         val blindOwnKeys: Set<String> = run {
             if (!blindActive) return@run emptySet()
             val oldestAnswered = answerableEvents.filter { !it.own && !it.media }.minOfOrNull { it.timestamp }
@@ -171,7 +184,7 @@ class OperationalMessageProcessor(
             batch.events.asSequence()
                 .filter {
                     it.own && it.eventKey !in answeredKeys &&
-                        it.timestamp in blindFrom..blindUntil &&
+                        it.timestamp <= blindUntil &&
                         it.timestamp <= currentTime &&
                         it.timestamp > oldestAnswered - PAUSE_AUTO_RESUME_MS
                 }
@@ -208,15 +221,17 @@ class OperationalMessageProcessor(
                         OperationalEventAge.observableOwn(it.timestamp, currentTime) ||
                             (
                                 oldestAnsweredClient != null &&
-                                    it.timestamp in blindFrom..blindUntil &&
+                                    it.timestamp <= blindUntil &&
                                     it.timestamp > oldestAnsweredClient - PAUSE_AUTO_RESUME_MS
                                 )
                         )
             }
             .distinctBy { it.eventKey }
             .sortedBy { it.timestamp }
-            .take(25)
             .toList()
+            // Teto de 25: ficam as MAIS RECENTES. A fala que importa é a última da dona; com mais de 25 ecos do robô, pegar
+            // as mais antigas a deixava de fora e o robô respondia por cima dela.
+            .takeLast(25)
         val eventsAndCarried = events + carriedOwn
         // Só a fala do dono (carregada) já basta para seguir: ela precisa pausar a conversa mesmo sem mensagem respondível.
         if (eventsAndCarried.isEmpty()) {
@@ -265,10 +280,27 @@ class OperationalMessageProcessor(
         val ownerNotices = mutableListOf<OwnerNotice>()
         var expiredConfirmationClientId: String? = null
         var droppedConfirmationClientId: String? = null
+        // Confirmações de horário já gravado que a fila cancelou por inteiro (pausa, limite, conversa com o dono): nenhuma saiu,
+        // e a dona precisa saber. Entram aqui DENTRO da transação e só viram aviso depois que ela grava.
+        val unsentConfirmationIds = mutableListOf<String>()
+        var unsentConfirmationClientId: String? = null
+        suspend fun cancelAllPending() {
+            val dao = db.dao()
+            val conversationId = batch.identityHash
+            val unwarned = dao.pendingConfirmations(conversationId).filter { settings?.isConfirmationWarningRecorded(it.id) != true }
+            dao.cancelPendingOutbox(conversationId)
+            if (unwarned.isNotEmpty()) {
+                unsentConfirmationIds += unwarned.map { it.id }
+                unsentConfirmationClientId = dao.messagingBinding(batch.identityHash)?.clientId
+                    ?: dao.conversation(batch.identityHash)?.clientId ?: ""
+            }
+        }
         val outcome = try { db.withTransaction {
             ownerNotices.clear()
             expiredConfirmationClientId = null
             droppedConfirmationClientId = null
+            unsentConfirmationIds.clear()
+            unsentConfirmationClientId = null
             if (!snapshotCurrent()) throw StaleBatchException()
             val dao = db.dao()
             val loadedBinding = bindings.get(batch.identityHash)
@@ -302,14 +334,12 @@ class OperationalMessageProcessor(
             }
             // Pausa de 1 hora por conversa (fala do dono ou limite/anti-loop): retoma de forma preguiçosa na próxima mensagem,
             // a menos que o próprio lote traga uma fala NOVA do dono posterior a pausedAt e à geração atual (nesse caso, renova a hora).
-            val initialBinding = if (
-                loadedBinding != null &&
+            val expiredPause = loadedBinding != null &&
                 loadedBinding.paused &&
-                pauseExpired(loadedBinding, currentTime, dao.conversation(batch.identityHash)) &&
-                wasEnabled &&
-                enabled()
-            ) {
-                val ownerSpeechCutoff = maxOf(loadedBinding.pausedAt, loadedBinding.automationSince)
+                pauseExpired(loadedBinding, currentTime, dao.conversation(batch.identityHash))
+            val canAutoResume = expiredPause && wasEnabled && enabled()
+            val initialBinding = if (canAutoResume) {
+                val ownerSpeechCutoff = maxOf(loadedBinding!!.pausedAt, loadedBinding.automationSince)
                 val hasNewOwnerSpeech = eventsAndCarried.any { event ->
                     event.own &&
                         event.timestamp > ownerSpeechCutoff &&
@@ -330,11 +360,13 @@ class OperationalMessageProcessor(
             val duplicateLinkedClient = initialClientId != null && bindings.clientLinkedElsewhere(batch.identityHash, initialClientId)
             val disabled = !(initialBinding == null || initialBinding.paused || missingLinkedClient || duplicateLinkedClient) && !enabled()
             // Queda do ouvinte dentro da transação não é desligamento: desfaz o lote sem queimar a mensagem nem cancelar a fila.
-            if (disabled && listenerDroppedWhileOn()) throw StaleBatchException()
+            // Pausa já vencida que não pôde voltar porque o ouvinte caiu agora há pouco: também não é desligamento.
+            if ((disabled || (expiredPause && !canAutoResume)) && listenerDroppedWhileOn()) throw StaleBatchException()
             if (initialBinding == null || initialBinding.paused || missingLinkedClient || duplicateLinkedClient || disabled) {
                 if (!snapshotCurrent()) throw StaleBatchException()
-                dao.cancelPendingOutbox(batch.identityHash)
+                cancelAllPending()
                 var ownSeen = false
+                var ownSpeechAt = 0L
                 var newInbound = false
                 for (event in eventsAndCarried) {
                     if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L) {
@@ -343,6 +375,7 @@ class OperationalMessageProcessor(
                                 isHumanOwnSpeech(batch.identityHash, event)
                             ) {
                                 ownSeen = true
+                                ownSpeechAt = maxOf(ownSpeechAt, event.timestamp)
                             }
                         } else if (!event.media) {
                             newInbound = true
@@ -353,7 +386,10 @@ class OperationalMessageProcessor(
                     when {
                         // Cliente ligado a duas conversas pausa sem prazo, mesmo que o dono também tenha falado agora.
                         duplicateLinkedClient -> bindings.pause(batch.identityHash, now = 0L)
-                        ownSeen -> bindings.pause(batch.identityHash, now = currentTime)
+                        ownSeen -> bindings.pause(
+                            batch.identityHash,
+                            now = ownPauseAt(ownSpeechAt, currentTime, initialBinding.pausedAt),
+                        )
                     }
                 }
                 // Sem vínculo ainda (robô desligado/pausado não registra contato novo) mas o dono falou: o evento acabou de ir
@@ -370,7 +406,7 @@ class OperationalMessageProcessor(
                             lastProcessedAt = 0,
                             blocked = false,
                             invalidStreak = 0,
-                            pausedAt = currentTime,
+                            pausedAt = ownPauseAt(ownSpeechAt, currentTime),
                         ),
                     )
                 }
@@ -394,11 +430,13 @@ class OperationalMessageProcessor(
             // Check the entire batch before any provisional client or booking transition, even when a confirmation precedes the own message.
             // An own event may only become visible after a newer inbound event; the inbound watermark must not hide it.
             var unseenOwn = false
+            var unseenOwnAt = 0L
             var newOwnEcho = false
             for (event in eventsAndCarried.filter { it.own && it.timestamp > initialBinding.automationSince }) {
                 if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L) {
                     if (isHumanOwnSpeech(batch.identityHash, event)) {
                         unseenOwn = true
+                        unseenOwnAt = maxOf(unseenOwnAt, event.timestamp)
                     } else {
                         newOwnEcho = true
                     }
@@ -406,7 +444,7 @@ class OperationalMessageProcessor(
             }
             if (unseenOwn) {
                 if (!snapshotCurrent()) throw StaleBatchException()
-                bindings.pause(batch.identityHash, now = currentTime)
+                bindings.pause(batch.identityHash, now = ownPauseAt(unseenOwnAt, currentTime))
                 return@withTransaction TransactionOutcome.Silent(
                     "Você respondeu nesta conversa; o robô volta nela 1 hora depois da sua última mensagem",
                 )
@@ -526,6 +564,10 @@ class OperationalMessageProcessor(
                 // balão POSTERIOR foi apagado (toque duplo e o 2º apagado). Só confirmações: o prompt do balão velho pode já
                 // não casar com o estado da conversa.
                 var confirmationsOnly = false
+                // O balão mais novo foi apagado (ou virou mídia), mas a resposta do balão que SOBROU ainda está PENDING: nada a
+                // substituiu (o balão apagado não gerou resposta própria, senão ela teria cancelado esta), então o estado da
+                // conversa ainda é o dela e ela sai. Só a linha do último balão que sobrou, nunca um prompt qualquer da fila.
+                var survivorRetry = false
                 if (latestInbound == null || latestInbound.timestamp != effectiveBinding.lastProcessedAt) {
                     recordIgnoredInbound(ignoredInbound, currentTime, advancedBinding)
                     // Balão de confirmação apagado (vira mídia/placeholder no mesmo segundo) ou substituído só por mídia.
@@ -537,8 +579,12 @@ class OperationalMessageProcessor(
                             droppedConfirmationClientId = existingClient
                         }
                         confirmationsOnly = confirmationResult.eligible.isNotEmpty()
+                        if (!confirmationsOnly && latestInbound != null) {
+                            survivorRetry = dao.outboxMessage("reply:${latestInbound.eventKey}")
+                                ?.let { it.conversationId == batch.identityHash && it.state == "PENDING" && it.attempts < 3 } == true
+                        }
                     }
-                    if (!confirmationsOnly || latestInbound == null) return@withTransaction TransactionOutcome.Nothing
+                    if ((!confirmationsOnly && !survivorRetry) || latestInbound == null) return@withTransaction TransactionOutcome.Nothing
                 }
                 val shouldResetBackoff = resetBackoffOnEmpty || ignoredInbound.isNotEmpty() || newOwnEcho
                 val session = dao.conversation(batch.identityHash)
@@ -554,7 +600,18 @@ class OperationalMessageProcessor(
                     for (confirmation in confirmationResult.eligible) {
                         add(confirmation to true)
                     }
-                    if (confirmationsOnly) return@buildList
+                    if (confirmationsOnly) {
+                        // Aviso do pedido de atendente ainda pendente (a conversa já está em HUMAN): sai com a confirmação.
+                        // Só o aviso; o prompt de um balão velho pode já não casar com o estado da conversa.
+                        if (stillWaitingForBarber) {
+                            dao.pendingOutboxForConversation(batch.identityHash)
+                                .lastOrNull { HumanWaiting.isNotice(it.deduplicationKey) && it.attempts < 3 }
+                                ?.let { notice ->
+                                    if (none { it.first.id == notice.id }) add(notice to false)
+                                }
+                        }
+                        return@buildList
+                    }
                     val latestOutboxId = "reply:${latestInbound.eventKey}"
                     val pendingPrompt = dao.outboxMessage(latestOutboxId)
                         ?.takeIf { it.conversationId == batch.identityHash && it.state == "PENDING" && it.attempts < 3 }
@@ -629,7 +686,7 @@ class OperationalMessageProcessor(
                         recordIgnoredInbound(ignoredInbound, currentTime)
                         val nextStreak = maxOf(effectiveBinding.invalidStreak, LOOP_BREAKER_LIMIT)
                         dao.saveMessagingBinding(effectiveBinding.copy(paused = true, invalidStreak = nextStreak, pausedAt = quotaPausedAt(batch.identityHash, currentTime)))
-                        dao.cancelPendingOutbox(batch.identityHash)
+                        cancelAllPending()
                         TransactionOutcome.ConversationQuotaPaused(quota, effectiveBinding.automationSince)
                     }
                     OperationalQuotaResult.GLOBAL_HOURLY_LIMIT -> {
@@ -650,7 +707,7 @@ class OperationalMessageProcessor(
             val waitingNeedsAction = waitingPlan != null && (returnInBatch || waitingPlan.carry != null || waitingPlan.reminderDue)
             if (initialSession?.paused == true || (initialSession?.step == "HUMAN" && !waitingNeedsAction)) {
                 if (!snapshotCurrent()) throw StaleBatchException()
-                dao.cancelPendingOutbox(batch.identityHash)
+                cancelAllPending()
                 for (event in ignoredInbound) dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
                 for (event in eligibleInbound) dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
                 val maxInboundTimestamp = maxOf(
@@ -674,7 +731,7 @@ class OperationalMessageProcessor(
                     if (!snapshotCurrent()) throw StaleBatchException()
                     val nextStreak = maxOf(initialBinding.invalidStreak, LOOP_BREAKER_LIMIT)
                     dao.saveMessagingBinding(initialBinding.copy(paused = true, invalidStreak = nextStreak, pausedAt = quotaPausedAt(batch.identityHash, currentTime)))
-                    dao.cancelPendingOutbox(batch.identityHash)
+                    cancelAllPending()
                     for (event in events) dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
                     return@withTransaction TransactionOutcome.ConversationQuotaPaused(quota, initialBinding.automationSince)
                 }
@@ -764,7 +821,7 @@ class OperationalMessageProcessor(
                         streak += 1
                         if (streak >= LOOP_BREAKER_LIMIT) {
                             loopPaused = true
-                            dao.cancelPendingOutbox(batch.identityHash)
+                            cancelAllPending()
                             lastReply = null
                             continue
                         }
@@ -855,7 +912,7 @@ class OperationalMessageProcessor(
                         carriedOutboxId = notice.id.takeIf { it !in batchOutboxIds },
                     )
                 }
-                dao.cancelPendingOutbox(batch.identityHash)
+                cancelAllPending()
                 val reason = when {
                     loopPaused -> "O cliente mandou mensagens que o robô não entendeu; a conversa precisa de você"
                     finalSession?.step == "HUMAN" -> "O cliente pediu para falar com você; o robô não responde até você devolver"
@@ -888,7 +945,7 @@ class OperationalMessageProcessor(
             }
             if (dispatchItems.isEmpty()) {
                 // Replaying notification history is not authorization to resurrect an older unsent prompt.
-                dao.cancelPendingOutbox(batch.identityHash)
+                cancelAllPending()
                 TransactionOutcome.Nothing
             } else {
                 val carriedId = lastReply?.takeIf { id -> id !in batchOutboxIds && dispatchItems.any { it.outboxId == id } }
@@ -898,6 +955,12 @@ class OperationalMessageProcessor(
             ownerNotices.clear()
             expiredConfirmationClientId = null
             droppedConfirmationClientId = null
+            unsentConfirmationIds.clear()
+            unsentConfirmationClientId = null
+            // A transação desfeita levou junto a pausa da fala da dona que estava nela. A fala é um fato que não depende de o lote
+            // valer (a notificação sumiu no meio): sem gravá-la, uma queda do serviço (a fila é só RAM) deixa o robô responder
+            // por cima da dona na próxima mensagem. É a mesma gravação do ramo "notificação já sumiu" mais acima.
+            pauseForOwnerSpeechOfStaleBatch(batch.identityHash, eventsAndCarried.filter { it.own }, currentTime)
             TransactionOutcome.Nothing
         }
 
@@ -905,6 +968,9 @@ class OperationalMessageProcessor(
         deliverOwnerNotices(ownerNotices)
         (expiredConfirmationClientId ?: droppedConfirmationClientId)?.let {
             recordUnsentConfirmationWarning(it.takeIf { id -> id.isNotBlank() })
+        }
+        if (unsentConfirmationIds.isNotEmpty()) {
+            recordUnsentConfirmationWarning(unsentConfirmationClientId?.takeIf { it.isNotBlank() }, unsentConfirmationIds.distinct())
         }
 
         when (outcome) {
@@ -951,9 +1017,7 @@ class OperationalMessageProcessor(
                     when (val gate = evaluateDispatchGate(item.outboxId, expectedClient, generation)) {
                         DispatchGate.Ready -> Unit
                         is DispatchGate.Cancel -> {
-                            for (j in index until outcome.items.size) {
-                                cancelItem(outcome.items[j])
-                            }
+                            cancelRemainingItems(outcome.items, index, expectedClient)
                             if (!anySent) recordSilence(batch, gate.reason)
                             return@withLock finalResult
                         }
@@ -965,6 +1029,7 @@ class OperationalMessageProcessor(
                             if (gate.notificationDismissed) {
                                 recordDismissedConfirmationIfNeeded(expectedClient, outcome.items, index)
                             }
+                            warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
                             return@withLock finalResult
                         }
                     }
@@ -975,9 +1040,7 @@ class OperationalMessageProcessor(
                         when (val gate = evaluateDispatchGate(item.outboxId, expectedClient, generation)) {
                             DispatchGate.Ready -> Unit
                             is DispatchGate.Cancel -> {
-                                for (j in index until outcome.items.size) {
-                                    cancelItem(outcome.items[j])
-                                }
+                                cancelRemainingItems(outcome.items, index, expectedClient)
                                 if (!anySent) recordSilence(batch, gate.reason)
                                 return@withLock finalResult
                             }
@@ -985,6 +1048,7 @@ class OperationalMessageProcessor(
                                 if (gate.notificationDismissed) {
                                     recordDismissedConfirmationIfNeeded(expectedClient, outcome.items, index)
                                 }
+                                warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
                                 return@withLock finalResult
                             }
                         }
@@ -1048,6 +1112,7 @@ class OperationalMessageProcessor(
                         ) {
                             recordDismissedConfirmationIfNeeded(expectedClient, outcome.items, index)
                         }
+                        warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
                         return@withLock finalResult
                     }
                 }
@@ -1065,31 +1130,61 @@ class OperationalMessageProcessor(
         settings != null && settings.operationalEnabled && !settings.paused && !settings.listenerConnected
 
     /**
+     * A hora da pausa conta da ÚLTIMA fala da dona, não de quando o robô a viu (fila, ouvinte caído): "o robô volta nela
+     * 1 hora depois da sua última mensagem". Nunca no futuro, nunca antes de uma pausa que já conta mais tarde, e nunca 0
+     * (0 é "pausa sem prazo").
+     */
+    private fun ownPauseAt(ownSpeechAt: Long, currentTime: Long, previousPausedAt: Long = 0L): Long =
+        maxOf(previousPausedAt, ownSpeechAt).coerceIn(1L, maxOf(1L, currentTime))
+
+    /**
      * Lote que a bandeja já não confirma (notificação dispensada ou trocada antes do robô chegar): ele não pode responder,
      * mas a fala do dono nele aconteceu. Sem gravá-la, uma queda do serviço (a memória da fila é só RAM) faria o robô
-     * responder por cima do dono na próxima mensagem. Só pausa conversa que já existe, ligada e sem pausa; nunca responde
-     * nem cria vínculo. Repetir é seguro: o evento gravado não pausa duas vezes.
+     * responder por cima do dono na próxima mensagem. Só mexe em conversa que já existe e não está bloqueada: sem pausa, pausa;
+     * já pausada, a fala nova renova a hora, e a pausa sem prazo (inclusive a por limite com pedido de barbeiro sem resposta)
+     * ganha a hora contada dessa fala, como no caminho normal (só o cliente ligado a outra conversa fica sem prazo).
+     * Vale com o robô desligado e em pausa global, como no caminho normal, e também com o ouvinte caído, onde o caminho
+     * normal NÃO grava (devolve o lote à releitura): com o ouvinte caído não se
+     * sabe se a notificação foi dispensada ou só ficou ilegível, mas gravar é seguro nos dois casos. Dispensada, a fala não
+     * volta na releitura e sem isto se perderia; ilegível, a releitura traz a mesma fala já gravada, que não pausa de novo, e a
+     * conversa já está pausada como o caminho normal a deixaria. Nunca responde nem cria vínculo. Repetir é seguro: o evento
+     * gravado não pausa duas vezes.
      */
     private suspend fun pauseForOwnerSpeechOfStaleBatch(
         conversationId: String,
         ownEvents: List<OperationalEvent>,
         currentTime: Long,
     ) {
-        if (ownEvents.isEmpty() || !isAndroidSupportedForRobot(sdkInt) || !enabled()) return
+        // Robô desligado ou em pausa global não impede gravar a pausa da conversa (o caminho normal grava). Com o ouvinte
+        // caído o caminho normal NÃO grava, mas aqui sim: esperar a releitura da bandeja perderia a fala de uma notificação
+        // já dispensada.
+        if (ownEvents.isEmpty() || !isAndroidSupportedForRobot(sdkInt)) return
         db.withTransaction {
             val dao = db.dao()
             val binding = dao.messagingBinding(conversationId) ?: return@withTransaction
-            if (binding.blocked || binding.paused) return@withTransaction
+            if (binding.blocked) return@withTransaction
+            // Já pausada: a fala nova renova a hora e dá prazo à pausa sem prazo, igual ao caminho normal (sem isso a conversa
+            // ficava presa até alguém devolvê-la); só o cliente ligado a outra conversa segue sem prazo, por segurança.
+            if (binding.paused &&
+                binding.clientId?.let { ConversationBindings(db).clientLinkedElsewhere(conversationId, it) } == true
+            ) {
+                return@withTransaction
+            }
             var ownerSpoke = false
+            var ownerSpokeAt = 0L
             for (event in ownEvents) {
                 if (event.timestamp <= binding.automationSince) continue
                 if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L &&
+                    (!binding.paused || event.timestamp > binding.pausedAt) &&
                     isHumanOwnSpeech(conversationId, event)
                 ) {
                     ownerSpoke = true
+                    ownerSpokeAt = maxOf(ownerSpokeAt, event.timestamp)
                 }
             }
-            if (ownerSpoke) ConversationBindings(db).pause(conversationId, now = currentTime)
+            if (ownerSpoke) {
+                ConversationBindings(db).pause(conversationId, now = ownPauseAt(ownerSpokeAt, currentTime, binding.pausedAt))
+            }
         }
     }
 
@@ -1109,15 +1204,60 @@ class OperationalMessageProcessor(
                 }
                 .distinctBy { it.eventKey }
                 .sortedBy { it.timestamp }
-                .take(25)
                 .toList()
+                // Teto de 25: ficam as MAIS RECENTES (a última fala da dona é a que conta; ver a mesma regra em [process]).
+                .takeLast(25)
             pauseForOwnerSpeechOfStaleBatch(batch.identityHash, own, currentTime)
         }
     }
 
-    private suspend fun cancelItem(item: DispatchItem) {
-        db.dao().cancelOutboxById(item.outboxId)
-        for (id in item.confirmationIds) db.dao().cancelOutboxById(id)
+    /** Cancela o item e as confirmações que iriam junto; devolve as confirmações de horário que de fato estavam PENDING. */
+    private suspend fun cancelItem(item: DispatchItem): List<String> {
+        val dao = db.dao()
+        val cancelledConfirmations = mutableListOf<String>()
+        if (dao.cancelOutboxById(item.outboxId) == 1 && item.isConfirmation && item.confirmationIds.isEmpty()) {
+            cancelledConfirmations += item.outboxId
+        }
+        for (id in item.confirmationIds) {
+            if (dao.cancelOutboxById(id) == 1) cancelledConfirmations += id
+        }
+        return cancelledConfirmations
+    }
+
+    /**
+     * O portão de envio recusou (pausa da dona, robô desligado, vínculo mudado) depois de a transação já ter gravado o horário na
+     * agenda: o que ainda estava PENDING não sai mais, e a dona é avisada, uma vez por confirmação, de que o cliente não a recebeu.
+     */
+    private suspend fun cancelRemainingItems(items: List<DispatchItem>, fromIndex: Int, clientId: String) {
+        val unsent = mutableListOf<String>()
+        for (j in fromIndex until items.size) unsent += cancelItem(items[j])
+        val unwarned = unsent.filter { settings?.isConfirmationWarningRecorded(it) != true }
+        if (unwarned.isNotEmpty()) recordUnsentConfirmationWarning(clientId, unwarned)
+    }
+
+    /**
+     * Quem cancelou a fila durante a espera foi OUTRO caminho (a dona pausou, bloqueou ou separou o cliente; o despachante
+     * cancelou depois de reivindicar): a linha da confirmação já está CANCELLED e o portão só a vê como adiada. Se o horário
+     * segue na agenda (cancelar o horário também cancela a confirmação, e aí não há nada a avisar), a dona precisa saber.
+     */
+    private suspend fun warnConfirmationsCancelledElsewhere(items: List<DispatchItem>, fromIndex: Int, clientId: String) {
+        val dao = db.dao()
+        val lost = items.drop(fromIndex)
+            .filter { it.isConfirmation }
+            .flatMap { it.confirmationIds.ifEmpty { listOf(it.outboxId) } }
+            .filter { id ->
+                val row = dao.outboxMessage(id)
+                row != null && row.state == "CANCELLED" && settings?.isConfirmationWarningRecorded(id) != true &&
+                    bookedSlotStillOnAgenda(row.deduplicationKey)
+            }
+        if (lost.isNotEmpty()) recordUnsentConfirmationWarning(clientId, lost)
+    }
+
+    /** A chave `confirm:<evento>|a:<agendamento>` aponta o horário; sem o ponteiro não há como conferir e vale avisar. */
+    private suspend fun bookedSlotStillOnAgenda(deduplicationKey: String): Boolean {
+        val appointmentId = deduplicationKey.substringAfter(PersistentConversationCoordinator.CONFIRMATION_APPOINTMENT_MARKER, "")
+        if (appointmentId.isEmpty()) return true
+        return db.dao().appointment(appointmentId)?.status == "CONFIRMED"
     }
 
     private suspend fun recordIgnoredInbound(

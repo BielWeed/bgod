@@ -26,11 +26,9 @@ internal suspend fun restoreWithCompletionThenClearPreferences(
         RestoreCompletion.COMPLETE
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (_: OutOfMemoryError) {
-        // The database transaction has already committed. Never claim rollback here.
-        RestoreCompletion.PREFERENCES_CLEANUP_PENDING
-    } catch (_: Exception) {
-        // The database transaction has already committed. Never claim rollback here.
+    } catch (_: Throwable) {
+        // The database transaction has already committed. Never claim rollback here: any failure (an Error that is not
+        // out of memory, like NoClassDefFoundError, included) is cleanup pending, never a crash.
         RestoreCompletion.PREFERENCES_CLEANUP_PENDING
     }
     if (restoreCompletion == RestoreCompletion.PREFERENCES_CLEANUP_PENDING ||
@@ -68,15 +66,37 @@ internal suspend fun <T> validateAndRestoreWithCompletion(
     pauseBeforeWrite: () -> Unit,
     restore: suspend (T) -> RestoreCompletion,
     clearPreferences: () -> Unit,
+    undoPauseOnFailure: () -> Unit = {},
 ): RestoreCompletion {
     val validated = prepare()
     return DataMaintenanceLock.withMaintenance {
-        pauseBeforeWrite()
         restoreWithCompletionThenClearPreferences(
-            restore = { restore(validated) },
+            // A pausa roda DENTRO do desfazer: se ela falhar, o banco continua intocado e a memória do robô não pode ser zerada.
+            restore = { undoPauseIfItFailed(undoPauseOnFailure) { pauseBeforeWrite(); restore(validated) } },
             clearPreferences = clearPreferences,
         )
     }
+}
+
+/**
+ * Roda a pausa do robô e a troca dos dados; se QUALQUER das duas FALHAR (a exceção sai antes de qualquer gravação: depois do commit as falhas viram
+ * [RestoreCompletion.PREFERENCES_CLEANUP_PENDING] e nunca chegam aqui), devolve o robô ao estado de antes da pausa.
+ * Cancelamento não desfaz: não se sabe até onde a troca chegou, e robô pausado é o lado seguro.
+ */
+internal suspend fun <R> undoPauseIfItFailed(undoPause: () -> Unit, block: suspend () -> R): R = try {
+    block()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (failure: Throwable) {
+    // O banco não mudou: a memória do robô (fala da dona, espera, janela cega) continua valendo e a manutenção não a zera.
+    DataMaintenanceLock.markDatabaseUntouched()
+    try {
+        undoPause()
+    } catch (undoFailure: Throwable) {
+        // O erro que importa é o da troca; o de desfazer a pausa só acompanha.
+        failure.addSuppressed(undoFailure)
+    }
+    throw failure
 }
 
 /**

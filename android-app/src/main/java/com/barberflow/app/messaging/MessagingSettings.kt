@@ -46,14 +46,20 @@ class MessagingSettings(
                 .remove(KEY_HOURLY_LIMIT_RESUME_AT)
                 // O setter puro nunca GRAVA sinal de aviso; so descarta o que ficou velho (quem pausou ou religou decidiu).
                 .remove(KEY_ALERT_SIGNAL)
+                // Quem pausa ou religa (a dona, uma parada de seguranca) assume o estado: a pausa da manutencao deixa de valer.
+                .remove(KEY_MAINTENANCE_PAUSE)
             // Religar e um recomeco: sem zerar, a 1a falha depois de religar ja pausava de novo (3 + 1 -> 3).
             if (!value) editor.remove(KEY_FAILURE_PAUSED).putInt("op_failures", 0)
             check(editor.commit())
             // Transição pausado -> ligado: grava sinal de vida (se já houve algum) para que uma reconexão posterior
-            // nunca abra janela de cegueira cobrindo o período em que o robô estava pausado.
+            // nunca abra janela de cegueira cobrindo o período em que o robô estava pausado. A janela de uma queda
+            // ANTERIOR à pausa também some: se ficasse, a próxima reconexão (dentro de 60 min dela) a juntaria com a nova e
+            // o início voltaria por cima da pausa, respondendo o que chegou enquanto a dona tinha o robô parado.
+            // (O desfazer da pausa de manutenção NÃO entra aqui: ver restoreAfterFailedMaintenance.)
             if (wasPaused && !value && preferences.getBoolean("operational", false)) {
                 try {
                     val watch = RobotWatchState(appContext, now = now)
+                    watch.clearBlindWindow()
                     if (watch.lastAliveAt > 0L) {
                         watch.recordAlive(now(), force = true)
                     }
@@ -67,6 +73,7 @@ class MessagingSettings(
             if (value) {
                 if (operationalEnabled) {
                     editor.putBoolean("paused", true)
+                        .remove(KEY_MAINTENANCE_PAUSE)
                         .putBoolean(KEY_HOURLY_LIMIT_PAUSED, false)
                         .remove(KEY_HOURLY_LIMIT_RESUME_AT)
                 }
@@ -80,6 +87,7 @@ class MessagingSettings(
             val editor = preferences.edit()
                 .putBoolean("operational", value)
                 .putBoolean("paused", true)
+                .remove(KEY_MAINTENANCE_PAUSE)
                 .putBoolean(KEY_HOURLY_LIMIT_PAUSED, false)
                 .remove(KEY_HOURLY_LIMIT_RESUME_AT)
                 .remove(KEY_ALERT_SIGNAL)
@@ -206,7 +214,7 @@ class MessagingSettings(
     internal fun recordResult(result: SendResult) {
         val failures = if (result == SendResult.Sent) 0 else preferences.getInt("failures", 0) + 1
         val editor = preferences.edit().putInt("failures", failures)
-        if (failures >= 3) editor.putBoolean("paused", true)
+        if (failures >= 3) editor.putBoolean("paused", true).remove(KEY_MAINTENANCE_PAUSE)
         check(editor.commit())
         diagnostic(when {
             failures >= 3 -> "Pausado após três falhas; confira permissões e notificações."
@@ -251,6 +259,7 @@ class MessagingSettings(
                 check(
                     preferences.edit()
                         .putBoolean("paused", true)
+                        .remove(KEY_MAINTENANCE_PAUSE)
                         .putBoolean(KEY_HOURLY_LIMIT_PAUSED, true)
                         .putLong(KEY_HOURLY_LIMIT_RESUME_AT, resumeAt)
                         .putString("diagnostic", HOURLY_LIMIT_DIAGNOSTIC)
@@ -337,6 +346,80 @@ class MessagingSettings(
         wasRunning
     }
 
+    /**
+     * Pausa o robô enquanto a cópia é restaurada ou os dados são apagados e devolve o "desfazer": se a troca falhar ANTES
+     * de gravar (o banco volta atrás e a tela diz "Nada foi alterado"), quem chamou desfaz e o robô fica como estava:
+     * ligado, ou na pausa da hora que volta sozinha (com a marca de volta e o aviso), ou pausado pelo dono.
+     * Só vale dentro da trava de manutenção, que impede o robô de mexer nestas chaves enquanto isso.
+     */
+    internal fun pauseForMaintenance(): () -> Unit = synchronized(operationalLock) {
+        // Lê as chaves cruas: o getter de `paused` pode soltar uma pausa da hora vencida e mexer no que se quer guardar.
+        val before = MaintenanceSnapshot(
+            paused = preferences.getBoolean("paused", true),
+            // Ausente é diferente de falso: instalação anterior à 0.5.2 só tem o texto do diagnóstico (ver isPausedForGlobalHourlyLimit).
+            hourlyPaused = if (preferences.contains(KEY_HOURLY_LIMIT_PAUSED)) preferences.getBoolean(KEY_HOURLY_LIMIT_PAUSED, false) else null,
+            hourlyResumeAt = if (preferences.contains(KEY_HOURLY_LIMIT_RESUME_AT)) preferences.getLong(KEY_HOURLY_LIMIT_RESUME_AT, -1L) else null,
+            alertSignal = preferences.getString(KEY_ALERT_SIGNAL, null),
+            failurePaused = preferences.getBoolean(KEY_FAILURE_PAUSED, false),
+            failures = preferences.getInt("op_failures", 0),
+        )
+        try {
+            paused = true
+            // Depois do setter (que apaga a marca): a pausa agora e a da manutencao e so ela pode ser desfeita.
+            check(preferences.edit().putBoolean(KEY_MAINTENANCE_PAUSE, true).commit())
+        } catch (failure: Throwable) {
+            // A pausa falhou no MEIO (o robo ja pode estar pausado, sem a marca): ninguem recebe o "desfazer", entao devolve aqui,
+            // sem depender da marca. Estamos dentro da trava de manutencao, ninguem mais mexe nestas chaves.
+            try {
+                applyMaintenanceSnapshot(before)
+            } catch (undoFailure: Throwable) {
+                failure.addSuppressed(undoFailure)
+            }
+            throw failure
+        }
+        return@synchronized { synchronized(operationalLock) { restoreAfterFailedMaintenance(before) } }
+    }
+
+    private class MaintenanceSnapshot(
+        val paused: Boolean,
+        val hourlyPaused: Boolean?,
+        val hourlyResumeAt: Long?,
+        val alertSignal: String?,
+        val failurePaused: Boolean,
+        val failures: Int,
+    )
+
+    private fun restoreAfterFailedMaintenance(before: MaintenanceSnapshot) {
+        // A foto foi tirada ANTES da manutencao. Se a dona pausou/religou, ou uma parada de seguranca agiu, no meio do
+        // caminho, a marca sumiu e o estado de agora vale mais que a foto: nada a devolver. Nao se compara o valor de
+        // `paused`: a pausa da dona tambem grava `true`.
+        if (!preferences.getBoolean(KEY_MAINTENANCE_PAUSE, false)) return
+        applyMaintenanceSnapshot(before)
+    }
+
+    /** Devolve as chaves da pausa ao que a foto guardou, sem olhar a marca (quem chama decide se ainda vale devolver). */
+    private fun applyMaintenanceSnapshot(before: MaintenanceSnapshot) {
+        val editor = preferences.edit()
+            .remove(KEY_MAINTENANCE_PAUSE)
+            .putBoolean("paused", before.paused)
+            .putInt("op_failures", before.failures)
+        if (before.hourlyPaused != null) editor.putBoolean(KEY_HOURLY_LIMIT_PAUSED, before.hourlyPaused) else editor.remove(KEY_HOURLY_LIMIT_PAUSED)
+        if (before.hourlyResumeAt != null) editor.putLong(KEY_HOURLY_LIMIT_RESUME_AT, before.hourlyResumeAt) else editor.remove(KEY_HOURLY_LIMIT_RESUME_AT)
+        if (before.alertSignal != null) editor.putString(KEY_ALERT_SIGNAL, before.alertSignal) else editor.remove(KEY_ALERT_SIGNAL)
+        if (before.failurePaused) editor.putBoolean(KEY_FAILURE_PAUSED, true) else editor.remove(KEY_FAILURE_PAUSED)
+        check(editor.commit())
+        // Mesma regra do despausar manual para o sinal de vida: a janela de cegueira nunca cobre o tempo em que o robô ficou
+        // pausado aqui. A janela de uma queda anterior NÃO se zera: a manutenção durou segundos, segurou a trava de
+        // processamento (nada foi consumido) e falhou antes de gravar, então a memória do robô segue valendo
+        // (ver DataMaintenanceLock.markDatabaseUntouched). Zerar a janela da dona (setter de `paused`) é outro caso.
+        if (!before.paused && preferences.getBoolean("operational", false)) {
+            try {
+                val watch = RobotWatchState(appContext, now = now)
+                if (watch.lastAliveAt > 0L) watch.recordAlive(now(), force = true)
+            } catch (_: RuntimeException) { }
+        }
+    }
+
     /** Em pausa só pelo limite da hora, que volta sozinha: para efeito de aviso, o robô conta como ligado. */
     internal fun pausedOnlyForHourlyLimit(): Boolean = synchronized(operationalLock) { isPausedForGlobalHourlyLimit() }
 
@@ -349,6 +432,7 @@ class MessagingSettings(
         val resumeAt = computeHourlyLimitResumeAt(clockNow = currentTime)
         val editor = preferences.edit()
             .putBoolean("paused", true)
+            .remove(KEY_MAINTENANCE_PAUSE)
             .putBoolean(KEY_HOURLY_LIMIT_PAUSED, true)
             .putLong(KEY_HOURLY_LIMIT_RESUME_AT, resumeAt)
             .putString("diagnostic", HOURLY_LIMIT_DIAGNOSTIC)
@@ -391,6 +475,7 @@ class MessagingSettings(
             val wasRunningOrHourly = !preferences.getBoolean("paused", true) || isPausedForGlobalHourlyLimit()
             if (wasRunningOrHourly) editor.putString(KEY_ALERT_SIGNAL, SIGNAL_FAILURES)
             editor.putBoolean("paused", true)
+            editor.remove(KEY_MAINTENANCE_PAUSE)
             editor.putBoolean(KEY_FAILURE_PAUSED, true)
             editor.putBoolean(KEY_HOURLY_LIMIT_PAUSED, false)
             editor.remove(KEY_HOURLY_LIMIT_RESUME_AT)
@@ -618,6 +703,8 @@ class MessagingSettings(
         private const val KEY_HOURLY_LIMIT_RESUME_AT = "op_hourly_limit_resume_at"
         private const val KEY_FAILURE_PAUSED = "op_failure_paused"
         private const val KEY_ALERT_SIGNAL = "op_alert_signal"
+        /** Marca "esta pausa e a da manutencao" (restaurar/apagar): qualquer outra escrita de `paused` a apaga. */
+        private const val KEY_MAINTENANCE_PAUSE = "op_maintenance_pause"
         private const val SIGNAL_CLEAR = "clear"
         private const val SIGNAL_FAILURES = "failures"
         private const val SIGNAL_HOURLY_PREFIX = "hourly:"

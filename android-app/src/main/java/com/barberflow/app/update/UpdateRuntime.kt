@@ -264,26 +264,10 @@ object UpdateRuntime {
                     }
                 }
             } else {
-                synchronized(scopeLock) {
-                    if (!isOperationRunningLocked()) {
-                        _availableBannerUpdate.value = null
-                        when (val current = _state.value) {
-                            is UpdateCheckState.Available -> {
-                                awaitingPermissionSettingsReturn = false
-                                _state.value = UpdateCheckState.UpToDate
-                            }
-                            is UpdateCheckState.NeedsPermission -> {
-                                awaitingPermissionSettingsReturn = false
-                                _state.value = if (isUpdateExpired(current.update, nowMs)) {
-                                    UpdateCheckState.Failed(UpdateErrorKind.EXPIRED)
-                                } else {
-                                    UpdateCheckState.UpToDate
-                                }
-                            }
-                            else -> Unit
-                        }
-                    }
-                }
+                applyNoUpdateAvailable(nowMs)
+                // A consulta deu certo e o canal não oferece versão válida: o aviso da versão retirada sai da bandeja, como no
+                // vigia. Sem isto a consulta gravava `last_check`, o vigia pulava a rede e o aviso ficava até 1 h a mais.
+                clearWithdrawnNotice(appContext)
             }
         } else {
             synchronized(scopeLock) {
@@ -298,6 +282,49 @@ object UpdateRuntime {
                 }
             }
         }
+    }
+
+    /**
+     * Consulta que deu certo e não achou versão válida: tira da bandeja o aviso de uma versão MAIOR que a instalada que o canal
+     * já não oferece (ver [UpdateNotification.clearIfWithdrawn]). Só depois de resposta do canal: sem resposta não se sabe. Nunca lança.
+     */
+    private fun clearWithdrawnNotice(context: Context?) {
+        val target = context?.let { it.applicationContext ?: it } ?: lastAppContext ?: return
+        runCatching { UpdateNotification(target).clearIfWithdrawn(installedVersionCodeProvider()) }
+    }
+
+    /** Consulta concluída sem versão nova (ou versão retirada): tira o aviso e a oferta da tela, sem atrapalhar operação em curso. */
+    private fun applyNoUpdateAvailable(nowMs: Long) {
+        synchronized(scopeLock) {
+            if (!isOperationRunningLocked()) {
+                _availableBannerUpdate.value = null
+                when (val current = _state.value) {
+                    is UpdateCheckState.Available -> {
+                        awaitingPermissionSettingsReturn = false
+                        _state.value = UpdateCheckState.UpToDate
+                    }
+                    is UpdateCheckState.NeedsPermission -> {
+                        awaitingPermissionSettingsReturn = false
+                        _state.value = if (isUpdateExpired(current.update, nowMs)) {
+                            UpdateCheckState.Failed(UpdateErrorKind.EXPIRED)
+                        } else {
+                            UpdateCheckState.UpToDate
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    /**
+     * O vigia consultou em segundo plano e a versão que ele tinha anunciado não está mais no canal: a oferta some da tela
+     * também. Sem isto o aviso ficava até 1 h (a abertura do app não repete a rede dentro da janela de 1 h do vigia).
+     */
+    internal fun publishBackgroundNoUpdate(context: Context) {
+        if (!selfUpdateEnabled()) return
+        lastAppContext = context.applicationContext ?: context
+        applyNoUpdateAvailable(clockMillis())
     }
 
     private fun hydrateCachedUpdate(appContext: Context) {
@@ -425,6 +452,8 @@ object UpdateRuntime {
                 try {
                     val candidate = manifestFetcher(activeConfig)
                     coroutineContext.ensureActive()
+                    var withdrawnContext: Context? = null
+                    var withdrawn = false
                     synchronized(scopeLock) {
                         if (activeJob === self) {
                             activeJob = null
@@ -436,6 +465,8 @@ object UpdateRuntime {
                                 _availableBannerUpdate.value = null
                                 clearCachedUpdate(targetContext)
                                 _state.value = UpdateCheckState.UpToDate
+                                withdrawn = true
+                                withdrawnContext = targetContext
                             } else {
                                 _availableBannerUpdate.value = candidate
                                 saveCachedUpdate(targetContext, candidate)
@@ -443,6 +474,8 @@ object UpdateRuntime {
                             }
                         }
                     }
+                    // Fora da trava da tela: consulta manual que deu certo e não achou versão tira o aviso da versão retirada (como o vigia).
+                    if (withdrawn) clearWithdrawnNotice(withdrawnContext)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {

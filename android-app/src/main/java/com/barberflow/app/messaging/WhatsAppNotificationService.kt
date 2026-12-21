@@ -616,12 +616,43 @@ class WhatsAppNotificationService : NotificationListenerService() {
             deliverPendingAlert()
         }
 
+    /** Grava a fala do dono de um item que a bandeja não confirma (ou que o ouvinte caído não deixa conferir). Nunca responde. */
+    private suspend fun recordOwnerSpeechOfStaleWork(work: QueuedOperationalWork) {
+        if (work.batch.events.none { it.own } && work.carriedOwnEvents.isEmpty()) return
+        // Lido ANTES de gravar: reler dentro do catch acusa o estado de depois da falha, e o ouvinte pode ter mudado no meio.
+        val wasConnected = settings.listenerConnected
+        try {
+            OperationalMessageProcessor(
+                db = db,
+                adapter = object : MessagingAdapter {
+                    override suspend fun send(conversationId: String, body: String): SendResult =
+                        SendResult.Unavailable("Notificação indisponível")
+                },
+                enabled = { authorized() },
+                now = { clock() },
+                settings = settings,
+            ).recordOwnerSpeechOfStaleBatch(work.batch, work.carriedOwnEvents)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: RuntimeException) {
+            // Com o ouvinte caído isto é um extra: falha ao gravar não pode virar parada fatal do robô (antes nada era gravado).
+            if (wasConnected) throw error
+            Log.w("BarberFlow", "Fala do dono não gravada com o ouvinte caído: ${error.javaClass.simpleName}")
+        }
+    }
+
     private suspend fun processOperationalAttemptCore(work: QueuedOperationalWork): RetryDirective? {
         if (!settings.operationalEnabled) return null
         // Android unbound the listener (rebind, service teardown): the tray is not readable, so recording the message as
         // "robô desligado" in inbound_events would burn it for good. Leave the database alone; onListenerConnected re-reads
         // the active notifications and they come back through the queue.
-        if (!settings.listenerConnected) return null
+        if (!settings.listenerConnected) {
+            // Só a fala do dono entra no banco, e nunca a mensagem do cliente: se a notificação já foi dispensada, a releitura
+            // não a traz de volta e a fala se perderia (o robô responderia por cima do dono); se ela só ficou ilegível, a
+            // releitura traz a mesma fala, já gravada, que não pausa de novo.
+            recordOwnerSpeechOfStaleWork(work)
+            return null
+        }
         if (!isAndroidSupportedForRobot()) {
             if (!settings.paused) settings.diagnostic(UNSUPPORTED_ANDROID_ROBOT_MESSAGE)
             return null
@@ -658,21 +689,14 @@ class WhatsAppNotificationService : NotificationListenerService() {
         }
         if (!currentMatches()) {
             // Bandeja ilegível por um instante (não "sumiu"): nada foi gravado ainda, relê em 1 s (o despachante limita as tentativas).
-            if (trayUnreadableSeen.get()) return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
+            // Na última tentativa o despachante descarta o pedido de nova leitura: segue o caminho normal, senão a fala do dono
+            // nunca chega ao banco.
+            if (trayUnreadableSeen.get() && work.attempt < OperationalEventDispatcher.MAX_RETRIES) {
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
+            }
             // Notificação dispensada ou trocada antes do robô chegar: não responde, mas a fala do dono nela precisa pausar a
             // conversa NO BANCO (a memória da fila some se o serviço for recriado).
-            if (batch.events.any { it.own } || work.carriedOwnEvents.isNotEmpty()) {
-                OperationalMessageProcessor(
-                    db = db,
-                    adapter = object : MessagingAdapter {
-                        override suspend fun send(conversationId: String, body: String): SendResult =
-                            SendResult.Unavailable("Notificação indisponível")
-                    },
-                    enabled = { authorized() },
-                    now = { clock() },
-                    settings = settings,
-                ).recordOwnerSpeechOfStaleBatch(batch, work.carriedOwnEvents)
-            }
+            recordOwnerSpeechOfStaleWork(work)
             return null
         }
         val bindings = ConversationBindings(db)
@@ -726,6 +750,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             resetBackoffOnEmpty = work.attempt == 0,
             onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(applicationContext, db, notice) },
             blindWindow = { at -> state.activeBlindWindow(at) },
+            blindResumeAt = { at -> state.activeBlindResumeAt(at) },
             onBlindOverdue = { conversationId, displayName, windowFrom ->
                 BlindWindowNotice(applicationContext).record(windowFrom, conversationId, displayName)
             },

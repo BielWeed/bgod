@@ -11,6 +11,7 @@ import com.barberflow.app.agenda.limparPermitirEncaixe
 import com.barberflow.app.agenda.permitirEncaixe
 import com.barberflow.app.agenda.salvarPermitirEncaixe
 import com.barberflow.app.data.*
+import com.barberflow.app.messaging.PAUSE_AUTO_RESUME_MS
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -436,8 +437,10 @@ class LocalDataTransfer(
                 } catch (_: OutOfMemoryError) {
                     // The database transaction has already committed. Never claim rollback here.
                     RestoreCompletion.PREFERENCES_CLEANUP_PENDING
-                } catch (_: Exception) {
-                    // The database transaction has already committed. Never claim rollback here.
+                } catch (_: Throwable) {
+                    // The database transaction has already committed. Never claim rollback here. Qualquer Error (não só OOM)
+                    // cai aqui: se subisse, undoPauseIfItFailed o trataria como falha ANTES de gravar (desfaria a pausa e
+                    // pularia o reset da memória do robô) com o banco já trocado.
                     RestoreCompletion.PREFERENCES_CLEANUP_PENDING
                 }
             } else {
@@ -629,9 +632,12 @@ class LocalDataTransfer(
             if (!seenExportedAt || exportedAtInvalid || resolvedExportedAt.isNullOrBlank()) {
                 throw BackupValidationException(BackupValidationError.CORRUPTED_DATA)
             }
-            try {
-                Instant.parse(resolvedExportedAt)
+            val exportedAtMs = try {
+                Instant.parse(resolvedExportedAt).toEpochMilli()
             } catch (e: java.time.DateTimeException) {
+                throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
+            } catch (e: ArithmeticException) {
+                // Data valida para o Instant mas fora da faixa de milissegundos (ex.: "+300000000-01-01T00:00:00Z").
                 throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
             }
             deferredTablesError?.let { throw it }
@@ -641,7 +647,7 @@ class LocalDataTransfer(
             }
             deferredSettingsError?.let { throw it }
 
-            return buildValidatedBackup(parsedTables, if (seenSettings) permitirEncaixe else null, nowMs, resolvedVersion)
+            return buildValidatedBackup(parsedTables, if (seenSettings) permitirEncaixe else null, nowMs, resolvedVersion, exportedAtMs)
         } catch (e: BackupValidationException) {
             throw e
         } catch (oom: OutOfMemoryError) {
@@ -836,6 +842,7 @@ class LocalDataTransfer(
         permitirEncaixe: Boolean?,
         nowMs: Long,
         databaseVersion: Long,
+        exportedAtMs: Long,
     ): ValidatedBackup {
         val serviceIds = parsed.serviceIds
         val professionalIds = parsed.professionalIds
@@ -878,13 +885,19 @@ class LocalDataTransfer(
         }
         val bindings = parsed.rawBindings.mapNotNull { raw ->
             val resolvedClientId = raw.clientId?.takeIf { id -> id in clientIds }
-            val manuallyPausedUnlinked = databaseVersion >= 11L && raw.clientId == null && raw.wasPaused
+            // Pausa de 1 hora que já tinha vencido quando a cópia foi feita: na tela ela já aparecia como "robô ativo"
+            // (a volta no banco só acontece quando o cliente escreve). Restaurar não pode pausar de novo por mais 1 hora.
+            // Bloqueada, pausa sem prazo (pausedAt = 0) e cópia antiga sem o campo (null) seguem como estavam.
+            val pauseAlreadyExpired = !raw.blocked && raw.wasPaused && raw.pausedAt != null && raw.pausedAt > 0L &&
+                exportedAtMs - raw.pausedAt >= PAUSE_AUTO_RESUME_MS
+            val wasPaused = raw.wasPaused && !pauseAlreadyExpired
+            val manuallyPausedUnlinked = databaseVersion >= 11L && raw.clientId == null && wasPaused
             if (!raw.blocked && resolvedClientId == null && !manuallyPausedUnlinked) return@mapNotNull null
             MessagingBindingEntity(
                 conversationId = raw.conversationId,
                 displayLabel = raw.displayLabel,
                 clientId = resolvedClientId,
-                paused = raw.blocked || raw.wasPaused,
+                paused = raw.blocked || wasPaused,
                 lastSeenAt = raw.lastSeenAt,
                 // Nunca herda automationSince no futuro (relógio adiantado) nem reprocessa histórico anterior ao restore.
                 automationSince = nowMs,
@@ -893,7 +906,7 @@ class LocalDataTransfer(
                 invalidStreak = 0,
                 // Pausa de 1 hora restaurada recomeça o prazo a partir da restauração; pausa que só sai com "Devolver"
                 // (pausedAt = 0 na cópia) continua assim; cópia antiga sem o campo trata a pausa como de 1 hora; bloqueada nunca expira.
-                pausedAt = if (!raw.blocked && raw.wasPaused && (raw.pausedAt == null || raw.pausedAt > 0L)) nowMs else 0L,
+                pausedAt = if (!raw.blocked && wasPaused && (raw.pausedAt == null || raw.pausedAt > 0L)) nowMs else 0L,
             )
         }
         return ValidatedBackup(
@@ -1362,7 +1375,7 @@ class LocalDataTransfer(
         return bytes
     }
 
-    suspend fun erase(context: Context? = null) = withContext(Dispatchers.IO) {
+    internal suspend fun erase(context: Context? = null): RestoreCompletion = withContext(Dispatchers.IO) {
         DataMaintenanceLock.withMaintenance {
             db.withTransaction {
                 val writable = db.openHelper.writableDatabase
@@ -1379,7 +1392,20 @@ class LocalDataTransfer(
             if (file != null) runCatching { file.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() } }
             val targetContext = resolveContext(context)
             if (targetContext != null) {
-                limparPermitirEncaixe(targetContext)
+                // O banco já foi apagado: falha ao limpar a preferência de encaixe NUNCA pode subir como "dados preservados"
+                // (nem pular a parada do robô, que vem depois). Vira "limpeza pendente", como na restauração.
+                try {
+                    if (limparPermitirEncaixe(targetContext)) RestoreCompletion.COMPLETE else RestoreCompletion.PREFERENCES_CLEANUP_PENDING
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: OutOfMemoryError) {
+                    RestoreCompletion.PREFERENCES_CLEANUP_PENDING
+                } catch (_: Throwable) {
+                    // Idem à restauração: o banco já foi apagado, então qualquer Error é limpeza pendente, nunca "falhou antes".
+                    RestoreCompletion.PREFERENCES_CLEANUP_PENDING
+                }
+            } else {
+                RestoreCompletion.COMPLETE
             }
         }
     }
