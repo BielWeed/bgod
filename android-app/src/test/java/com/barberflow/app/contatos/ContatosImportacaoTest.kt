@@ -884,19 +884,23 @@ class ContatosImportacaoTest {
     }
 
     @Test
-    fun `H1 undo never unblocks a conversation that was already blocked when the import saved`() {
+    fun `H1 a conversation already blocked with the contact name is never unblocked by the undo (real save)`() {
         val jaBloqueada = conversa("wa:mae-antiga", "Mãe", bloqueada = true)
         runBlocking { dao.saveMessagingBinding(jaBloqueada) }
-        // O recibo guarda as conversas bloqueadas com o nome que já existiam ao gravar; o marcador sumiu (virou conversa, T8).
-        val recibo = ReciboImportacao(
-            linhas = listOf(LinhaImportacao.Bloqueado("Mãe", jaEstava = false)),
-            marcadores = listOf(MarcadorGravado(preBlockId("k-mae"), "Mãe", conversasBloqueadasAoGravar = setOf("wa:mae-antiga"))),
-        )
+        fonte.leitura = lidos(listOf(mae))
+
+        // Pelo gravar() de verdade: com a conversa já bloqueada o marcador nem nasce, e a linha diz que JÁ estava bloqueado.
+        val recibo = recibo(gravar(daTela(listOf(mae), cliqueBloquear(mae))))
+
+        assertTrue("nenhum marcador nasce: a conversa já existe", runBlocking { clientes.contactPreBlocks() }.isEmpty())
+        assertEquals(listOf(LinhaImportacao.Bloqueado("Mãe", jaEstava = true)), recibo.linhas.filterIsInstance<LinhaImportacao.Bloqueado>())
+        val previsao = runBlocking { importacao.preverDesfazer(recibo) }
 
         val efeito = desfazer(recibo)
 
         assertTrue(efeito.desbloqueados.isEmpty())
         assertEquals(jaBloqueada, runBlocking { dao.messagingBinding("wa:mae-antiga") })
+        assertEquals(previsao, efeito)
     }
 
     @Test

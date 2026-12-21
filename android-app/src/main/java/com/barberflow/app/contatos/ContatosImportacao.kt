@@ -63,12 +63,7 @@ internal sealed interface LinhaImportacao {
 /** Um cliente como a importação o gravou: o desfazer só o remove se ele ainda estiver assim. */
 internal class ClienteGravado(val cliente: ClientEntity, val nomeContato: String)
 internal class TelefoneGravado(val clientId: String, val telefone: String, val nomeContato: String)
-internal class MarcadorGravado(
-    val id: String,
-    val nomeContato: String,
-    /** Os ids das conversas JÁ bloqueadas com o nome do contato quando se gravou: o desfazer nunca as desbloqueia (H1). */
-    val conversasBloqueadasAoGravar: Set<String> = emptySet(),
-)
+internal class MarcadorGravado(val id: String, val nomeContato: String)
 internal class BloqueioGravado(val nomeContato: String, val foto: FotoBloqueio)
 
 /**
@@ -367,10 +362,6 @@ internal class ContatosImportacao(
             return conversas.any { isContactPreBlock(it) && contactNameKey(it.displayLabel) in chaves }
         }
 
-        /** Os ids das conversas de verdade JÁ bloqueadas com este nome (H1): o desfazer nunca as desbloqueia. */
-        private fun bloqueadasDoNome(nome: String): Set<String> =
-            conversasDoNome(nome).filter { it.blocked }.mapTo(LinkedHashSet()) { it.conversationId }
-
         /** Algum cliente trazido dos contatos já espera este nome (o robô o casaria com os dois)? */
         private fun nomePendenteDeOutro(nome: String): Boolean {
             val chave = chaveGravada(nome)
@@ -460,7 +451,7 @@ internal class ContatosImportacao(
                         blocked = true, pausedAt = 0L,
                     ),
                 )
-                marcadores += MarcadorGravado(id, nome, conversasBloqueadasAoGravar = bloqueadasDoNome(nome))
+                marcadores += MarcadorGravado(id, nome)
                 linhasBloqueios += LinhaImportacao.Bloqueado(nome, jaEstava = false)
             } else {
                 // Foto e bloqueio numa transação só (esta): uma mensagem entre os dois não some no desfazer.
@@ -490,8 +481,9 @@ internal class ContatosImportacao(
      * - cliente criado (ou completado) COM horário ou conversa: fica, e só perde o telefone que veio dos contatos, se ainda for o
      *   mesmo (nome e o resto não se tocam). Se o telefone já é outro (a dona o corrigiu), fica exatamente como está;
      * - marcador: desbloqueado (apagado) só se o NOME do marcador é o do contato; se o robô já o transformou em conversa de
-     *   verdade (T8), desbloqueia a conversa bloqueada com esse nome, mas só se for UMA e ela não já estava bloqueada ao gravar
-     *   (com duas, não dá para saber qual é a da importação: nenhuma é desbloqueada e o nome vai para "seguem bloqueados");
+     *   verdade (T8), desbloqueia a conversa bloqueada com esse nome, mas só se for UMA (com duas, não dá para saber qual é a da
+     *   importação: nenhuma é desbloqueada e o nome vai para "seguem bloqueados"). Conversa que já estava bloqueada ao gravar nunca
+     *   vira marcador: a linha dela diz "já estava bloqueado" e o desfazer a pula;
      * - conversas que a importação bloqueou: voltam como estavam (foto), TODAS as da mesma pessoa juntas ou nenhuma; se alguma
      *   mudou desde então (desbloqueada e bloqueada de novo, outro cliente, cliente apagado), a pessoa continua bloqueada.
      * [preverDesfazer] aplica as mesmas regras sem gravar, então o aviso de antes de desfazer é o que o desfazer faz.
@@ -612,10 +604,10 @@ internal class ContatosImportacao(
                 return Desfecho.VOLTOU
             }
             // O robô já transformou o marcador em conversa de verdade, nascida bloqueada (T8): é essa que se desbloqueia. Fora as que
-            // já estavam bloqueadas quando se gravou e as que esta importação bloqueou (têm foto): não são o marcador.
+            // esta importação bloqueou (têm foto). Conversa JÁ bloqueada com este nome quando se gravou não existe aqui: com ela o
+            // marcador nem nasce (bloquear acha a conversa de verdade e a linha diz "já estava bloqueado", que o desfazer pula).
             val nascidas = clientes.allMessagingBindings().filter {
                 !isContactPreBlock(it) && it.blocked && it.conversationId !in idsComFoto &&
-                    it.conversationId !in marcador.conversasBloqueadasAoGravar &&
                     isMatchableLabel(it.displayLabel) && contactNameKey(it.displayLabel) in chavesDoNome
             }
             if (nascidas.isEmpty()) return Desfecho.NADA
