@@ -96,14 +96,14 @@ class ContatosPermissaoTelasTest : ClientesHarness() {
             "Fornecedor, família, amigos.",
             "Só quem você escolher fica guardado no app",
             "O resto continua só nos contatos do celular.",
-            "O app lê só o nome e o telefone dos seus contatos. Nada sai do seu celular.",
+            "O app lê só o nome e o telefone dos seus contatos e não envia nada para fora do celular.",
             "O Android vai perguntar. Toque em Permitir.",
             "Continuar",
             "Agora não",
         )
         assertTrue("em 07 'Você escolhe' vem antes de 'Bloqueie'", yDe("Você escolhe cada pessoa") < yDe("Bloqueie antes de escreverem"))
-        assertTrue("o aviso dos dados lidos fica logo abaixo dos benefícios", yDe("O resto continua só nos contatos do celular.") < yDe("O app lê só o nome e o telefone dos seus contatos. Nada sai do seu celular."))
-        assertTrue("e antes do botão", yDe("O app lê só o nome e o telefone dos seus contatos. Nada sai do seu celular.") < yDe("O Android vai perguntar. Toque em Permitir."))
+        assertTrue("o aviso dos dados lidos fica logo abaixo dos benefícios", yDe("O resto continua só nos contatos do celular.") < yDe("O app lê só o nome e o telefone dos seus contatos e não envia nada para fora do celular."))
+        assertTrue("e antes do botão", yDe("O app lê só o nome e o telefone dos seus contatos e não envia nada para fora do celular.") < yDe("O Android vai perguntar. Toque em Permitir."))
         capturar("t11-07-importar-explicacao")
     }
 
@@ -116,7 +116,7 @@ class ContatosPermissaoTelasTest : ClientesHarness() {
             "Bloqueie antes de escreverem",
             "Você escolhe cada pessoa",
             "Só quem você escolher fica guardado no app",
-            "O app lê só o nome e o telefone dos seus contatos. Nada sai do seu celular.",
+            "O app lê só o nome e o telefone dos seus contatos e não envia nada para fora do celular.",
             "Continuar",
             "Agora não",
         )
@@ -176,7 +176,7 @@ class ContatosPermissaoTelasTest : ClientesHarness() {
             "Tentar de novo",
             "Agora não",
         )
-        naoMostra("Continuar", "Libere nas configurações", "O app lê só o nome e o telefone dos seus contatos. Nada sai do seu celular.")
+        naoMostra("Continuar", "Libere nas configurações", "O app lê só o nome e o telefone dos seus contatos e não envia nada para fora do celular.")
         assertEquals(1, celular.pedidos)
         capturar("t11-08-permissao-negada")
 
@@ -212,7 +212,7 @@ class ContatosPermissaoTelasTest : ClientesHarness() {
             "Abrir configurações",
             "Agora não",
         )
-        naoMostra("Continuar", "Tentar de novo", "O app lê só o nome e o telefone dos seus contatos. Nada sai do seu celular.")
+        naoMostra("Continuar", "Tentar de novo", "O app lê só o nome e o telefone dos seus contatos e não envia nada para fora do celular.")
         val passos = listOf("Toque em Abrir configurações", "Toque em Permissões", "Toque em Contatos", "Escolha Permitir")
         for ((i, passo) in passos.withIndex()) {
             val numero = (i + 1).toString()
@@ -344,11 +344,11 @@ class ContatosPermissaoTelasTest : ClientesHarness() {
     fun `samples at 2x for the capture`() {
         abrir(escala = 2f)
         capturar("t11-07-2x")
-        mostra("Continuar", "O app lê só o nome e o telefone dos seus contatos. Nada sai do seu celular.")
+        mostra("Continuar", "O app lê só o nome e o telefone dos seus contatos e não envia nada para fora do celular.")
         fechaHarness()
         abrir(ContatosCaminho.BLOQUEAR, escala = 2f)
         capturar("t11-07b-2x")
-        mostra("Continuar", "O app lê só o nome e o telefone dos seus contatos. Nada sai do seu celular.")
+        mostra("Continuar", "O app lê só o nome e o telefone dos seus contatos e não envia nada para fora do celular.")
     }
 
     private fun SemanticsNode.isBack(): Boolean = config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("Voltar")
