@@ -88,6 +88,54 @@ class NomeWhatsAppTest {
     }
 
     @Test
+    fun `origin codec carries the contact key hash and still reads the old formats`() {
+        val hash = preBlockId("k-diego")
+        val completo = OrigemCliente.Contatos(nomeNoWhatsApp = "Diego Costa", apelido = "Dieguinho", chaveHash = hash)
+        assertEquals("contatos\u2063Diego Costa\u2063Dieguinho\u2063$hash", encodeOrigem(completo))
+        assertEquals(completo, decodeOrigem(encodeOrigem(completo)))
+
+        // Sem apelido, e sem nome: as posições dos campos se mantêm.
+        val semApelido = OrigemCliente.Contatos(nomeNoWhatsApp = "Diego Costa", chaveHash = hash)
+        assertEquals("contatos\u2063Diego Costa\u2063\u2063$hash", encodeOrigem(semApelido))
+        assertEquals(semApelido, decodeOrigem(encodeOrigem(semApelido)))
+        val soChave = OrigemCliente.Contatos(chaveHash = hash)
+        assertEquals("contatos\u2063\u2063\u2063$hash", encodeOrigem(soChave))
+        assertEquals(soChave, decodeOrigem(encodeOrigem(soChave)))
+
+        // Os formatos antigos continuam lendo, com a chave nula (cliente sem chave nunca é renomeado pela T14).
+        assertEquals(OrigemCliente.Contatos("Diego Costa", "Dieguinho", null), decodeOrigem("contatos\u2063Diego Costa\u2063Dieguinho"))
+        assertEquals(OrigemCliente.Contatos("Diego Costa", null, null), decodeOrigem("contatos\u2063Diego Costa"))
+        assertEquals(OrigemCliente.Contatos(), decodeOrigem("contatos"))
+
+        // O separador dentro do nome ou do apelido nunca engole nem corrompe a chave.
+        val comSeparador = OrigemCliente.Contatos(nomeNoWhatsApp = "A\u2063B", apelido = "C\u2063D", chaveHash = hash)
+        assertEquals(OrigemCliente.Contatos("AB", "CD", hash), decodeOrigem(encodeOrigem(comSeparador)))
+
+        // Chave que não é um hash de marcador nem é gravada nem é lida.
+        assertEquals("contatos\u2063X", encodeOrigem(OrigemCliente.Contatos(nomeNoWhatsApp = "X", chaveHash = "lixo")))
+        assertEquals(OrigemCliente.Contatos("X", null, null), decodeOrigem("contatos\u2063X\u2063\u2063lixo"))
+        assertEquals("contatos", encodeOrigem(OrigemCliente.Contatos(chaveHash = hash.uppercase())))
+
+        // A função da T13 grava o mesmo hash que o marcador usa.
+        val contato = ContatoCelular(1L, "k-diego", "Diego Costa", emptyList())
+        assertEquals(
+            OrigemCliente.Contatos("Diego Costa", "Dieguinho", preBlockId("k-diego")),
+            origemTrazidaDoContato(contato, "Diego Costa", "Dieguinho"),
+        )
+    }
+
+    @Test
+    fun `names are cut at 120 the same way for storing and comparing`() {
+        val longo = "Maria " + "x".repeat(130)
+        val cortado = requireNotNull(nomeParaOrigem(longo))
+        assertEquals(120, cortado.length)
+        assertEquals(cortado, (decodeOrigem(encodeOrigem(OrigemCliente.Contatos(nomeNoWhatsApp = longo))) as OrigemCliente.Contatos).nomeNoWhatsApp)
+        // O corte que cai num espaço não deixa espaço na ponta.
+        assertEquals("a".repeat(119), nomeParaOrigem("a".repeat(119) + " b"))
+        assertNull(nomeParaOrigem("  \u2063 "))
+    }
+
+    @Test
     fun `preBlockId is deterministic, 64 hex and passes the backup id regex`() {
         val backupRegex = Regex("wa:[0-9a-f]{64}")
         val id = preBlockId("0r1-andre")

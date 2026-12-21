@@ -27,6 +27,9 @@ import androidx.room.Query
     /** Clientes trazidos dos contatos: `source` é exatamente "contatos" ou começa com "contatos" + separador invisível (U+2063). */
     @Query("SELECT * FROM clients WHERE source = 'contatos' OR substr(source, 1, 9) = 'contatos' || char(8291) ORDER BY name, id")
     suspend fun clientsFromContacts(): List<ClientEntity>
+    /** Todos os clientes e todas as linhas de conversa (marcadores inclusive), para checar se um nome já é de outra pessoa. */
+    @Query("SELECT * FROM clients") suspend fun allClients(): List<ClientEntity>
+    @Query("SELECT * FROM messaging_bindings") suspend fun allMessagingBindings(): List<MessagingBindingEntity>
     @Query("UPDATE clients SET phone=:phone WHERE id=:id") suspend fun updateClientPhone(id: String, phone: String): Int
     @Query("UPDATE clients SET source=:source WHERE id=:id") suspend fun updateClientSource(id: String, source: String?): Int
 }
