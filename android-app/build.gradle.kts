@@ -9,6 +9,10 @@ import java.security.spec.X509EncodedKeySpec
 import java.security.interfaces.ECPublicKey
 import java.util.Base64
 import java.net.URI
+import java.math.BigInteger
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 plugins {
     id("com.android.application")
@@ -236,6 +240,14 @@ android {
 // (android-app-release.apk) na receita de release nem no manifesto de atualização dos clientes.
 if (playBuild) base { archivesName.set("android-app-play") }
 
+// Fatiamento da suite (ver a tarefa Test abaixo): a fatia de uma classe depende so do nome da classe de NIVEL SUPERIOR
+// (o "$..." de classe interna e cortado), entao uma classe e as internas dela caem sempre na mesma fatia.
+fun fatiaDaClasse(arquivoClass: String, fatias: Int): Int {
+    val nome = arquivoClass.removeSuffix(".class").replace('/', '.').substringBefore('$')
+    val resumo = MessageDigest.getInstance("MD5").digest(nome.toByteArray(Charsets.UTF_8))
+    return BigInteger(1, resumo).mod(BigInteger.valueOf(fatias.toLong())).toInt()
+}
+
 // Teste que trava não pode mais consumir o CI inteiro em silêncio: no CI (Linux) a tarefa travou 30 min sem
 // imprimir nada. Nome de cada teste ao começar/terminar + teto de 15 min + log de download do Robolectric.
 tasks.withType<Test>().configureEach {
@@ -254,6 +266,53 @@ tasks.withType<Test>().configureEach {
     // (2 x 2 GB cabem com folga; cada processo é um JVM separado, sem estado estático compartilhado).
     // Na máquina local continua 1, para não pesar o PC.
     if (System.getenv("CI") == "true") maxParallelForks = 2
+
+    // 21/12/2026: com os ~3.000 testes (a tela Clientes trouxe ~1.500) o runner de 16 GB passou de 7,5 GB para 15,3 GB
+    // usados em 3 minutos (0,7 GB livres) e caiu sem log no meio de ClientesAndBookingDefectsTest; sem a tela Clientes o
+    // pico ja era 12,6 GB. A suite roda em N fatias, cada uma no seu runner: TEST_SHARDS=N e TEST_SHARD=i (0 a N-1).
+    // Cada classe de teste de NIVEL SUPERIOR cai em exatamente uma fatia (MD5 do nome, modulo N, sem o "$..." das classes
+    // internas: elas ficam no classpath e vao junto da classe de fora). Sem as variaveis roda tudo, como sempre.
+    // A fatia que roda 0 testes FALHA (um check que nao testou nada tem cara de verde) e escreve a lista de classes que
+    // rodou em build/test-shard/, que o CI confere (cada fatia 0..N-1 exatamente uma vez).
+    val fatiaTexto = System.getenv("TEST_SHARD")?.trim().orEmpty()
+    val fatiasTexto = System.getenv("TEST_SHARDS")?.trim().orEmpty()
+    if (fatiaTexto.isNotEmpty() || fatiasTexto.isNotEmpty()) {
+        val fatia = fatiaTexto.toIntOrNull()
+        val fatias = fatiasTexto.toIntOrNull()
+        if (fatia == null || fatias == null || fatias < 1 || fatia !in 0 until fatias) {
+            throw GradleException(
+                "TEST_SHARD=\"$fatiaTexto\" e TEST_SHARDS=\"$fatiasTexto\" invalidos: use os dois, inteiros, com 0 <= TEST_SHARD < TEST_SHARDS."
+            )
+        }
+        // Sem isto a segunda fatia rodada na mesma maquina seria dada como UP-TO-DATE (o filtro por funcao nao e entrada).
+        inputs.property("fatiaDeTestes", "$fatia/$fatias")
+        include { arquivo -> arquivo.isDirectory || !arquivo.name.endsWith(".class") || fatiaDaClasse(arquivo.relativePath.pathString, fatias) == fatia }
+        val executadas = ConcurrentHashMap<String, AtomicInteger>()
+        addTestListener(object : TestListener {
+            override fun beforeSuite(suite: TestDescriptor) {}
+            override fun afterSuite(suite: TestDescriptor, result: TestResult) {}
+            override fun beforeTest(testDescriptor: TestDescriptor) {}
+            override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) {
+                val classe = testDescriptor.className ?: return
+                if (result.resultType == TestResult.ResultType.SKIPPED) return
+                executadas.computeIfAbsent(classe.substringBefore('$')) { AtomicInteger() }.incrementAndGet()
+            }
+        })
+        val lista = project.layout.buildDirectory.file("test-shard/$name-fatia-$fatia-de-$fatias.txt")
+        doLast {
+            val testes = executadas.values.sumOf { it.get() }
+            val arquivo = lista.get().asFile
+            arquivo.parentFile.mkdirs()
+            arquivo.writeText(
+                "fatia=$fatia de=$fatias classes=${executadas.size} testes=$testes\n" +
+                    executadas.keys.sorted().joinToString("") { "$it\n" }
+            )
+            logger.lifecycle("FATIA $fatia/$fatias: ${executadas.size} classes, $testes testes (lista em $arquivo)")
+            if (testes == 0) {
+                throw GradleException("A fatia $fatia/$fatias rodou 0 testes: nenhuma classe de teste caiu nela ou o filtro as tirou todas.")
+            }
+        }
+    }
     systemProperty("robolectric.logging.enabled", "true")
     // DistributionFlagsTest confere as flags compiladas contra a distribuição desta chamada (apk ou play).
     systemProperty("barberflow.distribuicao", distribuicao)
