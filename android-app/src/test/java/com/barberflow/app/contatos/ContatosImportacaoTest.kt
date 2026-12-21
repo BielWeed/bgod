@@ -1084,4 +1084,50 @@ class ContatosImportacaoTest {
             retratoPrimeira,
         )
     }
+
+    /** A Marcos Souza escreve de dois números: duas conversas do MESMO cliente, cada uma com o nome de um contato. */
+    private fun semearMarcos() = runBlocking {
+        dao.saveClient(cliente("c-marcos", "Marcos Souza", "(34) 3000-1111"))
+        dao.saveMessagingBinding(conversa("wa:m1", "Marcos Pereira", "c-marcos"))
+        dao.saveMessagingBinding(conversa("wa:m2", "Marcos Trabalho", "c-marcos"))
+    }
+
+    private val marcosPereira = contato("k-m1", "Marcos Pereira", "(34) 99111-0001")
+    private val marcosTrabalho = contato("k-m2", "Marcos Trabalho", "(34) 99111-0002")
+
+    @Test
+    fun `F2 two contacts blocked on the same client come back together and the preview is the effect`() {
+        semearMarcos()
+        val lista = listOf(marcosPereira, marcosTrabalho)
+        fonte.leitura = lidos(lista)
+        val recibo = recibo(gravar(daTela(lista, cliqueBloquear(marcosPereira), cliqueBloquear(marcosTrabalho))))
+        assertEquals(2, recibo.bloqueados)
+        assertTrue(runBlocking { dao.messagingBinding("wa:m1") }!!.blocked)
+        assertTrue(runBlocking { dao.messagingBinding("wa:m2") }!!.blocked)
+        val previsao = runBlocking { importacao.preverDesfazer(recibo) }
+        assertEquals(listOf("Marcos Pereira", "Marcos Trabalho"), previsao.desbloqueados)
+
+        val efeito = desfazer(recibo)
+
+        assertEquals("a prévia é o que o desfazer faz", previsao, efeito)
+        assertTrue(efeito.seguemBloqueados.isEmpty())
+        assertFalse(runBlocking { dao.messagingBinding("wa:m1") }!!.blocked)
+        assertFalse(runBlocking { dao.messagingBinding("wa:m2") }!!.blocked)
+    }
+
+    @Test
+    fun `F2 when the owner already unblocked one conversation of the client the preview still says what the undo does`() {
+        semearMarcos()
+        val lista = listOf(marcosPereira, marcosTrabalho)
+        fonte.leitura = lidos(lista)
+        val recibo = recibo(gravar(daTela(lista, cliqueBloquear(marcosPereira), cliqueBloquear(marcosTrabalho))))
+        runBlocking { dao.saveMessagingBinding(dao.messagingBinding("wa:m2")!!.copy(blocked = false, paused = false)) }
+        val previsao = runBlocking { importacao.preverDesfazer(recibo) }
+
+        val efeito = desfazer(recibo)
+
+        assertEquals(previsao, efeito)
+        assertEquals("a outra conversa do cliente já voltou: com dúvida, a que sobrou continua bloqueada", listOf("Marcos Pereira"), efeito.seguemBloqueados)
+        assertTrue(runBlocking { dao.messagingBinding("wa:m1") }!!.blocked)
+    }
 }

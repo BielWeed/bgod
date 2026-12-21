@@ -129,6 +129,9 @@ private const val NOME_MAX = 120
 /** O que o desfazer fez com UM bloqueio: voltou, continua bloqueado (a conversa mudou) ou não havia nada a fazer. */
 private enum class Desfecho { VOLTOU, SEGUE, NADA }
 
+/** Nomes de contatos que a importação bloqueou e que caem no mesmo cliente (ou são ligados por um cliente em comum): decidem juntos (F2). */
+private class GrupoDeNomes(val nomes: MutableList<String> = ArrayList(), val clientes: MutableSet<String> = HashSet())
+
 /**
  * Salva o que a lista "Contatos do celular" escolheu ([ContatosEscolhas]) e desfaz a importação (T13). Nenhuma tabela nem coluna
  * nova: só `clients`, `messaging_bindings` e o codec de `clients.source` ([origemTrazidaDoContato]).
@@ -574,6 +577,7 @@ internal class ContatosImportacao(
             val idsComFoto = recibo.bloqueios.mapTo(HashSet()) { it.foto.binding.conversationId }
             val marcadorDoNome = recibo.marcadores.associateBy { it.nomeContato }
             val fotosDoNome = recibo.bloqueios.groupBy { it.nomeContato }
+            val desfechoDasConversas = desfazerConversasPorGrupo(fotosDoNome)
             // Na ordem das linhas da tela de resultado. "Já estava bloqueado" nunca é desbloqueado.
             for (linha in recibo.linhas) {
                 if (linha !is LinhaImportacao.Bloqueado || linha.jaEstava) continue
@@ -587,7 +591,7 @@ internal class ContatosImportacao(
                         Desfecho.NADA -> Unit
                     }
                 }
-                when (desfazerConversas(fotosDoNome[nome].orEmpty())) {
+                when (desfechoDasConversas[nome] ?: Desfecho.NADA) {
                     Desfecho.VOLTOU -> voltou = true
                     Desfecho.SEGUE -> seguiu = true
                     Desfecho.NADA -> Unit
@@ -622,12 +626,47 @@ internal class ContatosImportacao(
         }
 
         /**
-         * As conversas que a importação bloqueou para UMA pessoa (ela pode ter duas): voltam juntas ou nenhuma (H5). A foto só volta
-         * se a conversa continua exatamente como o bloqueio a deixou ([ClientesAcoes.podeDesfazerBloqueios]); senão a pessoa continua
-         * bloqueada. A pergunta de antes de desfazer usa a MESMA regra, para não anunciar o que o desfazer vai recusar.
+         * O que o desfazer faz com as conversas bloqueadas, por nome de contato. Os nomes que caem no MESMO cliente formam UM grupo
+         * (F2): "Marcos Pereira" e "Marcos Trabalho" são duas conversas de um cliente só, e a regra de [ClientesAcoes] só deixa uma
+         * voltar se nenhuma outra conversa ativa do cliente ficou de fora do grupo. Avaliar um nome de cada vez fazia a prévia (que
+         * não escreve nada) prometer os dois e o desfazer recusar o segundo, já com o primeiro ativo. Aqui a prévia e o desfazer
+         * decidem o grupo inteiro de uma vez, pela mesma conta.
          */
-        private suspend fun desfazerConversas(bloqueios: List<BloqueioGravado>): Desfecho {
-            val fotos = bloqueios.map { it.foto }.filter { dao.messagingBinding(it.binding.conversationId)?.blocked == true }
+        private suspend fun desfazerConversasPorGrupo(fotosDoNome: Map<String, List<BloqueioGravado>>): Map<String, Desfecho> {
+            val grupos = ArrayList<GrupoDeNomes>()
+            for ((nome, bloqueios) in fotosDoNome) {
+                val donos = bloqueios.mapNotNullTo(HashSet()) { it.foto.binding.clientId }
+                val ligados = grupos.filter { grupo -> grupo.clientes.any { it in donos } }
+                val destino = ligados.firstOrNull() ?: GrupoDeNomes().also { grupos += it }
+                for (outro in ligados.drop(1)) {
+                    destino.nomes += outro.nomes
+                    destino.clientes += outro.clientes
+                    grupos.remove(outro)
+                }
+                destino.nomes += nome
+                destino.clientes += donos
+            }
+            val desfechos = HashMap<String, Desfecho>()
+            for (grupo in grupos) {
+                val aindaBloqueadas = HashMap<String, List<FotoBloqueio>>()
+                for (nome in grupo.nomes) {
+                    val fotos = fotosDoNome.getValue(nome).map { it.foto }.filter { dao.messagingBinding(it.binding.conversationId)?.blocked == true }
+                    if (fotos.isNotEmpty()) aindaBloqueadas[nome] = fotos
+                }
+                val todas = aindaBloqueadas.values.flatten()
+                val desfecho = desfazerConversas(todas)
+                for (nome in aindaBloqueadas.keys) desfechos[nome] = desfecho
+            }
+            return desfechos
+        }
+
+        /**
+         * As conversas que a importação bloqueou para UMA pessoa, ou para as pessoas de um mesmo cliente (ver
+         * [desfazerConversasPorGrupo]): voltam juntas ou nenhuma (H5). A foto só volta se a conversa continua exatamente como o
+         * bloqueio a deixou ([ClientesAcoes.podeDesfazerBloqueios]); senão a pessoa continua bloqueada. A pergunta de antes de
+         * desfazer usa a MESMA regra, para não anunciar o que o desfazer vai recusar. Recebe só as que ainda estão bloqueadas.
+         */
+        private suspend fun desfazerConversas(fotos: List<FotoBloqueio>): Desfecho {
             if (fotos.isEmpty()) return Desfecho.NADA
             if (!acoes.podeDesfazerBloqueios(fotos)) return Desfecho.SEGUE
             if (!executar) return Desfecho.VOLTOU
