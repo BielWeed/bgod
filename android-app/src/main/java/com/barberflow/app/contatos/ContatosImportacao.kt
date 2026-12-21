@@ -78,8 +78,8 @@ internal object ManutencoesTerminadas {
 }
 
 /** Um cliente como a importação o gravou: o desfazer só o remove se ele ainda estiver assim. */
-internal class ClienteGravado(val cliente: ClientEntity, val nomeContato: String)
-internal class TelefoneGravado(val clientId: String, val telefone: String, val nomeContato: String)
+internal class ClienteGravado(val cliente: ClientEntity)
+internal class TelefoneGravado(val clientId: String, val telefone: String)
 internal class MarcadorGravado(val id: String, val nomeContato: String)
 internal class BloqueioGravado(val nomeContato: String, val foto: FotoBloqueio)
 
@@ -180,7 +180,9 @@ private class GrupoDeNomes(val nomes: MutableList<String> = ArrayList(), val cli
  * bloqueada) e não cria nada. E o segundo toque DURANTE a gravação volta [ResultadoGravacao.EmAndamento] sem fazer nada.
  * Quem monta a tela deve guardar UMA instância desta classe (a trava é por instância) e ignorar o resultado `EmAndamento`.
  *
- * Tudo roda em [io]; cancelamento é relançado (a transação desiste e a trava solta).
+ * Tudo roda em [io]; cancelamento é relançado e a trava solta. Cancelar no meio da transação nunca deixa a gravação pela metade:
+ * ou ela vale inteira ou não vale (o Room não suspende dentro da transação, então qual das duas depende de quando o
+ * cancelamento é visto).
  */
 internal class ContatosImportacao(
     private val db: AppDatabase,
@@ -368,7 +370,7 @@ internal class ContatosImportacao(
                                 else -> {
                                     check(clientes.updateClientPhone(clientId, telefone) == 1) { "telefone não gravado" }
                                     telefonesGravados.adicionar(numero)
-                                    completados += TelefoneGravado(clientId, telefone, nome)
+                                    completados += TelefoneGravado(clientId, telefone)
                                     linhasTelefones += LinhaImportacao.TelefoneCompletado(nome, clientId, telefone)
                                     completou = true
                                 }
@@ -444,7 +446,7 @@ internal class ContatosImportacao(
             )
             dao.saveClient(novo)
             telefonesGravados.adicionar(numero)
-            criados += ClienteGravado(novo, nome)
+            criados += ClienteGravado(novo)
             val conversa = when {
                 doNome.isEmpty() -> ConversaDoNovo.NAO_ESCREVEU
                 conversaParaLigar != null && acoes.religarELimpar(conversaParaLigar.conversationId, id, agoraMs) -> {
@@ -717,8 +719,8 @@ internal class ContatosImportacao(
 }
 
 /**
- * A entrada para a tela: monta o importador com a agenda de verdade (só leitura) e o aviso do celular. Guarde UMA instância
- * por tela (`remember`): a trava do duplo toque é por instância.
+ * A entrada para a tela: monta o importador com a agenda de verdade (só leitura) e o aviso do celular. Quem chama guarda UMA
+ * instância (o [ContatosFluxo] guarda uma por banco): a trava do duplo toque é por instância.
  */
 internal fun importacaoDosContatos(
     context: android.content.Context,

@@ -127,7 +127,6 @@ internal data class BloquearAntes(val clientId: String, val nomeNoWhatsApp: Stri
 
 /** Tudo que a folha de detalhe precisa para desenhar e agir. Sai de [montarDetalhe]; não lê banco nem relógio. */
 internal data class ClienteDetalheModelo(
-    val chave: String,
     val clientId: String?,
     val nome: String,
     /** As linhas cinzas abaixo do nome: "(34) 99702-3344 · Cadastrado por você" e "Última visita 3 dez". */
@@ -229,10 +228,9 @@ internal fun montarDetalhe(
     }
 
     return ClienteDetalheModelo(
-        chave = linha.chave,
         clientId = cliente?.id,
         nome = nome,
-        subtitulos = subtitulos(cliente, linha, minhas, logica, appointments, now, zone),
+        subtitulos = subtitulos(cliente, minhas, logica, appointments, now, zone),
         podeEditar = cliente != null,
         status = status(estado, naoECliente, primeiroNome, zone, bloqueadasReais = bloqueadas.count { !isContactPreBlock(it) }),
         devolverConversaId = devolver,
@@ -265,7 +263,6 @@ private fun nomeRepetido(
 
 private fun subtitulos(
     cliente: ClientEntity?,
-    linha: ClienteLinhaModelo,
     minhas: List<MessagingBindingEntity>,
     estado: ConversaEstado,
     appointments: List<AppointmentEntity>,
@@ -347,12 +344,13 @@ private enum class Estilo { SUAVE, PERIGO, NEUTRO, DESLIGADO }
 /**
  * A folha de detalhe de uma pessoa (04, 04b a 04f, 06, 06a, 06c). Uma folha só: Corrigir e "É outro cliente" trocam o
  * conteúdo dela (06b) em vez de abrir outra por cima. Quem a monta (a tela Clientes) entrega o [detalhe] já pronto e as
- * ações; depois de qualquer ação que dá certo ela se fecha ([onFechar]) e o texto de resultado vai para o topo da tela.
+ * ações; depois de qualquer ação que dá certo ela se fecha ([onFechar]) e o texto de resultado vai para o topo da tela (no
+ * bloqueio o resultado é a faixa Desfazer da tela, e o topo fica sem texto).
  *
  * Quem grava é o [acoes] (as funções de dados do T3) e o [bindings] (devolver, separar, trocar): a folha não escreve SQL.
  * [onBloqueou] recebe o aviso "Bruno Lima bloqueado." e as fotos para o Desfazer; a faixa é da tela, não da folha.
- * [onBloquearAntes] é o gancho do bloqueio de quem nunca escreveu: sem ele (até a tela de contatos existir) o botão não
- * aparece, e esta folha NUNCA cria o marcador por conta própria.
+ * [onBloquearAntes] é o gancho do bloqueio de quem nunca escreveu: sem ele o botão não aparece (hoje a tela Clientes não o
+ * liga), e esta folha NUNCA cria o marcador por conta própria.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

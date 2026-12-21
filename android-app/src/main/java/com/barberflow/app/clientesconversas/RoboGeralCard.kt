@@ -32,7 +32,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -78,8 +77,8 @@ internal sealed interface RoboGeralEstado {
 }
 
 /**
- * O estado do robô geral sai da MESMA regra de Hoje e da Instalação ([RobotStatus], [robotHeaderStatus] para a frase do
- * motivo, [evaluateRobotSwitch] para "pode desligar"). Nenhuma frase nova.
+ * O estado do robô geral sai do MESMO [RobotStatus] que Hoje e a Instalação leem; a frase do motivo é a de [robotHeaderStatus] e
+ * o "pode desligar" é o de [evaluateRobotSwitch] (o mesmo da chave da Instalação). Nenhuma frase nova.
  */
 internal fun roboGeralEstado(robot: RobotStatus?, atendendoAgora: Int): RoboGeralEstado {
     if (robot == null) return RoboGeralEstado.Conferindo

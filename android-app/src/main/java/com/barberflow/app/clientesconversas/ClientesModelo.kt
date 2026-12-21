@@ -63,14 +63,12 @@ internal data class ClienteLinhaModelo(
 )
 
 internal data class ClientesModelo(
-    val filtro: FiltroClientes,
-    val busca: String,
     /** Cadastrados de verdade: o provisório do robô que tem conversa conta como "não é cliente" (D3). */
     val cadastrados: Int,
     val cadastradosTexto: String,
     /** D5: conversas que o robô responde e que escreveram nos últimos 30 minutos. */
     val atendendoAgora: Int,
-    /** Os números dos filtros são os totais, nunca mudam com a busca. Nulos com erro de leitura (02d). */
+    /** Os números dos filtros são os totais, nunca mudam com a busca. Nulos se o modelo receber `erro` (02d; a tela hoje não passa). */
     val comVoce: Int?,
     val bloqueados: Int?,
     val mostraFiltros: Boolean,
@@ -239,8 +237,6 @@ internal fun montarClientes(
     }
     val cadastrados = clientesDaLista.size
     return ClientesModelo(
-        filtro = filtro,
-        busca = busca,
         cadastrados = cadastrados,
         cadastradosTexto = ClientesTextos.cadastrados(cadastrados),
         atendendoAgora = atendendoAgora,
@@ -421,7 +417,7 @@ private fun dataDaConversa(epochMs: Long, now: Long, zone: ZoneId): String? {
     }
 }
 
-/** "agora", "há 5 min", "há 2 h", "ontem" ou "em 28 nov": o pedaço que completa "Escreveu … · não é cliente". */
+/** "agora", "há 5 min", "há 2 h", "ontem" ou "em 28 nov" (ou "antes", se a conversa não tem hora): completa "Escreveu … · não é cliente". */
 internal fun quandoEscreveu(epochMs: Long, now: Long, zone: ZoneId): String {
     // Conversa de verdade sempre tem hora; sem ela (dado antigo), não inventa um horário.
     if (epochMs <= 0L) return "antes"

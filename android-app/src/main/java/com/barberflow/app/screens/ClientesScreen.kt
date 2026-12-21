@@ -208,7 +208,7 @@ internal fun mergeEditedClient(
 
 /**
  * Clientes: o robô geral, a busca, os três filtros, a lista de pessoas e as folhas (desenho de 20/12/2026, telas 01 a 06c).
- * Assinatura congelada: quem chama continua passando só o banco, os dados e o host. O estado do robô é lido aqui mesmo
+ * Assinatura congelada: o banco, os dados e o host, mais o pedido opcional da Hoje para abrir já em "Com você". O estado do robô é lido aqui mesmo
  * ([rememberRobotStatus]) e a tela de verdade está em [ClientesTela], que recebe o estado pronto (é o que os testes usam).
  */
 @Composable
@@ -587,7 +587,7 @@ internal fun ClientesTela(
                             modifier = lateral.padding(top = 12.dp),
                         )
                         // A leitura que falha derruba o app inteiro numa tela própria (OperationalApp); aqui nunca chega.
-                        VazioClientes.ERRO, null -> Unit
+                        VazioClientes.ERRO -> Unit
                     }
                 }
             }
@@ -673,7 +673,7 @@ internal fun ClientesTela(
                 fotos = bloqueadas
                 avisoId++
             },
-            // "Bloquear antes de escrever" só nasce com a leitura dos contatos (T12/T13): sem o gancho o botão não aparece.
+            // Esta tela não liga o "Bloquear antes de escrever" da folha: sem o gancho o botão não aparece.
             onBloquearAntes = null,
         )
     }

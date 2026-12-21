@@ -275,8 +275,8 @@ internal class ContatosRenomeSync(
 }
 
 /**
- * A entrada para a tela Clientes: um `LaunchedEffect(Unit) { sincronizarNomesDosContatos(context, db) }` basta (roda uma vez
- * a cada volta à tela, e sair da tela cancela a corrida sem deixar nada pela metade).
+ * A entrada para a tela Clientes: [SincronizarNomesAoEntrar] a chama uma vez a cada volta à tela, e sair da tela cancela a
+ * corrida sem deixar nada pela metade.
  *
  * Só roda se a permissão de contatos JÁ existe (senão não lê nada, não pede nada e devolve [ResultadoRenomeSync.SemPermissao]).
  * Tudo em [io]: a leitura dos contatos e as gravações. Nunca lança erro por falha de leitura ou de banco (devolve

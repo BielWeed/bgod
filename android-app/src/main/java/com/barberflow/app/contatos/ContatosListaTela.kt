@@ -1047,7 +1047,7 @@ internal fun ListaBotaoPrincipal(texto: String, onClick: () -> Unit, modifier: M
     }
 }
 
-/** Texto simples, 48 dp de altura, na largura toda ("Cancelar" da folha 09g). */
+/** Texto simples, 48 dp de altura, na largura toda ("Cancelar" da folha 09g e "Desfazer esta importação" do 10). */
 @Composable
 internal fun ListaBotaoDeTexto(texto: String, onClick: () -> Unit, modifier: Modifier = Modifier, habilitado: Boolean = true) {
     Box(

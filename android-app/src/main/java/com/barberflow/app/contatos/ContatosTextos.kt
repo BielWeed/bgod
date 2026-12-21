@@ -1,7 +1,7 @@
 package com.barberflow.app.contatos
 
 /**
- * Os textos fixos das telas da permissão dos contatos (07, 07b, 08 e 08b), copiados do desenho
+ * Os textos fixos das telas dos contatos (permissão 07 a 08b, lista 09 a 09g e resultado 10 e 10b), copiados do desenho
  * (docs/design/2026-12-clientes-conversas, `fonte/telas.py`). Mesma ideia de `ClientesTextos`: fonte única, para o Salão em
  * Dia e a Adega Flow trocarem só este arquivo ao portar. Português simples: quem lê é a dona da barbearia, não um técnico.
  */

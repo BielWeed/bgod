@@ -14,7 +14,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Máximo de contatos que a lista mostra. Passou disso, [LeituraContatos.Lidos.truncado] avisa. */
+/** Quantos contatos a lista mostra, pelo menos (o corte só anda para frente, para não separar homônimos). Ficou gente de fora: [LeituraContatos.Lidos.truncado] avisa. */
 internal const val TETO_CONTATOS = 5000
 
 /** Um número de um contato, como o celular o guarda. */
@@ -110,7 +110,7 @@ internal fun juntarNumero(lista: MutableList<NumeroContato>, novo: NumeroContato
 }
 
 internal sealed interface LeituraContatos {
-    /** [truncado]: havia mais de [TETO_CONTATOS] contatos; ficam os primeiros pelo nome. */
+    /** [truncado]: havia mais contatos que o corte em [TETO_CONTATOS] (que não separa homônimos); ficam os primeiros pelo nome. */
     data class Lidos(val contatos: List<ContatoCelular>, val truncado: Boolean) : LeituraContatos
 
     /** O celular negou a leitura dos contatos (a permissão não foi dada ou foi tirada). */

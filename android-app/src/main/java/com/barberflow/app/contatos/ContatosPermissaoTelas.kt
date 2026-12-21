@@ -337,7 +337,7 @@ private fun LinhaDeBeneficio(beneficio: Beneficio) {
     }
 }
 
-/** Um passo numerado do 08b. O número e o texto são lidos juntos, na ordem ("1, Toque em Abrir configurações"). */
+/** Um passo numerado do 08b. O número vem antes do texto, na ordem de leitura ("1", "Toque em Abrir configurações"). */
 @Composable
 private fun LinhaDePasso(numero: Int, texto: String) {
     val cores = MaterialTheme.colorScheme

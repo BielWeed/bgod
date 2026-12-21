@@ -66,7 +66,6 @@ internal object ClientesTextos {
     const val AINDA_NAO_VEIO = "Ainda não veio"
     fun ultimaVisita(data: String): String = "Última visita $data"
     fun veio(data: String): String = "Veio $data"
-    fun escreveuEm(data: String): String = "Escreveu $data"
 
     // ---- Telas vazias e erro (01e, 02c, 03b, 02d)
     const val VAZIO_TODOS_TITULO = "Nenhum cliente ainda"

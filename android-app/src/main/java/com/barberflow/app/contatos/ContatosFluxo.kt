@@ -288,7 +288,7 @@ internal fun ContatosFluxoTela(
         EtapaContatos.RESULTADO -> {
             val recibo = fluxo.recibo
             if (recibo == null) {
-                // O recibo se perdeu (o app foi reaberto com o resultado aberto): não há o que mostrar nem desfazer.
+                // Não deveria acontecer (a etapa e o recibo vivem no mesmo ViewModel): sem recibo não há o que mostrar nem desfazer.
                 LaunchedEffect(Unit) { fluxo.fechar() }
             } else {
                 ContatosResultadoDialogo(

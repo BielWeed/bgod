@@ -46,7 +46,8 @@ import com.barberflow.app.ui.theme.BarberColors
 
 /**
  * As telas sem lista do Clientes. Cada uma diz o que aconteceu e qual é o próximo passo, sem culpar a pessoa; todas
- * ficam no meio da área da lista (o topo, a chave do robô e os filtros continuam acima, quem os monta é a tela).
+ * ficam no meio da área da lista (o topo e a chave do robô continuam acima, e a busca e os filtros também, menos na tela de
+ * "Nenhum cliente ainda", onde somem; quem os monta é a tela).
  * Textos em [ClientesTextos]; os ícones só enfeitam (o texto já diz tudo), por isso não têm descrição.
  */
 

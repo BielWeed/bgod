@@ -36,8 +36,7 @@ private const val ESCALA_BOTOES_EMPILHADOS = 1.3f
  * "Cancelar" com contorno e a ação com fundo cheio. [destrutiva]: vermelho (bloquear, remover); senão a cor do app
  * (desbloquear, separar). Só cores que o tema já tem.
  *
- * É própria da tela Clientes de propósito: o [com.barberflow.app.conversas.BlockConfirmationDialog] continua servindo o
- * painel antigo, com o desenho antigo, até o T15 o remover.
+ * É própria da tela Clientes de propósito: não reaproveita as confirmações do painel antigo de Conversas, que saiu.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
