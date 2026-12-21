@@ -679,6 +679,7 @@ class OperationalMessageProcessor(
                             binding = effectiveBinding.copy(clientId = existingClient),
                             items = dispatchItems,
                             carriedOutboxId = carriedRetryId,
+                            bookedSlots = snapshotBookedSlots(dispatchItems),
                         )
                     }
                     OperationalQuotaResult.CONVERSATION_MINUTE_LIMIT,
@@ -899,17 +900,19 @@ class OperationalMessageProcessor(
                         if (confirmation.nextAttemptAt > currentTime) dao.resetPendingOutboxBackoff(confirmation.id)
                     }
                     if (notice.nextAttemptAt > currentTime) dao.resetPendingOutboxBackoff(notice.id)
+                    val noticeItems = listOf(
+                        DispatchItem(
+                            notice.id,
+                            isConfirmation = combinedConfirmations.isNotEmpty(),
+                            isNotice = true,
+                            confirmationIds = combinedConfirmations.map { it.id },
+                        ),
+                    )
                     return@withTransaction TransactionOutcome.Dispatch(
                         savedBinding,
-                        listOf(
-                            DispatchItem(
-                                notice.id,
-                                isConfirmation = combinedConfirmations.isNotEmpty(),
-                                isNotice = true,
-                                confirmationIds = combinedConfirmations.map { it.id },
-                            ),
-                        ),
+                        noticeItems,
                         carriedOutboxId = notice.id.takeIf { it !in batchOutboxIds },
+                        bookedSlots = snapshotBookedSlots(noticeItems),
                     )
                 }
                 cancelAllPending()
@@ -949,7 +952,7 @@ class OperationalMessageProcessor(
                 TransactionOutcome.Nothing
             } else {
                 val carriedId = lastReply?.takeIf { id -> id !in batchOutboxIds && dispatchItems.any { it.outboxId == id } }
-                TransactionOutcome.Dispatch(savedBinding, dispatchItems, carriedOutboxId = carriedId)
+                TransactionOutcome.Dispatch(savedBinding, dispatchItems, carriedOutboxId = carriedId, bookedSlots = snapshotBookedSlots(dispatchItems))
             }
         } } catch (_: StaleBatchException) {
             ownerNotices.clear()
@@ -1010,6 +1013,9 @@ class OperationalMessageProcessor(
                 val deferGate: suspend (String) -> Boolean = {
                     DataMaintenanceLock.isMaintenanceActive || !enabled() || !snapshotCurrent()
                 }
+                // O horário que cada confirmação descreve, tirado dentro da transação que a gravou: quem cancelar a linha DE PROPÓSITO
+                // durante a espera (a dona remarcou, ou trocou o cliente) muda o horário junto, e a diferença o denuncia.
+                val bookedSlots = outcome.bookedSlots
                 var finalResult: SendResult? = null
                 var anySent = false
                 for ((index, item) in outcome.items.withIndex()) {
@@ -1029,7 +1035,7 @@ class OperationalMessageProcessor(
                             if (gate.notificationDismissed) {
                                 recordDismissedConfirmationIfNeeded(expectedClient, outcome.items, index)
                             }
-                            warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
+                            warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient, bookedSlots)
                             return@withLock finalResult
                         }
                     }
@@ -1048,7 +1054,7 @@ class OperationalMessageProcessor(
                                 if (gate.notificationDismissed) {
                                     recordDismissedConfirmationIfNeeded(expectedClient, outcome.items, index)
                                 }
-                                warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
+                                warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient, bookedSlots)
                                 return@withLock finalResult
                             }
                         }
@@ -1097,6 +1103,10 @@ class OperationalMessageProcessor(
                                     item.confirmationIds.any { db.dao().outboxMessage(it)?.state == "PENDING" })
                             ) {
                                 recordDismissedConfirmationIfNeeded(expectedClient, outcome.items, index)
+                            } else if (currentState == "CANCELLED") {
+                                // O despachante cancelou a linha ao reivindicar o envio (a cota do minuto da conversa ou a da hora
+                                // estourou DENTRO do despacho, depois de o portão ver "pronto"): a confirmação do horário gravado morre.
+                                warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient, bookedSlots)
                             }
                         }
                         return@withLock result
@@ -1112,7 +1122,7 @@ class OperationalMessageProcessor(
                         ) {
                             recordDismissedConfirmationIfNeeded(expectedClient, outcome.items, index)
                         }
-                        warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
+                        warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient, bookedSlots)
                         return@withLock finalResult
                     }
                 }
@@ -1240,7 +1250,12 @@ class OperationalMessageProcessor(
      * cancelou depois de reivindicar): a linha da confirmação já está CANCELLED e o portão só a vê como adiada. Se o horário
      * segue na agenda (cancelar o horário também cancela a confirmação, e aí não há nada a avisar), a dona precisa saber.
      */
-    private suspend fun warnConfirmationsCancelledElsewhere(items: List<DispatchItem>, fromIndex: Int, clientId: String) {
+    private suspend fun warnConfirmationsCancelledElsewhere(
+        items: List<DispatchItem>,
+        fromIndex: Int,
+        clientId: String,
+        bookedSlots: Map<String, BookedSlot>,
+    ) {
         val dao = db.dao()
         val lost = items.drop(fromIndex)
             .filter { it.isConfirmation }
@@ -1248,16 +1263,53 @@ class OperationalMessageProcessor(
             .filter { id ->
                 val row = dao.outboxMessage(id)
                 row != null && row.state == "CANCELLED" && settings?.isConfirmationWarningRecorded(id) != true &&
-                    bookedSlotStillOnAgenda(row.deduplicationKey)
+                    bookedSlotStillOnAgenda(row.deduplicationKey, bookedSlots[id])
             }
         if (lost.isNotEmpty()) recordUnsentConfirmationWarning(clientId, lost)
     }
 
-    /** A chave `confirm:<evento>|a:<agendamento>` aponta o horário; sem o ponteiro não há como conferir e vale avisar. */
-    private suspend fun bookedSlotStillOnAgenda(deduplicationKey: String): Boolean {
+    /**
+     * O horário que uma confirmação gravada descrevia, tirado DENTRO da transação que a gravou. [warnConfirmationsCancelledElsewhere]
+     * compara com a agenda de depois da espera: horário, cliente ou status diferentes é a confirmação VELHA, cancelada de propósito.
+     * [status] CANCELLED = é a confirmação DE um cancelamento (o cliente cancelou pelo robô).
+     */
+    private data class BookedSlot(val startsAtEpochMs: Long, val clientId: String, val status: String)
+
+    /** Retrato do horário de cada confirmação gravada do despacho, pelo ponteiro `|a:<agendamento>` da chave. Sem ponteiro, sem retrato. */
+    private suspend fun snapshotBookedSlots(items: List<DispatchItem>): Map<String, BookedSlot> {
+        val dao = db.dao()
+        val slots = mutableMapOf<String, BookedSlot>()
+        items.filter { it.isConfirmation }
+            .flatMap { it.confirmationIds.ifEmpty { listOf(it.outboxId) } }
+            .forEach { id ->
+                val key = dao.outboxMessage(id)?.deduplicationKey ?: return@forEach
+                val appointmentId = key.substringAfter(PersistentConversationCoordinator.CONFIRMATION_APPOINTMENT_MARKER, "")
+                if (appointmentId.isEmpty()) return@forEach
+                val appointment = dao.appointment(appointmentId) ?: return@forEach
+                slots[id] = BookedSlot(appointment.startsAtEpochMs, appointment.clientId, appointment.status)
+            }
+        return slots
+    }
+
+    /**
+     * A chave `confirm:<evento>|a:<agendamento>` aponta o horário; sem o ponteiro não há como conferir e vale avisar. Com ele, a
+     * confirmação perdida é a de um horário que a agenda AINDA tem do jeito que ela o descrevia (mesmo cliente, mesmo horário, mesmo
+     * status do retrato):
+     *  - confirmação de horário marcado (retrato CONFIRMED) cujo horário foi remarcado, trocado de cliente ou cancelado depois: a
+     *    confirmação velha foi cancelada de propósito, não avisa (J2);
+     *  - confirmação DE cancelamento (retrato CANCELLED) que não saiu: o cliente acha que o pedido não foi atendido e a dona não
+     *    sabe, avisa (decisão da hub, revisão do J5).
+     * Sem retrato ([snapshot] nulo) só vale o horário confirmado.
+     */
+    private suspend fun bookedSlotStillOnAgenda(deduplicationKey: String, snapshot: BookedSlot?): Boolean {
         val appointmentId = deduplicationKey.substringAfter(PersistentConversationCoordinator.CONFIRMATION_APPOINTMENT_MARKER, "")
         if (appointmentId.isEmpty()) return true
-        return db.dao().appointment(appointmentId)?.status == "CONFIRMED"
+        val current = db.dao().appointment(appointmentId) ?: return false
+        if (snapshot == null) return current.status == "CONFIRMED"
+        return current.startsAtEpochMs == snapshot.startsAtEpochMs &&
+            current.clientId == snapshot.clientId &&
+            current.status == snapshot.status &&
+            snapshot.status in setOf("CONFIRMED", "CANCELLED")
     }
 
     private suspend fun recordIgnoredInbound(
@@ -1401,14 +1453,24 @@ class OperationalMessageProcessor(
         }
     }
 
+    /**
+     * A notificação foi fechada: as confirmações que ainda esperam na fila (PENDING) não saem e a dona é avisada. Só conta a linha
+     * AINDA PENDING: cancelar o horário, remarcá-lo ou trocar o cliente (BookingStore) cancela a confirmação junto, e uma linha já
+     * cancelada ou enviada não é confirmação perdida. Uma confirmação DE cancelamento fica PENDING e avisa como qualquer outra.
+     */
     private suspend fun recordDismissedConfirmationIfNeeded(
         clientId: String,
         items: List<DispatchItem>,
         fromIndex: Int,
     ) {
+        val dao = db.dao()
         val confirmationIds = items.drop(fromIndex)
             .filter { it.isConfirmation }
             .flatMap { item -> item.confirmationIds.ifEmpty { listOf(item.outboxId) } }
+            .filter { id ->
+                val row = dao.outboxMessage(id)
+                row != null && row.state == "PENDING"
+            }
         if (confirmationIds.isEmpty()) return
         val unwarnedIds = confirmationIds.filter { settings?.isConfirmationWarningRecorded(it) != true }
         if (unwarnedIds.isEmpty()) return
@@ -1625,6 +1687,8 @@ class OperationalMessageProcessor(
             val binding: ConversationBinding,
             val items: List<DispatchItem>,
             val carriedOutboxId: String? = null,
+            /** O horário de cada confirmação, tirado na MESMA transação que a gravou (a dona não remarca entre o commit e o retrato). */
+            val bookedSlots: Map<String, BookedSlot> = emptyMap(),
         ) : TransactionOutcome
     }
     private class StaleBatchException : RuntimeException()

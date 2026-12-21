@@ -302,15 +302,17 @@ class UpdateBackgroundCheckTest {
     fun `caca G1 - version withdrawn from the channel takes its notice off the tray`() {
         val withdrawn = installedVersion + 1
         var served: VerifiedUpdate? = verified(withdrawn)
-        UpdateBackgroundCheck.manifestFetcher = { _, _, _ -> served }
+        var servedIssuedAt = clock
+        UpdateBackgroundCheck.manifestReader = { _, _, _ -> ManifestReading(served, servedIssuedAt) }
 
         UpdateBackgroundCheck.runIfDue(context)
         assertNotNull("o aviso da versao nova saiu", updateNotification())
         assertEquals(withdrawn, store.readLastNotifiedVersionCode())
 
-        // O canal retira a versao (manifesto sem atualizacao): o celular continua na versao antiga.
+        // O canal retira a versao (manifesto sem atualizacao, assinado depois): o celular continua na versao antiga.
         clock += UpdateBackgroundCheck.INTERVAL_MS + 1_000L
         served = null
+        servedIssuedAt = clock
         UpdateBackgroundCheck.runIfDue(context)
         assertNull("versao retirada: o aviso nao pode ficar na bandeja convidando a atualizar", updateNotification())
     }
@@ -318,25 +320,33 @@ class UpdateBackgroundCheckTest {
     @Test(timeout = 30_000)
     fun `caca G1 - control - failed fetch does not take the notice off the tray`() {
         val v = installedVersion + 1
-        UpdateBackgroundCheck.manifestFetcher = { _, _, _ -> verified(v) }
+        // Aviso COM carimbo, para a falha nao passar so porque o aviso nao tem carimbo. A guarda fetchSucceeded do vigia e conferida
+        // aqui pelo cache guardado (a leitura nula da falha ja vira carimbo 0 e nao limparia a bandeja de qualquer jeito).
+        UpdateBackgroundCheck.manifestReader = { _, _, _ -> ManifestReading(verified(v), clock) }
         UpdateBackgroundCheck.runIfDue(context)
         assertNotNull(updateNotification())
+        assertEquals("o aviso guardou o carimbo do manifesto", clock, store.readLastNotifiedManifestIssuedAt())
 
         // Rede fora: nao se sabe se a versao foi retirada, o aviso fica.
         clock += UpdateBackgroundCheck.INTERVAL_MS + 1_000L
-        UpdateBackgroundCheck.manifestFetcher = { _, _, _ -> throw IOException("sem internet") }
+        UpdateBackgroundCheck.manifestReader = { _, _, _ -> throw IOException("sem internet") }
         UpdateBackgroundCheck.runIfDue(context)
         assertNotNull("sem resposta do canal o aviso continua", updateNotification())
+        assertEquals("sem resposta do canal a versao guardada continua", v, store.readCachedUpdate()?.versionCode)
     }
 
     @Test(timeout = 30_000)
     fun `caca G1 - control - version still offered keeps its notice`() {
         val v = installedVersion + 1
-        UpdateBackgroundCheck.manifestFetcher = { _, _, _ -> verified(v) }
+        // Aviso COM carimbo e uma leitura POSTERIOR que ainda oferece a versao: o carimbo posterior sozinho limparia o aviso se a
+        // checagem tratasse "versao ainda oferecida" como retirada.
+        var servedIssuedAt = clock
+        UpdateBackgroundCheck.manifestReader = { _, _, _ -> ManifestReading(verified(v), servedIssuedAt) }
         UpdateBackgroundCheck.runIfDue(context)
         assertNotNull(updateNotification())
 
         clock += UpdateBackgroundCheck.INTERVAL_MS + 1_000L
+        servedIssuedAt = clock
         UpdateBackgroundCheck.runIfDue(context)
         assertNotNull("a versao segue no canal: o aviso fica", updateNotification())
     }
@@ -345,21 +355,25 @@ class UpdateBackgroundCheckTest {
     fun `caca G1 - after the withdrawal a higher version notifies again and a repeated check is harmless`() {
         val withdrawn = installedVersion + 1
         var served: VerifiedUpdate? = verified(withdrawn)
-        UpdateBackgroundCheck.manifestFetcher = { _, _, _ -> served }
+        var servedIssuedAt = clock
+        UpdateBackgroundCheck.manifestReader = { _, _, _ -> ManifestReading(served, servedIssuedAt) }
         UpdateBackgroundCheck.runIfDue(context)
         assertNotNull(updateNotification())
 
         clock += UpdateBackgroundCheck.INTERVAL_MS + 1_000L
         served = null
+        servedIssuedAt = clock
         UpdateBackgroundCheck.runIfDue(context)
         assertNull(updateNotification())
         // Repetir a checagem (nada a limpar) nao lanca nem recria nada.
         clock += UpdateBackgroundCheck.INTERVAL_MS + 1_000L
+        servedIssuedAt = clock
         UpdateBackgroundCheck.runIfDue(context)
         assertNull(updateNotification())
 
         // Sai uma versao MAIOR: volta a avisar (o carimbo de "ja avisado" continua valendo so ate a versao retirada).
         clock += UpdateBackgroundCheck.INTERVAL_MS + 1_000L
+        servedIssuedAt = clock
         served = verified(withdrawn + 1)
         UpdateBackgroundCheck.runIfDue(context)
         assertNotNull("versao maior que a retirada avisa de novo", updateNotification())
