@@ -16,6 +16,11 @@ import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
 import com.barberflow.app.data.WorkingHoursEntity
 import com.barberflow.app.messaging.ConversationBindings
+import com.barberflow.app.messaging.FakeMessagingAdapter
+import com.barberflow.app.messaging.OperationalBatch
+import com.barberflow.app.messaging.OperationalEvent
+import com.barberflow.app.messaging.OperationalIdentitySource
+import com.barberflow.app.messaging.OperationalMessageProcessor
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -818,5 +823,200 @@ class ContatosImportacaoTest {
         db.openHelper.writableDatabase.execSQL("DROP TRIGGER recusa_apagar_marcador")
         assertTrue(runBlocking { importacao.desfazer(recibo) } is ResultadoDesfazer.Desfeito)
         assertNull(clientePorNome("Carlos Mendes"))
+    }
+
+    // ------------------------------------------------------------------ integração: consertos das revisões (H1 a H8)
+
+    /** O robô de verdade (o processador da T8) sobre o mesmo banco: só o que a primeira mensagem de alguém precisa. */
+    private fun robo(): OperationalMessageProcessor {
+        runBlocking {
+            dao.saveSettings(BotSettingsEntity(paused = true))
+            dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
+            dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 9 * 60, 18 * 60))
+        }
+        return OperationalMessageProcessor(db, mensagens, { true }, now = { Instant.parse("2026-09-16T12:00:00Z").toEpochMilli() })
+    }
+
+    private val mensagens = FakeMessagingAdapter()
+
+    @Test
+    fun `H6 a contact whose name is already held by a marker without client never becomes a client`() {
+        // O cliente foi bloqueado antes de escrever e depois removido: sobra o marcador do NOME (semente "cliente:<id>"), sem cliente.
+        // marcadorId só conhece preBlockId(chave do contato) e "cliente:<id> do cliente achado pelo telefone": aqui não vê nada.
+        runBlocking { dao.saveMessagingBinding(marcador(preBlockId("cliente:c-removido"), "Mãe")) }
+        fonte.leitura = lidos(listOf(mae))
+        val escolhas = daTela(listOf(mae), cliqueCliente(mae))
+        assertEquals("a tela ainda oferece Cliente: só o nome liga este contato ao marcador", 1, escolhas.escolhas.size)
+
+        val recibo = recibo(gravar(escolhas))
+
+        assertEquals(0, recibo.clientesNovos)
+        assertEquals(listOf(MotivoPulo.TEM_MARCADOR), pulados(recibo).map { it.motivo })
+        assertTrue("nenhum cliente nasceu", runBlocking { clientes.allClients() }.isEmpty())
+        // A primeira mensagem dele, pelo robô de verdade: nasce bloqueada e o robô fica calado (sem cliente para ficar mudo à toa).
+        runBlocking {
+            robo().process(
+                OperationalBatch("wa:" + "a".repeat(64), OperationalIdentitySource.SHORTCUT, "Mãe", listOf(OperationalEvent("e1", "oi", Instant.parse("2026-09-16T12:00:00Z").toEpochMilli(), false))),
+            )
+        }
+        assertTrue(runBlocking { dao.messagingBinding("wa:" + "a".repeat(64)) }!!.blocked)
+        assertTrue("robô calado", mensagens.sent.isEmpty())
+        assertTrue("e ainda nenhum cliente", runBlocking { clientes.allClients() }.isEmpty())
+    }
+
+    @Test
+    fun `H1 undo of a marker that became a conversation leaves alone a second blocked person with the same name`() {
+        val recibo = importarElenco()
+        runBlocking {
+            clientes.deleteMessagingBinding(preBlockId("k-mae"))
+            dao.saveMessagingBinding(conversa("wa:mae-real", "Mãe", bloqueada = true))
+            // Outra pessoa que se chama igual e que a dona bloqueou depois: não dá para saber qual é a da importação.
+            dao.saveMessagingBinding(conversa("wa:mae-outra", "Mãe", bloqueada = true))
+        }
+
+        val efeito = desfazer(recibo)
+
+        assertFalse("Mãe" in efeito.desbloqueados)
+        assertEquals(listOf("Mãe"), efeito.seguemBloqueados)
+        assertTrue(runBlocking { dao.messagingBinding("wa:mae-real") }!!.blocked)
+        assertTrue(runBlocking { dao.messagingBinding("wa:mae-outra") }!!.blocked)
+    }
+
+    @Test
+    fun `H1 undo never unblocks a conversation that was already blocked when the import saved`() {
+        val jaBloqueada = conversa("wa:mae-antiga", "Mãe", bloqueada = true)
+        runBlocking { dao.saveMessagingBinding(jaBloqueada) }
+        // O recibo guarda as conversas bloqueadas com o nome que já existiam ao gravar; o marcador sumiu (virou conversa, T8).
+        val recibo = ReciboImportacao(
+            linhas = listOf(LinhaImportacao.Bloqueado("Mãe", jaEstava = false)),
+            marcadores = listOf(MarcadorGravado(preBlockId("k-mae"), "Mãe", conversasBloqueadasAoGravar = setOf("wa:mae-antiga"))),
+        )
+
+        val efeito = desfazer(recibo)
+
+        assertTrue(efeito.desbloqueados.isEmpty())
+        assertEquals(jaBloqueada, runBlocking { dao.messagingBinding("wa:mae-antiga") })
+    }
+
+    @Test
+    fun `H3 a contact blocked in the same import as another with the same phone is not blocked`() {
+        val carlosTrabalho = contato("k-carlos-trabalho", "Carlos Trabalho", "(34) 99321-4455")
+        val lista = listOf(carlos, carlosTrabalho)
+        fonte.leitura = lidos(lista)
+
+        val recibo = recibo(gravar(daTela(lista, cliqueCliente(carlos), cliqueBloquear(carlosTrabalho))))
+
+        assertEquals(1, recibo.clientesNovos)
+        assertEquals(listOf(MotivoPulo.JA_E_CLIENTE), pulados(recibo).map { it.motivo })
+        assertTrue("nenhum marcador: o telefone dele agora é de um cliente", runBlocking { clientes.contactPreBlocks() }.isEmpty())
+        assertEquals(0, recibo.bloqueados)
+    }
+
+    @Test
+    fun `H4 a failing phone warning after the commit never turns the save into a failure`() {
+        runBlocking {
+            dao.saveMessagingBinding(conversa("wa:gelo-1", "Distribuidora Gelo"))
+            dao.saveMessagingBinding(conversa("wa:pedra-1", "Distribuidora Pedra"))
+        }
+        val pedra = contato("k-pedra", "Distribuidora Pedra", "(34) 3232-2200")
+        val lista = listOf(gelo, pedra)
+        fonte.leitura = lidos(lista)
+        val tentados = mutableListOf<String>()
+        val comAvisoQueFalha = ContatosImportacao(
+            db, fonte, agora = { agora }, novoId = { "novo-${++sequencia}" },
+            onLeftWaiting = { tentados += it; if (tentados.size == 1) throw IllegalStateException("o celular recusou o aviso") },
+        )
+        val escolhas = daTela(lista, cliqueBloquear(gelo), cliqueBloquear(pedra))
+
+        val r = runBlocking { comAvisoQueFalha.gravar(escolhas) }
+
+        val gravado = r as? ResultadoGravacao.Gravado ?: error("a gravação valeu no banco: não pode virar $r")
+        assertEquals(2, gravado.recibo.bloqueados)
+        assertTrue(runBlocking { dao.messagingBinding("wa:gelo-1") }!!.blocked)
+        assertTrue(runBlocking { dao.messagingBinding("wa:pedra-1") }!!.blocked)
+        assertEquals("o segundo aviso é tentado mesmo com o primeiro falhando", 2, tentados.size)
+    }
+
+    @Test
+    fun `H5 undo restores every conversation of a person together and the preview says the same`() {
+        runBlocking {
+            dao.saveClient(cliente("c-gelo", "Gelo do Zé", "(34) 3000-0000"))
+            dao.saveMessagingBinding(conversa("wa:gelo-a", "Distribuidora Gelo", "c-gelo"))
+            dao.saveMessagingBinding(conversa("wa:gelo-b", "Distribuidora Gelo", "c-gelo"))
+        }
+        fonte.leitura = lidos(listOf(gelo))
+        val recibo = recibo(gravar(daTela(listOf(gelo), cliqueBloquear(gelo))))
+        assertEquals(2, recibo.bloqueios.size)
+        val previsao = runBlocking { importacao.preverDesfazer(recibo) }
+
+        val efeito = desfazer(recibo)
+
+        assertEquals(listOf("Distribuidora Gelo"), efeito.desbloqueados)
+        assertTrue("nada fica pela metade", efeito.seguemBloqueados.isEmpty())
+        assertFalse(runBlocking { dao.messagingBinding("wa:gelo-a") }!!.blocked)
+        assertFalse(runBlocking { dao.messagingBinding("wa:gelo-b") }!!.blocked)
+        assertEquals(efeito, previsao)
+    }
+
+    @Test
+    fun `H5 the preview does not announce what the undo will refuse`() {
+        val recibo = importarElenco()
+        runBlocking {
+            ConversationBindings(db).unblock("wa:gelo", 20_000L)
+            ConversationBindings(db).block("wa:gelo")
+        }
+
+        val previsao = runBlocking { importacao.preverDesfazer(recibo) }
+        val efeito = desfazer(recibo)
+
+        assertEquals(listOf("Distribuidora Gelo"), previsao.seguemBloqueados)
+        assertEquals(listOf("Mãe"), previsao.desbloqueados)
+        assertEquals(efeito, previsao)
+    }
+
+    @Test
+    fun `H8 the same phone written two ways on two chosen contacts creates one client`() {
+        val a = contato("k-a", "Maria Souza", "(34) 99123-4567")
+        // O contato do trabalho guarda "015" (operadora) na frente; o celular sabe o número internacional dele.
+        val b = ContatoCelular(2L, "k-b", "Maria do Trabalho", listOf(NumeroContato("015 34 99123-4567", "+5534991234567", Phone.TYPE_MOBILE, null)))
+        val lista = listOf(a, b)
+        fonte.leitura = lidos(lista)
+
+        val recibo = recibo(gravar(daTela(lista, cliqueCliente(a), cliqueCliente(b))))
+
+        assertEquals(1, recibo.clientesNovos)
+        assertEquals(listOf(MotivoPulo.JA_E_CLIENTE), pulados(recibo).map { it.motivo })
+        assertEquals(1, runBlocking { clientes.allClients().size })
+    }
+
+    @Test
+    fun `H8 a phone completed now is compared by every form of the other chosen number`() {
+        semearElenco()
+        val parecido = ContatoCelular(3L, "k-parecido", "Gustavo Outro", listOf(NumeroContato("015 34 99402-1177", "+5534994021177", Phone.TYPE_MOBILE, null)))
+        val lista = listOf(gustavo, parecido)
+        fonte.leitura = lidos(lista)
+
+        val recibo = recibo(gravar(daTela(lista, cliqueCliente(parecido))))
+
+        assertEquals(1, recibo.telefonesCompletados)
+        assertEquals(0, recibo.clientesNovos)
+        assertEquals(listOf(MotivoPulo.JA_E_CLIENTE), pulados(recibo).map { it.motivo })
+    }
+
+    @Test
+    fun `H2 undo keeps a client without bookings whose name the owner changed and only that`() {
+        val recibo = importarElenco()
+        val carlosId = clientePorNome("Carlos Mendes")!!.id
+        // A dona só corrigiu o NOME do Carlos (telefone, origem e confirmação intactos): ele já é dela.
+        runBlocking { dao.saveClient(dao.client(carlosId)!!.copy(name = "Carlos Mendes Junior")) }
+
+        val efeito = desfazer(recibo)
+
+        assertEquals(listOf("Diego Costa"), efeito.saem)
+        assertEquals(listOf("Carlos Mendes Junior"), efeito.ficamComoEstao)
+        val carlosDepois = requireNotNull(runBlocking { dao.client(carlosId) })
+        assertEquals("(34) 99321-4455", carlosDepois.phone)
+        assertEquals("Carlos Mendes Junior", carlosDepois.name)
     }
 }

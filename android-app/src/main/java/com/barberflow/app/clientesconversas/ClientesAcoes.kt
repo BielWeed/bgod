@@ -109,13 +109,23 @@ class ClientesAcoes(
      */
     internal suspend fun desfazerBloqueios(fotos: List<FotoBloqueio>, now: Long): Boolean = db.withTransaction {
         require(now >= 0)
-        if (fotos.isEmpty()) return@withTransaction false
-        val grupo = fotos.mapTo(HashSet()) { it.binding.conversationId }
-        // Foto repetida é pedido torto: restaurar duas vezes a mesma linha não faz sentido.
-        if (grupo.size != fotos.size) return@withTransaction false
-        for (foto in fotos) if (!podeDesfazer(foto, grupo)) return@withTransaction false
+        if (!grupoPodeVoltar(fotos)) return@withTransaction false
         for (foto in fotos) restaurar(foto, now)
         true
+    }
+
+    /**
+     * A pergunta de [desfazerBloqueios], sem mudar nada: este grupo voltaria agora? Quem mostra o que o desfazer VAI fazer (a
+     * pergunta 10b da importação dos contatos) usa esta, para nunca anunciar o que o desfazer recusaria.
+     */
+    internal suspend fun podeDesfazerBloqueios(fotos: List<FotoBloqueio>): Boolean = db.withTransaction { grupoPodeVoltar(fotos) }
+
+    private suspend fun grupoPodeVoltar(fotos: List<FotoBloqueio>): Boolean {
+        if (fotos.isEmpty()) return false
+        val grupo = fotos.mapTo(HashSet()) { it.binding.conversationId }
+        // Foto repetida é pedido torto: restaurar duas vezes a mesma linha não faz sentido.
+        if (grupo.size != fotos.size) return false
+        return fotos.all { podeDesfazer(it, grupo) }
     }
 
     private suspend fun podeDesfazer(foto: FotoBloqueio, grupo: Set<String>): Boolean {

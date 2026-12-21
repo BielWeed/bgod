@@ -101,7 +101,9 @@ internal suspend fun reconhecerNaPrimeiraMensagem(
     val (cliente, origem) = candidatoDosContatos(db, chave) ?: return false
     if (!agendaConfirma(agenda, chave, cliente)) return false
 
-    dao.saveClient(cliente.copy(source = encodeOrigem(OrigemCliente.Contatos(nomeNoWhatsApp = null, apelido = origem.apelido))))
+    // Só o nome pendente some: o apelido e a CHAVE do contato ficam (é por ela que a T14 aprende o nome novo), e o resto do
+    // cliente (confirmação do nome, telefone...) não se toca. Montar um Contatos novo aqui perdia a chave.
+    dao.saveClient(cliente.copy(source = encodeOrigem(origem.copy(nomeNoWhatsApp = null))))
     val ligada = atual?.copy(displayLabel = mostrado, clientId = cliente.id, lastSeenAt = now)
         ?: MessagingBindingEntity(
             conversationId = id,
@@ -148,7 +150,7 @@ private fun agendaConfirma(agenda: LeituraContatos?, chave: String, cliente: Cli
 }
 
 /**
- * Lê a agenda do celular para o reconhecimento, ANTES e FORA da transação do Room (o ContentResolver pode demorar e ninguém
+ * Lê a agenda do celular para o reconhecimento, ANTES e FORA da transação do Room (a leitura da agenda pode demorar e ninguém
  * segura o banco esperando). Só lê quando vai servir: há fonte, o rótulo serve, a conversa é nova (ou a da dona), nenhum marcador
  * decide por si e há exatamente um cliente dos contatos para confirmar. Nada de contato é anotado em registro nenhum.
  * Devolve nulo quando não leu; leitura que falha ou lança vira [LeituraContatos.Falhou] (e então não se liga).

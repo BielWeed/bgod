@@ -100,7 +100,8 @@ internal fun ClientesVazioComVoce(modifier: Modifier = Modifier, roboCuidando: B
 
 /**
  * As conversas não puderam ser lidas, mas os clientes sim: um aviso curto e calmo acima da lista, anunciado sem interromper
- * (liveRegion Polite). Não é a tela de erro (02d): nada some e não há o que tentar de novo, a leitura se refaz sozinha.
+ * (liveRegion Polite). Não é a tela de erro (02d): nada some e não há botão aqui. A leitura das conversas NÃO se refaz sozinha:
+ * só volta quando o app relê tudo (`dbRetry`, o "Tentar de novo" da tela de erro de leitura) ou ao reabrir o app.
  */
 @Composable
 internal fun ClientesAvisoConversas(modifier: Modifier = Modifier) {

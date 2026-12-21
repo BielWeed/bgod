@@ -229,6 +229,30 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertFalse("a agenda é lida FORA da transação do Room", fonte.lidaDentroDeTransacao)
     }
 
+    @Test fun `recognizing the first message keeps the contact key and the rest of the client`() = runBlocking {
+        // O cliente que a importação (T13) cria leva a chave do contato: é só por ela que o nome novo dele é aprendido (T14).
+        val chave = preBlockId("k-gustavo")
+        db.dao().saveClient(
+            ClientEntity(
+                "gustavo", "Gustavo Reis", telefone, source = encodeOrigem(OrigemCliente.Contatos("Gustavo Reis", "Gu do gelo", chave)),
+                nameConfirmed = true,
+            ),
+        )
+        val antes = db.dao().client("gustavo")!!
+        agenda(celular("Gustavo Reis"))
+
+        processor().process(batch(chat, "Gustavo Reis", "e1"))
+
+        assertEquals("gustavo", bindings.get(chat)!!.clientId)
+        val depois = db.dao().client("gustavo")!!
+        assertEquals(
+            "o nome pendente some; o apelido e a chave ficam",
+            OrigemCliente.Contatos(nomeNoWhatsApp = null, apelido = "Gu do gelo", chaveHash = chave),
+            decodeOrigem(depois.source),
+        )
+        assertEquals("só a origem muda no cliente", antes.copy(source = depois.source), depois)
+    }
+
     @Test fun `imported contact without alias ends with plain contatos source`() = runBlocking {
         contato("renato", "Renato Dias", OrigemCliente.Contatos("Renato Dias"))
         agenda(celular("Renato Dias"))
