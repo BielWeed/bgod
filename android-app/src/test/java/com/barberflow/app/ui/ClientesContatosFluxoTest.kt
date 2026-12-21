@@ -4,7 +4,9 @@ import android.Manifest
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.lifecycle.ViewModelProvider
 import com.barberflow.app.contatos.ContatoCelular
+import com.barberflow.app.contatos.ContatosFluxo
 import com.barberflow.app.contatos.ContatosFonte
 import com.barberflow.app.contatos.ContatosTextos
 import com.barberflow.app.contatos.LeituraContatos
@@ -257,5 +259,37 @@ class ClientesContatosFluxoTest : ClientesTelaHarness() {
         clicar("Tentar de novo")
         esperar("o resultado apareceu") { texts().contains("Ver clientes") }
         assertEquals(1, clientesDoBanco().count { it.name == "Carlos Mendes" })
+    }
+
+    /** O caminho dos contatos da Activity (o mesmo que a tela usa): só para esperar a gravação acabar, sem depender do relógio. */
+    private fun fluxoDaTela() = ViewModelProvider(activity)[ContatosFluxo::class.java]
+
+    @Test
+    fun `leaving the screen while saving keeps what was saved but brings back no result and no undo`() {
+        abrirListaDeContatos()
+        marcar("Cliente", "Carlos Mendes")
+        val portao = CompletableDeferred<Unit>()
+        agenda.portao = portao
+        clicar("Salvar escolhas")
+        esperar("a gravação chegou à agenda") { agenda.leituras.get() >= 2 }
+        assertTrue(fluxoDaTela().salvando)
+
+        // A dona toca numa notificação e a tela Clientes sai de cena no meio da gravação.
+        telaVisivel = false
+        settle()
+        portao.complete(Unit)
+        esperar("a gravação terminou") { !fluxoDaTela().salvando }
+        telaVisivel = true
+        settle()
+
+        naoMostra("Ver clientes", ContatosTextos.DESFAZER_IMPORTACAO, "Contatos do celular", "Salvar escolhas")
+        mostra("Clientes")
+        assertEquals("o que foi gravado FICA gravado", 1, clientesDoBanco().count { it.name == "Carlos Mendes" })
+        assertNull("sem recibo: o Desfazer não sobrevive à saída", fluxoDaTela().recibo)
+
+        // E o caminho abre de novo normalmente, sem herdar nada.
+        clicar("Trazer dos contatos")
+        esperar("a lista abriu de novo") { texts().contains("Contatos do celular") }
+        naoMostra("Ver clientes")
     }
 }

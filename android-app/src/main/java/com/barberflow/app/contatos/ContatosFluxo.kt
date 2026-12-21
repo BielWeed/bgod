@@ -74,6 +74,12 @@ internal class ContatosFluxo : ViewModel() {
         private set
 
     private var ultimasEscolhas: ContatosEscolhas? = null
+
+    /**
+     * A dona SAIU da tela com a gravação rodando: o que a gravação gravar FICA gravado (cancelar depois do commit perderia o recibo
+     * e deixaria a escrita), mas o resultado não chega à tela e o Desfazer não fica vivo para depois (F1). Zerado a cada gravação.
+     */
+    @Volatile private var descartarAoTerminar = false
     private var importacao: ContatosImportacao? = null
     private var importacaoDoBanco: AppDatabase? = null
 
@@ -89,7 +95,8 @@ internal class ContatosFluxo : ViewModel() {
 
     /** O toque em "Trazer dos contatos" ou "Bloquear dos contatos". Com a permissão já dada vai direto à lista (07 não se repete). */
     fun abrir(caminho: ContatosCaminho, jaTemPermissao: Boolean) {
-        if (etapa != EtapaContatos.FECHADO) return
+        // Com uma gravação ainda rodando (a dona saiu e voltou) o caminho novo espera ela acabar.
+        if (etapa != EtapaContatos.FECHADO || salvando) return
         this.caminho = caminho
         falhouAoSalvar = false
         etapa = if (jaTemPermissao) EtapaContatos.LISTA else EtapaContatos.PERMISSAO
@@ -121,7 +128,19 @@ internal class ContatosFluxo : ViewModel() {
     /** A dona saiu da tela Clientes (de verdade, não é rotação): a próxima volta relê os nomes de novo. */
     fun aoSairDaTela() {
         nomesAprendidosNestaVolta = false
-        fechar()
+        encerrarTudo()
+    }
+
+    /**
+     * Fecha o caminho e solta o recibo, MESMO com a gravação rodando (é o que [fechar] não faz): quem chama aqui saiu da tela, e
+     * nada do que a gravação trouxer pode aparecer depois (o recibo velho, com o Desfazer, reabriria a tela de resultado).
+     */
+    private fun encerrarTudo() {
+        if (salvando) descartarAoTerminar = true
+        etapa = EtapaContatos.FECHADO
+        recibo = null
+        falhouAoSalvar = false
+        ultimasEscolhas = null
     }
 
     fun fecharAvisoDeFalha() {
@@ -132,27 +151,33 @@ internal class ContatosFluxo : ViewModel() {
     fun salvar(escolhas: ContatosEscolhas, importacao: ContatosImportacao) {
         if (salvando || etapa != EtapaContatos.LISTA) return
         salvando = true
+        descartarAoTerminar = false
         falhouAoSalvar = false
         ultimasEscolhas = escolhas
         viewModelScope.launch {
             try {
-                when (val r = importacao.gravar(escolhas)) {
-                    is ResultadoGravacao.Gravado -> {
-                        recibo = r.recibo
-                        etapa = EtapaContatos.RESULTADO
+                val r = importacao.gravar(escolhas)
+                // A dona saiu da tela no meio: o que foi gravado fica, e nada disso vai à tela (nem o recibo, nem o aviso de falha).
+                if (!descartarAoTerminar) {
+                    when (r) {
+                        is ResultadoGravacao.Gravado -> {
+                            recibo = r.recibo
+                            etapa = EtapaContatos.RESULTADO
+                        }
+                        // Já havia uma gravação rodando (outra instância): nada foi feito aqui, e a que roda mostrará o dela.
+                        ResultadoGravacao.EmAndamento -> Unit
+                        // A permissão foi tirada no meio: nada foi lido nem gravado. A tela de permissão explica o que fazer.
+                        ResultadoGravacao.SemPermissao -> etapa = EtapaContatos.PERMISSAO
+                        ResultadoGravacao.Falhou -> falhouAoSalvar = true
                     }
-                    // Já havia uma gravação rodando (outra instância): nada foi feito aqui, e a que roda mostrará o dela.
-                    ResultadoGravacao.EmAndamento -> Unit
-                    // A permissão foi tirada no meio: nada foi lido nem gravado. A tela de permissão explica o que fazer.
-                    ResultadoGravacao.SemPermissao -> etapa = EtapaContatos.PERMISSAO
-                    ResultadoGravacao.Falhou -> falhouAoSalvar = true
                 }
             } catch (cancelado: CancellationException) {
                 throw cancelado
             } catch (_: Exception) {
-                falhouAoSalvar = true
+                if (!descartarAoTerminar) falhouAoSalvar = true
             } finally {
                 salvando = false
+                descartarAoTerminar = false
             }
         }
     }
