@@ -22,6 +22,7 @@ import com.barberflow.app.messaging.OperationalEvent
 import com.barberflow.app.messaging.OperationalIdentitySource
 import com.barberflow.app.messaging.OperationalMessageProcessor
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
@@ -236,7 +237,7 @@ class ContatosImportacaoTest {
 
         val efeito = desfazer(recibo)
 
-        assertEquals(previsao.copy(seguemBloqueados = emptyList()), efeito)
+        assertEquals("a prévia inteira é o efeito", previsao, efeito)
         assertNull(clientePorNome("Carlos Mendes"))
         assertNull(clientePorNome("Diego Costa"))
         val gelo = runBlocking { dao.messagingBinding("wa:gelo") }!!
@@ -1129,5 +1130,37 @@ class ContatosImportacaoTest {
         assertEquals(previsao, efeito)
         assertEquals("a outra conversa do cliente já voltou: com dúvida, a que sobrou continua bloqueada", listOf("Marcos Pereira"), efeito.seguemBloqueados)
         assertTrue(runBlocking { dao.messagingBinding("wa:m1") }!!.blocked)
+    }
+
+    @Test
+    fun `cancelling INSIDE the transaction is rethrown, never leaves half a save and frees the lock`() = runBlocking {
+        val escolhas = daTela(listOf(carlos, diego), cliqueCliente(carlos), cliqueCliente(diego))
+        fonte.leitura = lidos(listOf(carlos, diego))
+        lateinit var tarefa: Deferred<ResultadoGravacao>
+        var ids = 0
+        var devolveu: ResultadoGravacao? = null
+        // O id do SEGUNDO cliente é pedido dentro da transação, com o primeiro já escrito: é aí que a gravação é cancelada.
+        val cancelaNoMeio = ContatosImportacao(
+            db, fonte, agora = { agora },
+            novoId = {
+                if (++ids == 2) tarefa.cancel()
+                "no-meio-$ids"
+            },
+            onLeftWaiting = { avisos += it },
+        )
+
+        tarefa = async { cancelaNoMeio.gravar(escolhas).also { devolveu = it } }
+        tarefa.join()
+
+        assertTrue(tarefa.isCancelled)
+        assertNull("o cancelamento é relançado: gravar não devolve nada (não vira Falhou)", devolveu)
+        assertEquals("o segundo id foi mesmo pedido dentro da transação", 2, ids)
+        // As consultas do Room dentro de uma transação não suspendem: o cancelamento só é visto quando ela acaba. Então a transação
+        // vale INTEIRA (nunca um cliente só) e o que se perde é o recibo, que ninguém mais espera.
+        assertEquals("nunca pela metade: os dois clientes ou nenhum", 2, clientes.allClients().size)
+        assertTrue("o aviso do celular não sai de uma gravação cancelada", avisos.isEmpty())
+        val repetida = cancelaNoMeio.gravar(escolhas) as ResultadoGravacao.Gravado
+        assertEquals("a trava foi solta e repetir não cria ninguém de novo", 0, repetida.recibo.clientesNovos)
+        assertEquals(2, clientes.allClients().size)
     }
 }
