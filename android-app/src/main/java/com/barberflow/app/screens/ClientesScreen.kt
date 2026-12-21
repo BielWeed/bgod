@@ -50,6 +50,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -83,17 +85,20 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.barberflow.app.AppStartup
 import com.barberflow.app.barbearia.nameInitials
 import com.barberflow.app.clientesconversas.ClienteDetalheSheet
 import com.barberflow.app.clientesconversas.ClienteEditarSheet
 import com.barberflow.app.clientesconversas.ClienteLinha
 import com.barberflow.app.clientesconversas.ClienteLinhaModelo
 import com.barberflow.app.clientesconversas.ClientesAcoes
+import com.barberflow.app.clientesconversas.ClientesAvisoConversas
 import com.barberflow.app.clientesconversas.ClientesFiltros
 import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.clientesconversas.ClientesVazioBloqueados
 import com.barberflow.app.clientesconversas.ClientesVazioComVoce
 import com.barberflow.app.clientesconversas.ClientesVazioTodos
+import com.barberflow.app.clientesconversas.RoboGeralEstado
 import com.barberflow.app.clientesconversas.FabOuAvisoDesfazer
 import com.barberflow.app.clientesconversas.FiltroClientes
 import com.barberflow.app.clientesconversas.FotoBloqueio
@@ -123,8 +128,11 @@ import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.LocalFeedbackBottomReserve
 import com.barberflow.app.ui.shell.TabHeader
 import com.barberflow.app.ui.theme.BarberColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 private const val CLOCK_REFRESH_MS = 30_000L
@@ -233,12 +241,20 @@ internal fun ClientesTela(
     var editarAberto by rememberSaveable { mutableStateOf(false) }
     var editarClienteId by rememberSaveable { mutableStateOf<String?>(null) }
     var queEscreveramAberto by rememberSaveable { mutableStateOf(false) }
+    // O filtro atual veio do pedido da Hoje (e não de um toque da pessoa): se ele cair em Todos por não haver ninguém cadastrado, quem
+    // escreveu aparece aberto, porque quem espera a pessoa não pode ficar escondido atrás de "Ver todos".
+    var filtroVeioDoPedido by rememberSaveable { mutableStateOf(false) }
     // A aba guarda o estado (SaveableStateProvider): um simples valor inicial não venceria o filtro de antes, por isso o efeito.
     LaunchedEffect(abrirComVoce) {
         if (abrirComVoce) {
             filtro = FiltroClientes.COM_VOCE
             query = ""
             queEscreveramAberto = false
+            filtroVeioDoPedido = true
+            // Uma folha (detalhe ou edição) deixada aberta na aba reabriria por cima da lista que o pedido veio mostrar.
+            detalheChave = null
+            editarAberto = false
+            editarClienteId = null
             onComVoceAtendido()
         }
     }
@@ -261,6 +277,25 @@ internal fun ClientesTela(
 
     val context = LocalContext.current
     val appContext = context.applicationContext
+    // O ouvinte de notificações pode ter caído com a permissão ainda dada: ao abrir Clientes e ao voltar ao primeiro plano, uma vez por
+    // entrada, religa fora da thread principal (era feito pelo painel de Conversas). Espera a primeira leitura do estado do robô.
+    val robotAgora by rememberUpdatedState(robot)
+    LaunchedEffect(lifecycleOwner, appContext) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val lido = snapshotFlow { robotAgora }.filterNotNull().first()
+            if (lido.notificationPermission && !lido.listenerConnected) {
+                withContext(Dispatchers.IO) {
+                    try {
+                        AppStartup.rebindListenerIfDisconnected(appContext)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // Melhor esforço: a tela segue mostrando o estado do robô.
+                    }
+                }
+            }
+        }
+    }
     // O MESMO caminho seguro do botão da notificação; devolver também tira o aviso desta conversa do celular.
     val alerts = remember(appContext) { BarberRequestAlerts(appContext) }
     val returnBindings = remember(db, alerts) { ConversationBindings(db, onLeftWaiting = { alerts.ownerReturned(it) }) }
@@ -285,7 +320,8 @@ internal fun ClientesTela(
     LaunchedEffect(carregando, modelo.mostraFiltros, filtro) {
         if (!carregando && !modelo.mostraFiltros && filtro != FiltroClientes.TODOS) {
             filtro = FiltroClientes.TODOS
-            queEscreveramAberto = false
+            queEscreveramAberto = filtroVeioDoPedido
+            filtroVeioDoPedido = false
         }
     }
     // Quem pediu o barbeiro e está parado esperando: cartão no topo. Um cliente pode ter mais de uma conversa.
@@ -382,6 +418,11 @@ internal fun ClientesTela(
                     modifier = lateral.padding(top = 4.dp),
                 )
             }
+            if (data.conversationsFailed) {
+                item(key = "aviso-conversas", contentType = "aviso") {
+                    ClientesAvisoConversas(modifier = lateral.padding(top = 12.dp))
+                }
+            }
             if (waiting.isNotEmpty()) {
                 item(key = "waiting-for-barber", contentType = "waiting") {
                     WaitingForBarberCard(
@@ -427,6 +468,7 @@ internal fun ClientesTela(
                         onFiltro = { escolhido ->
                             filtro = escolhido
                             queEscreveramAberto = false
+                            filtroVeioDoPedido = false
                         },
                         modifier = Modifier.padding(top = 4.dp),
                     )
@@ -509,7 +551,10 @@ internal fun ClientesTela(
                             onCadastrarAMao = novoCliente,
                             modifier = lateral,
                         )
-                        VazioClientes.COM_VOCE -> ClientesVazioComVoce(modifier = lateral)
+                        VazioClientes.COM_VOCE -> ClientesVazioComVoce(
+                            modifier = lateral,
+                            roboCuidando = roboEstado is RoboGeralEstado.Ligado || roboEstado is RoboGeralEstado.Conferindo,
+                        )
                         VazioClientes.BLOQUEADOS -> ClientesVazioBloqueados(onBloquearDosContatos = bloquearDosContatos, modifier = lateral)
                         VazioClientes.SEM_RESULTADO -> EmptyClientsCard(
                             title = ClientesTextos.SEM_RESULTADO_TITULO,

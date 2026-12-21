@@ -38,6 +38,8 @@ internal data class AppData(
     /** Sessões das conversas do robô; só o cartão "Esperando o barbeiro" da tela Clientes lê. */
     val conversations: List<ConversationSessionEntity> = emptyList(),
     val conversationsLoaded: Boolean = true,
+    /** A leitura das sessões falhou (só elas): o cartão "Esperando o barbeiro" não tem de onde sair e Clientes avisa, calmo. */
+    val conversationsFailed: Boolean = false,
 )
 
 /** O que a tela pode pedir ao host: gravar com aviso de resultado, ir a outro lugar, abrir um agendamento. */

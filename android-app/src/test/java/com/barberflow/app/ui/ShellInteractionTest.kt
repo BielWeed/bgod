@@ -366,6 +366,12 @@ class ShellInteractionTest : ShellHarness() {
         return node.config.contains(SemanticsProperties.Disabled)
     }
 
+    /** O chip do filtro (descrição "Todos", "Com você, 1"…) está escolhido? `null`: não há chip com esse nome na tela. */
+    private fun ShellTestActivity.filtroEscolhido(nome: String): Boolean? =
+        roots(this).flatMap { it.walk().toList() }
+            .filter { node -> node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.startsWith(nome) } }
+            .firstNotNullOfOrNull { it.config.getOrNull(SemanticsProperties.Selected) }
+
     // --- Hoje ---
 
     @Test fun `Hoje never says the robot is on without proof, Ativar goes to Ativacao without license, and Ligar goes to Clientes when licensed`() {
@@ -401,6 +407,17 @@ class ShellInteractionTest : ShellHarness() {
             licensedOff.shows("Nenhum cliente ainda", *barLabels.toTypedArray())
             licensedOff.doesNotShow("Robô desligado no WhatsApp")
             assertEquals("Clientes", licensedOff.selectedBarTab())
+
+            // Com um cliente cadastrado e ninguém esperando, o "Ligar" abre a lista INTEIRA (Todos). Em "Com você" a pessoa veria
+            // "O robô está cuidando de todas as conversas." logo abaixo do aviso de que o robô está desligado.
+            runBlocking { db.dao().saveClient(ClientEntity("c-ligar", "André Souza", "(34) 99811-2020")) }
+            val comCliente = relaunch(AppNavigationState())
+            comCliente.shows("Robô desligado no WhatsApp", "Ligar")
+            comCliente.click("Ligar")
+            comCliente.shows("André Souza")
+            assertEquals("Clientes", comCliente.selectedBarTab())
+            assertEquals("o banner abre Todos, não Com você", true, comCliente.filtroEscolhido("Todos"))
+            comCliente.doesNotShow("Ninguém esperando você", "O robô está cuidando de todas as conversas.")
         } finally {
             ActivationRuntime.resetForTest()
             settings.clearLocalData()

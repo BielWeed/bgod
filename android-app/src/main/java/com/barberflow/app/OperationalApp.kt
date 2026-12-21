@@ -199,7 +199,9 @@ internal fun OperationalApp(
     val messagingBindingsOrNull: List<MessagingBindingEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.messagingBindings, onDbFailure) }.collectAsState(initial = null)
     // Leitura OPCIONAL (só alimenta o cartão "Esperando o barbeiro"): se a tabela das conversas falhar, o cartão some e o
     // app segue, como a tela Instalação já faz. Não vira a tela cheia de "Não deu para abrir seus dados".
-    val conversationsOrNull: List<ConversationSessionEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.conversations) }.collectAsState(initial = null)
+    // Só esta leitura falha em silêncio de propósito (não derruba o app), mas Clientes avisa: o cartão "Esperando o barbeiro" sumiria sem explicação.
+    var conversationsFailed by remember(dataFlows, dbRetry) { mutableStateOf(false) }
+    val conversationsOrNull: List<ConversationSessionEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.conversations, { conversationsFailed = true }) }.collectAsState(initial = null)
     val botSettings: BotSettingsEntity? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.settings, onDbFailure) }.collectAsState(initial = null)
     val onboardingPreferences = remember { context.getSharedPreferences("onboarding", android.content.Context.MODE_PRIVATE) }
     var nav by rememberSaveable(stateSaver = AppNavigationState.Saver) {
@@ -443,6 +445,7 @@ internal fun OperationalApp(
         messagingBindingsLoaded = messagingBindingsOrNull != null,
         conversations = conversationsOrNull.orEmpty(),
         conversationsLoaded = conversationsOrNull != null,
+        conversationsFailed = conversationsFailed,
     )
     val host = ScreenHost(
         busy = busy, execute = execute, navigate = navigate, onOpenAppointment = { appointmentActionsId = it },

@@ -73,6 +73,10 @@ internal object ClientesTextos {
     const val VAZIO_TODOS_TEXTO = "Traga os clientes dos contatos do celular. Quem escrever no WhatsApp, o robô cadastra sozinho."
     const val VAZIO_COM_VOCE_TITULO = "Ninguém esperando você"
     const val VAZIO_COM_VOCE_TEXTO = "O robô está cuidando de todas as conversas."
+    // Robô desligado, pausado ou sem um passo feito: "o robô está cuidando" seria mentira.
+    const val VAZIO_COM_VOCE_TEXTO_ROBO_PARADO = "Nenhuma conversa pediu você. Com o robô desligado, ninguém recebe resposta dele."
+    // Só a leitura das conversas falhou (a lista de clientes veio): aviso calmo, sem tela de erro.
+    const val CONVERSAS_NAO_CONFERIDAS = "Não foi possível conferir as conversas agora. Nada foi apagado."
     const val VAZIO_BLOQUEADOS_TITULO = "Ninguém bloqueado"
     const val VAZIO_BLOQUEADOS_TEXTO =
         "Bloqueie quem não é cliente, como fornecedor ou família. O robô não responde essas pessoas."

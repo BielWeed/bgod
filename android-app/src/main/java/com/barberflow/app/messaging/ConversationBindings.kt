@@ -33,7 +33,7 @@ internal fun pauseExpired(
         now - binding.pausedAt >= PAUSE_AUTO_RESUME_MS
 
 internal const val CLIENT_LINKED_ELSEWHERE_MESSAGE =
-    "Esse cliente já está ligado a outra conversa. Cada cliente só pode ter uma conversa, para ninguém ver o horário de outra pessoa. Use \"Separar do cliente\" para o robô cadastrar essa pessoa de novo."
+    "Esse cliente já tem outra conversa ligada a ele, e o robô não assume duas: uma pessoa veria o horário da outra. Abra o cliente, toque em Corrigir e em \"Separar de …\" na conversa que não é dele."
 
 /** Por que "Devolver ao robô" fez ou não fez efeito (ver [ConversationBindings.returnToRobot]). */
 enum class ReturnToRobotResult {

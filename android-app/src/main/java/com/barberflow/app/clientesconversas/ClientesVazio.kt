@@ -32,8 +32,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,13 +82,45 @@ internal fun ClientesVazioTodos(
     }
 }
 
-/** 02c: Com você vazio. É notícia boa: o robô está dando conta, então não há botão. */
+/**
+ * 02c: Com você vazio. É notícia boa: o robô está dando conta, então não há botão. Só diz isso se o robô está de fato
+ * respondendo ([roboCuidando]); desligado ou com um passo faltando, a frase é só o que se sabe: ninguém pediu a pessoa.
+ */
 @Composable
-internal fun ClientesVazioComVoce(modifier: Modifier = Modifier) {
+internal fun ClientesVazioComVoce(modifier: Modifier = Modifier, roboCuidando: Boolean = true) {
     Column(modifier.fillMaxWidth().padding(top = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(Icons.Outlined.Check, contentDescription = null, tint = BarberColors.Ok, modifier = Modifier.size(48.dp))
         Titulo(ClientesTextos.VAZIO_COM_VOCE_TITULO, tamanho = 18.sp, modifier = Modifier.padding(top = 20.dp))
-        Texto(ClientesTextos.VAZIO_COM_VOCE_TEXTO, tamanho = 14.sp, linha = 20.sp, modifier = Modifier.padding(top = 10.dp, start = 24.dp, end = 24.dp))
+        Texto(
+            if (roboCuidando) ClientesTextos.VAZIO_COM_VOCE_TEXTO else ClientesTextos.VAZIO_COM_VOCE_TEXTO_ROBO_PARADO,
+            tamanho = 14.sp, linha = 20.sp, modifier = Modifier.padding(top = 10.dp, start = 24.dp, end = 24.dp),
+        )
+    }
+}
+
+/**
+ * As conversas não puderam ser lidas, mas os clientes sim: um aviso curto e calmo acima da lista, anunciado sem interromper
+ * (liveRegion Polite). Não é a tela de erro (02d): nada some e não há o que tentar de novo, a leitura se refaz sozinha.
+ */
+@Composable
+internal fun ClientesAvisoConversas(modifier: Modifier = Modifier) {
+    val cores = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        shape = RoundedCornerShape(16.dp),
+        color = cores.surface,
+        border = BorderStroke(1.dp, cores.outlineVariant),
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = BarberColors.WaitingText, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = ClientesTextos.CONVERSAS_NAO_CONFERIDAS,
+                style = MaterialTheme.typography.bodyMedium,
+                color = cores.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 

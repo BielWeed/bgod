@@ -135,8 +135,11 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 
     val enableAlerts = rememberEnableAlerts()
     val openAtivacao = { host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)) }
-    // As conversas moraram na Instalação; agora ficam em Clientes, no filtro "Com você" (o mesmo número que o cartão anuncia).
-    val openConversas = host.openClientesComVoce
+    // As conversas moraram na Instalação; agora ficam em Clientes. O cartão "Conversas esperando você" abre o filtro "Com você" (o
+    // número que ele anuncia). O banner do robô desligado abre a lista inteira: em "Com você" estaria vazio, com "o robô está
+    // cuidando de tudo" logo abaixo do aviso de que ele está desligado.
+    val openClientesComVoce = host.openClientesComVoce
+    val openClientes = { host.navigate(Destination.Tab(MainTab.CLIENTES)) }
     val openRoboGuia = { host.navigate(Destination.RoboGuia) }
     val openAtualizacoes = { host.navigate(Destination.InstalacaoItem(InstallItem.ATUALIZACOES)) }
     val attentionSummary = robot?.let { formatConversationAttention(0, it.pausedConversations) }
@@ -163,7 +166,7 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     status = robot,
                     zone = data.zone,
                     onOpenAtivacao = openAtivacao,
-                    onOpenConversas = openConversas,
+                    onOpenConversas = openClientes,
                     onOpenRoboGuia = openRoboGuia,
                     onEnableAlerts = enableAlerts,
                 )
@@ -188,7 +191,7 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     ConversationsAttentionCard(
                         count = attentionCount,
                         summary = attentionSummary,
-                        onClick = openConversas,
+                        onClick = openClientesComVoce,
                     )
                 }
             }

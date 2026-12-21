@@ -1,22 +1,32 @@
 package com.barberflow.app.ui
 
+import android.content.Context
+import android.os.Looper
+import android.provider.Settings
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.AppStartup
 import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.contatos.OrigemCliente
 import com.barberflow.app.contatos.encodeOrigem
 import com.barberflow.app.data.ConversationSessionEntity
+import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A tela Clientes inteira (T7): robô geral, busca, filtros, lista, folhas e a faixa Desfazer, com banco de verdade em memória.
@@ -601,5 +611,161 @@ class ClientesScreenTest : ClientesTelaHarness() {
         clicar("Bloquear")
         esperar("bloqueou o Renato") { binding(conversaRenato.conversationId)?.blocked == true }
         assertEquals("o Bruno não foi tocado", false, binding(conversaBruno.conversationId)?.blocked)
+    }
+
+    // ---- T15, revisão: o pedido "Com você" não ressuscita folha aberta, não esconde quem espera e não mente sobre o robô ------------
+
+    @Test
+    fun `the com voce request closes a detail sheet left open on the tab instead of reopening it on top of the list`() {
+        semearElenco()
+        abrirTela()
+        clicar("André Souza")
+        mostra("Editar")
+        pedidoComVoce = true
+        esperar("o filtro Com você ficou escolhido") { filtroSelecionado("Com você, 3") == true }
+        naoMostra("Editar")
+        mostra("Bruno Lima", "Renato Dias")
+    }
+
+    @Test
+    fun `the com voce request closes the edit form left open on the tab`() {
+        semearElenco()
+        abrirTela()
+        clicar("Novo cliente")
+        mostra("Adicionar cliente")
+        pedidoComVoce = true
+        esperar("o filtro Com você ficou escolhido") { filtroSelecionado("Com você, 3") == true }
+        naoMostra("Adicionar cliente", "Salvar cliente")
+    }
+
+    @Test
+    fun `the request that falls to todos for lack of clients opens who wrote so the one waiting is not behind ver todos`() {
+        // Sem cadastrados nem bloqueados os filtros somem e o pedido cai em Todos. Três pessoas escreveram e nenhuma é cliente:
+        // a que espera (Thiago) é a segunda mais recente e ficaria atrás do "Ver todos que escreveram (3)".
+        semear(emptyList(), listOf(estranho, estranhoDeOntem, thiago))
+        abrirTela()
+        // Controle: sem o pedido só a mais recente aparece e as outras ficam atrás do atalho.
+        mostra("Ver todos que escreveram (3)")
+        naoMostra("+55 34 99102-7744", "Mostrar menos")
+        pedidoComVoce = true
+        esperar("a lista de quem escreveu abriu sozinha") { texts().contains("Mostrar menos") }
+        mostra("Thiago", "+55 34 99877-1203", "+55 34 99102-7744")
+        naoMostra("Ver todos que escreveram (3)")
+        assertEquals(1, pedidosAtendidos.get())
+    }
+
+    @Test
+    fun `com voce empty does not say the robot is taking care when the robot is off`() {
+        semear(listOf(andre), emptyList())
+        robo = robotLigado().copy(paused = true)
+        abrirTela()
+        clicar("Com você")
+        mostra("Ninguém esperando você", ClientesTextos.VAZIO_COM_VOCE_TEXTO_ROBO_PARADO)
+        naoMostra(ClientesTextos.VAZIO_COM_VOCE_TEXTO)
+        // Quando o robô volta a atender, a frase boa volta.
+        robo = robotLigado()
+        settle()
+        mostra(ClientesTextos.VAZIO_COM_VOCE_TEXTO)
+        naoMostra(ClientesTextos.VAZIO_COM_VOCE_TEXTO_ROBO_PARADO)
+    }
+
+    @Test
+    fun `com voce empty also stays honest while a step is missing, not only when the robot was paused`() {
+        semear(listOf(andre), emptyList())
+        robo = robotLigado().copy(licensed = false)
+        abrirTela()
+        clicar("Com você")
+        mostra("Ninguém esperando você", ClientesTextos.VAZIO_COM_VOCE_TEXTO_ROBO_PARADO)
+        naoMostra(ClientesTextos.VAZIO_COM_VOCE_TEXTO)
+    }
+
+    @Test
+    fun `a failed read of the conversations shows a calm polite notice above the list and the clients stay`() {
+        semearElenco()
+        abrirTela()
+        naoMostra(ClientesTextos.CONVERSAS_NAO_CONFERIDAS)
+        dados = lerDados().copy(conversationsFailed = true)
+        esperar("o aviso apareceu") { texts().contains(ClientesTextos.CONVERSAS_NAO_CONFERIDAS) }
+        // A lista de clientes não some (só as conversas falharam) e não é a tela de erro.
+        mostra("André Souza", "Bruno Lima", "Rodrigo Alves")
+        naoMostra(ClientesTextos.ERRO_TITULO, ClientesTextos.ERRO_TENTAR_DE_NOVO)
+        assertEquals(LiveRegionMode.Polite, nodeWithText(ClientesTextos.CONVERSAS_NAO_CONFERIDAS).config.getOrNull(SemanticsProperties.LiveRegion))
+        // Lida de novo, o aviso sai.
+        dados = lerDados()
+        settle()
+        naoMostra(ClientesTextos.CONVERSAS_NAO_CONFERIDAS)
+    }
+
+    // ---- T15, revisão: o ouvinte de notificações é religado ao abrir Clientes (o painel Conversas fazia) -------------------------
+
+    private inner class EscutaReligada {
+        val chamadas = AtomicInteger()
+        val naThreadPrincipal = AtomicBoolean(false)
+        private val contexto = ApplicationProvider.getApplicationContext<Context>()
+        private val anterior = AppStartup.listenerRebinder
+
+        init {
+            // A permissão de acesso às notificações está dada e o ouvinte está caído: o caso que o religamento existe para consertar.
+            Settings.Secure.putString(
+                contexto.contentResolver, "enabled_notification_listeners",
+                "${contexto.packageName}/com.barberflow.app.messaging.WhatsAppNotificationService",
+            )
+            MessagingSettings(contexto).setListenerConnected(false)
+            AppStartup.listenerRebinder = {
+                if (Looper.getMainLooper().thread == Thread.currentThread()) naThreadPrincipal.set(true)
+                chamadas.incrementAndGet()
+            }
+        }
+
+        fun restaura() {
+            AppStartup.listenerRebinder = anterior
+            MessagingSettings(contexto).setListenerConnected(false)
+        }
+    }
+
+    @Test
+    fun `opening clientes with the permission given and the listener down rebinds it once and never on the main thread`() {
+        val escuta = EscutaReligada()
+        try {
+            robo = robotLigado().copy(listenerConnected = false)
+            abrirTela()
+            esperar("religou o ouvinte") { escuta.chamadas.get() == 1 }
+            assertFalse("o religamento nunca roda na thread principal", escuta.naThreadPrincipal.get())
+            // O estado do robô muda por outro motivo e o ouvinte segue caído: na mesma entrada não religa de novo.
+            robo = robo!!.copy(paused = true)
+            settle()
+            Thread.sleep(150)
+            settle()
+            assertEquals(1, escuta.chamadas.get())
+        } finally {
+            escuta.restaura()
+        }
+    }
+
+    @Test
+    fun `the rebind waits for the first read of the robot and does not happen when the listener is up or the permission is missing`() {
+        val escuta = EscutaReligada()
+        try {
+            robo = null
+            abrirTela()
+            settle()
+            Thread.sleep(150)
+            settle()
+            assertEquals("sem a primeira leitura do robô não há o que conferir", 0, escuta.chamadas.get())
+            // Ouvinte conectado: nada a religar.
+            robo = robotLigado()
+            settle()
+            Thread.sleep(150)
+            settle()
+            assertEquals(0, escuta.chamadas.get())
+            // Sem a permissão o religamento não adianta (quem liga a permissão é o dono, no passo a passo).
+            robo = robotLigado().copy(notificationPermission = false, listenerConnected = false)
+            settle()
+            Thread.sleep(150)
+            settle()
+            assertEquals(0, escuta.chamadas.get())
+        } finally {
+            escuta.restaura()
+        }
     }
 }
