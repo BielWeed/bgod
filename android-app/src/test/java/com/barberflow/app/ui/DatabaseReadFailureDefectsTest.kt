@@ -274,15 +274,16 @@ class DatabaseReadFailureDefectsTest {
         assertTrue("safeDatabaseFlow nunca pode engolir CancellationException", cancelledRethrown)
         assertEquals("CancellationException não deve disparar falha de leitura", 2, failures)
 
-        // Simula falha real do SQLite na tabela lida por InstalacaoScreen.kt (~133).
+        // Simula falha real do SQLite na tabela de conversas. A Instalação deixou de lê-la (a linha Conversas saiu na T15), mas o
+        // app ainda a lê em OperationalApp (leitura opcional): a Instalação tem de continuar de pé e sem texto de erro de conversas.
         db.openHelper.writableDatabase.execSQL("DROP TABLE conversation_sessions")
         val activity = launch {
             OperationalApp(db = db, initialState = AppNavigationState().navigate(Destination.Instalacao))
         }
 
         assertFalse("falha em db.dao().conversations() na Instalação não pode derrubar o app", activity.isFinishing)
-        activity.shows("Instalação", "Para o robô funcionar", "Não foi possível conferir as conversas")
-        activity.doesNotShow("Nenhuma conversa ainda")
+        activity.shows("Instalação", "Para o robô funcionar", "Conversas agora ficam em Clientes.")
+        activity.doesNotShow("Não foi possível conferir as conversas", "Nenhuma conversa ainda")
     }
 
     @Test

@@ -135,7 +135,8 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 
     val enableAlerts = rememberEnableAlerts()
     val openAtivacao = { host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)) }
-    val openConversas = { host.navigate(Destination.InstalacaoItem(InstallItem.CONVERSAS)) }
+    // As conversas moraram na Instalação; agora ficam em Clientes, no filtro "Com você" (o mesmo número que o cartão anuncia).
+    val openConversas = host.openClientesComVoce
     val openRoboGuia = { host.navigate(Destination.RoboGuia) }
     val openAtualizacoes = { host.navigate(Destination.InstalacaoItem(InstallItem.ATUALIZACOES)) }
     val attentionSummary = robot?.let { formatConversationAttention(0, it.pausedConversations) }

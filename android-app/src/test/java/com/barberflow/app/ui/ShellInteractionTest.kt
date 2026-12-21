@@ -368,7 +368,7 @@ class ShellInteractionTest : ShellHarness() {
 
     // --- Hoje ---
 
-    @Test fun `Hoje never says the robot is on without proof, Ativar goes to Ativacao without license, and Ligar goes to Conversas when licensed`() {
+    @Test fun `Hoje never says the robot is on without proof, Ativar goes to Ativacao without license, and Ligar goes to Clientes when licensed`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = com.barberflow.app.messaging.MessagingSettings(context)
         var keysDir: File? = null
@@ -381,7 +381,7 @@ class ShellInteractionTest : ShellHarness() {
             fresh.shows("Ativação", "Código deste aparelho")
             fresh.doesNotShow(*barLabels.toTypedArray())
 
-            // num aparelho ativado com robô desligado, o banner aponta para Conversas
+            // num aparelho ativado com robô desligado, o banner aponta para Clientes (filtro Com você)
             Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "0123456789abcdef")
             keysDir = File(context.cacheDir, "test-keys-${System.nanoTime()}").apply { mkdirs() }
             val keys = TestKeys(keysDir)
@@ -398,8 +398,9 @@ class ShellInteractionTest : ShellHarness() {
             licensedOff.shows("Robô desligado no WhatsApp", "Ligar")
             licensedOff.doesNotShow("Robô respondendo no WhatsApp")
             licensedOff.click("Ligar")
-            licensedOff.shows("Robô respondendo")
-            licensedOff.doesNotShow(*barLabels.toTypedArray())
+            licensedOff.shows("Nenhum cliente ainda", *barLabels.toTypedArray())
+            licensedOff.doesNotShow("Robô desligado no WhatsApp")
+            assertEquals("Clientes", licensedOff.selectedBarTab())
         } finally {
             ActivationRuntime.resetForTest()
             settings.clearLocalData()
@@ -1077,7 +1078,7 @@ class ShellInteractionTest : ShellHarness() {
             "Equipe e horários" to "Equipe",
             "Primeiro cliente" to "Nenhum cliente ainda",
             "Ver como o robô responde ›" to "Jeito de falar",
-            "Ligar o robô no WhatsApp" to "Robô respondendo",
+            "Ligar o robô no WhatsApp" to "Nenhum cliente ainda",
         )) {
             finishOnboarding(false)
             controller?.let { runCatching { it.pause().stop().destroy() } }

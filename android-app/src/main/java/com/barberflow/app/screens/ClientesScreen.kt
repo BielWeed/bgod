@@ -194,9 +194,19 @@ internal fun mergeEditedClient(
  * ([rememberRobotStatus]) e a tela de verdade está em [ClientesTela], que recebe o estado pronto (é o que os testes usam).
  */
 @Composable
-internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
+internal fun ClientesScreen(
+    db: AppDatabase,
+    data: AppData,
+    host: ScreenHost,
+    // A Hoje (cartão "Conversas esperando você" e banner do robô) pede a lista já em "Com você"; o app apaga o pedido assim que a tela o atende.
+    abrirComVoce: Boolean = false,
+    onComVoceAtendido: () -> Unit = {},
+) {
     val robot by rememberRobotStatus(db)
-    ClientesTela(db = db, data = data, host = host, robot = robot)
+    ClientesTela(
+        db = db, data = data, host = host, robot = robot,
+        abrirComVoce = abrirComVoce, onComVoceAtendido = onComVoceAtendido,
+    )
 }
 
 /**
@@ -212,6 +222,10 @@ internal fun ClientesTela(
     robot: RobotStatus?,
     // O relógio da faixa Desfazer (só o teste troca; o padrão é o delay de verdade).
     esperarAviso: suspend (Long) -> Unit = { delay(it) },
+    // [abrirComVoce]: pedido de quem navegou para cá (Hoje). Vence o filtro e a busca que a aba guardava de antes e é atendido UMA vez:
+    // [onComVoceAtendido] manda o app apagá-lo, senão girar a tela devolveria o filtro que a pessoa já tinha trocado.
+    abrirComVoce: Boolean = false,
+    onComVoceAtendido: () -> Unit = {},
 ) {
     var filtro by rememberSaveable { mutableStateOf(FiltroClientes.TODOS) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -219,6 +233,15 @@ internal fun ClientesTela(
     var editarAberto by rememberSaveable { mutableStateOf(false) }
     var editarClienteId by rememberSaveable { mutableStateOf<String?>(null) }
     var queEscreveramAberto by rememberSaveable { mutableStateOf(false) }
+    // A aba guarda o estado (SaveableStateProvider): um simples valor inicial não venceria o filtro de antes, por isso o efeito.
+    LaunchedEffect(abrirComVoce) {
+        if (abrirComVoce) {
+            filtro = FiltroClientes.COM_VOCE
+            query = ""
+            queEscreveramAberto = false
+            onComVoceAtendido()
+        }
+    }
     // O desfazer vive só na memória (ver FotoBloqueio): quem gira a tela ou fecha o app perde a faixa, e isso é o certo.
     var aviso by remember { mutableStateOf<String?>(null) }
     var fotos by remember { mutableStateOf<List<FotoBloqueio>>(emptyList()) }

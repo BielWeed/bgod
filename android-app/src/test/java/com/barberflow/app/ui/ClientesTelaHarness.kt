@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Before
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * O que a tela Clientes inteira precisa para ser montada em teste (T7): o banco de verdade, os dados relidos depois de cada
@@ -40,6 +41,10 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
     /** Liga o que o host de verdade faz quando já há outra gravação em andamento: o bloco é jogado fora em silêncio. */
     protected var descartaBlocos = false
 
+    /** O pedido "abrir em Com você" que a Hoje faz (T15). A tela o atende UMA vez e avisa; o aplicativo então apaga o pedido, como aqui. */
+    protected var pedidoComVoce by mutableStateOf(false)
+    protected val pedidosAtendidos = AtomicInteger()
+
     /** O relógio da faixa Desfazer: o `delay` de verdade não anda com o Looper do Robolectric, então o teste que precisa do tempo troca por um portão. */
     protected var relogioDaFaixa: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) }
 
@@ -49,6 +54,8 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
         robo = robotLigado()
         dados = null
         descartaBlocos = false
+        pedidoComVoce = false
+        pedidosAtendidos.set(0)
         relogioDaFaixa = { kotlinx.coroutines.delay(it) }
     }
 
@@ -97,7 +104,13 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
         dados = lerDados(carregado)
         mostrar(fontScale = escala) {
             val atuais = dados
-            if (atuais != null) ClientesTela(db = db, data = atuais, host = hostTela(), robot = robo, esperarAviso = { relogioDaFaixa(it) })
+            if (atuais != null) {
+                ClientesTela(
+                    db = db, data = atuais, host = hostTela(), robot = robo, esperarAviso = { relogioDaFaixa(it) },
+                    abrirComVoce = pedidoComVoce,
+                    onComVoceAtendido = { pedidosAtendidos.incrementAndGet(); pedidoComVoce = false },
+                )
+            }
         }
     }
 

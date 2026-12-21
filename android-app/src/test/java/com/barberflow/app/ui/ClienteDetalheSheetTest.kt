@@ -100,6 +100,11 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
 
         clicar("Devolver ao robô")
         esperar("o motivo aparece na folha") { texts().contains("Não foi possível devolver ao robô.") }
+        // Era o teste L3 da tela Conversas: o motivo da recusa é anunciado na hora pelo leitor de tela.
+        assertEquals(
+            androidx.compose.ui.semantics.LiveRegionMode.Assertive,
+            nodeWithText("Não foi possível devolver ao robô.").config.getOrNull(SemanticsProperties.LiveRegion),
+        )
         assertTrue("a folha continua aberta", aberta)
         assertTrue("nada foi dito no topo como se desse certo", mensagens.all { it.isEmpty() })
     }
@@ -377,6 +382,25 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
         esperar("a conversa foi para o André") { binding(a.conversationId)?.clientId == andre.id }
         esperar("a folha fechou") { !aberta }
         assertEquals("a outra segue com o Marcos", marcos.id, binding(b.conversationId)?.clientId)
+    }
+
+    @Test
+    fun `outro cliente lists the other clients in pt-BR alphabetical order`() {
+        // Era o teste "Trocar cliente na Conversas ordena em pt-BR": o seletor de Corrigir usa a mesma ordem da lista.
+        val zelia = cliente("Zélia")
+        val ana = cliente("ana")
+        val atila = cliente("Átila")
+        val erico = cliente("Érico")
+        val a = conversa("m1", "Marcos", marcos, paused = true)
+        val b = conversa("m2", "Marcos Silva", marcos, paused = true)
+        semear(listOf(marcos, zelia, ana, atila, erico), listOf(a, b))
+        abrir("Marcos Silva")
+        clicar("Corrigir")
+        clicar("É outro cliente")
+        mostra("ana", "Átila", "Érico", "Zélia", "Confirmar")
+        val esperada = listOf("ana", "Átila", "Érico", "Zélia")
+        val naTela = texts().filter { it in esperada }
+        assertEquals("os clientes aparecem em ordem alfabética pt-BR", esperada, naTela)
     }
 
     @Test

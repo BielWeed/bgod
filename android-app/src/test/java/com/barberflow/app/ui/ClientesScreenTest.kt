@@ -500,4 +500,106 @@ class ClientesScreenTest : ClientesTelaHarness() {
     }
 
     private fun valorDoCampoNome(): String = valorDoCampo("Nome")
+
+    // ---- T15: a Hoje pede "abrir em Com você" -------------------------------------------------------------------------------
+
+    @Test
+    fun `the com voce request opens that filter and is reported as used exactly once`() {
+        semearElenco()
+        pedidoComVoce = true
+        abrirTela()
+        esperar("o filtro Com você ficou escolhido") { filtroSelecionado("Com você, 3") == true }
+        assertEquals("o aplicativo é avisado uma vez, para apagar o pedido", 1, pedidosAtendidos.get())
+        assertTrue("Todos deixou de estar escolhido", filtroSelecionado("Todos") == false)
+        mostra("Bruno Lima", "Renato Dias")
+        naoMostra("André Souza")
+        // O dono troca de filtro por conta própria: nada o puxa de volta a Com você, e o pedido não é refeito.
+        clicar("Todos")
+        assertTrue(filtroSelecionado("Todos") == true)
+        settle()
+        assertTrue("o filtro escolhido depois continua", filtroSelecionado("Com você, 3") == false)
+        assertEquals(1, pedidosAtendidos.get())
+    }
+
+    @Test
+    fun `the com voce request beats the filter and the search the person had left behind`() {
+        semearElenco()
+        abrirTela()
+        clicar("Bloqueados")
+        buscar("Rod")
+        mostra("Rodrigo Alves")
+        pedidoComVoce = true
+        esperar("o filtro Com você ficou escolhido") { filtroSelecionado("Com você, 3") == true }
+        assertEquals("a busca antiga não esconde as pessoas de Com você", "", campoDeBusca().config.getOrNull(SemanticsProperties.EditableText)?.text)
+        mostra("Bruno Lima")
+        naoMostra("Rodrigo Alves")
+        assertEquals(1, pedidosAtendidos.get())
+    }
+
+    @Test
+    fun `without the request nothing is reported and Todos stays`() {
+        semearElenco()
+        abrirTela()
+        settle()
+        assertTrue(filtroSelecionado("Todos") == true)
+        assertEquals(0, pedidosAtendidos.get())
+    }
+
+    @Test
+    fun `the com voce request on a catalog with no clients and no blocked people falls back to todos instead of an empty filter without chips`() {
+        // Sem cadastrado nem bloqueado os filtros somem: ficar em Com você deixaria uma lista vazia sem chip para sair dela.
+        abrirTela()
+        pedidoComVoce = true
+        esperar("o pedido foi atendido") { pedidosAtendidos.get() == 1 }
+        settle()
+        mostra("Nenhum cliente ainda")
+        naoMostra(ClientesTextos.VAZIO_COM_VOCE_TITULO)
+    }
+
+    @Test
+    fun `the com voce request that arrives while the data is still loading keeps the filter for when the data comes`() {
+        semearElenco()
+        pedidoComVoce = true
+        abrirTela(carregado = false)
+        settle()
+        assertEquals(1, pedidosAtendidos.get())
+        dados = lerDados(carregado = true)
+        settle()
+        esperar("depois de carregar o filtro continua em Com você") { filtroSelecionado("Com você, 3") == true }
+    }
+
+    // ---- O que o painel Conversas apagado garantia e continua valendo na tela Clientes -------------------------------------
+
+    @Test
+    fun `no internal conversation code is ever shown in the list or in the sheet`() {
+        // Era parte do teste "a tela Conversas é simples e não mostra texto técnico".
+        semearElenco()
+        abrirTela()
+        val codigo = Regex("[0-9a-f]{8,}|wa:")
+        assertTrue("a lista não mostra código de conversa; tem: ${texts()}", texts().none { codigo.containsMatchIn(it) })
+        clicar("Bruno Lima")
+        mostra("Devolver ao robô")
+        assertTrue("a folha não mostra código de conversa; tem: ${texts()}", texts().none { codigo.containsMatchIn(it) })
+    }
+
+    @Test
+    fun `an action from the sheet always lands on the person it was opened for even when another person reorders the list underneath`() {
+        // Era o teste "reordenar conversas ativas e bloqueadas preserva a identidade do cartão e age na conversa certa".
+        semearElenco()
+        abrirTela()
+        clicar("Com você")
+        mostra("Bruno Lima", "Renato Dias")
+        // Antes: Renato (não volta sozinho) vem antes de Bruno (volta 09:58).
+        assertTrue("Renato primeiro", topo("Renato Dias") < topo("Bruno Lima"))
+        clicar("Renato Dias")
+        mostra("Devolver ao robô", "Bloquear")
+        // Por fora, a pausa do Renato passa a ter hora (volta 09:59) e Bruno passa à frente dele na lista.
+        runBlocking { db.dao().saveMessagingBinding(binding(conversaRenato.conversationId)!!.copy(pausedAt = at("08:59"))) }
+        dados = lerDados()
+        settle()
+        clicar("Bloquear")
+        clicar("Bloquear")
+        esperar("bloqueou o Renato") { binding(conversaRenato.conversationId)?.blocked == true }
+        assertEquals("o Bruno não foi tocado", false, binding(conversaBruno.conversationId)?.blocked)
+    }
 }

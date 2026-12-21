@@ -444,7 +444,10 @@ internal fun OperationalApp(
         conversations = conversationsOrNull.orEmpty(),
         conversationsLoaded = conversationsOrNull != null,
     )
-    val host = ScreenHost(busy = busy, execute = execute, navigate = navigate, onOpenAppointment = { appointmentActionsId = it })
+    val host = ScreenHost(
+        busy = busy, execute = execute, navigate = navigate, onOpenAppointment = { appointmentActionsId = it },
+        openClientesComVoce = { go(nav.openClientesComVoce()) },
+    )
     val copia = CopiaActions(
         restoreUri = restoreUriText?.let { android.net.Uri.parse(it) },
         onExport = { export.launch("barber-flow-dados.json") },
@@ -512,7 +515,14 @@ internal fun OperationalApp(
                 is Destination.Tab -> tabStates.SaveableStateProvider("tab-${destination.tab.name}") { when (destination.tab) {
                     MainTab.HOJE -> HojeScreen(db, data, host)
                     MainTab.AGENDA -> AgendaScreen(db, data, host)
-                    MainTab.CLIENTES -> CompositionLocalProvider(LocalFeedbackBottomReserve provides feedbackBottomReserve) { ClientesScreen(db, data, host) }
+                    MainTab.CLIENTES -> CompositionLocalProvider(LocalFeedbackBottomReserve provides feedbackBottomReserve) {
+                        ClientesScreen(
+                            db, data, host,
+                            abrirComVoce = nav.clientesComVoce,
+                            // Direto em `nav` (não por `go`): atender o pedido não é navegar e não pode apagar o aviso na tela.
+                            onComVoceAtendido = { nav = nav.consumeClientesComVoce() },
+                        )
+                    }
                     MainTab.BARBEARIA -> BarbeariaScreen(db, data, host, nav.barbeariaSection, barbeariaSectionRequest)
                 } }
                 is Destination.NovoAgendamento -> NovoAgendamentoScreen(db, data, host, destination, onBack = { nav.onBack()?.let(go) })
