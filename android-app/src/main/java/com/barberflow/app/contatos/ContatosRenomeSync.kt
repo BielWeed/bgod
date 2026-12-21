@@ -1,9 +1,6 @@
 package com.barberflow.app.contatos
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
-import androidx.core.content.ContextCompat
 import androidx.room.withTransaction
 import com.barberflow.app.barbearia.phoneComparisonKey
 import com.barberflow.app.barbearia.phonesMatchForComparison
@@ -276,10 +273,6 @@ internal class ContatosRenomeSync(
         return true
     }
 }
-
-/** A permissão de contatos que o dono já deu em outra tela. Nunca a pede. */
-internal fun temPermissaoDeContatos(context: Context): Boolean =
-    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
 
 /**
  * A entrada para a tela Clientes: um `LaunchedEffect(Unit) { sincronizarNomesDosContatos(context, db) }` basta (roda uma vez

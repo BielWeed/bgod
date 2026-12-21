@@ -689,7 +689,7 @@ private fun FiltroDeContatos(nome: String, quantos: Int?, selecionado: Boolean, 
 }
 
 /** O cartão com as linhas: cada linha desenha a sua parte da borda, então a lista pode ser preguiçosa (até 5000 contatos). */
-private fun Modifier.cartaoDaLinha(primeiro: Boolean, ultimo: Boolean, fundo: Color, borda: Color): Modifier {
+internal fun Modifier.cartaoDaLinha(primeiro: Boolean, ultimo: Boolean, fundo: Color, borda: Color): Modifier {
     val raio = 16.dp
     val forma = RoundedCornerShape(
         topStart = if (primeiro) raio else 0.dp,
@@ -1049,20 +1049,20 @@ internal fun ListaBotaoPrincipal(texto: String, onClick: () -> Unit, modifier: M
 
 /** Texto simples, 48 dp de altura, na largura toda ("Cancelar" da folha 09g). */
 @Composable
-internal fun ListaBotaoDeTexto(texto: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun ListaBotaoDeTexto(texto: String, onClick: () -> Unit, modifier: Modifier = Modifier, habilitado: Boolean = true) {
     Box(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(24.dp))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = habilitado, role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = texto,
             style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
-            color = MaterialTheme.colorScheme.onSurface,
+            color = if (habilitado) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
             textAlign = TextAlign.Center,
         )
     }
@@ -1110,7 +1110,7 @@ private fun ListaBotaoContorno(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ConfirmacaoDialogo(
+internal fun ConfirmacaoDialogo(
     titulo: String,
     texto: String,
     textoExtra: String?,

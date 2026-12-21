@@ -717,4 +717,35 @@ class ContatosListaTelaTest : ClientesHarness() {
         assertTrue("o botão fica acima da barra de navegação: base do botão ${botao.bottom}, tela ${tela.bottom}, barra $base", botao.bottom <= tela.bottom - base + 0.5f)
     }
 
+
+    // ---- o voltar do diálogo de verdade (a lacuna que o revisor da T12 deixou) ------------------------------------------
+
+    @Test
+    fun `back in the real dialog closes with no choice, asks with a choice and closes only the question when it is open`() {
+        val fonte = FonteFalsa(lidos(elenco))
+        mostrar { ContatosListaDialogo(fonte, clientes, conversas, onSalvar = { salvos += it }, onFechar = { fechou++ }) }
+        settle()
+
+        fun voltarDoDialogo() {
+            val janela = ShadowDialog.getShownDialogs().last { it.isShowing } as androidx.activity.ComponentDialog
+            janela.onBackPressedDispatcher.onBackPressed()
+            settle()
+        }
+
+        voltarDoDialogo()
+        assertEquals("sem escolha não há o que perder: o voltar fecha", 1, fechou)
+        naoMostra("Sair sem salvar?")
+
+        marcar("Cliente", "Carlos Mendes")
+        voltarDoDialogo()
+        assertEquals("com escolha o voltar pergunta e não fecha", 1, fechou)
+        mostra("Sair sem salvar?")
+
+        voltarDoDialogo()
+        assertEquals("voltar com a pergunta aberta fecha só a pergunta", 1, fechou)
+        naoMostra("Sair sem salvar?")
+        mostra("Contatos do celular", "1 cliente")
+        assertTrue("a escolha continua marcada", seletor("Cliente", "Carlos Mendes").marcado())
+        assertTrue("nada foi salvo", salvos.isEmpty())
+    }
 }

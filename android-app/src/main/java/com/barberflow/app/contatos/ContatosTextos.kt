@@ -150,4 +150,119 @@ internal object ContatosTextos {
         0 -> rotulo?.takeIf { it.isNotBlank() } ?: "Outro"
         else -> "Outro"
     }
+
+    // ---- 10 e 10b: o resultado da importação e o desfazer (textos do desenho)
+    const val RESULTADO_TITULO = "Pronto"
+    const val DESFEITO_TITULO = "Desfeito"
+    const val NADA_GUARDADO = "Nada foi guardado."
+    const val VER_CLIENTES = "Ver clientes"
+    const val DESFAZER_IMPORTACAO = "Desfazer esta importação"
+    const val DESFAZER_TITULO = "Desfazer a importação?"
+    const val DESFAZER = "Desfazer"
+    const val DESFAZER_FALHOU = "Não deu para desfazer. Nada foi alterado. Tente de novo."
+    const val RESULTADO_AVISO_RENOMEAR = "Mudou o nome de alguém nos contatos? Abra Clientes uma vez para o robô aprender o nome novo."
+    const val RESULTADO_AVISO_DESFAZER = "Dá para desfazer só até você sair desta tela."
+    const val CLIENTE_NOVO = "Cliente novo"
+    const val AINDA_NAO_ESCREVEU = "Ainda não escreveu"
+    const val CONVERSA_LIGADA = "Conversa ligada"
+    const val CONVERSA_NAO_LIGADA = "Conversa não ligada. Use Corrigir conversa."
+    const val TELEFONE_COMPLETADO = "Telefone completado no cliente"
+    const val BLOQUEADO = "Bloqueado"
+    const val JA_ESTAVA_BLOQUEADO = "Já estava bloqueado"
+
+    /** Por que o contato ficou de fora: uma frase que diz o que fazer. */
+    fun motivoDoPulo(motivo: MotivoPulo): String = when (motivo) {
+        MotivoPulo.JA_E_CLIENTE -> "Já é cliente."
+        MotivoPulo.TEM_MARCADOR -> "Já está bloqueado antes de escrever."
+        MotivoPulo.CONVERSA_BLOQUEADA -> "Conversa bloqueada. Desbloqueie em Clientes antes de marcar como cliente."
+        MotivoPulo.NOME_REPETIDO -> "Nome repetido: bloquear pegaria as duas pessoas."
+        MotivoPulo.NOME_NAO_SERVE -> "O nome é só um número: o bloqueio não pegaria."
+        MotivoPulo.TELEFONE_INVALIDO -> "O telefone não é aceito no cadastro de cliente."
+        MotivoPulo.DOIS_NUMEROS -> "Tem dois números. Complete o telefone à mão."
+        MotivoPulo.MESMO_CLIENTE -> "Outro contato já completou o telefone deste cliente."
+        MotivoPulo.MUDOU -> "Mudou nos contatos. Abra a lista e escolha de novo."
+    }
+
+    /** "2 clientes novos, 1 telefone completado e 2 bloqueados." (singular e plural certos; zero some). */
+    fun resumoImportacao(clientes: Int, telefones: Int, bloqueados: Int): String {
+        val partes = ArrayList<String>(3)
+        if (clientes > 0) partes += if (clientes == 1) "1 cliente novo" else "$clientes clientes novos"
+        if (telefones > 0) partes += if (telefones == 1) "1 telefone completado" else "$telefones telefones completados"
+        if (bloqueados > 0) partes += if (bloqueados == 1) "1 bloqueado" else "$bloqueados bloqueados"
+        return when (partes.size) {
+            0 -> NADA_GUARDADO
+            1 -> "${partes[0]}."
+            else -> partes.dropLast(1).joinToString(", ") + " e " + partes.last() + "."
+        }
+    }
+
+    fun deixouDeFora(quantos: Int): String = if (quantos == 1) "1 contato ficou de fora." else "$quantos contatos ficaram de fora."
+
+    /** "A", "A e B", "A, B e C"; passando de 4 nomes mostra 4 e "e mais N" (a caixa não vira um muro de nomes). */
+    fun listaDeNomes(nomes: List<String>): String {
+        if (nomes.size > MAX_NOMES_NO_TEXTO) {
+            return nomes.take(MAX_NOMES_NO_TEXTO).joinToString(", ") + " e mais ${nomes.size - MAX_NOMES_NO_TEXTO}"
+        }
+        return when (nomes.size) {
+            0 -> ""
+            1 -> nomes[0]
+            else -> nomes.dropLast(1).joinToString(", ") + " e " + nomes.last()
+        }
+    }
+
+    private const val MAX_NOMES_NO_TEXTO = 4
+
+    /** A pergunta 10b: quem sai, quem é desbloqueado e quem fica. */
+    fun desfazerTexto(efeito: EfeitoDesfazer): String {
+        val saem = efeito.saem
+        val desbloqueados = efeito.desbloqueados
+        val contagens = ArrayList<String>(2)
+        if (saem.isNotEmpty()) contagens += if (saem.size == 1) "Sai 1 cliente" else "Saem ${saem.size} clientes"
+        if (desbloqueados.isNotEmpty()) {
+            contagens += if (desbloqueados.size == 1) "1 contato é desbloqueado" else "${desbloqueados.size} contatos são desbloqueados"
+        }
+        val frases = ArrayList<String>(5)
+        frases += when (contagens.size) {
+            0 -> "Ninguém sai nem é desbloqueado."
+            1 -> "${contagens[0]}."
+            else -> "${contagens[0]} e ${contagens[1]}."
+        }
+        if (saem.isNotEmpty()) frases += "${listaDeNomes(saem)} ${if (saem.size == 1) "sai" else "saem"} de Clientes."
+        if (desbloqueados.isNotEmpty()) {
+            frases += "${listaDeNomes(desbloqueados)} ${if (desbloqueados.size == 1) "volta" else "voltam"} a receber resposta do robô."
+        }
+        val continuam = efeito.continuamSemTelefone
+        if (continuam.isNotEmpty()) {
+            val umSo = continuam.size == 1
+            frases += "Quem já tem horário ou conversa fica: ${listaDeNomes(continuam)} ${if (umSo) "continua cliente" else "continuam clientes"} " +
+                "e só ${if (umSo) "perde" else "perdem"} o telefone trazido."
+        }
+        val ficam = efeito.ficamComoEstao
+        if (ficam.isNotEmpty()) frases += if (ficam.size == 1) "Fica como está: ${ficam[0]}." else "Ficam como estão: ${listaDeNomes(ficam)}."
+        return frases.joinToString(" ")
+    }
+
+    /** O que a tela diz depois de desfazer (no passado, e conta o que não deu para desfazer). */
+    fun desfeitoTexto(efeito: EfeitoDesfazer): String {
+        val frases = ArrayList<String>(5)
+        val saem = efeito.saem
+        if (saem.isNotEmpty()) frases += "${listaDeNomes(saem)} ${if (saem.size == 1) "saiu" else "saíram"} de Clientes."
+        val desbloqueados = efeito.desbloqueados
+        if (desbloqueados.isNotEmpty()) {
+            frases += "${listaDeNomes(desbloqueados)} ${if (desbloqueados.size == 1) "volta" else "voltam"} a receber resposta do robô."
+        }
+        val continuam = efeito.continuamSemTelefone
+        if (continuam.isNotEmpty()) {
+            val umSo = continuam.size == 1
+            frases += "${listaDeNomes(continuam)} ${if (umSo) "continua cliente" else "continuam clientes"} " +
+                "e só ${if (umSo) "perdeu" else "perderam"} o telefone trazido."
+        }
+        val ficam = efeito.ficamComoEstao
+        if (ficam.isNotEmpty()) frases += "${listaDeNomes(ficam)} ${if (ficam.size == 1) "fica como está" else "ficam como estão"}."
+        val seguem = efeito.seguemBloqueados
+        if (seguem.isNotEmpty()) {
+            frases += "${listaDeNomes(seguem)} ${if (seguem.size == 1) "continua bloqueado" else "continuam bloqueados"}. Desbloqueie em Clientes."
+        }
+        return if (frases.isEmpty()) "Nada para desfazer." else frases.joinToString(" ")
+    }
 }
