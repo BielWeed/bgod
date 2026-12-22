@@ -476,8 +476,14 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
 
         val folha = ShadowDialog.getShownDialogs().lastOrNull { it.isShowing } as? ComponentDialog
         assertNotNull("esperava a folha aberta", folha)
+        val alturaDoBloquear = {
+            roots().last().walk().first { it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { t -> t.text == "Bloquear" } }.boundsInWindow.top
+        }
+        repeat(5) { settle() }
+        val antes = alturaDoBloquear()
         folha!!.onBackPressedDispatcher.onBackPressed()
-        settle()
+        repeat(5) { settle() }
+        assertEquals("a folha não pode deslizar para fora no voltar enquanto grava", antes, alturaDoBloquear(), 1f)
         assertTrue("voltar não fecha enquanto grava", folha.isShowing)
         roots().last().walk()
             .filter { it.config.contains(SemanticsActions.Dismiss) }

@@ -281,6 +281,17 @@ class BarbeariaSheetBusyDismissTest {
         Snapshot.sendApplyNotifications()
         settle()
         assertFalse("botão Cancelar precisa habilitar quando busy = false", activity.isDisabled("Cancelar"))
+
+        // Salvar e voltar quase juntos: a gravação começa com a folha já deslizando, e ela tem de voltar para o lugar.
+        sheetDialog.onBackPressedDispatcher.onBackPressed()
+        busy = true
+        Snapshot.sendApplyNotifications()
+        repeat(12) { settle() }
+        activity.assertStayedAt(topBeforeDismiss, "Salvar serviço", "voltar junto com o salvar")
+        busy = false
+        Snapshot.sendApplyNotifications()
+        settle()
+
         val activeDialog = ShadowDialog.getShownDialogs().lastOrNull { it.isShowing } as? ComponentDialog
         assertNotNull("esperava ModalBottomSheet ainda aberto ao liberar busy", activeDialog)
         activeDialog!!.onBackPressedDispatcher.onBackPressed()

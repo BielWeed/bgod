@@ -209,7 +209,10 @@ class ClientesSheetBusyDismissTest {
     }
 
     /** Altura do botão na janela da folha: a folha que desliza para fora (o defeito) muda este número, mesmo com o texto ainda montado. */
-    private fun ClientesSheetBusyTestActivity.topOf(label: String): Float = findButton(label).boundsInWindow.top
+    private fun ClientesSheetBusyTestActivity.topOf(label: String): Float =
+        roots(this).asReversed().flatMap { it.walk().toList() }
+            .first { it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text -> text.text == label } }
+            .boundsInWindow.top
 
     @Test
     fun `K2 ClientesScreen edit sheet ignores back and sheet dismiss after becoming busy and closes when idle`() {

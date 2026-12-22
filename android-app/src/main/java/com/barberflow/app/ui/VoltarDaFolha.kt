@@ -32,12 +32,17 @@ internal fun VoltarDaFolha(
     passoAnterior: (() -> Unit)? = null,
 ) {
     val escopo = rememberCoroutineScope()
+    val podeFecharAgora by rememberUpdatedState(podeFechar)
     val fecharAgora by rememberUpdatedState(onFechar)
     BackHandler {
         when {
-            !podeFechar -> Unit
+            !podeFecharAgora -> Unit
             passoAnterior != null -> passoAnterior()
-            else -> escopo.launch { sheetState.hide() }.invokeOnCompletion { if (!sheetState.isVisible) fecharAgora() }
+            else -> escopo.launch {
+                sheetState.hide()
+                // Salvar e voltar quase juntos: a gravação começou com a folha já deslizando. Ela volta, senão um erro ficaria escondido.
+                if (!podeFecharAgora) sheetState.show()
+            }.invokeOnCompletion { if (!sheetState.isVisible) fecharAgora() }
         }
     }
 }
