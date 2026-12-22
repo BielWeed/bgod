@@ -4164,4 +4164,104 @@ class ContatosImportacaoTest {
         runBlocking { ConversationBindings(db).observe(chatSolto, "Davi", relogioAtrasado) }
         assertTrue("bloqueio com relógio atrasado venceu o solta: futuro", runBlocking { dao.messagingBinding(chatSolto) }!!.blocked)
     }
+
+    @Test
+    fun `unblocking a manually blocked homonym keeps a multi-number contact pre-block while unblocking a number blocked by it releases both`() {
+        configurarRobo()
+        val chatAnaB = "wa:" + "f1".repeat(32)
+        val chatAnaA1 = "wa:" + "f2".repeat(32)
+        val chatAnaA2 = "wa:" + "f3".repeat(32)
+        val chatBeto1 = "wa:" + "f4".repeat(32)
+        val mensagensLocais = FakeMessagingAdapter()
+        var relogio = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
+        val zona = ZoneId.of("America/Sao_Paulo")
+        val proc = OperationalMessageProcessor(db, mensagensLocais, { true }, now = { relogio })
+        val imp = ContatosImportacao(db, fonte, agora = { relogio }, novoId = { "hom-var-${++sequencia}" })
+        val acoes = ClientesAcoes(db)
+
+        // 1. Ana A (dois números, nunca escreveu) é bloqueada pelos contatos -> marcador com varios: e sem junto:.
+        val anaA = contato("k-ana-a", "Ana", "(34) 99100-0001", "(34) 99100-0002")
+        val mAnaA = preBlockId(anaA.chave)
+        fonte.leitura = lidos(listOf(anaA))
+        recibo(runBlocking { imp.gravar(daTela(listOf(anaA), cliqueBloquear(anaA))) })
+        assertNotNull(runBlocking { dao.messagingBinding(mAnaA) })
+        assertEquals(1, runBlocking { dao.inboundEventCount(variosEventKey(mAnaA)) })
+
+        // Ana B (outra pessoa) tem conversa bloqueada à mão com o mesmo nome e aparece na mesma linha da tela.
+        relogio += 5_000L
+        runBlocking { dao.saveMessagingBinding(conversa(chatAnaB, "Ana", bloqueada = true).copy(lastSeenAt = relogio - 1_000L)) }
+        val modeloAna = runBlocking {
+            montarClientes(
+                clients = clientes.allClients(),
+                bindings = clientes.allMessagingBindings(),
+                sessions = emptyList(),
+                appointments = emptyList(),
+                now = relogio,
+                zone = zona,
+                filtro = FiltroClientes.BLOQUEADOS,
+            )
+        }
+        assertEquals(1, modeloAna.bloqueados)
+        val detalheAnaB = runBlocking {
+            montarDetalhe(modeloAna.linhas.single(), clientes.allClients(), clientes.allMessagingBindings(), emptyList(), emptyList(), relogio, zona, RoboAgora.RESPONDE)
+        }
+
+        // 2. Desbloquear Ana B solta apenas Ana B e mantém o marcador da Ana A com aviso.
+        relogio += 5_000L
+        assertEquals(1, runBlocking { acoes.desbloquear(detalheAnaB.desbloquearConversaIds, relogio) })
+        assertFalse(runBlocking { dao.messagingBinding(chatAnaB) }!!.blocked)
+        assertNotNull("o bloqueio pelos contatos da Ana A tem de ficar", runBlocking { dao.messagingBinding(mAnaA) })
+        assertEquals(1, runBlocking { dao.inboundEventCount(variosEventKey(mAnaA)) })
+        assertTrue(runBlocking { acoes.marcadorQueFicou(detalheAnaB.desbloquearConversaIds) })
+
+        // 3. Ana A escreve pelo 1º número: nasce bloqueada pelo marcador com varios: e grava junto:.
+        relogio += 5_000L
+        assertNull(
+            runBlocking {
+                proc.process(OperationalBatch(chatAnaA1, OperationalIdentitySource.SHORTCUT, "Ana", listOf(OperationalEvent("ev-ana-a1", "Oi", relogio, false))))
+            },
+        )
+        assertTrue(runBlocking { dao.messagingBinding(chatAnaA1) }!!.blocked)
+        assertNotNull(runBlocking { dao.messagingBinding(mAnaA) })
+        assertEquals(1, runBlocking { dao.inboundEventCount(juntoEventKey(mAnaA, chatAnaA1)) })
+        assertTrue("robô ficou calado para Ana A bloqueada", mensagensLocais.sent.isEmpty())
+
+        // 4. Desbloquear à mão a conversa bloqueada pelo marcador solta também o outro número da Ana A.
+        relogio += 5_000L
+        assertEquals(2, runBlocking { acoes.desbloquear(listOf(chatAnaA1, mAnaA), relogio) })
+        assertFalse(runBlocking { dao.messagingBinding(chatAnaA1) }!!.blocked)
+        assertNull(runBlocking { dao.messagingBinding(mAnaA) })
+        assertEquals(0, runBlocking { dao.inboundEventCount(variosEventKey(mAnaA)) })
+        assertEquals(0, runBlocking { dao.inboundEventCount(juntoEventKey(mAnaA, chatAnaA1)) })
+
+        relogio += 5_000L
+        assertEquals(
+            SendResult.Sent,
+            runBlocking {
+                proc.process(OperationalBatch(chatAnaA2, OperationalIdentitySource.SHORTCUT, "Ana", listOf(OperationalEvent("ev-ana-a2", "Oi 2º número", relogio, false))))
+            },
+        )
+        assertFalse("o 2º número também foi liberado", runBlocking { dao.messagingBinding(chatAnaA2) }!!.blocked)
+        assertEquals(1, mensagensLocais.sent.size)
+
+        // 5. Desfazer da importação também limpa junto: quando o marcador com varios: já bloqueou um número.
+        relogio += 5_000L
+        val beto = contato("k-beto-desfazer", "Beto", "(34) 99200-0001", "(34) 99200-0002")
+        val mBeto = preBlockId(beto.chave)
+        fonte.leitura = lidos(listOf(beto))
+        val reciboBeto = recibo(runBlocking { imp.gravar(daTela(listOf(beto), cliqueBloquear(beto))) })
+        relogio += 5_000L
+        assertNull(
+            runBlocking {
+                proc.process(OperationalBatch(chatBeto1, OperationalIdentitySource.SHORTCUT, "Beto", listOf(OperationalEvent("ev-beto-1", "Oi", relogio, false))))
+            },
+        )
+        assertEquals(1, runBlocking { dao.inboundEventCount(juntoEventKey(mBeto, chatBeto1)) })
+        val efeitoBeto = (runBlocking { imp.desfazer(reciboBeto) } as ResultadoDesfazer.Desfeito).efeito
+        assertEquals(listOf("Beto"), efeitoBeto.desbloqueados)
+        assertFalse(runBlocking { dao.messagingBinding(chatBeto1) }!!.blocked)
+        assertNull(runBlocking { dao.messagingBinding(mBeto) })
+        assertEquals(0, runBlocking { dao.inboundEventCount(variosEventKey(mBeto)) })
+        assertEquals(0, runBlocking { dao.inboundEventCount(juntoEventKey(mBeto, chatBeto1)) })
+    }
 }

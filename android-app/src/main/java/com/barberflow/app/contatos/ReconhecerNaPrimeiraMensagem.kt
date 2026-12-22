@@ -76,9 +76,10 @@ internal fun marcadoEventKey(marcadorId: String): String =
     "$MARCADO_EVENT_PREFIX$marcadorId"
 
 /**
- * A importação bloqueou esta conversa e criou o marcador para outro número do MESMO contato: os dois são a mesma pessoa, e
- * desbloqueá-la à mão solta os dois. Sem esta marca (nem [variosEventKey]), o marcador pode ser de um homônimo e fica. É apagada
- * com o marcador, acompanha a troca de id em `ContatosRenomeSync` e vai na cópia de segurança junto do marcador.
+ * Prova que esta conversa e o marcador são da mesma pessoa: gravada na importação (quando o marcador nasce junto das
+ * conversas bloqueadas) e quando um marcador com [variosEventKey] bloqueia uma conversa e continua ativo. Sem esta marca, o
+ * marcador pode ser de um homônimo e fica ao desbloquear a conversa à mão. É apagada com o marcador, acompanha a troca de id
+ * em `ContatosRenomeSync` e vai na cópia de segurança junto do marcador.
  */
 internal fun juntoEventKey(marcadorId: String, conversationId: String): String =
     "${juntoPrefixo(marcadorId)}$conversationId"
@@ -217,6 +218,9 @@ internal suspend fun reconhecerNaPrimeiraMensagem(
             if (dao.inboundEventCount(variosEventKey(marcador.conversationId)) == 0) {
                 clientes.deleteMessagingBinding(marcador.conversationId)
                 apagarMarcasDoMarcador(dao, marcador.conversationId)
+            } else {
+                // O marcador continua para outros números: registra que esta conversa foi bloqueada por ele.
+                dao.insertEvent(InboundEventEntity(juntoEventKey(marcador.conversationId, id), now))
             }
         }
         if (atual != null) {
@@ -318,6 +322,8 @@ internal suspend fun bloquearAoMudarRotulo(
         if (dao.inboundEventCount(variosEventKey(consumido.conversationId)) == 0) {
             clientes.deleteMessagingBinding(consumido.conversationId)
             apagarMarcasDoMarcador(dao, consumido.conversationId)
+        } else {
+            dao.insertEvent(InboundEventEntity(juntoEventKey(consumido.conversationId, atual.conversationId), now))
         }
     } else {
         if (clienteDaConversa != null && !clienteDaConversa.ehProvisorioDoRobo() &&

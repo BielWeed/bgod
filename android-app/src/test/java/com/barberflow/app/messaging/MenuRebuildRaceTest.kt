@@ -1533,4 +1533,58 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         clientSays("lzb5", "03", 31, chatId = chatB)
         assertEquals("HUMAN", db.dao().conversation(chatB)?.step)
     }
+
+    @Test fun `three separate batches 1 then 2 then 1 with first two deferred send one service list and next number selects`() = runBlocking {
+        db.dao().saveService(ServiceEntity("beard", "Barba", 20, 2500))
+        clientSays("ts0", "oi", 0)
+        assertEquals("MAIN", MenuSnapshot.read(db.menus().get(chat))?.kind)
+        val before = sent().size
+
+        // 1º lote ("1") após menu principal com envio adiado: enfileira lista de serviços sem enviar.
+        var snapshotValid1 = true
+        t = clock + 1 * 60_000L
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid1 = false },
+                snapshotCurrent = { snapshotValid1 },
+            ).process(batch(event("ts1", "1", t))),
+        )
+        assertEquals("PENDING", db.dao().outboxMessage("reply:ts1")?.state)
+        assertEquals("SERVICE", db.dao().conversation(chat)?.step)
+        assertNull(db.dao().conversation(chat)?.service)
+        assertEquals(before, sent().size)
+
+        // 2º lote separado ("2") também com envio adiado: cancela o anterior e remonta a lista sem escolher serviço.
+        var snapshotValid2 = true
+        t = clock + 2 * 60_000L
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid2 = false },
+                snapshotCurrent = { snapshotValid2 },
+            ).process(batch(event("ts2", "2", t))),
+        )
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:ts1")?.state)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:ts2")?.state)
+        assertEquals("SERVICE", db.dao().conversation(chat)?.step)
+        assertNull("2 em lote separado com lista pendente nao escolhe servico", db.dao().conversation(chat)?.service)
+        assertEquals(before, sent().size)
+
+        // 3º lote separado ("1") agora envia: sai UMA lista de serviços só, sem serviço escolhido.
+        t = clock + 3 * 60_000L
+        assertEquals(SendResult.Sent, proc().process(batch(event("ts3", "1", t))))
+        assertEquals("SERVICE", db.dao().conversation(chat)?.step)
+        assertNull("1 no 3o lote enquanto a lista remontada nao tinha saido nao escolhe servico", db.dao().conversation(chat)?.service)
+        assertEquals(0, bindings.get(chat)?.invalidStreak)
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:ts1")?.state)
+        assertEquals("SENT", db.dao().outboxMessage("reply:ts2")?.state)
+        assertNull(db.dao().outboxMessage("reply:ts3"))
+        assertEquals("uma lista de servicos so", before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Barba"))
+        assertTrue(sent().last(), sent().last().contains("2️⃣ Corte"))
+
+        // O número seguinte, depois de a lista sair, escolhe o serviço normalmente.
+        clientSays("ts4", "2", 4)
+        assertEquals("PROFESSIONAL", db.dao().conversation(chat)?.step)
+        assertEquals("cut", db.dao().conversation(chat)?.service)
+    }
 }
