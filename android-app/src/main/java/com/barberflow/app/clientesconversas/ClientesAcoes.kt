@@ -11,6 +11,7 @@ import com.barberflow.app.contatos.isMatchableLabel
 import com.barberflow.app.contatos.marcadoEventKey
 import com.barberflow.app.contatos.preBlockId
 import com.barberflow.app.contatos.soltaEventKey
+import com.barberflow.app.contatos.variosEventKey
 import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.AppointmentEntity
@@ -192,7 +193,8 @@ class ClientesAcoes(
             val unicos = ids.distinct()
             val linhas = unicos.mapNotNull { id -> dao.messagingBinding(id)?.takeIf { it.blocked } }
             val protegidos = if (unicos.size > 1 && linhas.any { isContactPreBlock(it) }) {
-                marcadoresComOutroBloqueado(linhas, unicos.toHashSet())
+                marcadoresComOutroBloqueado(linhas, unicos.toHashSet()) +
+                    if (marcarSolta) marcadoresTalvezDeOutraPessoa(linhas) else emptySet()
             } else {
                 emptySet()
             }
@@ -242,6 +244,28 @@ class ClientesAcoes(
         }
         return candidatos.mapNotNullTo(HashSet()) { (id, chave) -> id.takeIf { chave in chavesOutrasBloqueadas } }
     }
+
+    /**
+     * Desbloquear à mão uma conversa que divide a linha com um marcador só apaga o marcador quando ele traz a marca de contato com
+     * vários números ([variosEventKey]). Sem ela, ninguém sabe se o bloqueio pedido pelos contatos é desta pessoa ou de outra com o
+     * mesmo nome: ele fica (a conversa solta não volta a ser bloqueada por ele) e a tela avisa ([marcadorQueFicou]).
+     */
+    private suspend fun marcadoresTalvezDeOutraPessoa(linhas: List<MessagingBindingEntity>): Set<String> {
+        val chavesDasConversas = linhas.filter { !isContactPreBlock(it) && isMatchableLabel(it.displayLabel) }
+            .mapTo(HashSet()) { contactNameKey(it.displayLabel) }
+        val ficam = HashSet<String>()
+        for (marcador in linhas) {
+            if (!isContactPreBlock(marcador) || contactNameKey(marcador.displayLabel) !in chavesDasConversas) continue
+            val dono = marcador.clientId?.let { dao.client(it) }
+            if (dono != null && !dono.ehProvisorioDoRobo()) continue
+            if (dao.inboundEventCount(variosEventKey(marcador.conversationId)) == 0) ficam += marcador.conversationId
+        }
+        return ficam
+    }
+
+    /** Depois de [desbloquear] as linhas [ids]: algum marcador delas continua bloqueando quem ainda não escreveu? */
+    internal suspend fun marcadorQueFicou(ids: List<String>): Boolean =
+        ids.any { id -> dao.messagingBinding(id)?.let { isContactPreBlock(it) } == true }
 
     /** Pode remover? Leitura só; [removerCliente] confere de novo dentro da transação. */
     internal suspend fun podeRemover(clientId: String, now: Long): PodeRemover = db.withTransaction { checar(clientId, now) }
