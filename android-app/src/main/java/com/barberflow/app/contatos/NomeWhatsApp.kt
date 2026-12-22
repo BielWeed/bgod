@@ -45,6 +45,12 @@ internal fun contactDisplayName(raw: String): String {
 internal fun contactNameKey(raw: String): String =
     Normalizer.normalize(contactDisplayName(raw).lowercase(CONTATOS_LOCALE), Normalizer.Form.NFC)
 
+private fun textoPareceTelefone(shown: String): Boolean =
+    shown.any { it.isDigit() } && shown.all { it.isDigit() || it in "+-(). " }
+
+/** O rótulo tem cara de número de telefone (só dígitos e sinais comuns de máscara)? */
+internal fun pareceRotuloDeTelefone(raw: String): Boolean = textoPareceTelefone(contactDisplayName(raw))
+
 /**
  * Se este nome serve para reconhecer alguém. Nunca serve: vazio, "Conversa" (o rótulo que o app inventa), um nome que
  * começa com "~" (o WhatsApp mostra assim quem NÃO está nos contatos) e um rótulo com cara de número de telefone.
@@ -53,8 +59,7 @@ internal fun isMatchableLabel(raw: String): Boolean {
     val shown = contactDisplayName(raw)
     if (shown.isEmpty() || shown.startsWith("~")) return false
     if (shown.lowercase(CONTATOS_LOCALE) == "conversa") return false
-    val pareceTelefone = shown.any { it.isDigit() } && shown.all { it.isDigit() || it in "+-(). " }
-    return !pareceTelefone
+    return !textoPareceTelefone(shown)
 }
 
 /** De onde veio o cliente. Vive em `clients.source` (texto livre que já existe) e volta inteiro na cópia de segurança. */

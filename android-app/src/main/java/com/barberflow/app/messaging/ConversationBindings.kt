@@ -1,6 +1,7 @@
 package com.barberflow.app.messaging
 
 import com.barberflow.app.contatos.LeituraContatos
+import com.barberflow.app.contatos.bloquearAoMudarRotulo
 import com.barberflow.app.contatos.devolvidaEventKey
 import com.barberflow.app.contatos.ehConversaReconhecivel
 import com.barberflow.app.contatos.lerAgendaParaReconhecer
@@ -96,6 +97,9 @@ class ConversationBindings(
             current.displayLabel
         } else {
             incomingLabel
+        }
+        if (current != null && !current.blocked && bloquearAoMudarRotulo(db, current, preservedLabel, now)) {
+            return@withTransaction
         }
         val updated = current?.copy(displayLabel = preservedLabel, lastSeenAt = now)
             ?: ConversationBinding(

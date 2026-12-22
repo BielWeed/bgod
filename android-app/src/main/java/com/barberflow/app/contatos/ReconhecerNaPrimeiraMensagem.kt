@@ -164,6 +164,52 @@ internal suspend fun reconhecerNaPrimeiraMensagem(
 }
 
 /**
+ * Conversa já conhecida e não bloqueada cujo rótulo MUDA de chave ([contactNameKey]) para um nome que serve
+ * ([isMatchableLabel]) e que tem marcador de "bloquear antes de escrever" (por exemplo: um número não salvo escreveu,
+ * foi salvo e bloqueado, ou o contato foi renomeado e bloqueado antes da próxima mensagem).
+ *
+ * Aplica o bloqueio na mesma transação do chamador com a mesma limpeza de `ConversationBindings.block` (fila de saída,
+ * sessão, menu). A conversa mantém o próprio `clientId`, seja qual for (nunca pega o do marcador). Só UM marcador sem
+ * cliente ou do mesmo cliente da conversa é consumido; marcador de outro cliente fica. Só age na MUDANÇA da chave: com
+ * o rótulo igual nada roda, senão desbloquear pela tela seria desfeito na próxima mensagem.
+ */
+internal suspend fun bloquearAoMudarRotulo(
+    db: AppDatabase,
+    atual: MessagingBindingEntity,
+    novoRotulo: String,
+    now: Long,
+): Boolean {
+    if (atual.blocked) return false
+    val mostrado = novoRotulo.take(ROTULO_MAX)
+    if (!isMatchableLabel(mostrado)) return false
+    val keyNova = contactNameKey(mostrado)
+    if (keyNova == contactNameKey(atual.displayLabel)) return false
+    val clientes = db.clientesDao()
+    val marcadores = clientes.contactPreBlocks().filter { contactNameKey(it.displayLabel) == keyNova }
+    if (marcadores.isEmpty()) return false
+    val consumido = marcadores.firstOrNull { atual.clientId != null && it.clientId == atual.clientId }
+        ?: marcadores.firstOrNull { it.clientId == null }
+    if (consumido != null) clientes.deleteMessagingBinding(consumido.conversationId)
+    val dao = db.dao()
+    val id = atual.conversationId
+    dao.cancelPendingOutbox(id)
+    dao.deleteConversation(id)
+    db.menus().delete(id)
+    dao.saveMessagingBinding(
+        atual.copy(
+            displayLabel = mostrado,
+            paused = true,
+            blocked = true,
+            invalidStreak = 0,
+            pausedAt = 0L,
+            // Conversa de verdade sempre tem hora (hora zero é o que marca um marcador).
+            lastSeenAt = now.coerceAtLeast(1L),
+        ),
+    )
+    return true
+}
+
+/**
  * O único cliente trazido dos contatos cujo nome no WhatsApp ou apelido tem a [chave], desde que ainda não tenha conversa
  * nenhuma (ativa, bloqueada ou marcador de bloqueio: quem já tem não é "primeira mensagem"). Dois clientes com o mesmo nome (ou o
  * nome de um igual ao apelido do outro): nenhum, porque ligar errado mostraria o horário de um ao outro.

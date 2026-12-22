@@ -339,12 +339,16 @@ internal class ContatosImportacao(
 
         private lateinit var todosClientes: List<ClientEntity>
         private lateinit var conversas: List<MessagingBindingEntity>
+        /** Conversas reais (não marcadores) cujo rótulo tem cara de telefone com DDD, ordenadas por id. */
+        private lateinit var conversasPorTelefone: List<Pair<MessagingBindingEntity, NumeroContato>>
         private lateinit var porChave: Map<String, ContatoReconhecido>
         private lateinit var chavesRepetidas: Set<String>
 
         /** Os contatos com conversa de verdade (e, entre eles, os números de quem tem provisório; ver [provisorioDoMesmoTelefone]). */
         private lateinit var comConversa: List<ContatoReconhecido>
         private val telefonesComProvisorio = TelefonesVistos()
+        /** Contatos válidos marcados (Cliente ou Bloquear) nesta importação, únicos pela chave do contato. */
+        private val contatosMarcados = ArrayList<ContatoCelular>()
         /** Chaves dos contatos marcados Bloquear (e válidos na leitura de agora) nesta importação. */
         private val chavesParaBloquear = HashSet<String>()
         /** Conversas ligadas a um cliente novo nesta importação: não entram na exceção de bloqueio por conversa própria. */
@@ -355,6 +359,14 @@ internal class ContatosImportacao(
         suspend fun executar(): ReciboImportacao {
             todosClientes = clientes.allClients()
             conversas = clientes.allMessagingBindings()
+            conversasPorTelefone = conversas.mapNotNull { conversa ->
+                if (isContactPreBlock(conversa)) return@mapNotNull null
+                val limpo = contactDisplayName(conversa.displayLabel)
+                if (!pareceRotuloDeTelefone(limpo)) return@mapNotNull null
+                val numero = NumeroContato(limpo, null, 0, null)
+                if (!numero.temDdd()) return@mapNotNull null
+                conversa to numero
+            }.sortedBy { it.first.conversationId }
             val lista = reconhecerContatos(contatos, todosClientes, conversas)
             porChave = lista.associateBy { it.chave }
             chavesRepetidas = lista.groupingBy { it.chave }.eachCount().filterValues { it > 1 }.keys
@@ -374,6 +386,7 @@ internal class ContatosImportacao(
                 if (!vistosBloquear.add(pedido.chave)) continue
                 val atual = porChave[pedido.chave] ?: continue
                 if (pedido.chave in chavesRepetidas || contactNameKey(atual.contato.nome) != contactNameKey(pedido.contato.nome)) continue
+                contatosMarcados += atual.contato
                 if (escolha.tipo == TipoEscolha.BLOQUEAR) chavesParaBloquear += pedido.chave
             }
             val vistos = HashSet<String>()
@@ -629,7 +642,7 @@ internal class ContatosImportacao(
             if (atual.nomeRepetido) return pular(nome, MotivoPulo.NOME_REPETIDO)
             val rotulo = rotuloGravado(nome)
             if (!isMatchableLabel(rotulo)) return pular(nome, MotivoPulo.NOME_NAO_SERVE)
-            val reais = conversasDoNome(nome)
+            val reais = conversasParaBloquear(contato)
             if (reais.isEmpty()) {
                 val id = preBlockId(contato.chave)
                 if (dao.messagingBinding(id) != null || marcadorDoNome(nome)) return pular(nome, MotivoPulo.TEM_MARCADOR)
@@ -657,13 +670,41 @@ internal class ContatosImportacao(
         }
 
         /**
+         * O [numero] pode ser usado para achar conversas com rótulo de telefone ao bloquear? Só com DDD, e só quando nenhum
+         * outro contato marcado nesta importação tem esse mesmo número — salvo se todos os marcados com esse número são a
+         * mesma pessoa (mesmo nome e [saoMesmaPessoa]).
+         */
+        private fun telefoneSemConflitoNosMarcados(numero: NumeroContato): Boolean {
+            if (!numero.temDdd()) return false
+            val comONumero = contatosMarcados.filter { marcado -> marcado.numeros.any { mesmoTelefone(it, numero) } }
+            if (comONumero.size <= 1) return true
+            return comONumero.map { contactNameKey(it.nome) }.distinct().size == 1 && saoMesmaPessoa(comONumero)
+        }
+
+        /**
+         * As conversas reais (não marcadores) que o bloqueio deste contato alcança: as com o nome dele e as cujo rótulo tem
+         * cara de telefone igual a um número dele com DDD dos dois lados ([mesmoTelefoneSemDuvidaDeDdd]), sem conflito entre
+         * contatos marcados que não sejam a mesma pessoa.
+         */
+        private fun conversasParaBloquear(contato: ContatoCelular): List<MessagingBindingEntity> {
+            val peloNome = conversasDoNome(contato.nome)
+            val numerosValidos = contato.numeros.filter { telefoneSemConflitoNosMarcados(it) }
+            if (numerosValidos.isEmpty() || conversasPorTelefone.isEmpty()) return peloNome
+            val peloTelefone = conversasPorTelefone.mapNotNull { (conversa, numeroDoRotulo) ->
+                conversa.takeIf { numerosValidos.any { n -> mesmoTelefoneSemDuvidaDeDdd(n, numeroDoRotulo) } }
+            }
+            if (peloTelefone.isEmpty()) return peloNome
+            return (peloNome + peloTelefone).distinctBy { it.conversationId }.sortedBy { it.conversationId }
+        }
+
+        /**
          * Este contato tem conversa real aberta (não marcador) que não foi ligada a um cliente nesta importação nem pertence a
          * um cliente confirmado? Com nome repetido não há conversa própria, e se a mesma pessoa (mesmo nome) virou cliente nesta
          * importação a conversa é dela: Cliente vence Bloquear.
          */
         private suspend fun temConversaPropriaAberta(atual: ContatoReconhecido): Boolean {
             if (atual.nomeRepetido || contactNameKey(atual.contato.nome) in nomesQueViraramCliente) return false
-            val abertas = conversasDoNome(atual.contato.nome)
+            val abertas = conversasParaBloquear(atual.contato)
                 .mapNotNull { dao.messagingBinding(it.conversationId) }
                 .filter { !isContactPreBlock(it) && !it.blocked }
             if (abertas.isEmpty()) return false
