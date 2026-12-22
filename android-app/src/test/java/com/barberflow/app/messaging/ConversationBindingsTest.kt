@@ -1132,4 +1132,61 @@ class ConversationBindingsTest {
         assertEquals(0, db.dao().inboundEventCount(juntoEventKey(mAna, id)))
         assertEquals(0, db.dao().inboundEventCount(juntoEventKey(mAna, other)))
     }
+
+    @Test fun `future pausedAt and lastSeenAt beyond tolerance expire and pull back while small skew stays intact`() = runBlocking {
+        val now = 1_700_000_000_000L
+        val farAhead = now + 3 * 60 * 60_000L
+        val smallAhead = now + 5 * 60_000L
+
+        // 1) lastSeenAt horas no futuro não trava observe; pequeno adiantamento (5 min) continua ignorando.
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = id,
+                displayLabel = "Antigo",
+                clientId = "c1",
+                paused = false,
+                lastSeenAt = farAhead,
+                automationSince = now - 10_000L,
+                lastProcessedAt = now - 10_000L,
+            ),
+        )
+        bindings.observe(id, "Renato Novo", now)
+        val afterObserve = requireNotNull(bindings.get(id))
+        assertEquals("Renato Novo", afterObserve.displayLabel)
+        assertEquals(now, afterObserve.lastSeenAt)
+
+        db.dao().saveMessagingBinding(afterObserve.copy(lastSeenAt = smallAhead))
+        bindings.observe(id, "Ignorado por pequeno skew", now)
+        assertEquals("Renato Novo", bindings.get(id)!!.displayLabel)
+        assertEquals(smallAhead, bindings.get(id)!!.lastSeenAt)
+
+        // 2) pausedAt horas no futuro expira em pauseExpired e autoResumeIfExpired puxa marcas futuras abaixo de now.
+        val futurePaused = MessagingBindingEntity(
+            conversationId = id,
+            displayLabel = "Renato Novo",
+            clientId = "c1",
+            paused = true,
+            lastSeenAt = farAhead,
+            automationSince = farAhead,
+            lastProcessedAt = farAhead,
+            pausedAt = farAhead,
+        )
+        assertTrue(pauseExpired(futurePaused, now))
+        assertFalse("pequeno adiantamento (5 min) mantém pausa", pauseExpired(futurePaused.copy(pausedAt = smallAhead), now))
+        assertFalse("bloqueada nunca expira mesmo com pausedAt futuro", pauseExpired(futurePaused.copy(blocked = true), now))
+        val humanSession = ConversationSessionEntity(id, "c1", "HUMAN", null, null, null, null, false, now, "bk-fut")
+        assertFalse(
+            "pedido HUMAN sem resposta pausado por limite nunca expira mesmo com pausedAt futuro",
+            pauseExpired(futurePaused.copy(invalidStreak = OperationalMessageProcessor.LOOP_BREAKER_LIMIT), now, humanSession),
+        )
+
+        db.dao().saveMessagingBinding(futurePaused)
+        assertTrue(bindings.autoResumeIfExpired(id, now))
+        val resumed = requireNotNull(bindings.get(id))
+        assertFalse(resumed.paused)
+        assertEquals(0L, resumed.pausedAt)
+        assertTrue("mensagem nova (now - 1s) deve passar pela nova geração", now - 1_000L > resumed.automationSince)
+        assertTrue("mensagem nova (now - 1s) deve passar por lastProcessedAt", now - 1_000L > resumed.lastProcessedAt)
+        assertTrue("mensagem antiga (> 5 min) segue abaixo da marca puxada", now - 6 * 60_000L <= resumed.automationSince)
+    }
 }
