@@ -663,6 +663,7 @@ internal class ContatosImportacao(
             if (reais.isEmpty()) {
                 val id = preBlockId(contato.chave)
                 if (atual.marcadorId != null || dao.messagingBinding(id) != null || marcadorDoNome(nome)) {
+                    renovarMarcadores(nome, listOfNotNull(atual.marcadorId, id))
                     return pular(nome, MotivoPulo.TEM_MARCADOR)
                 }
                 gravarMarcador(id, rotulo, contato, variosNumeros = numerosDistintos(contato).size > 1)
@@ -688,7 +689,11 @@ internal class ContatosImportacao(
                 val faltando = numerosSemConversaAlcancada(contato, reais)
                 val faltaOutroNumero = faltando > 0 &&
                     atual.marcadorId == null && dao.messagingBinding(id) == null && !marcadorDoNome(nome)
-                if (faltaOutroNumero) gravarMarcador(id, rotulo, contato, variosNumeros = faltando > 1)
+                if (faltaOutroNumero) {
+                    gravarMarcador(id, rotulo, contato, variosNumeros = faltando > 1)
+                } else {
+                    renovarMarcadores(nome, listOfNotNull(atual.marcadorId, id))
+                }
                 val mudou = fotosDoContato.isNotEmpty() || faltaOutroNumero
                 if (mudou) {
                     if (jaBloqueadas.isNotEmpty()) jaBloqueadasPorNome[nome] = jaBloqueadas
@@ -711,7 +716,18 @@ internal class ContatosImportacao(
             } else {
                 dao.deleteInboundEvent(variosEventKey(id))
             }
+            gravarMarcaComHora(dao, marcadoEventKey(id), agoraMs)
             marcadores += MarcadorGravado(id, contato.nome, umNumeroSo = numerosDistintos(contato).size <= 1)
+        }
+
+        /** O dono pediu o bloqueio de novo e o marcador já existia: vale a hora de agora, mais nova que qualquer desbloqueio à mão. */
+        private suspend fun renovarMarcadores(nome: String, ids: List<String>) {
+            val chavesDoNome = chavesDoMarcador(nome)
+            val doNome = conversas.filter { isContactPreBlock(it) && contactNameKey(it.displayLabel) in chavesDoNome }
+            for (id in (ids + doNome.map { it.conversationId }).distinct()) {
+                val marcador = dao.messagingBinding(id) ?: continue
+                if (isContactPreBlock(marcador)) gravarMarcaComHora(dao, marcadoEventKey(id), agoraMs)
+            }
         }
 
         private fun numerosDistintos(contato: ContatoCelular): List<NumeroContato> {

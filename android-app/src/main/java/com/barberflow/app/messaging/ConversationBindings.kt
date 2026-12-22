@@ -4,6 +4,7 @@ import com.barberflow.app.contatos.LeituraContatos
 import com.barberflow.app.contatos.bloquearAoMudarRotulo
 import com.barberflow.app.contatos.devolvidaEventKey
 import com.barberflow.app.contatos.ehConversaReconhecivel
+import com.barberflow.app.contatos.gravarMarcaComHora
 import com.barberflow.app.contatos.isContactPreBlock
 import com.barberflow.app.contatos.lerAgendaParaReconhecer
 import com.barberflow.app.contatos.reconhecerNaPrimeiraMensagem
@@ -312,7 +313,7 @@ class ConversationBindings(
             ),
         )
         if (marcarSolta && current.blocked && !isContactPreBlock(current)) {
-            db.dao().insertEvent(InboundEventEntity(soltaEventKey(id), now))
+            gravarMarcaComHora(db.dao(), soltaEventKey(id), now)
         }
         true
     }

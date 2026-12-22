@@ -1,12 +1,14 @@
 package com.barberflow.app.clientesconversas
 
 import androidx.room.withTransaction
+import com.barberflow.app.contatos.apagarMarcasDoMarcador
 import com.barberflow.app.contatos.contactDisplayName
 import com.barberflow.app.contatos.contactNameKey
+import com.barberflow.app.contatos.gravarMarcaComHora
 import com.barberflow.app.contatos.isContactPreBlock
 import com.barberflow.app.contatos.isMatchableLabel
+import com.barberflow.app.contatos.marcadoEventKey
 import com.barberflow.app.contatos.preBlockId
-import com.barberflow.app.contatos.variosEventKey
 import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.AppointmentEntity
@@ -190,7 +192,7 @@ class ClientesAcoes(
                 val id = binding.conversationId
                 if (isContactPreBlock(binding)) {
                     if (id !in protegidos && clientes.deleteMessagingBinding(id) == 1) {
-                        dao.deleteInboundEvent(variosEventKey(id))
+                        apagarMarcasDoMarcador(dao, id)
                         feitos++
                     }
                 } else {
@@ -288,7 +290,7 @@ class ClientesAcoes(
      * Recusa cliente que não existe e nome que o robô nunca reconheceria (telefone, "~", "Conversa", vazio).
      * Repetir é seguro: o mesmo id grava a mesma linha.
      */
-    internal suspend fun preBloquearCliente(clientId: String, nomeWhatsApp: String): Boolean {
+    internal suspend fun preBloquearCliente(clientId: String, nomeWhatsApp: String, now: Long = System.currentTimeMillis()): Boolean {
         val rotulo = contactDisplayName(nomeWhatsApp).take(120)
         if (!isMatchableLabel(rotulo)) return false
         return db.withTransaction {
@@ -302,6 +304,7 @@ class ClientesAcoes(
                     blocked = true, pausedAt = 0L,
                 ),
             )
+            gravarMarcaComHora(dao, marcadoEventKey(id), now)
             true
         }
     }
@@ -311,7 +314,7 @@ class ClientesAcoes(
         val binding = dao.messagingBinding(id) ?: return@withTransaction false
         if (!isContactPreBlock(binding)) return@withTransaction false
         if (clientes.deleteMessagingBinding(id) != 1) return@withTransaction false
-        dao.deleteInboundEvent(variosEventKey(id))
+        apagarMarcasDoMarcador(dao, id)
         true
     }
 

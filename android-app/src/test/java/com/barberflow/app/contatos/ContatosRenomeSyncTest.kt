@@ -806,6 +806,7 @@ class ContatosRenomeSyncTest {
         val novoId = preBlockId("k-carlos-novo")
         dao.saveMessagingBinding(marcador(velhoId, "Carlos", "c-carlos"))
         dao.insertEvent(InboundEventEntity(variosEventKey(velhoId), 100L))
+        dao.insertEvent(InboundEventEntity(marcadoEventKey(velhoId), 150L))
         val leituraCarlos = lidos(contato("k-carlos-novo", "Carlos Silva", "(34) 99877-1203", "(34) 98888-1111"))
 
         db.openHelper.writableDatabase.execSQL(
@@ -825,6 +826,8 @@ class ContatosRenomeSyncTest {
         assertEquals("Carlos Silva", dao.messagingBinding(novoId)!!.displayLabel)
         assertEquals("varios: antigo é removido", 0, dao.inboundEventCount(variosEventKey(velhoId)))
         assertEquals("varios: acompanha o novo id do marcador", 1, dao.inboundEventCount(variosEventKey(novoId)))
+        assertEquals("a hora do bloqueio também", 150L, dao.inboundEventAt(marcadoEventKey(novoId)))
+        assertNull(dao.inboundEventAt(marcadoEventKey(velhoId)))
 
         // Parte 2: fusão com marcador já existente no novo id preserva a marca varios:.
         dao.saveClient(ClientEntity("c-diego", "Diego", "(34) 99811-2020"))
@@ -833,6 +836,8 @@ class ContatosRenomeSyncTest {
         dao.saveMessagingBinding(marcador(velhoDiego, "Diego", "c-diego"))
         dao.saveMessagingBinding(marcador(novoDiego, "Diego", null))
         dao.insertEvent(InboundEventEntity(variosEventKey(velhoDiego), 200L))
+        dao.insertEvent(InboundEventEntity(marcadoEventKey(velhoDiego), 300L))
+        dao.insertEvent(InboundEventEntity(marcadoEventKey(novoDiego), 250L))
 
         val r2 = concluido(sincronizar(lidos(contato("k-diego-novo", "Diego", "(34) 99811-2020", "(34) 97777-3333"))))
         assertEquals(1, r2.marcadoresAtualizados)
@@ -840,5 +845,6 @@ class ContatosRenomeSyncTest {
         assertEquals("c-diego", dao.messagingBinding(novoDiego)!!.clientId)
         assertEquals(0, dao.inboundEventCount(variosEventKey(velhoDiego)))
         assertEquals("varios: acompanha a fusão para o marcador sobrevivente", 1, dao.inboundEventCount(variosEventKey(novoDiego)))
+        assertEquals("na fusão fica a hora mais nova", 300L, dao.inboundEventAt(marcadoEventKey(novoDiego)))
     }
 }

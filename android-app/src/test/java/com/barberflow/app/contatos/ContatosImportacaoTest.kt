@@ -3841,4 +3841,98 @@ class ContatosImportacaoTest {
         assertTrue(runBlocking { dao.messagingBinding(chatB) }!!.blocked)
         assertEquals("Tiago continua bloqueado. Desbloqueie em Clientes.", ContatosTextos.desfeitoTexto(efeito2))
     }
+
+    // ------------------------------------------------------------------ vence a escolha mais nova do dono
+
+    @Test
+    fun `blocking again after an old manual unblock wins even when the conversation was pruned`() {
+        configurarRobo()
+        val chat1 = "wa:" + "a1".repeat(32)
+        val mensagensLocais = FakeMessagingAdapter()
+        var relogio = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
+        val proc = OperationalMessageProcessor(db, mensagensLocais, { true }, now = { relogio })
+        val imp = ContatosImportacao(db, fonte, agora = { relogio }, novoId = { "nova-${++sequencia}" })
+        val henrique = contato("k-henrique", "Henrique", "(34) 99210-1001")
+        fonte.leitura = lidos(listOf(henrique))
+        fun escreve(chave: String) = runBlocking {
+            proc.process(OperationalBatch(chat1, OperationalIdentitySource.SHORTCUT, "Henrique", listOf(OperationalEvent(chave, "Oi", relogio, false))))
+        }
+
+        // Bloqueia antes de escrever; ele escreve, nasce bloqueado; o dono solta à mão e ele é atendido.
+        recibo(runBlocking { imp.gravar(daTela(listOf(henrique), cliqueBloquear(henrique))) })
+        relogio += 1_000L
+        assertNull(escreve("n1"))
+        relogio += 1_000L
+        assertEquals(1, runBlocking { ClientesAcoes(db).desbloquear(listOf(chat1), relogio) })
+        relogio += 1_000L
+        assertEquals("controle: solto, o robô responde", SendResult.Sent, escreve("n2"))
+        runBlocking { dao.saveMessagingBinding(dao.messagingBinding(chat1)!!.copy(clientId = null)) }
+
+        // Oito dias depois a conversa saiu da lista, e o dono bloqueia de novo pelos contatos.
+        relogio += 8 * 86_400_000L
+        runBlocking { ConversationBindings(db).observe("wa:" + "b1".repeat(32), "Outro", relogio) }
+        assertNull("a conversa foi podada", runBlocking { dao.messagingBinding(chat1) })
+        recibo(runBlocking { imp.gravar(daTela(listOf(henrique), cliqueBloquear(henrique))) })
+        val enviadasAntes = mensagensLocais.sent.size
+        relogio += 1_000L
+        assertNull(escreve("n3"))
+        assertTrue("o bloqueio é a escolha mais nova", runBlocking { dao.messagingBinding(chat1) }!!.blocked)
+        assertEquals("o robô fica calado", enviadasAntes, mensagensLocais.sent.size)
+
+        // E o contrário: soltar outra vez volta a valer, inclusive contra um marcador pedido antes.
+        runBlocking { dao.saveMessagingBinding(marcador(preBlockId("k-outro-henrique"), "Henrique")) }
+        relogio += 1_000L
+        assertTrue(runBlocking { ConversationBindings(db).unblock(chat1, relogio) })
+        relogio += 8 * 86_400_000L
+        runBlocking { ConversationBindings(db).observe("wa:" + "c1".repeat(32), "Mais um", relogio) }
+        assertNull(runBlocking { dao.messagingBinding(chat1) })
+        assertEquals("a hora do desbloqueio é a nova", SendResult.Sent, escreve("n4"))
+        assertFalse(runBlocking { dao.messagingBinding(chat1) }!!.blocked)
+    }
+
+    @Test
+    fun `blocking a contact saved after a manual unblock wins when the unsaved label becomes the name`() {
+        configurarRobo()
+        val chat1 = "wa:" + "d1".repeat(32)
+        val mensagensLocais = FakeMessagingAdapter()
+        var relogio = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
+        val proc = OperationalMessageProcessor(db, mensagensLocais, { true }, now = { relogio })
+        val imp = ContatosImportacao(db, fonte, agora = { relogio }, novoId = { "salvo-${++sequencia}" })
+        runBlocking { dao.saveMessagingBinding(conversa(chat1, "~Rick", bloqueada = true)) }
+        assertTrue(runBlocking { ConversationBindings(db).unblock(chat1, relogio) })
+
+        // Um mês depois ele é salvo como Henrique e bloqueado pelos contatos: a conversa "~Rick" não é alcançada, só nasce o marcador.
+        relogio += 60_000L
+        val henrique = contato("k-henrique", "Henrique", "(34) 99210-1001")
+        fonte.leitura = lidos(listOf(henrique))
+        recibo(runBlocking { imp.gravar(daTela(listOf(henrique), cliqueBloquear(henrique))) })
+        assertFalse(runBlocking { dao.messagingBinding(chat1) }!!.blocked)
+
+        relogio += 1_000L
+        assertNull(
+            runBlocking {
+                proc.process(OperationalBatch(chat1, OperationalIdentitySource.SHORTCUT, "Henrique", listOf(OperationalEvent("s1", "Oi", relogio, false))))
+            },
+        )
+        assertTrue(runBlocking { dao.messagingBinding(chat1) }!!.blocked)
+        assertTrue("o robô fica calado", mensagensLocais.sent.isEmpty())
+        assertEquals("a marca vencida sai", 0, runBlocking { dao.inboundEventCount(soltaEventKey(chat1)) })
+    }
+
+    @Test
+    fun `asking to block again renews the hour of a marker that already existed`() {
+        var relogio = 1_000_000L
+        val imp = ContatosImportacao(db, fonte, agora = { relogio }, novoId = { "renova-${++sequencia}" })
+        val henrique = contato("k-henrique", "Henrique", "(34) 99210-1001")
+        fonte.leitura = lidos(listOf(henrique))
+        val escolhas = daTela(listOf(henrique), cliqueBloquear(henrique))
+        recibo(runBlocking { imp.gravar(escolhas) })
+        val hora = marcadoEventKey(preBlockId(henrique.chave))
+        assertEquals(1_000_000L, runBlocking { dao.inboundEventAt(hora) })
+
+        relogio = 2_000_000L
+        val segundo = recibo(runBlocking { imp.gravar(escolhas) })
+        assertEquals(listOf(LinhaImportacao.Pulado("Henrique", MotivoPulo.TEM_MARCADOR)), segundo.linhas)
+        assertEquals("vale a hora do pedido mais novo", 2_000_000L, runBlocking { dao.inboundEventAt(hora) })
+    }
 }
