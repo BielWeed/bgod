@@ -953,7 +953,9 @@ class ConversationBindingsTest {
                     lastProcessedAt = t0 - 5_000L,
                 ),
             )
-            fonte.leitura = LeituraContatos.Lidos(emptyList(), truncado = true)
+            // O outro Bruno, com o telefone da conversa, foi lido; o do marcador ficou fora do corte.
+            val outroBruno = ContatoCelular(7L, "k-outro-bruno", "Bruno", listOf(NumeroContato("(34) 99877-2222", null, 2, null)))
+            fonte.leitura = LeituraContatos.Lidos(listOf(outroBruno), truncado = true)
 
             bindings.observe(chatTruncado, "Bruno", t0)
 
