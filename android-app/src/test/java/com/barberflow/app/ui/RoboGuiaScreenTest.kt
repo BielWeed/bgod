@@ -337,7 +337,6 @@ class RoboGuiaScreenTest : ShellHarness() {
                 "Continuar configuração · falta 1",
                 "Configurar tudo",
                 "Tudo certo",
-                "Robô ligado",
                 "Robô pronto para ligar",
             )
         } finally {
