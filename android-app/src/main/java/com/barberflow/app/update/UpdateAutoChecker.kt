@@ -201,7 +201,7 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
         editor.apply()
     }
 
-    fun readPendingPermissionReturn(): PendingPermissionReturn? {
+    internal fun readPendingPermissionReturn(): PendingPermissionReturn? {
         val versionCode = prefs.getInt(KEY_PENDING_PERMISSION_VERSION_CODE, -1)
         val requestedAtMs = prefs.getLong(KEY_PENDING_PERMISSION_AT_MS, 0L)
         if (versionCode <= 0 || requestedAtMs <= 0L) return null
