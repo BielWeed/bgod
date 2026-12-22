@@ -168,6 +168,7 @@ internal object ContatosTextos {
     const val CLIENTE_NOVO = "Cliente novo"
     const val AINDA_NAO_ESCREVEU = "Ainda não escreveu"
     const val CONVERSA_LIGADA = "Conversa ligada"
+    fun conversaLigadaDeOutro(nomeNoWhatsApp: String): String = "$CONVERSA_LIGADA. No WhatsApp aparece como $nomeNoWhatsApp."
     const val CONVERSA_NAO_LIGADA = "Conversa não ligada. Abra a conversa em Clientes para ligar."
     const val TELEFONE_COMPLETADO = "Telefone completado no cliente"
     const val BLOQUEADO = "Bloqueado"
@@ -230,13 +231,14 @@ internal object ContatosTextos {
         val saem = efeito.saem
         val desbloqueados = efeito.desbloqueados
         val deixam = efeito.deixamDeSerCliente
-        val saindo = saem.size + deixam.size
+        val deixamComHorario = efeito.deixamDeSerClienteComHorario
+        val saindo = saem.size + deixam.size + deixamComHorario.size
         val contagens = ArrayList<String>(2)
         if (saindo > 0) contagens += if (saindo == 1) "Sai 1 cliente" else "Saem $saindo clientes"
         if (desbloqueados.isNotEmpty()) {
             contagens += if (desbloqueados.size == 1) "1 contato é desbloqueado" else "${desbloqueados.size} contatos são desbloqueados"
         }
-        val frases = ArrayList<String>(5)
+        val frases = ArrayList<String>(6)
         frases += when (contagens.size) {
             0 -> "Ninguém sai nem é desbloqueado."
             1 -> "${contagens[0]}."
@@ -245,6 +247,9 @@ internal object ContatosTextos {
         if (saem.isNotEmpty()) frases += "${listaDeNomes(saem)} ${if (saem.size == 1) "sai" else "saem"} de Clientes."
         if (deixam.isNotEmpty()) {
             frases += "${listaDeNomes(deixam)} ${if (deixam.size == 1) "deixa" else "deixam"} de ser cliente, mas a conversa continua."
+        }
+        if (deixamComHorario.isNotEmpty()) {
+            frases += "${listaDeNomes(deixamComHorario)} ${if (deixamComHorario.size == 1) "deixa" else "deixam"} de ser cliente, mas a conversa e o horário continuam."
         }
         if (desbloqueados.isNotEmpty()) {
             frases += "${listaDeNomes(desbloqueados)} ${if (desbloqueados.size == 1) "volta" else "voltam"} a receber resposta do robô."
@@ -262,12 +267,16 @@ internal object ContatosTextos {
 
     /** O que a tela diz depois de desfazer (no passado, e conta o que não deu para desfazer). */
     fun desfeitoTexto(efeito: EfeitoDesfazer): String {
-        val frases = ArrayList<String>(5)
+        val frases = ArrayList<String>(6)
         val saem = efeito.saem
         if (saem.isNotEmpty()) frases += "${listaDeNomes(saem)} ${if (saem.size == 1) "saiu" else "saíram"} de Clientes."
         val deixam = efeito.deixamDeSerCliente
         if (deixam.isNotEmpty()) {
             frases += "${listaDeNomes(deixam)} ${if (deixam.size == 1) "deixou" else "deixaram"} de ser cliente, mas a conversa continua."
+        }
+        val deixamComHorario = efeito.deixamDeSerClienteComHorario
+        if (deixamComHorario.isNotEmpty()) {
+            frases += "${listaDeNomes(deixamComHorario)} ${if (deixamComHorario.size == 1) "deixou" else "deixaram"} de ser cliente, mas a conversa e o horário continuam."
         }
         val desbloqueados = efeito.desbloqueados
         if (desbloqueados.isNotEmpty()) {

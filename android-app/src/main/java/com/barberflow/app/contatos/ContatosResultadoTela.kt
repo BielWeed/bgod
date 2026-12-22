@@ -279,8 +279,11 @@ private fun LinhaDoResultado(linha: LinhaImportacao, primeiro: Boolean, ultimo: 
             when (linha) {
                 is LinhaImportacao.ClienteNovo -> {
                     Detalhe(ContatosTextos.CLIENTE_NOVO, cores.onSurfaceVariant)
-                    if (linha.conversa == ConversaDoNovo.NAO_LIGADA) {
-                        Detalhe(ContatosTextos.CONVERSA_NAO_LIGADA, BarberColors.WaitingText)
+                    when {
+                        linha.conversa == ConversaDoNovo.NAO_LIGADA ->
+                            Detalhe(ContatosTextos.CONVERSA_NAO_LIGADA, BarberColors.WaitingText)
+                        linha.conversa == ConversaDoNovo.LIGADA && linha.conversaNoWhatsApp != null ->
+                            Detalhe(ContatosTextos.conversaLigadaDeOutro(linha.conversaNoWhatsApp), cores.onSurfaceVariant)
                     }
                 }
                 is LinhaImportacao.TelefoneCompletado ->
@@ -298,9 +301,16 @@ private fun LinhaDoResultado(linha: LinhaImportacao, primeiro: Boolean, ultimo: 
                     DetalheComIcone(Icons.Outlined.WarningAmber, BarberColors.WaitingDot, ContatosTextos.motivoDoPulo(linha.motivo), BarberColors.WaitingText)
             }
         }
-        if (linha is LinhaImportacao.ClienteNovo && linha.conversa != ConversaDoNovo.NAO_LIGADA) {
+        val statusADireita = when {
+            linha !is LinhaImportacao.ClienteNovo -> null
+            linha.conversa == ConversaDoNovo.NAO_LIGADA -> null
+            linha.conversa == ConversaDoNovo.LIGADA && linha.conversaNoWhatsApp != null -> null
+            linha.conversa == ConversaDoNovo.LIGADA -> ContatosTextos.CONVERSA_LIGADA
+            else -> ContatosTextos.AINDA_NAO_ESCREVEU
+        }
+        if (statusADireita != null) {
             Text(
-                text = if (linha.conversa == ConversaDoNovo.LIGADA) ContatosTextos.CONVERSA_LIGADA else ContatosTextos.AINDA_NAO_ESCREVEU,
+                text = statusADireita,
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp),
                 color = cores.onSurfaceVariant,
                 textAlign = TextAlign.End,

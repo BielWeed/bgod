@@ -241,6 +241,26 @@ class ContatosResultadoTelaTest : ClientesHarness() {
     }
 
     @Test
+    fun `a provisional client confirmed from another contact names who wrote on WhatsApp`() {
+        val detalhe = "Conversa ligada. No WhatsApp aparece como João."
+        abrir(
+            ReciboImportacao(
+                listOf(
+                    LinhaImportacao.ClienteNovo("Amigo João", "c-prov", ConversaDoNovo.LIGADA, conversaNoWhatsApp = "João"),
+                    LinhaImportacao.ClienteNovo("Paulo Freitas", "c1", ConversaDoNovo.LIGADA),
+                ),
+            ),
+        )
+        mostra("Amigo João", detalhe, "Paulo Freitas", "Conversa ligada")
+        assertEquals("só a linha sem outro nome mostra o texto curto à direita", 1, texts().count { it == "Conversa ligada" })
+        assertEquals(
+            "o leitor de tela lê o nome, o rótulo e de quem era a conversa na mesma linha",
+            listOf("Amigo João", "Cliente novo", detalhe),
+            nodeWithText("Amigo João").config.getOrNull(SemanticsProperties.Text)?.map { it.text },
+        )
+    }
+
+    @Test
     fun `the close button, ver clientes and back do what they say`() {
         abrir()
         tocar(nodeWithDescription("Fechar"), "Fechar")

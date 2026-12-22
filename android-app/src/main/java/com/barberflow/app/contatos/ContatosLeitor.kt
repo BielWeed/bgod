@@ -63,7 +63,7 @@ internal fun NumeroContato.formasParaComparar(): List<String> {
     return formas
 }
 
-private fun NumeroContato.temDdd(): Boolean = formasParaComparar().any { phoneComparisonKey(it).length >= 10 }
+internal fun NumeroContato.temDdd(): Boolean = formasParaComparar().any { phoneComparisonKey(it).length >= 10 }
 
 /** O mesmo telefone: alguma forma de um bate com alguma forma do outro (máscara, +55, 9º dígito, falta do DDD, operadora). */
 internal fun mesmoTelefone(a: NumeroContato, b: NumeroContato): Boolean {

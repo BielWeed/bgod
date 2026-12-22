@@ -12,13 +12,45 @@ class ContatosTextosImportacaoTest {
         ficam: List<String> = emptyList(),
         seguem: List<String> = emptyList(),
         deixam: List<String> = emptyList(),
-    ) = EfeitoDesfazer(saem, desbloqueados, continuam, ficam, seguem, deixam)
+        deixamComHorario: List<String> = emptyList(),
+    ) = EfeitoDesfazer(saem, desbloqueados, continuam, ficam, seguem, deixam, deixamComHorario)
 
     @Test
     fun `undo tells who stops being a client and keeps the conversation`() {
         val efeito = efeito(saem = listOf("Carlos"), deixam = listOf("João"))
         assertEquals("Saem 2 clientes. Carlos sai de Clientes. João deixa de ser cliente, mas a conversa continua.", ContatosTextos.desfazerTexto(efeito))
         assertEquals("Carlos saiu de Clientes. João deixou de ser cliente, mas a conversa continua.", ContatosTextos.desfeitoTexto(efeito))
+    }
+
+    @Test
+    fun `undo tells when a confirmed provisional client also keeps a new appointment`() {
+        val singular = efeito(deixamComHorario = listOf("João"))
+        assertEquals(
+            "Sai 1 cliente. João deixa de ser cliente, mas a conversa e o horário continuam.",
+            ContatosTextos.desfazerTexto(singular),
+        )
+        assertEquals(
+            "João deixou de ser cliente, mas a conversa e o horário continuam.",
+            ContatosTextos.desfeitoTexto(singular),
+        )
+
+        val plural = efeito(saem = listOf("Carlos"), deixamComHorario = listOf("João", "Pedro"))
+        assertEquals(
+            "Saem 3 clientes. Carlos sai de Clientes. João e Pedro deixam de ser cliente, mas a conversa e o horário continuam.",
+            ContatosTextos.desfazerTexto(plural),
+        )
+        assertEquals(
+            "Carlos saiu de Clientes. João e Pedro deixaram de ser cliente, mas a conversa e o horário continuam.",
+            ContatosTextos.desfeitoTexto(plural),
+        )
+    }
+
+    @Test
+    fun `linked conversation from another contact names who wrote on WhatsApp`() {
+        assertEquals(
+            "Conversa ligada. No WhatsApp aparece como João.",
+            ContatosTextos.conversaLigadaDeOutro("João"),
+        )
     }
 
     @Test
