@@ -124,7 +124,8 @@ internal fun isOutOfSpaceError(error: Throwable): Boolean {
         val message = current.message
         if (current is IOException && message != null && (
                 message.contains("ENOSPC", ignoreCase = true) ||
-                    message.contains("no space left on device", ignoreCase = true)
+                    message.contains("no space left on device", ignoreCase = true) ||
+                    message.contains("not enough space", ignoreCase = true)
                 )
         ) {
             return true
