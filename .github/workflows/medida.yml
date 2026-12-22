@@ -16,10 +16,18 @@ jobs:
         with:
           packages: 'platform-tools'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Medir
+      - name: Ordenacao
         run: |
           chmod +x scripts/*.sh gradlew
-          ./gradlew --no-daemon :android-app:testDebugUnitTest --tests 'com.barberflow.app.medida.MedidaLentidaoTest' --tests 'com.barberflow.app.barbearia.ClientPresentationTest' --tests 'com.barberflow.app.contatos.*' --tests 'com.barberflow.app.clientesconversas.*' --info > medida.log 2>&1 || true
-          grep -E 'MEDIDA\||FAILED|SKIPPED|BUILD |^e: ' medida.log | sed 's/^ *//' | sort -u
-
-          echo "PASSARAM $(grep -c ' PASSED' medida.log)"
+          ./gradlew --no-daemon :android-app:testDebugUnitTest --tests 'com.barberflow.app.barbearia.ClientPresentationTest' --tests 'com.barberflow.app.contatos.*' --tests 'com.barberflow.app.clientesconversas.*' > medida.log 2>&1 || true
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as E
+          t=f=0
+          for x in glob.glob('android-app/build/test-results/testDebugUnitTest/*.xml'):
+              r=E.parse(x).getroot(); t+=int(r.get('tests')); f+=int(r.get('failures'))+int(r.get('errors'))
+              for c in r.iter('testcase'):
+                  for q in c.findall('failure')+c.findall('error'): print('FALHOU', c.get('name'), (q.text or '')[:3000])
+          print('TESTES', t, 'FALHAS', f)
+          PY
+          java -version
+          java -Dfile.encoding=UTF-8 Col2.java
