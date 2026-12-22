@@ -2792,7 +2792,8 @@ class ContatosImportacaoTest {
                 val efeito = (runBlocking { imp.desfazer(r) } as ResultadoDesfazer.Desfeito).efeito
                 assertEquals(previsao, efeito)
                 assertEquals(if (jaBloqueada) emptyList() else listOf("João"), efeito.desbloqueados)
-                assertEquals(if (jaBloqueada) listOf("João") else emptyList(), efeito.seguemBloqueados)
+                assertEquals(if (jaBloqueada) listOf("João") else emptyList(), efeito.desbloqueadosEmParte)
+                assertTrue(efeito.seguemBloqueados.isEmpty())
                 assertTrue(runBlocking { banco.clientesDao().contactPreBlocks() }.isEmpty())
                 assertEquals("só volta o que esta importação bloqueou", jaBloqueada, runBlocking { banco.dao().messagingBinding(chat) }!!.blocked)
             } finally {
@@ -2887,11 +2888,15 @@ class ContatosImportacaoTest {
         assertEquals(listOf("João" to MotivoPulo.JA_E_CLIENTE), pulados(reciboClienteVence).map { it.nome to it.motivo })
         assertFalse("conversa do telefone não é bloqueada quando outro marcado virou cliente", runBlocking { dao.messagingBinding(chat) }!!.blocked)
 
-        // Caso 2: Amigo João (Bloquear) + João (Bloquear) com o mesmo número -> nomes diferentes: não usa o telefone, cria marcadores.
+        // Caso 2: Amigo João (Bloquear) + João (Bloquear) com o mesmo número -> todos são Bloquear: bloqueia a conversa uma vez e o desfazer avisa sobre os dois.
         val bancoDoisBloquear = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
         try {
             runBlocking { bancoDoisBloquear.dao().saveMessagingBinding(conversa(chat, "+55 34 99000-1111")) }
-            val imp = ContatosImportacao(bancoDoisBloquear, FonteFalsa(lidos(agendaDiferentes)), agora = { agora }, novoId = { "conf-${++sequencia}" })
+            val avisosLocais = mutableListOf<String>()
+            val imp = ContatosImportacao(
+                bancoDoisBloquear, FonteFalsa(lidos(agendaDiferentes)), agora = { agora }, novoId = { "conf-${++sequencia}" },
+                onLeftWaiting = { avisosLocais += it },
+            )
             val lista = runBlocking {
                 reconhecerContatos(agendaDiferentes, bancoDoisBloquear.clientesDao().allClients(), bancoDoisBloquear.clientesDao().allMessagingBindings())
             }
@@ -2901,9 +2906,23 @@ class ContatosImportacaoTest {
             )
             val r = (runBlocking { imp.gravar(escolhas) } as ResultadoGravacao.Gravado).recibo
             assertEquals(2, r.bloqueados)
-            assertFalse("não usa o telefone com dois contatos marcados de nomes diferentes", runBlocking { bancoDoisBloquear.dao().messagingBinding(chat) }!!.blocked)
-            assertEquals(2, runBlocking { bancoDoisBloquear.clientesDao().contactPreBlocks() }.size)
-            assertTrue(r.linhas.filterIsInstance<LinhaImportacao.Bloqueado>().none { it.jaEstava })
+            assertEquals(
+                listOf(LinhaImportacao.Bloqueado("Amigo João", jaEstava = false), LinhaImportacao.Bloqueado("João", jaEstava = false)),
+                r.linhas,
+            )
+            assertTrue("todos os marcados no número são Bloquear: bloqueia a conversa", runBlocking { bancoDoisBloquear.dao().messagingBinding(chat) }!!.blocked)
+            assertTrue(runBlocking { bancoDoisBloquear.clientesDao().contactPreBlocks() }.isEmpty())
+            assertEquals("avisa a conversa bloqueada uma vez só", listOf(chat), avisosLocais)
+
+            val previsao = runBlocking { imp.preverDesfazer(r) }
+            val efeito = (runBlocking { imp.desfazer(r) } as ResultadoDesfazer.Desfeito).efeito
+            assertEquals(previsao, efeito)
+            assertEquals(listOf("Amigo João", "João"), efeito.desbloqueados)
+            assertTrue(efeito.seguemBloqueados.isEmpty())
+            assertTrue(efeito.desbloqueadosEmParte.isEmpty())
+            val solta = requireNotNull(runBlocking { bancoDoisBloquear.dao().messagingBinding(chat) })
+            assertFalse(solta.blocked)
+            assertEquals("solta a conversa uma vez só", agora, solta.automationSince)
         } finally {
             bancoDoisBloquear.close()
         }
@@ -3039,15 +3058,16 @@ class ContatosImportacaoTest {
 
         assertEquals(previsao, efeito)
         assertTrue("se parte segue bloqueada, o nome não pode aparecer em desbloqueados", efeito.desbloqueados.isEmpty())
-        assertEquals(listOf("João"), efeito.seguemBloqueados)
+        assertTrue(efeito.seguemBloqueados.isEmpty())
+        assertEquals(listOf("João"), efeito.desbloqueadosEmParte)
         assertTrue("o marcador ainda é apagado", runBlocking { clientes.contactPreBlocks() }.isEmpty())
         assertTrue("a conversa alterada continua bloqueada", runBlocking { dao.messagingBinding(chatX) }!!.blocked)
         assertEquals(
-            "Ninguém sai nem é desbloqueado. João continua bloqueado. Desbloqueie em Clientes.",
+            "1 contato é desbloqueado em parte. João volta a receber resposta em um dos números; o outro continua bloqueado. Desbloqueie em Clientes.",
             ContatosTextos.desfazerTexto(previsao),
         )
         assertEquals(
-            "João continua bloqueado. Desbloqueie em Clientes.",
+            "João volta a receber resposta em um dos números; o outro continua bloqueado. Desbloqueie em Clientes.",
             ContatosTextos.desfeitoTexto(efeito),
         )
     }
@@ -3097,7 +3117,7 @@ class ContatosImportacaoTest {
         assertEquals(10, recibo.bloqueados)
         assertTrue(runBlocking { dao.messagingBinding(chatTel) }!!.blocked)
 
-        // Com outro marcado no mesmo número da conversa, o conflito continua sendo detectado.
+        // Com outro marcado como Cliente no mesmo número da conversa, o conflito continua sendo detectado.
         val outroBanco = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
         try {
             val conflitante = contato("k-conf", "Outro Nome", "(34) 99877-1203")
@@ -3107,15 +3127,200 @@ class ContatosImportacaoTest {
             val lista = runBlocking {
                 reconhecerContatos(agendaConflito, outroBanco.clientesDao().allClients(), outroBanco.clientesDao().allMessagingBindings())
             }
+            val marcasConflito = agenda.associate { it.chave to MarcaContato(TipoEscolha.BLOQUEAR) } +
+                (conflitante.chave to MarcaContato(TipoEscolha.CLIENTE))
             val escolhas = ContatosEscolhas(
-                escolhasValidas(lista, agendaConflito.associate { it.chave to MarcaContato(TipoEscolha.BLOQUEAR) }),
+                escolhasValidas(lista, marcasConflito),
                 emptyList(),
             )
 
             val r = (runBlocking { imp.gravar(escolhas) } as ResultadoGravacao.Gravado).recibo
 
-            assertEquals(11, r.bloqueados)
-            assertFalse("conflito nos marcados continua impedindo bloquear pelo telefone", runBlocking { outroBanco.dao().messagingBinding(chatTel) }!!.blocked)
+            assertEquals(1, r.clientesNovos)
+            assertEquals(9, r.bloqueados)
+            assertEquals(listOf("João Alvo" to MotivoPulo.JA_E_CLIENTE), pulados(r).map { it.nome to it.motivo })
+            assertFalse("conflito com Cliente nos marcados continua impedindo bloquear pelo telefone", runBlocking { outroBanco.dao().messagingBinding(chatTel) }!!.blocked)
+        } finally {
+            outroBanco.close()
+        }
+    }
+
+    @Test
+    fun `undo of a materialized marker never unblocks a pre-blocked conversation when the contact was saved without area code`() {
+        val chatX = "wa:" + "7".repeat(64)
+        val chatY = "wa:" + "8".repeat(64)
+        val brunoSemDdd = contato("k-bruno-sem-ddd", "Bruno", "99412-3301", "98722-5510")
+
+        // Caso 1: a dona desbloqueia Y à mão antes de desfazer -> X (já bloqueada antes, não alcançada sem DDD) nunca é solta.
+        runBlocking { dao.saveMessagingBinding(conversa(chatX, "+55 34 99412-3301", bloqueada = true)) }
+        val recibo1 = recibo(gravar(daTela(listOf(brunoSemDdd), cliqueBloquear(brunoSemDdd)), listOf(brunoSemDdd)))
+        assertEquals(listOf(preBlockId(brunoSemDdd.chave)), runBlocking { clientes.contactPreBlocks() }.map { it.conversationId })
+        val bindings = ConversationBindings(db)
+        runBlocking {
+            bindings.observe(chatX, "Bruno", agora + 10_000L)
+            bindings.observe(chatY, "Bruno", agora + 20_000L)
+            assertTrue(dao.messagingBinding(chatX)!!.blocked)
+            assertTrue(dao.messagingBinding(chatY)!!.blocked)
+            assertTrue(clientes.contactPreBlocks().isEmpty())
+            assertTrue(bindings.unblock(chatY, agora + 30_000L))
+        }
+        val previsao1 = runBlocking { importacao.preverDesfazer(recibo1) }
+        val efeito1 = desfazer(recibo1)
+        assertEquals(previsao1, efeito1)
+        assertTrue("conversa já bloqueada antes da importação nunca é solta", runBlocking { dao.messagingBinding(chatX) }!!.blocked)
+        assertFalse(runBlocking { dao.messagingBinding(chatY) }!!.blocked)
+        assertTrue(efeito1.desbloqueados.isEmpty())
+        assertTrue(efeito1.desbloqueadosEmParte.isEmpty())
+        assertTrue(efeito1.seguemBloqueados.isEmpty())
+
+        // Caso 2: Y segue bloqueada -> desfazer solta só Y, mantém X bloqueada e anuncia desbloqueio parcial.
+        val outroBanco = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
+        try {
+            runBlocking { outroBanco.dao().saveMessagingBinding(conversa(chatX, "+55 34 99412-3301", bloqueada = true)) }
+            val imp = ContatosImportacao(outroBanco, FonteFalsa(lidos(listOf(brunoSemDdd))), agora = { agora }, novoId = { "sddd-${++sequencia}" })
+            val lista = runBlocking {
+                reconhecerContatos(listOf(brunoSemDdd), outroBanco.clientesDao().allClients(), outroBanco.clientesDao().allMessagingBindings())
+            }
+            val escolhas = ContatosEscolhas(escolhasValidas(lista, mapOf(brunoSemDdd.chave to MarcaContato(TipoEscolha.BLOQUEAR))), emptyList())
+            val recibo2 = (runBlocking { imp.gravar(escolhas) } as ResultadoGravacao.Gravado).recibo
+            val bindings2 = ConversationBindings(outroBanco)
+            runBlocking {
+                bindings2.observe(chatX, "Bruno", agora + 10_000L)
+                bindings2.observe(chatY, "Bruno", agora + 20_000L)
+            }
+
+            val previsao2 = runBlocking { imp.preverDesfazer(recibo2) }
+            val efeito2 = (runBlocking { imp.desfazer(recibo2) } as ResultadoDesfazer.Desfeito).efeito
+            assertEquals(previsao2, efeito2)
+            assertTrue(runBlocking { outroBanco.dao().messagingBinding(chatX) }!!.blocked)
+            assertFalse("só a conversa nascida do marcador volta", runBlocking { outroBanco.dao().messagingBinding(chatY) }!!.blocked)
+            assertTrue(efeito2.desbloqueados.isEmpty())
+            assertTrue(efeito2.seguemBloqueados.isEmpty())
+            assertEquals(listOf("Bruno"), efeito2.desbloqueadosEmParte)
+        } finally {
+            outroBanco.close()
+        }
+    }
+
+    @Test
+    fun `undo after blocking a single-number contact without area code never says the person returns when a pre-blocked conversation got his name`() {
+        val chatX = "wa:" + "9".repeat(64)
+        val renatoSemDdd = contato("k-renato-sem-ddd", "Renato", "99601-4422")
+        runBlocking { dao.saveMessagingBinding(conversa(chatX, "+55 34 99601-4422", bloqueada = true)) }
+
+        val recibo = recibo(gravar(daTela(listOf(renatoSemDdd), cliqueBloquear(renatoSemDdd)), listOf(renatoSemDdd)))
+        assertEquals(listOf(preBlockId(renatoSemDdd.chave)), runBlocking { clientes.contactPreBlocks() }.map { it.conversationId })
+
+        // A conversa já bloqueada escreve com o nome do contato: segue bloqueada e o marcador continua lá.
+        runBlocking { ConversationBindings(db).observe(chatX, "Renato", agora + 10_000L) }
+        assertEquals("Renato", runBlocking { dao.messagingBinding(chatX) }!!.displayLabel)
+        assertTrue(runBlocking { dao.messagingBinding(chatX) }!!.blocked)
+
+        val previsao = runBlocking { importacao.preverDesfazer(recibo) }
+        val efeito = desfazer(recibo)
+
+        assertEquals(previsao, efeito)
+        assertTrue("não pode dizer que a pessoa volta a ser atendida", efeito.desbloqueados.isEmpty())
+        assertTrue("um número só: não existe outro número que volta", efeito.desbloqueadosEmParte.isEmpty())
+        assertEquals(listOf("Renato"), efeito.seguemBloqueados)
+        assertTrue("o marcador gravado é apagado", runBlocking { clientes.contactPreBlocks() }.isEmpty())
+        assertTrue("a conversa já bloqueada continua bloqueada", runBlocking { dao.messagingBinding(chatX) }!!.blocked)
+        assertFalse(ContatosTextos.desfazerTexto(previsao).contains("volta a receber resposta"))
+        assertFalse(ContatosTextos.desfeitoTexto(efeito).contains("volta a receber resposta"))
+        assertTrue(ContatosTextos.desfazerTexto(previsao).contains("continua bloqueado"))
+        assertTrue(ContatosTextos.desfeitoTexto(efeito).contains("continua bloqueado"))
+    }
+
+    @Test
+    fun `undo reports partial unblock when one conversation returns and another stays blocked`() {
+        val chat1 = "wa:" + "a".repeat(63) + "1"
+        val chat2 = "wa:" + "a".repeat(63) + "2"
+        val diegoDois = contato("k-diego-dois", "Diego", "(34) 99510-2001", "(34) 99510-2002")
+        runBlocking {
+            dao.saveMessagingBinding(conversa(chat1, "+55 34 99510-2001", bloqueada = false))
+            dao.saveMessagingBinding(conversa(chat2, "+55 34 99510-2002", bloqueada = true))
+        }
+
+        val recibo = recibo(gravar(daTela(listOf(diegoDois), cliqueBloquear(diegoDois)), listOf(diegoDois)))
+        assertTrue(runBlocking { clientes.contactPreBlocks() }.isEmpty())
+        assertTrue(runBlocking { dao.messagingBinding(chat1) }!!.blocked)
+        assertTrue(runBlocking { dao.messagingBinding(chat2) }!!.blocked)
+
+        val previsao = runBlocking { importacao.preverDesfazer(recibo) }
+        val efeito = desfazer(recibo)
+
+        assertEquals(previsao, efeito)
+        assertFalse("a conversa bloqueada nesta importação volta", runBlocking { dao.messagingBinding(chat1) }!!.blocked)
+        assertTrue("a conversa que já estava bloqueada continua bloqueada", runBlocking { dao.messagingBinding(chat2) }!!.blocked)
+        assertTrue(efeito.desbloqueados.isEmpty())
+        assertTrue(efeito.seguemBloqueados.isEmpty())
+        assertEquals(listOf("Diego"), efeito.desbloqueadosEmParte)
+        assertEquals(
+            "1 contato é desbloqueado em parte. Diego volta a receber resposta em um dos números; o outro continua bloqueado. Desbloqueie em Clientes.",
+            ContatosTextos.desfazerTexto(previsao),
+        )
+        assertEquals(
+            "Diego volta a receber resposta em um dos números; o outro continua bloqueado. Desbloqueie em Clientes.",
+            ContatosTextos.desfeitoTexto(efeito),
+        )
+    }
+
+    @Test
+    fun `two different contacts marked bloquear sharing a phone unblock once with a client and report accurately when changed`() {
+        val chat = "wa:" + "b".repeat(63) + "1"
+        val amigoLucas = contato("k-amigo-lucas", "Amigo Lucas", "(34) 99333-1122")
+        val lucas = contato("k-lucas", "Lucas", "(34) 99333-1122")
+
+        // Caso 1: conversa ligada a um cliente provisório (mesmo clientId no grupo) -> solta uma vez só e avisa sobre os dois.
+        runBlocking {
+            dao.saveClient(cliente("c-lucas-prov", "Contato", "", source = "whatsapp", confirmado = false))
+            dao.saveMessagingBinding(conversa(chat, "+55 34 99333-1122", "c-lucas-prov"))
+        }
+        val agenda1 = listOf(amigoLucas, lucas)
+        val recibo1 = recibo(gravar(daTela(agenda1, cliqueBloquear(amigoLucas), cliqueBloquear(lucas)), agenda1))
+        assertEquals(listOf(chat), avisos)
+        assertEquals(
+            listOf(LinhaImportacao.Bloqueado("Amigo Lucas", jaEstava = false), LinhaImportacao.Bloqueado("Lucas", jaEstava = false)),
+            recibo1.linhas,
+        )
+        val previsao1 = runBlocking { importacao.preverDesfazer(recibo1) }
+        val efeito1 = desfazer(recibo1)
+        assertEquals(previsao1, efeito1)
+        assertEquals(listOf("Amigo Lucas", "Lucas"), efeito1.desbloqueados)
+        assertTrue(efeito1.seguemBloqueados.isEmpty())
+        val depois1 = requireNotNull(runBlocking { dao.messagingBinding(chat) })
+        assertFalse(depois1.blocked)
+        assertEquals("a foto duplicada não bloqueia nem restaura duas vezes", agora, depois1.automationSince)
+
+        // Caso 2: um deles tem segundo número (gera marcador) e a conversa compartilhada foi alterada -> parcial para um, segue para o outro.
+        val outroBanco = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
+        try {
+            val amigoLucasDois = contato("k-amigo-lucas-2", "Amigo Lucas", "(34) 99333-1122", "(34) 98222-3344")
+            val agenda2 = listOf(amigoLucasDois, lucas)
+            runBlocking { outroBanco.dao().saveMessagingBinding(conversa(chat, "+55 34 99333-1122")) }
+            val imp = ContatosImportacao(outroBanco, FonteFalsa(lidos(agenda2)), agora = { agora }, novoId = { "comp-${++sequencia}" })
+            val lista = runBlocking {
+                reconhecerContatos(agenda2, outroBanco.clientesDao().allClients(), outroBanco.clientesDao().allMessagingBindings())
+            }
+            val escolhas = ContatosEscolhas(
+                escolhasValidas(lista, mapOf(amigoLucasDois.chave to MarcaContato(TipoEscolha.BLOQUEAR), lucas.chave to MarcaContato(TipoEscolha.BLOQUEAR))),
+                emptyList(),
+            )
+            val recibo2 = (runBlocking { imp.gravar(escolhas) } as ResultadoGravacao.Gravado).recibo
+            assertEquals(listOf(preBlockId(amigoLucasDois.chave)), runBlocking { outroBanco.clientesDao().contactPreBlocks() }.map { it.conversationId })
+            runBlocking {
+                ConversationBindings(outroBanco).unblock(chat, 20_000L)
+                ConversationBindings(outroBanco).block(chat)
+            }
+
+            val previsao2 = runBlocking { imp.preverDesfazer(recibo2) }
+            val efeito2 = (runBlocking { imp.desfazer(recibo2) } as ResultadoDesfazer.Desfeito).efeito
+            assertEquals(previsao2, efeito2)
+            assertTrue(efeito2.desbloqueados.isEmpty())
+            assertEquals(listOf("Amigo Lucas"), efeito2.desbloqueadosEmParte)
+            assertEquals(listOf("Lucas"), efeito2.seguemBloqueados)
+            assertTrue("o marcador do segundo número ainda é apagado", runBlocking { outroBanco.clientesDao().contactPreBlocks() }.isEmpty())
+            assertTrue("a conversa alterada continua bloqueada", runBlocking { outroBanco.dao().messagingBinding(chat) }!!.blocked)
         } finally {
             outroBanco.close()
         }
