@@ -2800,7 +2800,7 @@ class LocalDataTransferTest {
     fun `manually unblocked conversation stays answered after restore when label becomes old marker name while newer block still wins`() = withDatabase { db ->
         val t0 = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
         val tMarcadoAntigo = t0 + 1_000L
-        val tDesbloqueioPaulo = t0 + 5_000L
+        val tDesbloqueioPaulo = t0 + 15_000L
         val tDesbloqueioMarcos = t0 + 10_000L
         val tMarcadoNovo = t0 + 20_000L
         val exportNow = t0 + 25_000L
