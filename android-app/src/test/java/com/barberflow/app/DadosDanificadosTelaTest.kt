@@ -77,7 +77,11 @@ class DadosDanificadosTelaTest {
     private var controller: ActivityController<DadosDanificadosTestActivity>? = null
     private var aberto: AppDatabase? = null
 
+    /** Uma entrada por reabertura pedida: se a marca ainda estava no disco naquele momento. */
+    private val reaberturas = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
+
     @Before fun preparar() {
+        BancoDanificado.reabrirApp = { reaberturas += marca.contains("arquivo") }
         context.getSharedPreferences("onboarding", Context.MODE_PRIVATE).edit().putBoolean("completed", true).commit()
     }
 
@@ -320,25 +324,36 @@ class DadosDanificadosTelaTest {
         tela.mostra(TITULO)
     }
 
-    @Test fun `depois de um dano com o app aberto e comecar do zero a lista acompanha o que se grava`() {
+    @Test fun `dano com o app aberto reabre o app ao sair, com a marca ja fora do disco`() {
         val db = abrir()
         clientes(db)
         val tela = montar { OperationalApp(db) }
         tela.mostra("Hoje")
         danificarDeNovo(db)
         tela.mostra(TITULO)
+        assertEquals("só reabre depois que a dona escolhe", emptyList<Boolean>(), reaberturas)
+
         tela.tocar("Começar do zero")
         tela.tocar("Sim, começar do zero")
         tela.mostra("Hoje")
 
+        assertEquals("reabre uma vez, já sem a marca", listOf(false), reaberturas)
+    }
+
+    @Test fun `dano achado ao abrir o app nao precisa reabrir e a lista acompanha o que se grava`() {
+        val tela = appInteiroComDano()
+        tela.tocar("Começar do zero")
+        tela.tocar("Sim, começar do zero")
+        tela.mostra("Hoje")
+        assertEquals(emptyList<Boolean>(), reaberturas)
+
+        val db = requireNotNull(aberto)
         val vistos = AtomicReference<List<String>?>(null)
         val coleta = CoroutineScope(Dispatchers.IO).launch {
             db.dao().clients().collect { lista -> vistos.set(lista.map { it.name }) }
         }
         esperar({ "o fluxo não emitiu" }) { vistos.get() == emptyList<String>() }
-        Thread.sleep(200)
         runBlocking { db.dao().saveClient(ClientEntity("depois", "Gravado Depois", "(11) 90000-4004")) }
-
         esperar({ "o fluxo não viu a gravação nova; tem ${vistos.get()}" }) { vistos.get() == listOf("Gravado Depois") }
         coleta.cancel()
     }

@@ -1,6 +1,7 @@
 package com.barberflow.app.data
 
 import android.content.Context
+import android.content.Intent
 import android.database.sqlite.SQLiteException
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
@@ -32,6 +33,17 @@ internal object BancoDanificado {
 
     /** Costura de teste: a troca de nome que pode falhar. */
     @Volatile internal var renomear: (File, File) -> Boolean = { de, para -> de.renameTo(para) }
+
+    /** O arquivo foi trocado com uma conexão aberta: o Room não religa nela o aviso de mudança, e as listas parariam de atualizar. */
+    private var trocadoEmUso = false
+
+    /** Costura de teste: reabre o app num processo novo (não volta). */
+    @Volatile internal var reabrirApp: (Context) -> Unit = { context ->
+        val tela = requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName)?.component)
+        Thread.sleep(300) // O que foi gravado com apply() ainda pode estar a caminho do disco.
+        context.startActivity(Intent.makeRestartActivityTask(tela))
+        Runtime.getRuntime().exit(0)
+    }
 
     val fabrica = SupportSQLiteOpenHelper.Factory { c ->
         FrameworkSQLiteOpenHelperFactory().create(
@@ -67,7 +79,10 @@ internal object BancoDanificado {
 
     /** Tira a marca só se ainda for a que a dona viu: um dano novo no meio do caminho fica. */
     fun tirar(context: Context, vista: DanoNoBanco) = synchronized(trava) {
-        if (ler(context) == vista && gravar(context, null)) estado.value = null
+        if (ler(context) == vista && gravar(context, null)) {
+            if (trocadoEmUso) runCatching { reabrirApp(context) }
+            estado.value = null
+        }
     }
 
     /** Arquivos já guardados ao lado do banco [nome]. */
@@ -111,7 +126,10 @@ internal object BancoDanificado {
             // O SQLite pode já ter consumido o -wal ao fechar a conexão com defeito (as páginas válidas vão para o
             // arquivo principal). Guarda o que existir neste momento.
             mover(principal, destino)
-            if (aberta) tratadas.add(db)
+            if (aberta) {
+                tratadas.add(db)
+                trocadoEmUso = true
+            }
         } catch (falha: Throwable) {
             gravar(context, anterior)
             estado.value = anterior
