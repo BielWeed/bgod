@@ -1,7 +1,7 @@
 name: medida
 on:
   push:
-    branches: [medida-lentidao]
+    branches: [medida-lentidao2]
 jobs:
   medida:
     runs-on: ubuntu-latest
