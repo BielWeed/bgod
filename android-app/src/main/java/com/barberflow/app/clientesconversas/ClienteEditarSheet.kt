@@ -69,6 +69,7 @@ import com.barberflow.app.screens.mergeEditedClient
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
+import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -182,18 +183,19 @@ internal fun ClienteEditarSheet(
         skipPartiallyExpanded = true,
         confirmValueChange = { alvo -> alvo != SheetValue.Hidden || canDismissClientesSheet(ocupadoAgora) },
     )
+    val fechamento = rememberFechamentoDaFolha(
+        sheetState = sheetState,
+        podeFechar = canDismissClientesSheet(host.busy),
+        onFechar = { if (canDismissClientesSheet(ocupadoAgora)) onFechar() },
+    )
     ModalBottomSheet(
-        onDismissRequest = { if (canDismissClientesSheet(ocupadoAgora)) onFechar() },
+        onDismissRequest = fechamento.aoDispensar,
         sheetState = sheetState,
         properties = FolhaSemVoltarProprio,
         containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
-        VoltarDaFolha(
-            sheetState,
-            podeFechar = canDismissClientesSheet(host.busy),
-            onFechar = { if (canDismissClientesSheet(ocupadoAgora)) onFechar() },
-        )
+        VoltarDaFolha(fechamento)
         val cores = MaterialTheme.colorScheme
         Column(
             modifier = Modifier

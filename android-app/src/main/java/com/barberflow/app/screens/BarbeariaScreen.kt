@@ -96,6 +96,7 @@ import com.barberflow.app.data.ServiceEntity
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
+import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.shell.BarbeariaSection
 import com.barberflow.app.ui.shell.ScreenColumn
@@ -651,14 +652,19 @@ internal fun BarbeariaScreen(
                 confirmDeactivateServiceId = null
             }
         }
+        val fechamento = rememberFechamentoDaFolha(
+            sheetState = sheetState,
+            podeFechar = canDismissBarbeariaSheet(host.busy),
+            onFechar = closeSheet,
+        )
         ModalBottomSheet(
-            onDismissRequest = closeSheet,
+            onDismissRequest = fechamento.aoDispensar,
             sheetState = sheetState,
             properties = FolhaSemVoltarProprio,
             containerColor = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         ) {
-            VoltarDaFolha(sheetState, podeFechar = canDismissBarbeariaSheet(host.busy), onFechar = closeSheet)
+            VoltarDaFolha(fechamento)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -931,14 +937,19 @@ internal fun BarbeariaScreen(
                 newProSaveError = null
             }
         }
+        val fechamento = rememberFechamentoDaFolha(
+            sheetState = sheetState,
+            podeFechar = canDismissBarbeariaSheet(host.busy),
+            onFechar = closeSheet,
+        )
         ModalBottomSheet(
-            onDismissRequest = closeSheet,
+            onDismissRequest = fechamento.aoDispensar,
             sheetState = sheetState,
             properties = FolhaSemVoltarProprio,
             containerColor = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         ) {
-            VoltarDaFolha(sheetState, podeFechar = canDismissBarbeariaSheet(host.busy), onFechar = closeSheet)
+            VoltarDaFolha(fechamento)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
