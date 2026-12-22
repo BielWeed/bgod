@@ -33,13 +33,15 @@ internal fun ehConversaDaDonaSemCliente(b: MessagingBindingEntity): Boolean =
  *  1. Há marcador de "bloquear antes de escrever" com a mesma chave de nome: a conversa NASCE bloqueada (mantém o cliente do
  *     marcador) e o marcador é apagado. Bloqueio vem primeiro e vale também para homônimo: é o lado seguro.
  *  2. Há UM cliente trazido dos contatos cujo nome no WhatsApp ou apelido tem a mesma chave, sem conversa nenhuma, E a agenda
- *     do celular ([agenda], lida ANTES, fora da transação) confirma: tem EXATAMENTE um contato com esse nome e o telefone dele
- *     é o do cliente. Aí a conversa fica ligada a ele (com o robô ligado, ou com a pausa da dona se foi ela quem escreveu
- *     primeiro) e o nome pendente do cliente some (o apelido fica).
+ *     do celular ([agenda], lida ANTES, fora da transação) confirma: tem um contato com esse nome cujo telefone é o do cliente
+ *     (ou mais de um contato com esse nome onde todos têm exatamente um número e ele é o telefone do cliente em todos), ou,
+ *     quando o casamento foi pelo apelido e não existe nenhum contato com o nome antigo, tem EXATAMENTE um contato com o nome
+ *     atual ([OrigemCliente.Contatos.nomeNoWhatsApp]) e um número dele é o do cliente. Aí a conversa fica ligada a ele (com o
+ *     robô ligado, ou com a pausa da dona se foi ela quem escreveu primeiro) e o nome pendente do cliente some (o apelido fica).
  *  3. Nada disso: devolve falso e quem chamou faz o que sempre fez (conversa sem cliente; o robô cadastra o cliente).
  *
- * Sem permissão, leitura que falhou, nenhum contato ou dois ou mais com o nome: não liga. Foi o que fechou o risco de um
- * estranho com o mesmo nome (outra "Maria") virar o cliente.
+ * Sem permissão, leitura que falhou, nenhum contato confirmado ou dois ou mais com o nome que não sejam o mesmo número único:
+ * não liga. Foi o que fechou o risco de um estranho com o mesmo nome (outra "Maria") virar o cliente.
  *
  * PRECISA rodar dentro da transação de quem chama: a conversa e a baixa do marcador/nome pendente são um passo só.
  * Devolve verdadeiro quando já gravou a conversa [id] (quem chamou não grava mais nada).
@@ -99,7 +101,7 @@ internal suspend fun reconhecerNaPrimeiraMensagem(
     }
 
     val (cliente, origem) = candidatoDosContatos(db, chave) ?: return false
-    if (!agendaConfirma(agenda, chave, cliente)) return false
+    if (!agendaConfirma(agenda, chave, cliente, origem)) return false
 
     // Só o nome pendente some: o apelido e a CHAVE do contato ficam (é por ela que a T14 aprende o nome novo), e o resto do
     // cliente (confirmação do nome, telefone...) não se toca. Montar um Contatos novo aqui perdia a chave.
@@ -139,15 +141,55 @@ private suspend fun candidatoDosContatos(db: AppDatabase, chave: String): Pair<C
 }
 
 /**
- * A agenda do celular diz que é ele: leitura bem-sucedida, EXATAMENTE um contato com este nome de exibição, e um dos números
- * dele é o telefone do cliente. O estranho de mesmo nome (outra "Maria") deixa dois contatos, ou um contato com outro telefone.
+ * A agenda do celular diz que é ele: leitura bem-sucedida e:
+ *  - se há contatos com o nome que chegou ([chave]): ou há EXATAMENTE um contato com um dos números igual ao telefone do
+ *    cliente, ou TODOS os contatos com esse nome têm exatamente um número e ele é o telefone do cliente em todos (a mesma
+ *    pessoa salva mais de uma vez na agenda);
+ *  - se não há NENHUM contato com o nome que chegou e o casamento foi pelo apelido (contato renomeado antes da 1ª mensagem):
+ *    há EXATAMENTE um contato com o nome atual ([OrigemCliente.Contatos.nomeNoWhatsApp]) e um dos números dele é o telefone do
+ *    cliente.
+ *
+ * O estranho de mesmo nome (outra "Maria") continua recusado: se o nome antigo ainda está na agenda vale a regra dele (sem
+ * recorrer ao nome atual), e dois contatos com números diferentes ou com mais de um número recusam sempre.
  */
-private fun agendaConfirma(agenda: LeituraContatos?, chave: String, cliente: ClientEntity): Boolean {
+private fun agendaConfirma(
+    agenda: LeituraContatos?,
+    chave: String,
+    cliente: ClientEntity,
+    origem: OrigemCliente.Contatos,
+): Boolean {
     val lidos = agenda as? LeituraContatos.Lidos ?: return false
     val doMesmoNome = lidos.contatos.filter { contactNameKey(it.nome) == chave }
-    val contato = doMesmoNome.singleOrNull() ?: return false
-    return contato.numeros.flatMap { it.formasParaComparar() }.any { phonesMatchForComparison(cliente.phone, it) }
+    if (doMesmoNome.isNotEmpty()) {
+        return contatosConfirmamCliente(doMesmoNome, cliente.phone)
+    }
+    val casouPeloApelido = origem.apelido != null && contactNameKey(origem.apelido) == chave
+    if (!casouPeloApelido) return false
+    val nomeAtual = origem.nomeNoWhatsApp?.takeIf { isMatchableLabel(it) } ?: return false
+    val chaveAtual = contactNameKey(nomeAtual)
+    val doNomeAtual = lidos.contatos.filter { contactNameKey(nomeParaOrigem(it.nome) ?: it.nome) == chaveAtual }
+    val contato = doNomeAtual.singleOrNull() ?: return false
+    return contatoTemOTelefone(contato, cliente.phone)
 }
+
+private fun contatosConfirmamCliente(contatos: List<ContatoCelular>, telefoneCliente: String): Boolean {
+    if (contatos.isEmpty()) return false
+    if (contatos.size == 1) return contatoTemOTelefone(contatos[0], telefoneCliente)
+    val unicos = contatos.map { it.numeros.singleOrNull() ?: return false }
+    if (unicos.any { !numeroConfirmaCliente(it, telefoneCliente) }) return false
+    for (i in unicos.indices) {
+        for (j in i + 1 until unicos.size) {
+            if (!mesmoTelefone(unicos[i], unicos[j])) return false
+        }
+    }
+    return true
+}
+
+private fun contatoTemOTelefone(contato: ContatoCelular, telefoneCliente: String): Boolean =
+    contato.numeros.any { numeroConfirmaCliente(it, telefoneCliente) }
+
+private fun numeroConfirmaCliente(numero: NumeroContato, telefoneCliente: String): Boolean =
+    numero.formasParaComparar().any { phonesMatchForComparison(telefoneCliente, it) }
 
 /**
  * Lê a agenda do celular para o reconhecimento, ANTES e FORA da transação do Room (a leitura da agenda pode demorar e ninguém
