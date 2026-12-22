@@ -354,7 +354,9 @@ tasks.withType<Test>().configureEach {
     maxHeapSize = "2g"
     // 19/12/2026: o runner do CI (16 GB) chegou a 1 GB livre e caiu sem log aos ~14 min. Cada JVM de teste so
     // devolve memoria ao morrer; com lote menor o heap de cada uma cresce menos antes de ser trocada.
-    forkEvery = 12
+    // 22/12/2026: com 12 classes, um processo so passou de 8 GB (memoria fora do heap) e o runner caiu em 3 de 4 rodadas
+    // da fatia 0. No CI o lote e menor; na maquina local fica como estava.
+    forkEvery = if (System.getenv("CI") == "true") 4 else 12
     // 18/12/2026: a suíte (1.404 testes) rodava em UMA fila só: 13,8 min de 15 de teto desta tarefa, porque o
     // Gradle usa 1 processo de teste por padrão. O CI (Linux, 4 núcleos, 16 GB) roda 2 processos ao mesmo tempo
     // (2 x 2 GB cabem com folga; cada processo é um JVM separado, sem estado estático compartilhado).
