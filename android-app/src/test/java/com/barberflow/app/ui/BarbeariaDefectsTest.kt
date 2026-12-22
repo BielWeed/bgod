@@ -1033,6 +1033,51 @@ class BarbeariaDefectsTest : ShellHarness() {
         assertEquals("Bruno Reis", runBlocking { db.dao().professional("p-nome")?.name })
     }
 
+    @Test
+    fun `rotating while the professional name is being saved finishes saving and preserves text typed afterwards`() {
+        runBlocking {
+            db.dao().saveProfessional(ProfessionalEntity("p-giro", "Bruno Lima", active = true))
+        }
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+        activity.shows("Bruno Lima")
+        activity.click("Bruno Lima")
+        activity.shows("Salvar nome")
+        activity.setText("Nome do profissional", "Bruno Reis")
+
+        val rotated: ShellTestActivity
+        val segura = CountDownLatch(1)
+        val segurando = CountDownLatch(1)
+        val ocupado = thread { db.runInTransaction { segurando.countDown(); segura.await(20, TimeUnit.SECONDS) } }
+        try {
+            assertTrue(segurando.await(10, TimeUnit.SECONDS))
+            activity.click("Salvar nome")
+            activity.setText("Nome do profissional", "Bruno Reis Neto")
+            Thread.sleep(100)
+            rotated = recreateActivity()
+        } finally {
+            segura.countDown()
+            ocupado.join(10_000)
+        }
+
+        assertEquals(
+            "a gravação do nome tem de sobreviver ao giro",
+            "Bruno Reis",
+            awaitDb({ db.dao().professional("p-giro")?.name }, { it == "Bruno Reis" }),
+        )
+        rotated.shows("Bruno Reis", "Salvar nome")
+        Thread.sleep(100)
+        settle()
+        assertEquals("o que foi digitado depois de salvar não pode sumir ao girar", "Bruno Reis Neto", rotated.editableText("Nome do profissional"))
+
+        // Depois que o nome salvo chegou, proNameBeingSaved foi limpo e trocas externas voltam a atualizar o campo.
+        runBlocking { db.dao().saveProfessional(ProfessionalEntity("p-giro", "Otávio Prado", active = true)) }
+        rotated.shows("Otávio Prado")
+        assertEquals("Otávio Prado", rotated.awaitEditableText("Nome do profissional", "Otávio Prado"))
+        runBlocking { db.dao().saveProfessional(ProfessionalEntity("p-giro", "Bruno Reis", active = true)) }
+        rotated.shows("Bruno Reis")
+        assertEquals("Bruno Reis", rotated.awaitEditableText("Nome do profissional", "Bruno Reis"))
+    }
+
     private fun flowFieldTexts(activity: BarbeariaDefectsFlowActivity): List<String> =
         flowRoots(activity).flatMap { it.walk().toList() }.mapNotNull { it.config.getOrNull(SemanticsProperties.EditableText)?.text }
 

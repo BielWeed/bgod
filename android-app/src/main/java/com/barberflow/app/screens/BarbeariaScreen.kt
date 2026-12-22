@@ -103,7 +103,9 @@ import com.barberflow.app.ui.shell.ScreenColumn
 import com.barberflow.app.ui.shell.SubHeader
 import com.barberflow.app.ui.shell.TabHeader
 import com.barberflow.app.ui.theme.BarberColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -226,8 +228,8 @@ internal fun BarbeariaScreen(
     var editProName by rememberSaveable { mutableStateOf("") }
     // Guarda o último nome gravado observado: acompanha troca externa sem apagar digitação nem perder texto na rotação.
     var lastSavedProName by rememberSaveable { mutableStateOf<String?>(null) }
-    // O nome que ESTA tela mandou gravar: quando ele chega do banco, o que a pessoa continuou digitando no campo não se perde.
-    var proNameBeingSaved by remember { mutableStateOf<String?>(null) }
+    // O nome que ESTA tela mandou gravar: sobrevive ao giro para que, quando chegar do banco, o que a pessoa continuou digitando não se perca.
+    var proNameBeingSaved by rememberSaveable { mutableStateOf<String?>(null) }
     var editProNameError by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDeactivateProId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDeactivateProCount by rememberSaveable { mutableIntStateOf(0) }
@@ -239,6 +241,7 @@ internal fun BarbeariaScreen(
         if (sectionRequest > handledSectionRequest) {
             selectedProfessionalId = null
             lastSavedProName = null
+            proNameBeingSaved = null
             editProNameError = null
             confirmDeactivateProId = null
             serviceSheetOpen = false
@@ -258,6 +261,7 @@ internal fun BarbeariaScreen(
         if (data.professionalsLoaded && selectedProfessionalId != null && professionals.none { it.id == selectedProfessionalId }) {
             selectedProfessionalId = null
             lastSavedProName = null
+            proNameBeingSaved = null
             confirmDeactivateProId = null
         }
     }
@@ -265,10 +269,12 @@ internal fun BarbeariaScreen(
         val current = selectedProfessional ?: return@LaunchedEffect
         if (current.name == proNameBeingSaved) {
             lastSavedProName = current.name
+            proNameBeingSaved = null
         } else if (lastSavedProName != current.name) {
             editProName = current.name
             editProNameError = null
             lastSavedProName = current.name
+            proNameBeingSaved = null
         }
     }
 
@@ -363,6 +369,7 @@ internal fun BarbeariaScreen(
     BackHandler(enabled = selectedProfessional != null) {
         selectedProfessionalId = null
         lastSavedProName = null
+        proNameBeingSaved = null
         confirmDeactivateProId = null
     }
 
@@ -418,13 +425,27 @@ internal fun BarbeariaScreen(
                     val targetId = selectedProfessional.id
                     proNameBeingSaved = trimmed
                     host.execute {
-                        db.withTransaction {
-                            val latest = dao.professional(targetId)
-                                ?: throw FeedbackNotice(PROFESSIONAL_DELETED_ERROR_MESSAGE)
-                            if (hasDuplicateProfessionalName(trimmed, dao.professionals().first(), excludingId = targetId)) {
-                                throw FeedbackNotice(DUPLICATE_PROFESSIONAL_NAME_MESSAGE)
+                        try {
+                            // Sobrevive ao giro enquanto grava; na tela recriada, proNameBeingSaved preserva o que foi digitado depois.
+                            withContext(NonCancellable) {
+                                db.withTransaction {
+                                    val latest = dao.professional(targetId)
+                                        ?: throw FeedbackNotice(PROFESSIONAL_DELETED_ERROR_MESSAGE)
+                                    if (hasDuplicateProfessionalName(trimmed, dao.professionals().first(), excludingId = targetId)) {
+                                        throw FeedbackNotice(DUPLICATE_PROFESSIONAL_NAME_MESSAGE)
+                                    }
+                                    dao.saveProfessional(latest.copy(name = trimmed))
+                                }
                             }
-                            dao.saveProfessional(latest.copy(name = trimmed))
+                        } catch (error: Exception) {
+                            if (error !is CancellationException) {
+                                withContext(Dispatchers.Main) {
+                                    if (selectedProfessionalId == targetId && proNameBeingSaved == trimmed) {
+                                        proNameBeingSaved = null
+                                    }
+                                }
+                            }
+                            throw error
                         }
                         withContext(Dispatchers.Main) {
                             if (selectedProfessionalId == targetId) {
@@ -445,6 +466,7 @@ internal fun BarbeariaScreen(
             onBack = {
                 selectedProfessionalId = null
                 lastSavedProName = null
+                proNameBeingSaved = null
                 confirmDeactivateProId = null
             },
         )
@@ -570,6 +592,7 @@ internal fun BarbeariaScreen(
                                     selectedProfessionalId = person.id
                                     editProName = person.name
                                     lastSavedProName = person.name
+                                    proNameBeingSaved = null
                                     editProNameError = null
                                     confirmDeactivateProId = null
                                 },
