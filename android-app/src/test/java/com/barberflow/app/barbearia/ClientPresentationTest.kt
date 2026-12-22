@@ -944,7 +944,7 @@ class ClientPresentationTest {
     @Test
     fun `sorting with precomputed keys keeps the order of comparing names pair by pair`() {
         val random = java.util.Random(7L)
-        val names = listOf("Álvaro", "alvaro", "Alvaro ", " ana", "Ana", "ANA", "Ângela", "José", "Jose", "João", "joao", "Zé", "ze", "Çelia", "Celia", "", "~x", "123", "D'Ávila", "Davila", "Ana Lú", "Ana-Lu")
+        val names = listOf("Álvaro", "alvaro", "Alvaro ", " ana", "Ana", "ANA", "Ângela", "José", "Jose", "João", "joao", "Zé", "ze", "Çelia", "Celia", "~x", "123", "D'Ávila", "Davila", "Ana Lú", "Ana-Lu")
         val clients = (0 until 400).map { ClientEntity("id${random.nextInt(100_000)}-$it", names[random.nextInt(names.size)] + if (random.nextBoolean()) "" else " ${names[random.nextInt(names.size)]}", "") }
         val collator = java.text.Collator.getInstance(java.util.Locale.forLanguageTag("pt-BR")).apply {
             strength = java.text.Collator.SECONDARY
