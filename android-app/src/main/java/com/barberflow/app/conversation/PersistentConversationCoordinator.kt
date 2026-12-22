@@ -1364,8 +1364,8 @@ class PersistentConversationCoordinator(
             )
         }
         val service = db.dao().service(target.serviceId)
-        val serviceName = service?.name ?: "Serviço"
-        val profName = db.dao().professional(target.professionalId)?.name ?: "Profissional"
+        val serviceName = truncateWithEllipsis(service?.name ?: "Serviço", MAX_CATALOG_NAME_DISPLAY_LENGTH)
+        val profName = truncateWithEllipsis(db.dao().professional(target.professionalId)?.name ?: "Profissional", MAX_CATALOG_NAME_DISPLAY_LENGTH)
         val detailsValues = buildMap {
             confirmedClientName(clientId)?.let { fullName ->
                 put("client", fullName)
@@ -1506,9 +1506,9 @@ class PersistentConversationCoordinator(
                         put("client", fullName)
                         extractFirstName(fullName)?.let { put("name", it) }
                     }
-                    put("service", service.name)
+                    put("service", truncateWithEllipsis(service.name, MAX_CATALOG_NAME_DISPLAY_LENGTH))
                     formatServicePrice(service.priceCents)?.let { put("price", it) }
-                    put("professional", professional.name)
+                    put("professional", truncateWithEllipsis(professional.name, MAX_CATALOG_NAME_DISPLAY_LENGTH))
                     put("date", displayDate(session.date))
                     put("time", session.time.orEmpty())
                     formatServiceDuration(service.durationMinutes, session.time)?.let { put("duration", it) }
@@ -1711,7 +1711,7 @@ class PersistentConversationCoordinator(
                 val selectedService = expected?.service ?: session.service?.let { db.dao().service(it) }?.let(::serviceChoice)
                 val rawName = db.dao().professional(specificProfessionalId)?.name
                     ?: expected?.professional?.takeIf { it.id == specificProfessionalId }?.label
-                val boldName = whatsappBold(rawName.orEmpty())
+                val boldName = whatsappBold(truncateWithEllipsis(rawName.orEmpty(), MAX_CATALOG_NAME_DISPLAY_LENGTH))
                 val noDaysNotice = if (boldName.isNotEmpty()) {
                     "$boldName não tem horário livre nos próximos 7 dias. Escolha outro profissional:"
                 } else {
@@ -1952,8 +1952,9 @@ class PersistentConversationCoordinator(
         engine.handle(current, time).let { result ->
             if (result.session.step != Step.REVIEW) result
             else {
-                val serviceName = db.dao().service(current.service.orEmpty())?.name ?: "Serviço"
-                val profName = if (current.professional == "qualquer") "Qualquer disponível" else db.dao().professional(current.professional.orEmpty())?.name ?: "Profissional"
+                val serviceName = truncateWithEllipsis(db.dao().service(current.service.orEmpty())?.name ?: "Serviço", MAX_CATALOG_NAME_DISPLAY_LENGTH)
+                val profName = if (current.professional == "qualquer") "Qualquer disponível"
+                else truncateWithEllipsis(db.dao().professional(current.professional.orEmpty())?.name ?: "Profissional", MAX_CATALOG_NAME_DISPLAY_LENGTH)
                 val header = if (current.mode == ConversationMode.RESCHEDULE) "*Novo horário:*" else ""
                 val summary = listOfNotNull(
                     header.takeIf { it.isNotBlank() },
@@ -2057,6 +2058,7 @@ class PersistentConversationCoordinator(
         ConversationSessionEntity(conversationId, clientId, step.name, service, professional, date, time, paused, now, bookingKey, mode.name, targetAppointmentId)
 
     companion object {
+        internal const val MAX_CATALOG_NAME_DISPLAY_LENGTH = 120
         internal const val CONFIRMATION_DEDUP_PREFIX = "confirm:"
         internal const val CONFIRMATION_APPOINTMENT_MARKER = "|a:"
         internal const val ASK_NAME_DEDUP_PREFIX = "askname:"
