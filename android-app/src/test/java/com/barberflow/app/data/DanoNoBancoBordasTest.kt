@@ -1,5 +1,9 @@
 package com.barberflow.app.data
 
+import android.Manifest
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Context
 import android.database.sqlite.SQLiteException
 import androidx.room.Room
@@ -7,6 +11,7 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.LocalDataTransfer
 import com.barberflow.app.messaging.BrokenDisk
+import com.barberflow.app.messaging.RobotAlerts
 import com.barberflow.app.ui.FreshSandboxRunner
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -18,6 +23,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.Executors
@@ -125,6 +131,34 @@ class DanoNoBancoBordasTest {
         }
 
         assertEquals(vistos.takeLast(2), nomesGuardados())
+    }
+
+    @Test fun `na poda fica o conjunto maior, que e o que tem os dados`() {
+        plantarGuardado("barber-flow.db.danificado-1000").writeBytes(ByteArray(3_000_000))
+        plantarGuardado("barber-flow.db.danificado-2000")
+        semear()
+        estragarCabecalho()
+
+        assertTrue(consultar(abrir()).getOrThrow().isEmpty())
+
+        assertEquals(setOf("barber-flow.db.danificado-1000", marca.getString("arquivo", "")!!), nomesGuardados().toSet())
+    }
+
+    @Test fun `o dono e avisado mesmo com o app fechado e o aviso sai quando ele escolhe`() {
+        shadowOf(ApplicationProvider.getApplicationContext<Application>()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val avisos = shadowOf(context.getSystemService(NotificationManager::class.java))
+        semear()
+        estragarCabecalho()
+
+        consultar(abrir()).getOrThrow()
+
+        val aviso = requireNotNull(avisos.getNotification(RobotAlerts.DATA_DAMAGED_ID))
+        assertEquals("Os dados deste celular se danificaram", aviso.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("canal que toca", RobotAlerts.CHANNEL_PARADO, aviso.channelId)
+
+        BancoDanificado.reabrirApp = {}
+        BancoDanificado.tirar(context, requireNotNull(BancoDanificado.observar(context).value))
+        assertNull(avisos.getNotification(RobotAlerts.DATA_DAMAGED_ID))
     }
 
     @Test fun `banco em memoria segue o comportamento de sempre`() {

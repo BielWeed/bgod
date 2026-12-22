@@ -7,6 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import com.barberflow.app.messaging.MessagingSettings
+import com.barberflow.app.messaging.RobotAlerts
 import com.barberflow.app.messaging.clearLocalDataAndStopRobotExtras
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,6 +81,7 @@ internal object BancoDanificado {
     /** Tira a marca só se ainda for a que a dona viu: um dano novo no meio do caminho fica. */
     fun tirar(context: Context, vista: DanoNoBanco) = synchronized(trava) {
         if (ler(context) == vista && gravar(context, null)) {
+            RobotAlerts(context).cancelDataDamaged()
             if (trocadoEmUso) runCatching { reabrirApp(context) }
             estado.value = null
         }
@@ -136,9 +138,11 @@ internal object BancoDanificado {
             throw falha
         }
         estado.value = dano
+        RobotAlerts(context).raiseDataDamaged()
+        // Fica o de agora e, dos outros, o maior: num dano atrás do outro, os novos nascem quase vazios.
         aoLado(principal).groupBy { it.name.removePrefix(principal.name + SUFIXO).substringBefore('-') }
             .filterKeys { it != hora.toString() }
-            .entries.sortedByDescending { it.key.toLongOrNull() }
+            .entries.sortedWith(compareByDescending<Map.Entry<String, List<File>>> { c -> c.value.sumOf { it.length() } }.thenByDescending { it.key.toLongOrNull() })
             .drop(CONJUNTOS_GUARDADOS - 1)
             .forEach { conjunto -> conjunto.value.forEach { it.delete() } }
     }
