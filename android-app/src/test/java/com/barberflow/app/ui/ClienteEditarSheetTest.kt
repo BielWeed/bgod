@@ -156,7 +156,7 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
                     id = "r-gustavo",
                     appointmentId = horarioBruno.id,
                     dueAtEpochMs = due,
-                    status = "CANCELLED",
+                    status = "DONE",
                     requestKey = scopedReminderRequestKey(reminderRequestKey(horarioBruno.id, due), gustavo.id, horarioBruno.startsAtEpochMs),
                     appointmentStartsAtEpochMs = horarioBruno.startsAtEpochMs,
                 ),
