@@ -1567,7 +1567,7 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertNotNull("marcador de outra pessoa intacto", bindings.get(mOutra))
         val soltaDepois = requireNotNull(db.dao().inboundEventAt(soltaEventKey(chat)))
         assertTrue("a prova fica gravada", soltaDepois > horaDaSolta)
-        assertTrue("e vale contra o marcador que já existia", soltaDepois > db.dao().inboundEventAt(marcadoEventKey(mOutra))!!)
+        assertEquals("com a hora do pedido provado, para não derrubar um mais novo", db.dao().inboundEventAt(marcadoEventKey(mOutra)), soltaDepois)
         bindings.observe(chat, "Maria", clock + 1L)
         assertFalse("a mensagem seguinte não bloqueia", bindings.get(chat)!!.blocked)
 
