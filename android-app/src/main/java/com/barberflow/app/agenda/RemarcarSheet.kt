@@ -30,7 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
@@ -66,6 +65,8 @@ import com.barberflow.app.data.effectivePriceCents
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
+import com.barberflow.app.ui.FolhaSemVoltarProprio
+import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.feedbackErrorMessage
 import com.barberflow.app.ui.runInsideOverlay
 import kotlinx.coroutines.CancellationException
@@ -292,11 +293,12 @@ internal fun RemarcarSheet(
     ModalBottomSheet(
         onDismissRequest = { dispatchRemarcarSheetDismiss(host.busy, onDismiss) },
         sheetState = sheetState,
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = canDismissRemarcarSheet(host.busy)),
+        properties = FolhaSemVoltarProprio,
         containerColor = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle(color = AgendaDragHandleColor) },
     ) {
+        VoltarDaFolha(sheetState, podeFechar = canDismissRemarcarSheet(host.busy), onFechar = { dispatchRemarcarSheetDismiss(busyNow, onDismiss) })
         when (sheetStep) {
             RemarcarSheetStep.SUMMARY -> {
             // Passo 1: folha curta com resumo, "Remarcar horário", "Trocar cliente" e "Cancelar agendamento".

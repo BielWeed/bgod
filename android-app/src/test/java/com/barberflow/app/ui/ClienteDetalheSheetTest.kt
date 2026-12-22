@@ -414,6 +414,32 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
         naoMostra("Corrigir conversa")
     }
 
+    @Test
+    fun `the phone back button goes one step at a time and only closes the sheet from the detail`() {
+        semear(listOf(marcos, andre), listOf(conversa("m1", "Marcos", marcos, paused = true), conversa("m2", "Marcos Silva", marcos, paused = true)))
+        abrir("Marcos Silva")
+        clicar("Corrigir")
+        clicar("É outro cliente")
+        mostra("André Souza", "Confirmar")
+        val voltarDoCelular = {
+            (ShadowDialog.getShownDialogs().last { it.isShowing } as ComponentDialog).onBackPressedDispatcher.onBackPressed()
+            repeat(5) { settle() }
+        }
+
+        voltarDoCelular()
+        assertTrue("do seletor volta para Corrigir, sem fechar", aberta)
+        mostra("Corrigir conversa")
+        naoMostra("Confirmar")
+
+        voltarDoCelular()
+        assertTrue("de Corrigir volta para a ficha, sem fechar", aberta)
+        mostra("2 conversas neste cliente", "NO WHATSAPP")
+        naoMostra("Corrigir conversa")
+
+        voltarDoCelular()
+        esperar("da ficha, fecha") { !aberta }
+    }
+
     // ---- 04e: robô desligado para todos ----------------------------------------------------------------------------------------
 
     @Test

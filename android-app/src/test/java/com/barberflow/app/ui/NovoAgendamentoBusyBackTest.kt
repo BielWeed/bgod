@@ -333,7 +333,8 @@ class NovoAgendamentoBusyBackTest {
         failActivity.onBackPressedDispatcher.onBackPressed()
         settle()
         failActivity.shows("Dia", "Semana")
-        failActivity.doesNotShow("Novo agendamento")
+        // "Novo agendamento" também é o botão flutuante da Agenda: a tela se reconhece pelo botão de confirmar.
+        failActivity.doesNotShow("Confirmar agendamento")
 
         // 2) Sem falha: salvar devolve o dono para a Agenda (não para Hoje) com a faixa de sucesso.
         db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_appt_insert")
@@ -345,7 +346,7 @@ class NovoAgendamentoBusyBackTest {
         okActivity.click("10:00")
         okActivity.click("Confirmar agendamento")
         okActivity.shows("Agendamento salvo.", "Dia", "Semana")
-        okActivity.doesNotShow("Novo agendamento")
+        okActivity.doesNotShow("Confirmar agendamento")
         val saved = awaitDb({ db.dao().appointments().first() }, { it.size == 1 })
         assertEquals(1, saved.size)
         assertEquals("c1", saved.single().clientId)
