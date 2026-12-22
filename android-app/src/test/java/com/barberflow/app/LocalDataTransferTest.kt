@@ -2728,7 +2728,7 @@ class LocalDataTransferTest {
         db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 9 * 60, 18 * 60))
 
         val contato = ContatoCelular(
-            id = 31L,
+            contactId = 31L,
             chave = "k-eduardo-dois",
             nome = "Eduardo Faria",
             numeros = listOf(
