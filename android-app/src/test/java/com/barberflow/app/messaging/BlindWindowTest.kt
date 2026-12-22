@@ -1348,7 +1348,7 @@ class BlindWindowTest {
     }
 
     @Test
-    fun `retryPending discards pending notice older than 24 hours and waits without discarding while paused by owner`() {
+    fun `retryPending discards pending notice older than 24 hours and still delivers a recent one while paused by owner`() {
         val windowFrom = baseClock
         clock = windowFrom
 
@@ -1376,14 +1376,13 @@ class BlindWindowTest {
         flushNotice()
         assertNull(notice())
 
-        // Parte B: dentro de 24 h com o robô pausado pelo dono -> espera sem descartar; ao religar, entrega.
+        // Parte B: dentro de 24 h o aviso sai na reconexão, mesmo com o robô pausado: esperar a pausa acabar o deixaria sem quem o postasse.
         BlindWindowNotice(context).clear()
         clock = windowFrom
         assertTrue(BlindWindowNotice(context, now = { clock }).record(windowFrom, chatJoao, "João"))
         simulateProcessDeathWithBlindNoticeDiskPreserved()
 
         settings().paused = true
-        assertTrue(settings().paused)
         clock = windowFrom + 2 * 60 * minute
         val controllerPaused = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
         try {
@@ -1392,22 +1391,9 @@ class BlindWindowTest {
             service.activeNotificationsProvider = { emptyArray() }
             service.onListenerConnected()
             flushNotice()
-            assertNull("com o robô pausado pelo dono, retryPending deve esperar", notice())
         } finally {
             controllerPaused.destroy()
         }
-        assertFalse(BlindWindowNotice(context, now = { clock }).retryPending())
-        flushNotice()
-        assertNull(notice())
-
-        // Dona religa o robô ainda dentro das 24 h: o aviso preservado é entregue normalmente.
-        clock = windowFrom + 3 * 60 * minute
-        settings().paused = false
-        assertTrue(
-            "ao religar dentro das 24 h, a postagem que esperou precisa sair",
-            BlindWindowNotice(context, now = { clock }).retryPending(),
-        )
-        flushNotice()
         val posted = requireNotNull(notice())
         assertEquals("1 cliente ficou sem resposta", posted.title())
         assertEquals(

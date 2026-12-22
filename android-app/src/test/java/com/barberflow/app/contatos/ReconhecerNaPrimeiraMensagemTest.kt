@@ -1839,6 +1839,33 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertNull(bindings.get(mDepois))
     }
 
+    @Test fun `proof about one name keeps a newer block asked under another name of the same person`() = runBlocking {
+        // O mesmo número está em dois contatos: "Maria" e "Maria Trabalho". O dono bloqueou o segundo; outra Maria também está bloqueada.
+        val outraMaria = ContatoCelular(1L, "k-dn-outra", "Maria", listOf(NumeroContato("(34) 99111-1111", null, 2, null)))
+        val maria = ContatoCelular(2L, "k-dn-maria", "Maria", listOf(NumeroContato("(34) 99877-2222", null, 2, null)))
+        val trabalho = ContatoCelular(3L, "k-dn-trabalho", "Maria Trabalho", listOf(NumeroContato("(34) 99877-2222", null, 2, null)))
+        gravarEscolhaDoDono(db.dao(), marcadoEventKey(marcador(outraMaria.chave, "Maria")), clock - 30_000L)
+        gravarEscolhaDoDono(db.dao(), marcadoEventKey(marcador(trabalho.chave, "Maria Trabalho")), clock - 20_000L)
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chat,
+                displayLabel = "+55 34 99877-2222",
+                clientId = null,
+                paused = false,
+                lastSeenAt = clock - 5_000L,
+                automationSince = clock - 10_000L,
+                lastProcessedAt = clock - 5_000L,
+            ),
+        )
+        agenda(outraMaria, maria, trabalho)
+
+        bindings.observe(chat, "Maria", clock)
+        assertFalse("o pedido da outra Maria não é dela", bindings.get(chat)!!.blocked)
+
+        bindings.observe(chat, "Maria Trabalho", clock + 1_000L)
+        assertTrue("o dono bloqueou esta pessoa pelo outro nome", bindings.get(chat)!!.blocked)
+    }
+
     @Test fun `label change when agenda cannot be read blocks and never records solta mark`() = runBlocking {
         suspend fun salvarConhecida(id: String, rotulo: String, clientId: String? = null) {
             db.dao().saveMessagingBinding(

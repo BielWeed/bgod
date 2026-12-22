@@ -77,7 +77,7 @@ internal class BlindWindowNotice(
     /**
      * Reagenda a postagem que ficou pendente no disco (processo morto no atraso de 1 s ou falha na entrega).
      * Preferência antiga sem a marca de pendência conta como já postada e nunca repete.
-     * Descarta pendência cuja janela tem mais de 24 h; com o robô pausado pelo dono, espera sem descartar. Nunca lança.
+     * Descarta pendência cuja janela tem mais de 24 h. Nunca lança.
      */
     fun retryPending(): Boolean = synchronized(LOCK) {
         try {
@@ -88,11 +88,6 @@ internal class BlindWindowNotice(
                 preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()
                 return@synchronized false
             }
-            val settings = MessagingSettings(context, now = now)
-            val waitingForOwner = settings.underOperationalLock {
-                !settings.operationalEnabled || (settings.paused && !settings.pausedOnlyForHourlyLimit())
-            }
-            if (waitingForOwner) return@synchronized false
             retryPendingIfUnscheduledLocked()
         } catch (error: Exception) {
             Log.w(TAG, "aviso pendente de clientes sem resposta não saiu: ${error.javaClass.simpleName}")

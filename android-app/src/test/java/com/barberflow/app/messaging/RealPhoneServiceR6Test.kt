@@ -36,6 +36,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -2502,6 +2503,17 @@ class RealPhoneServiceR6Test {
             assertEquals("CANCELLED", dao.outboxMessage("reply:ev-d3b-confirm")?.state)
             assertTrue(dao.pendingOutboxForConversation(chatIdB).isEmpty())
             assertTrue(settings.dismissedConfirmationWarnings.any { it.message.contains("Marina Souza") })
+
+            // Parte C: a notificação some só por um instante (o WhatsApp a tirou para pôr a seguinte): nada é cancelado nem avisado.
+            dao.enqueue(OutboxEntity("reply:ev-d3c-confirm", chatIdB, "Horário confirmado", "confirm:ev-d3c-confirm|a:apt-d3b"))
+            val sbnBack = makeSbn(33, "chat-d3b", peerB, listOf("valeu" to now + 1_000L))
+            val readsC = AtomicInteger(0)
+            service.activeNotificationsProvider = { if (readsC.incrementAndGet() == 1) emptyArray() else arrayOf(sbnBack) }
+            service.onNotificationPosted(sbnBack)
+            withTimeout(15_000) { while (readsC.get() < 2) delay(50) }
+            delay(500)
+            assertNotEquals("CANCELLED", dao.outboxMessage("reply:ev-d3c-confirm")?.state)
+            assertFalse(settings.isConfirmationWarningRecorded("reply:ev-d3c-confirm"))
         } finally {
             controller.destroy()
             memoryDb.close()

@@ -766,8 +766,13 @@ class WhatsAppNotificationService : NotificationListenerService() {
             // substituiu outro com confirmação pendente) e avisa o dono.
             val missingFromTray = initialLookup === TrayNotificationLookup.Missing &&
                 !hasSameConversationInTray(initialTray)
-            val notificationMissing = missingFromTray &&
-                (work.attempt > 0 || (settings.listenerConnected && hasPendingConfirmationForConversation(batch.identityHash)))
+            // Num lote novo, relê em 1 s antes de cancelar: o WhatsApp pode ter tirado a notificação só para pôr a seguinte.
+            if (missingFromTray && work.attempt == 0 && settings.listenerConnected &&
+                hasPendingConfirmationForConversation(batch.identityHash)
+            ) {
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
+            }
+            val notificationMissing = missingFromTray && work.attempt > 0
             if ((trayUnreadableSeen.get() || notificationMissing) && settings.listenerConnected) {
                 cancelPendingConfirmationsOfStaleWork(work, allInConversation = notificationMissing)
             }
