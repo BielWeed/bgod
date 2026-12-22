@@ -66,13 +66,49 @@ As chaves e o manifesto são gerados localmente pelo módulo `:license-tool`, us
 
 2. **Gerar e assinar `manifest.json` a partir do APK release e do `output-metadata.json` do Gradle:**
 
+A Release `v<versão>`, com o APK, já tem de estar no GitHub. A referência de `--anterior` é o manifesto que está no ar, lido de um clone novo da branch `canal-atualizacao`. Use caminhos completos: a ferramenta roda com a pasta atual em `license-tool`, e um caminho relativo não acha o arquivo. O caminho não pode ter espaço (se a pasta do repositório tiver, copie o APK e o `output-metadata.json` para uma que não tenha e ajuste `$apk`).
+
 ```powershell
-.\gradlew.bat --no-daemon :license-tool:run --args="atualizacao-manifesto --apk android-app/build/outputs/apk/release/android-app-release.apk --metadata android-app/build/outputs/apk/release/output-metadata.json --url https://github.com/BielWeed/bgod/releases/download/v0.5.0/android-app-release.apk --dias 120 --anterior atualizacao/manifest.json --saida atualizacao/manifest.json"
+$versao = '0.5.35'                                # a versão que vai ao ar
+$base   = Join-Path $env:SystemDrive 'barberflow-tmp'
+$apk    = (Resolve-Path 'android-app\build\outputs\apk\release').Path
+if ("$base$apk" -match '\s') { throw "Use pastas sem espaço no nome: $base | $apk" }
+New-Item -ItemType Directory -Force $base | Out-Null
+$canal  = "$base\canal"
+if (Test-Path $canal) { Remove-Item -Recurse -Force $canal }
+git clone --branch canal-atualizacao --single-branch https://github.com/BielWeed/bgod.git $canal
+$a = $apk -replace '\\','/'
+$b = $base -replace '\\','/'
+.\gradlew.bat --no-daemon :license-tool:run --args="atualizacao-manifesto --apk $a/android-app-release.apk --metadata $a/output-metadata.json --url https://github.com/BielWeed/bgod/releases/download/v$versao/android-app-release.apk --dias 120 --anterior $b/canal/manifest.json --saida $b/novo.json"
+```
+
+Logo antes de subir, atualize o clone e confira o carimbo contra o canal de agora:
+
+```powershell
+git -C $canal pull --ff-only
+function Get-Carimbo($arq) {
+  $b64 = (Get-Content $arq -Raw | ConvertFrom-Json).payload
+  [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64)) | ConvertFrom-Json
+}
+$velho = Get-Carimbo "$canal\manifest.json"
+$novo  = Get-Carimbo "$base\novo.json"
+"canal: versionCode $($velho.versionCode) issuedAt $($velho.issuedAt)"
+"novo : versionCode $($novo.versionCode) issuedAt $($novo.issuedAt)"
+if ($novo.issuedAt -gt $velho.issuedAt -and $novo.versionCode -gt $velho.versionCode) { 'OK: pode subir' } else { 'PARE: assine de novo' }
+```
+
+Só com `OK: pode subir`:
+
+```powershell
+Copy-Item -Force "$base\novo.json" "$canal\manifest.json"
+git -C $canal add manifest.json
+git -C $canal commit -m "Canal: $versao"
+git -C $canal push origin canal-atualizacao
 ```
 
 - Lê `applicationId`, `versionCode` e `versionName` direto do `output-metadata.json` gerado pelo Android Gradle Plugin.
 - Calcula o SHA-256 do APK exato.
-- **Assine na hora de publicar.** Um manifesto assinado ANTES de uma retirada e publicado DEPOIS dela sai com o carimbo `issuedAt` mais velho que o do canal: a partir da 0.5.34, o aparelho que já conhece a oferta mais nova o recusa sem aviso, até a oferta vencer ou ser instalada. A ferramenta agora confere o carimbo antes de assinar e de gravar: exige `--anterior <manifest.json>` (`versionCode` e `issuedAt` maiores), `--canal <manifest.json>` (confere pacote e exige `issuedAt` maior sem comparar `versionCode`, para retirada) ou ambos; sem nenhum dos dois recusa, salvo com `--primeira` (apenas na primeira publicação de um canal).
+- **Assine na hora de publicar.** Um manifesto assinado ANTES de uma retirada e publicado DEPOIS dela sai com o carimbo `issuedAt` mais velho que o do canal: a partir da 0.5.34, o aparelho que já conhece a oferta mais nova o recusa sem aviso, até a oferta vencer ou ser instalada. A ferramenta confere o carimbo antes de assinar e de gravar, mas só contra o arquivo que você passou e só naquele momento: uma retirada feita depois ela não vê. Por isso, em TODA publicação, confira o carimbo de novo logo antes do push, com o canal atualizado (bloco acima). Ela exige `--anterior <manifest.json>` (`versionCode` e `issuedAt` maiores), `--canal <manifest.json>` (confere pacote e exige `issuedAt` maior sem comparar `versionCode`, para retirada ou para reassinar a MESMA versão, por exemplo com a validade vencendo) ou ambos; sem nenhum dos dois recusa, salvo com `--primeira` (apenas na primeira publicação de um canal).
 - Define `issuedAt = agora - 24h` (tolerância a relógios ligeiramente atrasados) e `expiresAt = issuedAt + dias` (padrão 120, máximo 180).
 - Recusa publicar se `--anterior` tiver `versionCode >= novo` ou `issuedAt >= novo`. Para **retirar** uma versão o `versionCode` é, de propósito, menor que o do canal, e então usa-se `--canal` em vez de `--anterior` (ver "Retirar uma versão do canal").
 - Assina com `chave-atualizacao.pk8` (`SHA256withECDSA`) e **auto-confere** o arquivo salvo reabrindo com a chave pública e rodando a mesma regra de validação do app.
