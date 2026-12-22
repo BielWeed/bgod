@@ -185,23 +185,32 @@ internal fun montarClientes(
         }
     }
 
-    // Marcador sem cliente e única conversa real bloqueada com a mesma chave de nome são uma pessoa só. Com mais de uma
-    // conversa bloqueada ou outro marcador com o mesmo nome (possível homônimo), o marcador segue em linha própria.
+    // Marcador sem cliente acompanha as conversas reais bloqueadas com a mesma chave de nome, para não aparecer em linha
+    // própria nem contar uma pessoa a mais quando o marcador sobrevive (contato com vários números). Se houver outro
+    // marcador com o mesmo nome (possível homônimo), cada marcador segue em linha própria.
     val marcadoresAbsorvidos = HashSet<String>()
     val marcadorDaConversa = HashMap<String, MessagingBindingEntity>()
-    for ((chaveNome, marcadoresDoNome) in marcadoresSoltosPorNome) {
+    for ((keyNome, marcadoresDoNome) in marcadoresSoltosPorNome) {
         val marcador = marcadoresDoNome.singleOrNull() ?: continue
-        val real = reaisBloqueadasPorNome[chaveNome]?.singleOrNull() ?: continue
-        val donoReal = real.clientId?.let { clientePorId[it] }?.takeUnless { provisorioComConversa(it) }
-        val donosDeMarcador = donosDeMarcadorPorNome[chaveNome]
-        val outroDonoMarcador = donosDeMarcador != null &&
-            (donosDeMarcador.size > 1 || (donosDeMarcador.size == 1 && donoReal?.id !in donosDeMarcador))
-        if (outroDonoMarcador) continue
+        val reais = reaisBloqueadasPorNome[keyNome] ?: continue
+        val donosDeMarcador = donosDeMarcadorPorNome[keyNome]
+        if (donosDeMarcador != null) {
+            val donoUnico = reais.map { real ->
+                real.clientId?.let { clientePorId[it] }?.takeUnless { provisorioComConversa(it) }?.id
+            }.distinct().singleOrNull()
+            if (donoUnico == null || donosDeMarcador.size > 1 || donoUnico !in donosDeMarcador) continue
+        }
         marcadoresAbsorvidos += marcador.conversationId
-        if (donoReal != null) {
-            doCliente.getOrPut(donoReal.id) { ArrayList() } += marcador
-        } else {
-            marcadorDaConversa[real.conversationId] = marcador
+        val clientesJaComMarcador = HashSet<String>()
+        for (real in reais) {
+            val donoReal = real.clientId?.let { clientePorId[it] }?.takeUnless { provisorioComConversa(it) }
+            if (donoReal != null) {
+                if (clientesJaComMarcador.add(donoReal.id)) {
+                    doCliente.getOrPut(donoReal.id) { ArrayList() } += marcador
+                }
+            } else {
+                marcadorDaConversa[real.conversationId] = marcador
+            }
         }
     }
     val semCadastroVisiveis = if (marcadoresAbsorvidos.isEmpty()) {

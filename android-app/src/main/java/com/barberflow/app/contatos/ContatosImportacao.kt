@@ -12,6 +12,7 @@ import com.barberflow.app.clientesconversas.ehProvisorioDoRobo
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.DataMaintenanceLock
+import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import java.util.UUID
 import java.util.concurrent.CancellationException
@@ -664,7 +665,7 @@ internal class ContatosImportacao(
                 if (atual.marcadorId != null || dao.messagingBinding(id) != null || marcadorDoNome(nome)) {
                     return pular(nome, MotivoPulo.TEM_MARCADOR)
                 }
-                gravarMarcador(id, rotulo, contato)
+                gravarMarcador(id, rotulo, contato, variosNumeros = numerosDistintos(contato).size > 1)
                 bloqueiosFeitos += linhasBloqueios.size to contato
                 linhasBloqueios += LinhaImportacao.Bloqueado(nome, jaEstava = false)
                 nomesBloqueados += chaveDoNome
@@ -684,9 +685,10 @@ internal class ContatosImportacao(
                 // Se o contato tem mais números distintos do que conversas alcançadas, quem escrever por um número ainda
                 // sem conversa chega como conversa nova com o nome: o marcador é que a bloqueia.
                 val id = preBlockId(contato.chave)
-                val faltaOutroNumero = algumNumeroSemConversaAlcancada(contato, reais) &&
+                val faltando = numerosSemConversaAlcancada(contato, reais)
+                val faltaOutroNumero = faltando > 0 &&
                     atual.marcadorId == null && dao.messagingBinding(id) == null && !marcadorDoNome(nome)
-                if (faltaOutroNumero) gravarMarcador(id, rotulo, contato)
+                if (faltaOutroNumero) gravarMarcador(id, rotulo, contato, variosNumeros = faltando > 1)
                 val mudou = fotosDoContato.isNotEmpty() || faltaOutroNumero
                 if (mudou) {
                     if (jaBloqueadas.isNotEmpty()) jaBloqueadasPorNome[nome] = jaBloqueadas
@@ -697,13 +699,18 @@ internal class ContatosImportacao(
             }
         }
 
-        private suspend fun gravarMarcador(id: String, rotulo: String, contato: ContatoCelular) {
+        private suspend fun gravarMarcador(id: String, rotulo: String, contato: ContatoCelular, variosNumeros: Boolean) {
             dao.saveMessagingBinding(
                 MessagingBindingEntity(
                     conversationId = id, displayLabel = rotulo, clientId = null, paused = true, lastSeenAt = 0L,
                     blocked = true, pausedAt = 0L,
                 ),
             )
+            if (variosNumeros) {
+                dao.insertEvent(InboundEventEntity(variosEventKey(id), agoraMs))
+            } else {
+                dao.deleteInboundEvent(variosEventKey(id))
+            }
             marcadores += MarcadorGravado(id, contato.nome, umNumeroSo = numerosDistintos(contato).size <= 1)
         }
 
@@ -714,16 +721,16 @@ internal class ContatosImportacao(
         }
 
         /**
-         * Algum número distinto do contato ficou sem conversa alcançada em [alcancadas]? Conversas com rótulo de telefone
-         * cobrem os números a que correspondem; conversas pelo nome cobrem até a própria quantidade (não se sabe de qual
-         * número vieram). Se todos os números já estão cobertos, o marcador sobraria.
+         * Quantos números distintos do contato ficaram sem conversa alcançada em [alcancadas]. Conversas com rótulo de
+         * telefone cobrem os números a que correspondem; conversas pelo nome cobrem até a própria quantidade (não se sabe
+         * de qual número vieram). Acima de 1, o marcador ganha a marca `varios:` para continuar valendo para os outros números.
          */
-        private fun algumNumeroSemConversaAlcancada(
+        private fun numerosSemConversaAlcancada(
             contato: ContatoCelular,
             alcancadas: List<MessagingBindingEntity>,
-        ): Boolean {
+        ): Int {
             val distintos = numerosDistintos(contato)
-            if (distintos.size <= 1) return false
+            if (distintos.size <= 1) return 0
             val numerosAlcancados = if (conversasPorTelefone.isEmpty()) {
                 emptyList()
             } else {
@@ -736,7 +743,7 @@ internal class ContatosImportacao(
                 numerosAlcancados.none { alcancado -> mesmoTelefoneSemDuvidaDeDdd(numero, alcancado) }
             }
             val peloNome = alcancadas.size - numerosAlcancados.size
-            return semTelefoneAlcancado > peloNome
+            return (semTelefoneAlcancado - peloNome).coerceAtLeast(0)
         }
 
         /**
@@ -1020,11 +1027,15 @@ internal class ContatosImportacao(
         private suspend fun desfazerMarcador(marcador: MarcadorGravado, idsComFoto: Set<String>): Desfecho {
             val chavesDoNome = chavesDoMarcador(marcador.nomeContato)
             val atual = dao.messagingBinding(marcador.id)
+            var apagouMarcador = false
             if (atual != null) {
                 // Antes de apagar: tem de ser mesmo um marcador, e o nome dele tem de ser o do contato.
                 if (!isContactPreBlock(atual) || contactNameKey(atual.displayLabel) !in chavesDoNome) return Desfecho.SEGUE
+                val tinhaVarios = dao.inboundEventCount(variosEventKey(marcador.id)) > 0
                 if (executar) check(acoes.desbloquearMarcador(marcador.id)) { "marcador não apagado" }
-                return Desfecho.VOLTOU
+                apagouMarcador = true
+                // Sem a marca `varios:`, o marcador ainda intacto não gerou conversa: apagar o marcador já desfaz tudo.
+                if (!tinhaVarios) return Desfecho.VOLTOU
             }
             // O robô já transformou o marcador em conversa de verdade, nascida bloqueada (T8): é essa que se desbloqueia. Fora as que
             // esta importação bloqueou (têm foto) e qualquer conversa real que já estava bloqueada no início da importação (uma
@@ -1034,11 +1045,11 @@ internal class ContatosImportacao(
                     it.conversationId !in recibo.jaBloqueadasAoGravar &&
                     isMatchableLabel(it.displayLabel) && contactNameKey(it.displayLabel) in chavesDoNome
             }
-            if (nascidas.isEmpty()) return Desfecho.NADA
-            // Duas conversas bloqueadas com o mesmo nome: não há como saber qual é a do marcador. Desbloquear a errada solta o robô
-            // para quem a dona calou: com dúvida, nenhuma volta.
+            if (nascidas.isEmpty()) return if (apagouMarcador) Desfecho.VOLTOU else Desfecho.NADA
+            // Duas conversas bloqueadas com o mesmo nome: não há como saber com segurança quais nasceram do marcador (a marca
+            // `varios:` não registra cada conversa nascida). Desbloquear a errada solta o robô para quem a dona calou: com dúvida, nenhuma volta.
             if (nascidas.size > 1) return Desfecho.SEGUE
-            if (executar) acoes.desbloquear(nascidas.map { it.conversationId }, agoraMs)
+            if (executar) acoes.desbloquearDoDesfazer(nascidas.map { it.conversationId }, agoraMs)
             return Desfecho.VOLTOU
         }
 

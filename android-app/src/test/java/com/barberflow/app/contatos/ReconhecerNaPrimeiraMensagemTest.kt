@@ -9,6 +9,7 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
+import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.data.ProfessionalEntity
@@ -1311,5 +1312,132 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertNull(db.dao().conversation(chat3))
         assertEquals(listOf(OwnerNotice.LeftWaiting(chat3, resetThrottle = true)), notices)
         assertEquals(listOf(false), noticeInTx)
+    }
+
+    @Test fun `manually unblocked phone-labeled conversation is not re-blocked on label change and keeps marker for the other number`() = runBlocking {
+        db.dao().saveSettings(BotSettingsEntity(paused = false))
+        val marcadorId = marcador("lookup-joao-solta", "João")
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chat,
+                displayLabel = "+55 34 99877-1203",
+                clientId = null,
+                paused = true,
+                lastSeenAt = clock - 10_000L,
+                blocked = true,
+                pausedAt = 0L,
+            ),
+        )
+
+        // Dono desbloqueia à mão só a conversa do telefone: a marca solta:<chat> protege a escolha dele.
+        assertEquals(1, ClientesAcoes(db).desbloquear(listOf(chat), clock - 5_000L))
+        assertEquals(1, db.dao().inboundEventCount(soltaEventKey(chat)))
+
+        // João escreve e o rótulo muda para "João": não bloqueia de novo, o robô responde e o marcador fica para o outro número.
+        assertEquals(SendResult.Sent, processor(clock).process(batch(chat, "João", "e-solta-1", "Oi", time = clock)))
+        val aberta = requireNotNull(bindings.get(chat))
+        assertFalse("escolha mais recente do dono tem de valer", aberta.blocked)
+        assertEquals("João", aberta.displayLabel)
+        assertNotNull("o marcador não pode ser gasto pela conversa desbloqueada", bindings.get(marcadorId))
+
+        // O outro número escreve como "João": nasce bloqueado e consome o marcador.
+        assertNull(processor(clock + 1_000L).process(batch(chat2, "João", "e-solta-2", "Oi do segundo número", time = clock + 1_000L)))
+        assertTrue(bindings.get(chat2)!!.blocked)
+        assertNull(bindings.get(marcadorId))
+
+        // Bloquear de novo à mão apaga a marca solta:.
+        val chat3 = "wa:" + "c".repeat(64)
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chat3,
+                displayLabel = "+55 34 99111-2233",
+                clientId = null,
+                paused = true,
+                lastSeenAt = clock - 10_000L,
+                blocked = true,
+                pausedAt = 0L,
+            ),
+        )
+        assertTrue(bindings.unblock(chat3, clock - 5_000L))
+        assertEquals(1, db.dao().inboundEventCount(soltaEventKey(chat3)))
+        assertTrue(bindings.block(chat3))
+        assertEquals(0, db.dao().inboundEventCount(soltaEventKey(chat3)))
+        // Sem a marca (por exemplo após Desfazer), mudar de rótulo para um marcador volta a bloquear.
+        assertTrue(bindings.unblockSemMarcaSolta(chat3, clock - 2_000L))
+        marcador("lookup-pedro-reblock", "Pedro")
+        assertNull(processor(clock + 2_000L).process(batch(chat3, "Pedro", "e-solta-3", "Oi", time = clock + 2_000L)))
+        assertTrue(bindings.get(chat3)!!.blocked)
+    }
+
+    @Test fun `manually unblocked conversation pruned after 7 days is not born blocked by marker and keeps marker for the other number`() = runBlocking {
+        db.dao().saveSettings(BotSettingsEntity(paused = false))
+        val marcadorId = marcador("lookup-joao-prune", "João")
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chat,
+                displayLabel = "+55 34 99877-1203",
+                clientId = null,
+                paused = true,
+                lastSeenAt = clock,
+                blocked = true,
+                pausedAt = 0L,
+            ),
+        )
+        assertTrue(bindings.unblock(chat, clock + 1_000L))
+        assertEquals(1, db.dao().inboundEventCount(soltaEventKey(chat)))
+
+        // Passados mais de 7 dias, pruneUnknownBindings remove a conversa sem cliente, mas solta:<chat> fica em inbound_events.
+        val oitoDiasDepois = clock + 8 * 86_400_000L
+        bindings.observe("wa:" + "d".repeat(64), "Outro", oitoDiasDepois)
+        assertNull("a conversa antiga sem cliente foi podada", bindings.get(chat))
+        assertEquals(1, db.dao().inboundEventCount(soltaEventKey(chat)))
+
+        // João escreve de novo já com rótulo "João": não pode nascer bloqueado e não gasta o marcador do outro número.
+        assertEquals(
+            SendResult.Sent,
+            processor(oitoDiasDepois + 1_000L).process(batch(chat, "João", "e-prune-1", "Oi", time = oitoDiasDepois + 1_000L)),
+        )
+        assertFalse("conversa recriada com solta: não nasce bloqueada", bindings.get(chat)!!.blocked)
+        assertNotNull("o marcador continua valendo para o outro número", bindings.get(marcadorId))
+
+        // O outro número ainda nasce bloqueado pelo marcador preservado.
+        assertNull(
+            processor(oitoDiasDepois + 2_000L).process(batch(chat2, "João", "e-prune-2", "Oi", time = oitoDiasDepois + 2_000L)),
+        )
+        assertTrue(bindings.get(chat2)!!.blocked)
+        assertNull(bindings.get(marcadorId))
+    }
+
+    @Test fun `multi-number marker survives materialization and label change to block every number while single-number marker is consumed`() = runBlocking {
+        db.dao().saveSettings(BotSettingsEntity(paused = false))
+        val mJoao = marcador("lookup-joao-varios", "João")
+        db.dao().insertEvent(InboundEventEntity(variosEventKey(mJoao), clock))
+
+        // 1º número escreve: nasce bloqueado e o marcador fica.
+        assertNull(processor(clock).process(batch(chat, "João", "e-v1", "Oi", time = clock)))
+        assertTrue(bindings.get(chat)!!.blocked)
+        assertNotNull("marcador com varios: não é apagado no 1º número", bindings.get(mJoao))
+
+        // 2º número escreve: também nasce bloqueado e o marcador segue valendo.
+        assertNull(processor(clock + 1_000L).process(batch(chat2, "João", "e-v2", "Oi de novo", time = clock + 1_000L)))
+        assertTrue(bindings.get(chat2)!!.blocked)
+        assertNotNull("marcador com varios: segue valendo para mais números", bindings.get(mJoao))
+
+        // 3º número já conhecido (rótulo telefone) muda de rótulo para "João": bloqueia e ainda preserva o marcador.
+        val chat3 = "wa:" + "e".repeat(64)
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(chat3, "+55 34 99555-3333", null, paused = false, lastSeenAt = clock - 5_000L),
+        )
+        assertNull(processor(clock + 2_000L).process(batch(chat3, "João", "e-v3", "Oi do 3º", time = clock + 2_000L)))
+        assertTrue(bindings.get(chat3)!!.blocked)
+        assertNotNull(bindings.get(mJoao))
+        assertTrue("robô ficou calado para todos os números bloqueados", fake.sent.isEmpty())
+
+        // Controle: marcador sem varios: (1 número só) continua sendo gasto na primeira conversa.
+        val mLucas = marcador("lookup-lucas-um", "Lucas")
+        val chat4 = "wa:" + "f".repeat(64)
+        assertNull(processor(clock + 3_000L).process(batch(chat4, "Lucas", "e-v4", "Oi", time = clock + 3_000L)))
+        assertTrue(bindings.get(chat4)!!.blocked)
+        assertNull("marcador sem varios: continua sendo apagado", bindings.get(mLucas))
     }
 }

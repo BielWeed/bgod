@@ -6,6 +6,7 @@ import com.barberflow.app.barbearia.phoneComparisonKey
 import com.barberflow.app.barbearia.phonesMatchForComparison
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -271,15 +272,24 @@ internal class ContatosRenomeSync(
             return true
         }
         val existente = dao.messagingBinding(novoId)
+        val temVarios = dao.inboundEventCount(variosEventKey(marcador.conversationId)) > 0
         when {
             existente == null -> {
                 clientes.deleteMessagingBinding(marcador.conversationId)
                 dao.saveMessagingBinding(marcador.copy(conversationId = novoId, displayLabel = rotulo))
+                if (temVarios) {
+                    dao.deleteInboundEvent(variosEventKey(marcador.conversationId))
+                    dao.insertEvent(InboundEventEntity(variosEventKey(novoId), 0L))
+                }
             }
             // Já há um marcador com a identidade nova (a mesma pessoa bloqueada duas vezes): fica um só, ainda bloqueado.
             isContactPreBlock(existente) -> {
                 clientes.deleteMessagingBinding(marcador.conversationId)
                 dao.saveMessagingBinding(existente.copy(displayLabel = rotulo, clientId = existente.clientId ?: marcador.clientId))
+                if (temVarios) {
+                    dao.deleteInboundEvent(variosEventKey(marcador.conversationId))
+                    dao.insertEvent(InboundEventEntity(variosEventKey(novoId), 0L))
+                }
             }
             // A identidade nova é de uma conversa de verdade: nunca se mexe nela. O marcador só acompanha o nome.
             else -> dao.saveMessagingBinding(marcador.copy(displayLabel = rotulo))

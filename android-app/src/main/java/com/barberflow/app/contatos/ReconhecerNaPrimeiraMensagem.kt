@@ -9,6 +9,8 @@ import java.util.concurrent.CancellationException
 private const val ROTULO_MAX = 120
 private const val DEVOLVIDA_EVENT_PREFIX = "devolvida:"
 private const val SEPARADA_EVENT_PREFIX = "separada:"
+private const val SOLTA_EVENT_PREFIX = "solta:"
+private const val VARIOS_EVENT_PREFIX = "varios:"
 
 /** Onde o reconhecimento lê a agenda do celular. Quem monta o app põe aqui; sem fonte, nunca se liga a cliente. */
 internal object FonteDeContatos {
@@ -41,6 +43,23 @@ internal fun devolvidaEventKey(conversationId: String, automationSince: Long): S
  */
 internal fun separadaEventKey(conversationId: String): String =
     "$SEPARADA_EVENT_PREFIX$conversationId"
+
+/**
+ * Marca gravada em `inbound_events` na mesma transação do desbloqueio à mão (`ConversationBindings.unblock`) para impedir
+ * que um marcador de bloqueio de mesmo nome bloqueie esta conversa de novo ao mudar o rótulo (ou se a linha sem cliente for
+ * removida após 7 dias em `pruneUnknownBindings` e recriada), sem gastar o marcador do outro número. É apagada ao bloquear
+ * novamente (`ConversationBindings.block`) e não sobrevive à restauração de cópia (`LocalDataTransfer` limpa `inbound_events`).
+ */
+internal fun soltaEventKey(conversationId: String): String =
+    "$SOLTA_EVENT_PREFIX$conversationId"
+
+/**
+ * Marca gravada em `inbound_events` na mesma transação do marcador de bloqueio quando o contato tem mais de um número ainda
+ * sem conversa alcançada: o marcador não é apagado ao virar conversa, continuando válido para os outros números. É apagada
+ * junto com o marcador, acompanha a troca de id em `ContatosRenomeSync` e não sobrevive à restauração de cópia.
+ */
+internal fun variosEventKey(marcadorId: String): String =
+    "$VARIOS_EVENT_PREFIX$marcadorId"
 
 /**
  * Conversa ainda elegível para o reconhecimento na primeira mensagem: a forma atual ([ehConversaDaDonaSemCliente]) OU
@@ -96,6 +115,9 @@ internal suspend fun reconhecerNaPrimeiraMensagem(
 
     val marcadores = clientes.contactPreBlocks().filter { contactNameKey(it.displayLabel) == chave }
     if (marcadores.isNotEmpty()) {
+        // Conversa desbloqueada à mão pelo dono (e eventualmente podada após 7 dias): a escolha dele vence o marcador,
+        // que fica intacto para o outro número.
+        if (dao.inboundEventCount(soltaEventKey(id)) > 0) return false
         // Mais de um marcador com o mesmo nome (homônimos): não dá para saber de quem é; nasce bloqueada SEM cliente, e só um
         // marcador é consumido. Cliente apagado enquanto o marcador esperava também não vira vínculo.
         // Conversa que o dono separou também nasce bloqueada SEM cliente: ligada ao do marcador, ela voltaria a ser dele no Desbloquear.
@@ -108,7 +130,11 @@ internal suspend fun reconhecerNaPrimeiraMensagem(
             separada -> marcadores.filter { it.clientId == null }.take(1)
             else -> marcadores.take(1)
         }
-        consumidos.forEach { clientes.deleteMessagingBinding(it.conversationId) }
+        for (marcador in consumidos) {
+            if (dao.inboundEventCount(variosEventKey(marcador.conversationId)) == 0) {
+                clientes.deleteMessagingBinding(marcador.conversationId)
+            }
+        }
         if (atual != null) {
             // Igual a bloquear a conversa (ConversationBindings.block): nada pendente, nenhuma sessão, nenhum menu.
             dao.cancelPendingOutbox(id)
@@ -192,11 +218,15 @@ internal suspend fun bloquearAoMudarRotulo(
     val clientes = db.clientesDao()
     val marcadores = clientes.contactPreBlocks().filter { contactNameKey(it.displayLabel) == keyNova }
     if (marcadores.isEmpty()) return false
+    val dao = db.dao()
+    // Conversa desbloqueada à mão pelo dono: não bloqueia de novo e não gasta o marcador do outro número.
+    if (dao.inboundEventCount(soltaEventKey(atual.conversationId)) > 0) return false
     val consumido = marcadores.firstOrNull { atual.clientId != null && it.clientId == atual.clientId }
         ?: marcadores.firstOrNull { it.clientId == null }
-    val dao = db.dao()
     if (consumido != null) {
-        clientes.deleteMessagingBinding(consumido.conversationId)
+        if (dao.inboundEventCount(variosEventKey(consumido.conversationId)) == 0) {
+            clientes.deleteMessagingBinding(consumido.conversationId)
+        }
     } else {
         val clienteDaConversa = atual.clientId?.let { dao.client(it) }
         if (clienteDaConversa != null && !clienteDaConversa.ehProvisorioDoRobo() &&

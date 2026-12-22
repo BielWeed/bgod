@@ -603,7 +603,7 @@ class ClientesModeloTest {
         assertTrue(comAtiva.linhas.single().marcador)
         assertEquals(listOf(marcCaio.conversationId), comAtiva.linhas.single().conversationIds)
 
-        // Duas conversas REAIS bloqueadas com o mesmo nome (homônimos) ficam separadas, e o marcador fica em linha própria.
+        // Duas conversas REAIS bloqueadas com o mesmo nome ficam separadas, e o marcador acompanha ambas sem criar 3ª linha.
         val conv1 = conversa("c1", "Caio", null, at("08:50"), paused = true, blocked = true)
         val conv2 = conversa("c2", "Caio", null, at("08:40"), paused = true, blocked = true)
         val duasReais = montar(
@@ -623,9 +623,12 @@ class ClientesModeloTest {
             horarios = emptyList(),
             filtro = FiltroClientes.BLOQUEADOS,
         )
-        assertEquals(3, homonimosComMarcador.bloqueados)
-        assertEquals(1, homonimosComMarcador.linhas.count { it.marcador })
-        assertTrue(homonimosComMarcador.linhas.all { it.conversationIds.size == 1 })
+        assertEquals(2, homonimosComMarcador.bloqueados)
+        assertEquals(0, homonimosComMarcador.linhas.count { it.marcador })
+        assertEquals(
+            setOf(listOf(conv1.conversationId, marcCaio.conversationId), listOf(conv2.conversationId, marcCaio.conversationId)),
+            homonimosComMarcador.linhas.map { it.conversationIds }.toSet(),
+        )
 
         // Quando a segunda conversa real é desbloqueada, só resta uma bloqueada e o marcador passa a acompanhar essa linha.
         val aposDesbloquearSegunda = montar(
@@ -672,5 +675,44 @@ class ClientesModeloTest {
         assertEquals(total, m.bloqueados)
         assertEquals(total, m.linhas.size)
         assertTrue(m.linhas.all { !it.marcador && it.conversationIds.size == 2 })
+    }
+
+    @Test
+    fun `surviving marker with two blocked real conversations stays attached without an extra row for both non-clients and confirmed clients`() {
+        val marcJoao = conversa("m1", "João", null, 0L, paused = true, blocked = true).copy(conversationId = preBlockId("k-joao-varios"))
+        val conv1 = conversa("n1", "João", null, at("08:50"), paused = true, blocked = true)
+        val conv2 = conversa("n2", "João", null, at("08:40"), paused = true, blocked = true)
+
+        // Sem cliente: marcador que sobreviveu não cria 3ª linha nem conta uma pessoa a mais.
+        val semCliente = montar(
+            clientes = emptyList(),
+            conversas = listOf(conv1, conv2, marcJoao),
+            sessoes = emptyList(),
+            horarios = emptyList(),
+            filtro = FiltroClientes.BLOQUEADOS,
+        )
+        assertEquals(2, semCliente.bloqueados)
+        assertTrue(semCliente.linhas.none { it.marcador })
+        assertEquals(
+            setOf(listOf(conv1.conversationId, marcJoao.conversationId), listOf(conv2.conversationId, marcJoao.conversationId)),
+            semCliente.linhas.map { it.conversationIds }.toSet(),
+        )
+
+        // Cliente confirmado com duas conversas reais bloqueadas de mesmo nome + marcador solto: fica 1 linha só e o marcador entra uma vez.
+        val rodrigo = cliente("Rodrigo Alves", "(34) 99258-6610")
+        val r1 = conversa("r1", "Rodrigo", rodrigo.id, at("08:50"), paused = true, blocked = true)
+        val r2 = conversa("r2", "Rodrigo", rodrigo.id, at("08:40"), paused = true, blocked = true)
+        val marcRodrigo = conversa("mr", "Rodrigo", null, 0L, paused = true, blocked = true).copy(conversationId = preBlockId("k-rodrigo-varios"))
+        val comCliente = montar(
+            clientes = listOf(rodrigo),
+            conversas = listOf(r1, r2, marcRodrigo),
+            sessoes = emptyList(),
+            horarios = emptyList(),
+            filtro = FiltroClientes.BLOQUEADOS,
+        )
+        assertEquals(1, comCliente.bloqueados)
+        val linha = comCliente.linhas.single()
+        assertFalse(linha.marcador)
+        assertEquals(listOf(r1.conversationId, r2.conversationId, marcRodrigo.conversationId), linha.conversationIds)
     }
 }

@@ -4,9 +4,11 @@ import com.barberflow.app.contatos.LeituraContatos
 import com.barberflow.app.contatos.bloquearAoMudarRotulo
 import com.barberflow.app.contatos.devolvidaEventKey
 import com.barberflow.app.contatos.ehConversaReconhecivel
+import com.barberflow.app.contatos.isContactPreBlock
 import com.barberflow.app.contatos.lerAgendaParaReconhecer
 import com.barberflow.app.contatos.reconhecerNaPrimeiraMensagem
 import com.barberflow.app.contatos.separadaEventKey
+import com.barberflow.app.contatos.soltaEventKey
 import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.conversation.OutboxSend
 import kotlinx.coroutines.currentCoroutineContext
@@ -282,12 +284,18 @@ class ConversationBindings(
         db.dao().cancelPendingOutbox(id)
         db.dao().deleteConversation(id)
         db.menus().delete(id)
+        db.dao().deleteInboundEvent(soltaEventKey(id))
         true
     }
     /** Unblocks this conversation so the next incoming message is handled again. */
     suspend fun unblock(id: String, now: Long = System.currentTimeMillis()): Boolean =
-        unblockInTransaction(id, now).also { if (it) onLeftWaiting(id) }
-    private suspend fun unblockInTransaction(id: String, now: Long): Boolean = db.withTransaction {
+        unblockInTransaction(id, now, marcarSolta = true).also { if (it) onLeftWaiting(id) }
+
+    /** Desbloqueio do Desfazer da importação: não é escolha à mão, então não grava a marca `solta:`. */
+    internal suspend fun unblockSemMarcaSolta(id: String, now: Long = System.currentTimeMillis()): Boolean =
+        unblockInTransaction(id, now, marcarSolta = false).also { if (it) onLeftWaiting(id) }
+
+    private suspend fun unblockInTransaction(id: String, now: Long, marcarSolta: Boolean): Boolean = db.withTransaction {
         require(now >= 0)
         val current = get(id) ?: return@withTransaction false
         db.dao().cancelPendingOutbox(id)
@@ -303,6 +311,9 @@ class ConversationBindings(
                 lastProcessedAt = current.lastProcessedAt.coerceAtMost(now),
             ),
         )
+        if (marcarSolta && current.blocked && !isContactPreBlock(current)) {
+            db.dao().insertEvent(InboundEventEntity(soltaEventKey(id), now))
+        }
         true
     }
     /** Serializes the final effect with operator rebind/pause/block transactions. Claim is committed separately. */
