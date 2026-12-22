@@ -904,7 +904,7 @@ class ConfirmationCancelDeliveryRaceTest : BarberWaitingTestBase() {
         db.openHelper.writableDatabase.execSQL("DELETE FROM appointments")
         fake.sent.clear()
         settings.clearDismissedConfirmationWarnings()
-        t += 2_000L
+        t += 61_000L // outro minuto: o limite é de 12 respostas por minuto na conversa
         goToReview("a2b")
         t += 5_000L
         val firstStartB = clock + 26 * 60 * 60_000L
@@ -951,7 +951,7 @@ class ConfirmationCancelDeliveryRaceTest : BarberWaitingTestBase() {
         db.openHelper.writableDatabase.execSQL("DELETE FROM appointments")
         fake.sent.clear()
         settings.clearDismissedConfirmationWarnings()
-        t += 2_000L
+        t += 61_000L // outro minuto: o limite é de 12 respostas por minuto na conversa
         goToReview("a2c")
         t += 2_000L
         val resultC = procWithLicense(
@@ -1001,7 +1001,7 @@ class ConfirmationCancelDeliveryRaceTest : BarberWaitingTestBase() {
         db.openHelper.writableDatabase.execSQL("DELETE FROM appointments")
         fake.sent.clear()
         settings.clearDismissedConfirmationWarnings()
-        t += 5_000L
+        t += 61_000L // outro minuto: o limite é de 12 respostas por minuto na conversa
         goToReview("a3b")
         t += 5_000L
         val firstStartB = clock + 28 * 60 * 60_000L
