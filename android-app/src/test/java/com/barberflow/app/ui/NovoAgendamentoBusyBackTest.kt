@@ -229,7 +229,7 @@ class NovoAgendamentoBusyBackTest {
                 .navigate(Destination.Tab(MainTab.AGENDA))
                 .navigate(Destination.NovoAgendamento()),
         )
-        val guardedOnBack = { novoAgendamentoBackTarget(nav)?.let { nav = it } }
+        val guardedOnBack: () -> Unit = { novoAgendamentoBackTarget(nav)?.let { nav = it } }
 
         val activity = launch {
             AppShell(
