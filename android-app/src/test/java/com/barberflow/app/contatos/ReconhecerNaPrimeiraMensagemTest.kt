@@ -625,84 +625,19 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertEquals(1, db.clientesDao().contactPreBlocks().size)
     }
 
-    // ---- Contato renomeado antes da primeira mensagem (Caso B) ---------------------------------------------------------
-
-    @Test fun `renamed contact matched by alias links through current name when old name is gone from agenda`() = runBlocking {
-        val chave = preBlockId("k-carlos")
-        contato("carlos", "Carlos Mendes", OrigemCliente.Contatos(nomeNoWhatsApp = "Carlos Barba", apelido = "Carlos Mendes", chaveHash = chave))
+    /** O telefone conferido seria o do próprio cliente: não prova que foi ELE quem escreveu com o nome antigo (pode ser um homônimo). */
+    @Test fun `old name of a renamed contact never links when no contact in the agenda has it`() = runBlocking {
+        val origem = OrigemCliente.Contatos(nomeNoWhatsApp = "Carlos Barba", apelido = "Carlos Mendes")
+        contato("carlos", "Carlos Mendes", origem)
         agenda(celular("Carlos Barba"))
 
-        processor().process(batch(chat, "Carlos Mendes", "e1"))
-
-        val ligada = bindings.get(chat)!!
-        assertEquals("carlos", ligada.clientId)
-        assertEquals(1, clientCount())
-        assertNotEquals("ASK_NAME", db.dao().conversation(chat)?.step)
-        assertEquals(
-            OrigemCliente.Contatos(nomeNoWhatsApp = null, apelido = "Carlos Mendes", chaveHash = chave),
-            decodeOrigem(db.dao().client("carlos")!!.source),
-        )
-
-        // Depois de o nome pendente ser limpo na primeira mensagem, uma nova conversa após separar não usa mais o nome atual.
-        assertTrue(bindings.separate(chat, clock + 100))
-        bindings.observe(chat2, "Carlos Mendes", clock + 200)
-        assertNull(bindings.get(chat2)!!.clientId)
-    }
-
-    @Test fun `renamed contact matched by alias still refuses when any contact with the old name exists in the agenda`() = runBlocking {
-        val origem = OrigemCliente.Contatos(nomeNoWhatsApp = "Carlos Barba", apelido = "Carlos Mendes")
-        contato("carlos", "Carlos Mendes", origem)
-        agenda(
-            celular("Carlos Barba", telefoneNaAgenda, id = 1),
-            celular("Carlos Mendes", "(34) 99000-1111", id = 2),
-        )
-
         bindings.observe(chat, "Carlos Mendes", clock)
 
         assertNull(bindings.get(chat)!!.clientId)
         assertEquals(origem, decodeOrigem(db.dao().client("carlos")!!.source))
     }
 
-    @Test fun `renamed contact matched by alias refuses when current name is ambiguous, has another phone, or read fails`() = runBlocking {
-        val origem = OrigemCliente.Contatos(nomeNoWhatsApp = "Carlos Barba", apelido = "Carlos Mendes")
-        contato("carlos", "Carlos Mendes", origem)
-
-        // Dois contatos com o nome atual e telefones diferentes: recusa.
-        agenda(
-            celular("Carlos Barba", telefoneNaAgenda, id = 1),
-            celular("Carlos Barba", "(34) 99000-2222", id = 2),
-        )
-        bindings.observe(chat, "Carlos Mendes", clock)
-        assertNull(bindings.get(chat)!!.clientId)
-
-        // Dois contatos com o nome atual mesmo com o mesmo telefone: exige exatamente um contato com o nome atual.
-        agenda(
-            celular("Carlos Barba", telefoneNaAgenda, id = 1),
-            celular("Carlos Barba", telefoneNaAgenda, id = 2),
-        )
-        bindings.observe(chat2, "Carlos Mendes", clock)
-        assertNull(bindings.get(chat2)!!.clientId)
-
-        // Um contato com o nome atual, mas com outro telefone: recusa.
-        val chat3 = "wa:" + "c".repeat(64)
-        agenda(celular("Carlos Barba", "(34) 99000-3333", id = 1))
-        bindings.observe(chat3, "Carlos Mendes", clock)
-        assertNull(bindings.get(chat3)!!.clientId)
-
-        // Sem permissão ou falha de leitura: recusa.
-        val chat4 = "wa:" + "d".repeat(64)
-        val chat5 = "wa:" + "e".repeat(64)
-        fonte.leitura = LeituraContatos.SemPermissao
-        bindings.observe(chat4, "Carlos Mendes", clock)
-        assertNull(bindings.get(chat4)!!.clientId)
-        fonte.leitura = LeituraContatos.Falhou
-        bindings.observe(chat5, "Carlos Mendes", clock)
-        assertNull(bindings.get(chat5)!!.clientId)
-
-        assertEquals(origem, decodeOrigem(db.dao().client("carlos")!!.source))
-    }
-
-    // ---- Mesma pessoa duas vezes na agenda com mesmo nome e mesmo número (Caso C) --------------------------------------
+    // ---- Mesma pessoa duas vezes na agenda com mesmo nome e mesmo número -----------------------------------------------
 
     @Test fun `duplicate contacts with the same name and the same single client phone still link`() = runBlocking {
         contato("gustavo", "Gustavo Reis", OrigemCliente.Contatos("Gustavo Reis"))
