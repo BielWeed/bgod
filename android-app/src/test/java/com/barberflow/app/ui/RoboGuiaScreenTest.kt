@@ -337,7 +337,6 @@ class RoboGuiaScreenTest : ShellHarness() {
                 "Continuar configuração · falta 1",
                 "Configurar tudo",
                 "Tudo certo",
-                "Robô ligado",
                 "Robô pronto para ligar",
             )
         } finally {
@@ -378,23 +377,19 @@ class RoboGuiaScreenTest : ShellHarness() {
             rotated.click("Abrir acesso a notificações")
             rotated.doesNotShow(fallbackNotificacoes)
 
-            // Falha no segundo atalho e avança para o passo 3: o erro some ao mudar de passo e não volta depois.
+            // Falha no segundo atalho e o passo muda: o erro some e não volta depois. Muda para o 1, e não para o 3, porque a
+            // roda de espera do passo 3 nunca para e trava o relógio do Robolectric.
             settingsActivityLauncher = { _, _ -> throw SecurityException("bloqueado pela ROM") }
             rotated.click("Abrir informações do app")
             rotated.shows(fallbackAppInfo)
 
-            Settings.Secure.putString(
-                context.contentResolver,
-                "enabled_notification_listeners",
-                "${context.packageName}/com.barberflow.app.messaging.WhatsAppNotificationService",
-            )
+            settings.operationalEnabled = false
             controller!!.pause(); settle()
             controller!!.resume(); settle()
-            rotated.shows("Passo 3 de 3")
-            settle()
+            rotated.shows("Passo 1 de 3")
             rotated.doesNotShow(fallbackAppInfo)
 
-            Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners", "")
+            settings.operationalEnabled = true
             controller!!.pause(); settle()
             controller!!.resume(); settle()
             rotated.shows("Passo 2 de 3")

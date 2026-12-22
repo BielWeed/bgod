@@ -64,7 +64,7 @@ class OnboardingAndHistoryDefectsTest : ShellHarness() {
 
     private fun awaitCondition(message: String, condition: () -> Boolean) {
         var tries = 0
-        while (!condition() && tries++ < 60) {
+        while (!condition() && tries++ < 160) {
             Thread.sleep(25)
             settle()
         }
@@ -433,8 +433,9 @@ class OnboardingAndHistoryDefectsTest : ShellHarness() {
 
             // Serviço conecta depois sem sair da tela nem pausar/retomar a Activity.
             settings.setListenerConnected(true)
-            activity.shows("Tudo pronto!", "5 de 5 prontos")
+            // A tela relê a cada 1,5 s de relógio real, mais do que `shows` espera: primeiro a conclusão, depois o texto.
             awaitCondition("passo 5 concluindo precisa gravar completed = true") { onboardingCompleted() }
+            activity.shows("Tudo pronto!", "5 de 5 prontos")
 
             // Continua na tela por mais alguns ciclos: não grava uma segunda conclusão nem pisca carregando.
             repeat(12) {
