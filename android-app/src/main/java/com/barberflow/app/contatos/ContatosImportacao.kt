@@ -8,6 +8,7 @@ import com.barberflow.app.barbearia.isValidClientPhone
 import com.barberflow.app.clientesconversas.ClientesAcoes
 import com.barberflow.app.clientesconversas.FotoBloqueio
 import com.barberflow.app.clientesconversas.ResultadoRemocao
+import com.barberflow.app.clientesconversas.ehProvisorioDoRobo
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.DataMaintenanceLock
@@ -444,7 +445,8 @@ internal class ContatosImportacao(
             val doNome = conversasDoNome(nome)
             if (doNome.any { it.blocked }) return pular(nome, MotivoPulo.CONVERSA_BLOQUEADA)
             // Só liga a conversa se não há dúvida de quem é: nome único na agenda, UMA conversa, e ela sem cliente (nunca se
-            // tira a conversa de quem já é cliente).
+            // tira a conversa de quem já é cliente). O provisório do robô sem horário não é cliente: a conversa passa ao cadastro novo
+            // e o provisório some junto ([ClientesAcoes.religarELimpar]).
             val conversaParaLigar = doNome.singleOrNull()?.takeIf { !atual.nomeRepetido && semCliente(it) }
             val nomePendente = if (doNome.isEmpty() && !atual.nomeRepetido && isMatchableLabel(nome) && !nomePendenteDeOutro(nome)) nomeParaOrigem(nome) else null
 
@@ -472,8 +474,8 @@ internal class ContatosImportacao(
         }
 
         private suspend fun semCliente(conversa: MessagingBindingEntity): Boolean {
-            val dono = conversa.clientId ?: return true
-            return dao.client(dono) == null
+            val dono = dao.client(conversa.clientId ?: return true) ?: return true
+            return dono.ehProvisorioDoRobo() && clientes.appointmentRowCount(dono.id) == 0
         }
 
         private fun nomeDoCliente(nome: String, telefone: String): String =
