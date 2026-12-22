@@ -646,13 +646,7 @@ internal class ContatosImportacao(
             if (reais.isEmpty()) {
                 val id = preBlockId(contato.chave)
                 if (dao.messagingBinding(id) != null || marcadorDoNome(nome)) return pular(nome, MotivoPulo.TEM_MARCADOR)
-                dao.saveMessagingBinding(
-                    MessagingBindingEntity(
-                        conversationId = id, displayLabel = rotulo, clientId = null, paused = true, lastSeenAt = 0L,
-                        blocked = true, pausedAt = 0L,
-                    ),
-                )
-                marcadores += MarcadorGravado(id, nome)
+                gravarMarcador(id, rotulo, nome)
                 bloqueiosFeitos += linhasBloqueios.size to contato
                 linhasBloqueios += LinhaImportacao.Bloqueado(nome, jaEstava = false)
                 nomesBloqueados += chaveDoNome
@@ -663,10 +657,27 @@ internal class ContatosImportacao(
                     bloqueios += BloqueioGravado(nome, foto)
                     avisos += foto.binding.conversationId
                 }
-                if (fotos.isNotEmpty()) bloqueiosFeitos += linhasBloqueios.size to contato
-                linhasBloqueios += LinhaImportacao.Bloqueado(nome, jaEstava = fotos.isEmpty())
+                // Achada só pelo telefone, a conversa é a de UM número. Se o contato tem outro, quem escrever dele chega como conversa
+                // nova com o nome: o marcador é que a bloqueia.
+                val id = preBlockId(contato.chave)
+                val faltaOutroNumero = conversasDoNome(nome).isEmpty() && numerosDiferentes(contato) > 1 &&
+                    dao.messagingBinding(id) == null && !marcadorDoNome(nome)
+                if (faltaOutroNumero) gravarMarcador(id, rotulo, nome)
+                val mudou = fotos.isNotEmpty() || faltaOutroNumero
+                if (mudou) bloqueiosFeitos += linhasBloqueios.size to contato
+                linhasBloqueios += LinhaImportacao.Bloqueado(nome, jaEstava = !mudou)
                 nomesBloqueados += chaveDoNome
             }
+        }
+
+        private suspend fun gravarMarcador(id: String, rotulo: String, nome: String) {
+            dao.saveMessagingBinding(
+                MessagingBindingEntity(
+                    conversationId = id, displayLabel = rotulo, clientId = null, paused = true, lastSeenAt = 0L,
+                    blocked = true, pausedAt = 0L,
+                ),
+            )
+            marcadores += MarcadorGravado(id, nome)
         }
 
         /**
@@ -688,8 +699,10 @@ internal class ContatosImportacao(
          */
         private fun conversasParaBloquear(contato: ContatoCelular): List<MessagingBindingEntity> {
             val peloNome = conversasDoNome(contato.nome)
+            // Antes de olhar os marcados: sem conversa com rótulo de telefone não há o que comparar (a conta seria ao quadrado).
+            if (conversasPorTelefone.isEmpty()) return peloNome
             val numerosValidos = contato.numeros.filter { telefoneSemConflitoNosMarcados(it) }
-            if (numerosValidos.isEmpty() || conversasPorTelefone.isEmpty()) return peloNome
+            if (numerosValidos.isEmpty()) return peloNome
             val peloTelefone = conversasPorTelefone.mapNotNull { (conversa, numeroDoRotulo) ->
                 conversa.takeIf { numerosValidos.any { n -> mesmoTelefoneSemDuvidaDeDdd(n, numeroDoRotulo) } }
             }

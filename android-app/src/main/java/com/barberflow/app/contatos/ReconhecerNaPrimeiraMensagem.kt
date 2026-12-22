@@ -1,5 +1,6 @@
 package com.barberflow.app.contatos
 
+import com.barberflow.app.clientesconversas.ehProvisorioDoRobo
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
@@ -170,7 +171,8 @@ internal suspend fun reconhecerNaPrimeiraMensagem(
  *
  * Aplica o bloqueio na mesma transação do chamador com a mesma limpeza de `ConversationBindings.block` (fila de saída,
  * sessão, menu). A conversa mantém o próprio `clientId`, seja qual for (nunca pega o do marcador). Só UM marcador sem
- * cliente ou do mesmo cliente da conversa é consumido; marcador de outro cliente fica. Só age na MUDANÇA da chave: com
+ * cliente ou do mesmo cliente da conversa é consumido; marcador de outro cliente fica, e não bloqueia a conversa de um
+ * cliente confirmado (a dona bloqueou outro cadastro com o mesmo nome). Só age na MUDANÇA da chave: com
  * o rótulo igual nada roda, senão desbloquear pela tela seria desfeito na próxima mensagem.
  */
 internal suspend fun bloquearAoMudarRotulo(
@@ -189,8 +191,13 @@ internal suspend fun bloquearAoMudarRotulo(
     if (marcadores.isEmpty()) return false
     val consumido = marcadores.firstOrNull { atual.clientId != null && it.clientId == atual.clientId }
         ?: marcadores.firstOrNull { it.clientId == null }
-    if (consumido != null) clientes.deleteMessagingBinding(consumido.conversationId)
     val dao = db.dao()
+    if (consumido != null) {
+        clientes.deleteMessagingBinding(consumido.conversationId)
+    } else if (atual.clientId?.let { dao.client(it) }?.ehProvisorioDoRobo() == false) {
+        // Só há marcador de OUTRO cliente e esta conversa já é de um cliente confirmado: são dois cadastros, só o nome é igual.
+        return false
+    }
     val id = atual.conversationId
     dao.cancelPendingOutbox(id)
     dao.deleteConversation(id)

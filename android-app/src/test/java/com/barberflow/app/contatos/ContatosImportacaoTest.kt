@@ -2768,6 +2768,54 @@ class ContatosImportacaoTest {
     }
 
     @Test
+    fun `blocking a contact with two numbers by phone label also marks the name for the other number and undo gives both back`() {
+        val chat = "wa:" + "f".repeat(64)
+        val doisNumeros = contato("k-dois", "João", "(34) 99877-1203", "(34) 98811-4455")
+        for (jaBloqueada in listOf(false, true)) {
+            val banco = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
+            try {
+                runBlocking { banco.dao().saveMessagingBinding(conversa(chat, "+55 34 99877-1203", bloqueada = jaBloqueada)) }
+                val imp = ContatosImportacao(banco, FonteFalsa(lidos(listOf(doisNumeros))), agora = { agora }, novoId = { "dois-${++sequencia}" })
+                val lista = runBlocking {
+                    reconhecerContatos(listOf(doisNumeros), banco.clientesDao().allClients(), banco.clientesDao().allMessagingBindings())
+                }
+                val escolhas = ContatosEscolhas(escolhasValidas(lista, mapOf(doisNumeros.chave to MarcaContato(TipoEscolha.BLOQUEAR))), emptyList())
+
+                val r = (runBlocking { imp.gravar(escolhas) } as ResultadoGravacao.Gravado).recibo
+
+                assertEquals(listOf(LinhaImportacao.Bloqueado("João", jaEstava = false)), r.linhas)
+                assertTrue(runBlocking { banco.dao().messagingBinding(chat) }!!.blocked)
+                assertEquals("quem escrever do outro número também fica calado", listOf(preBlockId(doisNumeros.chave)),
+                    runBlocking { banco.clientesDao().contactPreBlocks() }.map { it.conversationId })
+
+                val previsao = runBlocking { imp.preverDesfazer(r) }
+                val efeito = (runBlocking { imp.desfazer(r) } as ResultadoDesfazer.Desfeito).efeito
+                assertEquals(previsao, efeito)
+                assertEquals(listOf("João"), efeito.desbloqueados)
+                assertTrue(efeito.seguemBloqueados.isEmpty())
+                assertTrue(runBlocking { banco.clientesDao().contactPreBlocks() }.isEmpty())
+                assertEquals("só volta o que esta importação bloqueou", jaBloqueada, runBlocking { banco.dao().messagingBinding(chat) }!!.blocked)
+            } finally {
+                banco.close()
+            }
+        }
+    }
+
+    @Test
+    fun `blocking by phone accepts the special hyphens some phones put in the number`() {
+        for ((i, hifen) in listOf("\u2010", "\u2011").withIndex()) {
+            val chat = "wa:" + "$i".repeat(64)
+            val alvo = contato("k-hifen-$i", "Pessoa $i", "(34) 99877-120$i")
+            runBlocking { dao.saveMessagingBinding(conversa(chat, "+55 34 99877${hifen}120$i")) }
+
+            assertEquals(1, recibo(gravar(daTela(listOf(alvo), cliqueBloquear(alvo)), listOf(alvo))).bloqueados)
+
+            assertTrue(runBlocking { dao.messagingBinding(chat) }!!.blocked)
+            assertTrue(runBlocking { clientes.contactPreBlocks() }.isEmpty())
+        }
+    }
+
+    @Test
     fun `different or missing area code in phone label never blocks the conversation and creates a marker`() {
         val casos = listOf(
             "DDD diferente explícito" to Pair(

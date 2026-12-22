@@ -45,8 +45,11 @@ internal fun contactDisplayName(raw: String): String {
 internal fun contactNameKey(raw: String): String =
     Normalizer.normalize(contactDisplayName(raw).lowercase(CONTATOS_LOCALE), Normalizer.Form.NFC)
 
+/** Sinais de máscara de telefone, com os hífens especiais que alguns aparelhos usam para não quebrar o número na linha. */
+private const val SINAIS_DE_TELEFONE = "+-(). \u2010\u2011"
+
 private fun textoPareceTelefone(shown: String): Boolean =
-    shown.any { it.isDigit() } && shown.all { it.isDigit() || it in "+-(). " }
+    shown.any { it.isDigit() } && shown.all { it.isDigit() || it in SINAIS_DE_TELEFONE }
 
 /** O rótulo tem cara de número de telefone (só dígitos e sinais comuns de máscara)? */
 internal fun pareceRotuloDeTelefone(raw: String): Boolean = textoPareceTelefone(contactDisplayName(raw))

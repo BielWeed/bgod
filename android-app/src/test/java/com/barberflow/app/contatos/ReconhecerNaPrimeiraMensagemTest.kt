@@ -1026,7 +1026,7 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertNotNull("marcador de outro cliente fica", bindings.get(mOutro))
         assertTrue(fake.sent.isEmpty())
 
-        // Com cliente confirmado: bloqueia, mantém c-joao (nunca troca por c-outro) e o marcador de c-outro fica.
+        // Com cliente confirmado: o marcador é de outro cadastro com o mesmo nome. Não bloqueia, e o robô responde.
         db.dao().saveMessagingBinding(
             MessagingBindingEntity(
                 conversationId = chat2,
@@ -1038,16 +1038,18 @@ class ReconhecerNaPrimeiraMensagemTest {
                 lastProcessedAt = clock - 5_000L,
             ),
         )
-        assertNull(processor(clock).process(batch(chat2, "João", "e2", "Oi", time = clock)))
+        assertEquals(SendResult.Sent, processor(clock).process(batch(chat2, "João", "e2", "Oi", time = clock)))
         val b2 = requireNotNull(bindings.get(chat2))
-        assertTrue(b2.blocked)
+        assertFalse(b2.blocked)
         assertEquals("mantém o próprio cliente", "c-joao", b2.clientId)
+        assertEquals("João", b2.displayLabel)
         assertNotNull("marcador de outro cliente continua intacto", bindings.get(mOutro))
-        assertTrue(fake.sent.isEmpty())
+        assertEquals(1, fake.sent.size)
     }
 
     @Test fun `unblocked from screen stays unblocked on same label and fallback Conversa or blank does not count as a change`() = runBlocking {
-        db.dao().saveClient(ClientEntity("c-joao", "João", "(34) 99222-0000"))
+        // Provisório do robô: com cliente confirmado, o marcador de outro cliente nem bloquearia.
+        db.dao().saveClient(ClientEntity("c-joao", "João", "(34) 99222-0000", source = "whatsapp", nameConfirmed = false))
         db.dao().saveClient(ClientEntity("c-outro", "Outro", "(34) 99111-0000"))
         val mOutro = marcador("cliente:c-outro", "João", clientId = "c-outro")
         db.dao().saveMessagingBinding(
