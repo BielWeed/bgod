@@ -413,10 +413,8 @@ internal fun RemarcarSheet(
 
                     Button(
                         onClick = {
-                            if (cancelError != null) {
-                                seenStartsAtEpochMs = appointment.startsAtEpochMs
-                                cancelError = null
-                            }
+                            seenStartsAtEpochMs = appointment.startsAtEpochMs
+                            cancelError = null
                             sheetStepName = RemarcarSheetStep.RESCHEDULE.name
                         },
                         enabled = !host.busy && canReschedule,
@@ -438,10 +436,8 @@ internal fun RemarcarSheet(
 
                     OutlinedButton(
                         onClick = {
-                            if (cancelError != null) {
-                                seenStartsAtEpochMs = appointment.startsAtEpochMs
-                                cancelError = null
-                            }
+                            seenStartsAtEpochMs = appointment.startsAtEpochMs
+                            cancelError = null
                             sheetStepName = RemarcarSheetStep.CHANGE_CLIENT.name
                             clientSearch = ""
                             changeClientError = null
@@ -554,14 +550,25 @@ internal fun RemarcarSheet(
                     )
                 }
 
-                Text(
-                    text = "$clientName · $serviceName · $professionalName",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Column(
                     modifier = Modifier.padding(horizontal = 24.dp),
-                )
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "$clientName · $serviceName · $professionalName",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Marcado para ${formatFriendlyDate(originalStartZoned.toLocalDate(), today)} às ${originalStartZoned.toLocalTime().format(TIME_FORMATTER)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
 
                 HorizontalDivider(
                     color = MaterialTheme.colorScheme.surfaceVariant,

@@ -34,7 +34,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -47,6 +49,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -111,6 +114,8 @@ private const val PROFESSIONAL_ACTIVE_UPDATED_MESSAGE =
 
 @Volatile
 internal var barbeariaNowEpochMs: () -> Long = System::currentTimeMillis
+
+internal fun canDismissBarbeariaSheet(busy: Boolean): Boolean = !busy
 
 /**
  * Barbearia (tela 06): serviços e equipe, com edição em folha e detalhe do profissional abrindo o
@@ -556,10 +561,14 @@ internal fun BarbeariaScreen(
     }
 
     if (serviceSheetOpen && !hasPendingSectionRequest) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val busyNow by rememberUpdatedState(host.busy)
+        val sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { target -> target != SheetValue.Hidden || canDismissBarbeariaSheet(busyNow) },
+        )
         ModalBottomSheet(
             onDismissRequest = {
-                if (!host.busy) {
+                if (canDismissBarbeariaSheet(busyNow)) {
                     serviceSheetOpen = false
                     serviceSheetError = null
                     serviceSheetNotice = null
@@ -567,6 +576,7 @@ internal fun BarbeariaScreen(
                 }
             },
             sheetState = sheetState,
+            properties = ModalBottomSheetProperties(shouldDismissOnBackPress = canDismissBarbeariaSheet(host.busy)),
             containerColor = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         ) {
@@ -853,10 +863,12 @@ internal fun BarbeariaScreen(
                 TextButton(
                     enabled = !host.busy,
                     onClick = {
-                        serviceSheetOpen = false
-                        serviceSheetError = null
-                        serviceSheetNotice = null
-                        confirmDeactivateServiceId = null
+                        if (canDismissBarbeariaSheet(busyNow)) {
+                            serviceSheetOpen = false
+                            serviceSheetError = null
+                            serviceSheetNotice = null
+                            confirmDeactivateServiceId = null
+                        }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
@@ -869,15 +881,20 @@ internal fun BarbeariaScreen(
     }
 
     if (newProSheetOpen && !hasPendingSectionRequest) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val busyNow by rememberUpdatedState(host.busy)
+        val sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { target -> target != SheetValue.Hidden || canDismissBarbeariaSheet(busyNow) },
+        )
         ModalBottomSheet(
             onDismissRequest = {
-                if (!host.busy) {
+                if (canDismissBarbeariaSheet(busyNow)) {
                     newProSheetOpen = false
                     newProSaveError = null
                 }
             },
             sheetState = sheetState,
+            properties = ModalBottomSheetProperties(shouldDismissOnBackPress = canDismissBarbeariaSheet(host.busy)),
             containerColor = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         ) {
@@ -970,8 +987,10 @@ internal fun BarbeariaScreen(
                 TextButton(
                     enabled = !host.busy,
                     onClick = {
-                        newProSheetOpen = false
-                        newProSaveError = null
+                        if (canDismissBarbeariaSheet(busyNow)) {
+                            newProSheetOpen = false
+                            newProSaveError = null
+                        }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
