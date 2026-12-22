@@ -398,9 +398,10 @@ class OperationalMessageProcessor(
                     when {
                         // Cliente ligado a duas conversas pausa sem prazo, mesmo que o dono também tenha falado agora.
                         duplicateLinkedClient -> bindings.pause(batch.identityHash, now = 0L)
+                        // Usa pausedAt de antes do pull-back para a fala nova do dono contar da hora dela, não de currentTime.
                         ownSeen -> bindings.pause(
                             batch.identityHash,
-                            now = ownPauseAt(ownSpeechAt, currentTime, initialBinding.pausedAt),
+                            now = ownPauseAt(ownSpeechAt, currentTime, afterResumeBinding?.pausedAt ?: 0L),
                         )
                     }
                 }

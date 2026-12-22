@@ -699,11 +699,12 @@ class WhatsAppNotificationService : NotificationListenerService() {
         val notificationKey = work.notificationKey
         // A bandeja que não pôde ser lida (nula/exceção) NÃO é notificação dispensada: a resposta ainda vale e tenta de novo.
         val trayUnreadableSeen = AtomicBoolean(false)
+        var lastTraySnapshot: Array<StatusBarNotification>? = null
         fun lookupCurrentNotification(): TrayNotificationLookup = lookupTrayNotification(
             notificationKey = notificationKey,
             readActiveNotifications = {
                 val provider = activeNotificationsProvider
-                if (provider != null) provider() else activeNotifications
+                (if (provider != null) provider() else activeNotifications).also { lastTraySnapshot = it }
             },
             onUnreadable = {
                 settings.diagnostic("Notificações do Android indisponíveis no momento.")
@@ -711,8 +712,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         ).also { if (it === TrayNotificationLookup.Unreadable) trayUnreadableSeen.set(true) }
         fun currentNotification(): StatusBarNotification? =
             (lookupCurrentNotification() as? TrayNotificationLookup.Found)?.notification
-        fun currentMatches(): Boolean = try {
-            val current = currentNotification()
+        fun matchesBatch(current: StatusBarNotification?): Boolean = try {
             if (current == null || current.user != Process.myUserHandle()) {
                 false
             } else {
@@ -725,7 +725,23 @@ class WhatsAppNotificationService : NotificationListenerService() {
             settings.diagnostic("Não foi possível ler a notificação no momento.")
             false
         }
-        if (!currentMatches()) {
+        fun currentMatches(): Boolean = matchesBatch(currentNotification())
+        fun hasSameConversationInTray(active: Array<StatusBarNotification>?): Boolean =
+            active?.any { sbn ->
+                sbn.packageName == "com.whatsapp.w4b" &&
+                    sbn.user == Process.myUserHandle() &&
+                    sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 &&
+                    try {
+                        OperationalNotificationParser.parse(sbn.packageName, serial(sbn.user), sbn.notification)
+                            ?.identityHash == batch.identityHash
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: RuntimeException) {
+                        false
+                    }
+            } == true
+        val initialLookup = lookupCurrentNotification()
+        if (!matchesBatch((initialLookup as? TrayNotificationLookup.Found)?.notification)) {
             // Bandeja ilegível por um instante (não "sumiu"): nada foi gravado ainda, relê em 1 s (o despachante limita as tentativas).
             // Na última tentativa o despachante descarta o pedido de nova leitura: segue o caminho normal, senão a fala do dono
             // nunca chega ao banco e confirmações já gravadas ficariam PENDING para sempre.
@@ -735,7 +751,12 @@ class WhatsAppNotificationService : NotificationListenerService() {
             // Notificação dispensada ou trocada antes do robô chegar: não responde, mas a fala do dono nela precisa pausar a
             // conversa NO BANCO (a memória da fila some se o serviço for recriado).
             recordOwnerSpeechOfStaleWork(work)
-            if (trayUnreadableSeen.get() && settings.listenerConnected) {
+            // Na retomada de tentativa (work.attempt > 0), a bandeja pode voltar já sem a notificação: cancela e avisa,
+            // menos quando ela só foi trocada por outra mais nova da mesma conversa.
+            val notificationMissing = work.attempt > 0 &&
+                initialLookup === TrayNotificationLookup.Missing &&
+                !hasSameConversationInTray(lastTraySnapshot)
+            if ((trayUnreadableSeen.get() || notificationMissing) && settings.listenerConnected) {
                 cancelPendingConfirmationsOfStaleWork(work)
             }
             return null

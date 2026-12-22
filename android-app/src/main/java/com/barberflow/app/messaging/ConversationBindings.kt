@@ -31,7 +31,7 @@ internal fun isUnansweredHumanLimitPause(
 ): Boolean =
     session?.step == "HUMAN" && binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT
 
-/** Verdadeiro quando a pausa desta conversa já passou de 1 hora (ou foi gravada no futuro além da tolerância) e pode voltar sozinha ao robô (`pausedAt = 0` ou pedido de barbeiro sem resposta pausado por limite nunca expiram). */
+/** Verdadeiro quando a pausa desta conversa já passou de 1 hora e pode voltar sozinha ao robô (`pausedAt = 0` ou pedido de barbeiro sem resposta pausado por limite nunca expiram). */
 internal fun pauseExpired(
     binding: ConversationBinding,
     now: Long,
@@ -41,7 +41,7 @@ internal fun pauseExpired(
         !binding.blocked &&
         binding.pausedAt > 0 &&
         !isUnansweredHumanLimitPause(binding, session) &&
-        (now - binding.pausedAt >= PAUSE_AUTO_RESUME_MS || binding.pausedAt - now > FUTURE_GENERATION_TOLERANCE_MS)
+        now - binding.pausedAt >= PAUSE_AUTO_RESUME_MS
 
 internal const val CLIENT_LINKED_ELSEWHERE_MESSAGE =
     "Esse cliente já tem outra conversa ligada a ele, e o robô não assume duas: uma pessoa veria o horário da outra. Abra o cliente, toque em Corrigir e em \"Separar de …\" na conversa que não é dele."
@@ -239,46 +239,47 @@ class ConversationBindings(
         val current = get(id) ?: return@withTransaction false
         val session = db.dao().conversation(id)
         if (!pauseExpired(current, now, session)) return@withTransaction false
-        val clockWentBack = current.pausedAt - now > FUTURE_GENERATION_TOLERANCE_MS
-        val generation = if (clockWentBack) {
-            // Relógio voltou depois de pausa gravada no futuro: puxa a geração abaixo da janela de 5 min
-            // para responder o cliente já neste lote (mensagens antigas e já vistas seguem filtradas).
-            pulledBackClockMark(now)
-        } else {
-            // O WhatsApp pode entregar o horário da mensagem truncado no segundo: a geração começa 1 ms antes do segundo em que a
-            // hora venceu, para não perder a mensagem do cliente mandada logo depois da virada (ex.: pausa às 10:00:00.500,
-            // mensagem às 11:00:00.800 com horário 11:00:00.000).
-            val expiry = current.pausedAt + PAUSE_AUTO_RESUME_MS
-            ((expiry / 1000L) * 1000L - 1L).coerceAtLeast(0L)
-        }
-        val lastProcessedCap = if (clockWentBack && current.lastProcessedAt - now <= FUTURE_GENERATION_TOLERANCE_MS) {
-            current.lastProcessedAt
-        } else {
-            generation
-        }
-        resumeRowInTransaction(current, generation, lastProcessedCap)
+        // O WhatsApp pode entregar o horário da mensagem truncado no segundo: a geração começa 1 ms antes do segundo em que a
+        // hora venceu, para não perder a mensagem do cliente mandada logo depois da virada (ex.: pausa às 10:00:00.500,
+        // mensagem às 11:00:00.800 com horário 11:00:00.000).
+        val expiry = current.pausedAt + PAUSE_AUTO_RESUME_MS
+        val generation = ((expiry / 1000L) * 1000L - 1L).coerceAtLeast(0L)
+        resumeRowInTransaction(current, generation)
     }
 
     /**
-     * Puxa de volta `automationSince` e `lastProcessedAt` gravados no futuro além de [FUTURE_GENERATION_TOLERANCE_MS]
-     * (relógio adiantado e depois corrigido). Só mexe nas marcas além da tolerância; devolve `null` se nada mudou.
+     * Puxa de volta `automationSince`, `lastProcessedAt` e `pausedAt` gravados no futuro além de
+     * [FUTURE_GENERATION_TOLERANCE_MS] (relógio adiantado e depois corrigido). Em conversa pausada, `pausedAt` vira
+     * `now` uma vez para a pausa durar no máximo 1 h a partir da primeira mensagem com o relógio certo. Só mexe nas
+     * marcas além da tolerância; devolve `null` se nada mudou.
      */
     internal suspend fun pullBackFutureMarksIfNeeded(binding: ConversationBinding, now: Long): ConversationBinding? {
         if (binding.blocked || now < 0L) return null
         val futureAutomation = binding.automationSince - now > FUTURE_GENERATION_TOLERANCE_MS
         val futureProcessed = binding.lastProcessedAt - now > FUTURE_GENERATION_TOLERANCE_MS
-        if (!futureAutomation && !futureProcessed) return null
-        val pulled = pulledBackClockMark(now)
-        val preserveRecognition = futureAutomation && ehConversaReconhecivel(db, binding)
-        val updated = binding.copy(
-            automationSince = if (futureAutomation) pulled else binding.automationSince,
-            lastProcessedAt = if (futureProcessed) pulled else binding.lastProcessedAt,
-        )
-        db.dao().saveMessagingBinding(updated)
-        if (preserveRecognition && updated.automationSince > 0L) {
-            db.dao().insertEvent(InboundEventEntity(devolvidaEventKey(binding.conversationId, updated.automationSince), now))
+        val candidateFuturePausedAt = binding.paused &&
+            binding.pausedAt > 0L &&
+            binding.pausedAt - now > FUTURE_GENERATION_TOLERANCE_MS
+        if (!futureAutomation && !futureProcessed && !candidateFuturePausedAt) return null
+        return db.withTransaction {
+            val futurePausedAt = candidateFuturePausedAt && (
+                binding.invalidStreak < OperationalMessageProcessor.LOOP_BREAKER_LIMIT ||
+                    !isUnansweredHumanLimitPause(binding, db.dao().conversation(binding.conversationId))
+                )
+            if (!futureAutomation && !futureProcessed && !futurePausedAt) return@withTransaction null
+            val pulled = pulledBackClockMark(now)
+            val preserveRecognition = futureAutomation && ehConversaReconhecivel(db, binding)
+            val updated = binding.copy(
+                automationSince = if (futureAutomation) pulled else binding.automationSince,
+                lastProcessedAt = if (futureProcessed) pulled else binding.lastProcessedAt,
+                pausedAt = if (futurePausedAt) now.coerceAtLeast(1L) else binding.pausedAt,
+            )
+            db.dao().saveMessagingBinding(updated)
+            if (preserveRecognition && updated.automationSince > 0L) {
+                db.dao().insertEvent(InboundEventEntity(devolvidaEventKey(binding.conversationId, updated.automationSince), now))
+            }
+            updated
         }
-        return updated
     }
 
     private suspend fun resumeInTransaction(id: String, now: Long): Boolean = db.withTransaction {
@@ -287,11 +288,7 @@ class ConversationBindings(
         resumeRowInTransaction(current, now)
     }
 
-    private suspend fun resumeRowInTransaction(
-        current: ConversationBinding,
-        generationNow: Long,
-        lastProcessedCap: Long = generationNow,
-    ): Boolean {
+    private suspend fun resumeRowInTransaction(current: ConversationBinding, generationNow: Long): Boolean {
         if (current.blocked) return false
         val id = current.conversationId
         if (current.clientId != null && db.dao().client(current.clientId) == null) return false
@@ -309,7 +306,7 @@ class ConversationBindings(
                 invalidStreak = 0,
                 pausedAt = 0L,
                 automationSince = nextGen,
-                lastProcessedAt = current.lastProcessedAt.coerceAtMost(lastProcessedCap),
+                lastProcessedAt = current.lastProcessedAt.coerceAtMost(generationNow),
             ),
         )
         if (preserveRecognition && nextGen > 0L) {

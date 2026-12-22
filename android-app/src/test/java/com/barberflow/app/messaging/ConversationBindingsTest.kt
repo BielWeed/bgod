@@ -1160,7 +1160,8 @@ class ConversationBindingsTest {
         assertEquals("Renato Novo", bindings.get(id)!!.displayLabel)
         assertEquals(smallAhead, bindings.get(id)!!.lastSeenAt)
 
-        // 2) pausedAt horas no futuro expira em pauseExpired e autoResumeIfExpired puxa marcas futuras abaixo de now.
+        // 2) pausedAt horas no futuro NÃO expira em pauseExpired nem retoma em autoResumeIfExpired;
+        // pullBackFutureMarksIfNeeded regrava pausedAt = now uma vez, mantendo a pausa por no máximo 1 h.
         val futurePaused = MessagingBindingEntity(
             conversationId = id,
             displayLabel = "Renato Novo",
@@ -1171,22 +1172,62 @@ class ConversationBindingsTest {
             lastProcessedAt = farAhead,
             pausedAt = farAhead,
         )
-        assertTrue(pauseExpired(futurePaused, now))
+        assertFalse("pausedAt no futuro não pode fazer a pausa cair na hora", pauseExpired(futurePaused, now))
         assertFalse("pequeno adiantamento (5 min) mantém pausa", pauseExpired(futurePaused.copy(pausedAt = smallAhead), now))
         assertFalse("bloqueada nunca expira mesmo com pausedAt futuro", pauseExpired(futurePaused.copy(blocked = true), now))
         val humanSession = ConversationSessionEntity(id, "c1", "HUMAN", null, null, null, null, false, now, "bk-fut")
+        assertEquals(
+            "conversa HUMAN com pausedAt futuro segue esperando o barbeiro",
+            ConversationDisplayState.NEEDS_YOU,
+            conversationDisplayState(futurePaused, humanSession, now = now),
+        )
         assertFalse(
             "pedido HUMAN sem resposta pausado por limite nunca expira mesmo com pausedAt futuro",
             pauseExpired(futurePaused.copy(invalidStreak = OperationalMessageProcessor.LOOP_BREAKER_LIMIT), now, humanSession),
         )
 
         db.dao().saveMessagingBinding(futurePaused)
-        assertTrue(bindings.autoResumeIfExpired(id, now))
-        val resumed = requireNotNull(bindings.get(id))
-        assertFalse(resumed.paused)
-        assertEquals(0L, resumed.pausedAt)
-        assertTrue("mensagem nova (now - 1s) deve passar pela nova geração", now - 1_000L > resumed.automationSince)
-        assertTrue("mensagem nova (now - 1s) deve passar por lastProcessedAt", now - 1_000L > resumed.lastProcessedAt)
-        assertTrue("mensagem antiga (> 5 min) segue abaixo da marca puxada", now - 6 * 60_000L <= resumed.automationSince)
+        assertFalse("autoResumeIfExpired não pode retomar pausa gravada no futuro", bindings.autoResumeIfExpired(id, now))
+        val pulled = requireNotNull(bindings.pullBackFutureMarksIfNeeded(futurePaused, now))
+        val saved = requireNotNull(bindings.get(id))
+        assertEquals(pulled, saved)
+        assertTrue("conversa segue pausada após corrigir pausedAt", saved.paused)
+        assertEquals("pausedAt deve virar now", now, saved.pausedAt)
+        assertTrue("mensagem nova (now - 1s) deve passar pela nova geração", now - 1_000L > saved.automationSince)
+        assertTrue("mensagem nova (now - 1s) deve passar por lastProcessedAt", now - 1_000L > saved.lastProcessedAt)
+        assertTrue("mensagem antiga (> 5 min) segue abaixo da marca puxada", now - 6 * 60_000L <= saved.automationSince)
+        assertNull("segunda chamada não regrava pausedAt", bindings.pullBackFutureMarksIfNeeded(saved, now + 5 * 60_000L))
+        assertEquals(now, bindings.get(id)!!.pausedAt)
+        assertFalse("1 ms antes de 1 h ainda está pausada", pauseExpired(saved, now + PAUSE_AUTO_RESUME_MS - 1L))
+        assertTrue("1 h depois da correção a pausa vence", pauseExpired(saved, now + PAUSE_AUTO_RESUME_MS))
+        assertTrue(bindings.autoResumeIfExpired(id, now + PAUSE_AUTO_RESUME_MS))
+        assertFalse(bindings.get(id)!!.paused)
+        assertEquals(0L, bindings.get(id)!!.pausedAt)
+
+        // Exceções intactas: pausa sem prazo (pausedAt = 0), bloqueada, pequeno skew e pedido HUMAN sem resposta.
+        val permanent = futurePaused.copy(pausedAt = 0L, automationSince = now - 10_000L, lastProcessedAt = now - 10_000L)
+        db.dao().saveMessagingBinding(permanent)
+        assertNull("pausa sem prazo continua intacta", bindings.pullBackFutureMarksIfNeeded(permanent, now))
+        assertEquals(0L, bindings.get(id)!!.pausedAt)
+
+        val blockedFuture = futurePaused.copy(blocked = true)
+        db.dao().saveMessagingBinding(blockedFuture)
+        assertNull("conversa bloqueada continua intacta", bindings.pullBackFutureMarksIfNeeded(blockedFuture, now))
+        assertEquals(farAhead, bindings.get(id)!!.pausedAt)
+
+        val smallFuture = futurePaused.copy(pausedAt = smallAhead, automationSince = now - 10_000L, lastProcessedAt = now - 10_000L)
+        db.dao().saveMessagingBinding(smallFuture)
+        assertNull("pequeno adiantamento em pausedAt fica intacto", bindings.pullBackFutureMarksIfNeeded(smallFuture, now))
+        assertEquals(smallAhead, bindings.get(id)!!.pausedAt)
+
+        val humanLimit = futurePaused.copy(
+            invalidStreak = OperationalMessageProcessor.LOOP_BREAKER_LIMIT,
+            automationSince = now - 10_000L,
+            lastProcessedAt = now - 10_000L,
+        )
+        db.dao().saveMessagingBinding(humanLimit)
+        db.dao().saveConversation(humanSession)
+        assertNull("pedido HUMAN sem resposta pausado por limite fica intacto", bindings.pullBackFutureMarksIfNeeded(humanLimit, now))
+        assertEquals(farAhead, bindings.get(id)!!.pausedAt)
     }
 }
