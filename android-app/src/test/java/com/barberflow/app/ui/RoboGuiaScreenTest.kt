@@ -6,12 +6,16 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.activation.ActivationController
 import com.barberflow.app.activation.ActivationResult
 import com.barberflow.app.activation.ActivationRuntime
+import com.barberflow.app.activation.MemoryActivationStore
+import com.barberflow.app.activation.MemoryClockStore
 import com.barberflow.app.activation.TestKeys
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ProfessionalEntity
@@ -46,11 +50,12 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class RoboGuiaScreenTest : ShellHarness() {
 
-    private fun installFakePackage(context: Context, packageName: String) {
+    private fun installFakePackage(context: Context, packageName: String, enabled: Boolean = true) {
         val info = PackageInfo().apply {
             this.packageName = packageName
             applicationInfo = ApplicationInfo().apply {
                 this.packageName = packageName
+                this.enabled = enabled
             }
         }
         shadowOf(context.packageManager).installPackage(info)
@@ -120,6 +125,16 @@ class RoboGuiaScreenTest : ShellHarness() {
     fun `regular WhatsApp package does not satisfy WhatsApp Business check and still shows install button`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         installFakePackage(context, "com.whatsapp")
+        assertFalse(isWhatsAppBusinessInstalled(context))
+
+        val activity = launch(AppNavigationState().navigate(Destination.RoboGuia))
+        activity.shows("Use um número só da barbearia", "Instalar WhatsApp Business")
+    }
+
+    @Test
+    fun `disabled WhatsApp Business package does not count as installed and still shows install button`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        installFakePackage(context, WHATSAPP_BUSINESS_PACKAGE, enabled = false)
         assertFalse(isWhatsAppBusinessInstalled(context))
 
         val activity = launch(AppNavigationState().navigate(Destination.RoboGuia))
@@ -269,6 +284,46 @@ class RoboGuiaScreenTest : ShellHarness() {
             robotSdkIntProvider = previousSdkProvider
             ActivationRuntime.resetForTest()
             settings.setListenerConnected(false)
+            keysDir?.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `android 8 hides continuar configuracao button in Instalacao when only robot is missing without claiming robot ready`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val previousSdkProvider = robotSdkIntProvider
+        var keysDir: File? = null
+        try {
+            robotSdkIntProvider = { 27 }
+            Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "0123456789abcdef")
+            keysDir = File(context.cacheDir, "test-keys-${System.nanoTime()}").apply { mkdirs() }
+            val keys = TestKeys(keysDir)
+            val deviceId = DeviceCode.deviceIdFor("0123456789abcdef", context.packageName)
+            val token = keys.issuer().issue(deviceId)
+            ActivationRuntime.setForTest(
+                ActivationController(MemoryActivationStore(token), keys.verifier, { deviceId }, MemoryClockStore()),
+            )
+            shadowOf(context.getSystemService(PowerManager::class.java))
+                .setIgnoringBatteryOptimizations(context.packageName, true)
+
+            val instalacao = launch(AppNavigationState().navigate(Destination.Instalacao))
+            instalacao.shows(
+                "Atenção",
+                "Aparelho ativado",
+                "Robô indisponível neste Android",
+                "Bateria sem restrição",
+                UNSUPPORTED_ANDROID_ROBOT_MESSAGE,
+            )
+            instalacao.doesNotShow(
+                "Continuar configuração · falta 1",
+                "Configurar tudo",
+                "Tudo certo",
+                "Robô ligado",
+                "Robô pronto para ligar",
+            )
+        } finally {
+            robotSdkIntProvider = previousSdkProvider
+            ActivationRuntime.resetForTest()
             keysDir?.deleteRecursively()
         }
     }
