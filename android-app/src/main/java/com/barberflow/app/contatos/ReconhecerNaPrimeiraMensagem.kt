@@ -328,7 +328,13 @@ internal suspend fun bloquearAoMudarRotulo(
     if (marcadores.isEmpty()) return false
     val clienteDaConversa = atual.clientId?.let { dao.client(it) }
     val validos = marcadoresSemOutraPessoa(marcadores, agenda, keyNova, atual.displayLabel, clienteDaConversa)
-    if (validos.isEmpty()) return false
+    if (validos.isEmpty()) {
+        // A agenda provou que os pedidos guardados são de outra pessoa e o telefone vai sumir do rótulo; guarda a resposta.
+        if (agenda is LeituraContatos.Lidos) {
+            gravarEscolhaDoDono(dao, soltaEventKey(atual.conversationId), now)
+        }
+        return false
+    }
     val consumido = validos.firstOrNull { atual.clientId != null && it.clientId == atual.clientId }
         ?: validos.firstOrNull { it.clientId == null }
     if (consumido != null) {
