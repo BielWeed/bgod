@@ -153,16 +153,8 @@ private fun agendaConfirma(agenda: LeituraContatos?, chave: String, cliente: Cli
 }
 
 private fun contatosConfirmamCliente(contatos: List<ContatoCelular>, telefoneCliente: String): Boolean {
-    if (contatos.isEmpty()) return false
-    if (contatos.size == 1) return contatoTemOTelefone(contatos[0], telefoneCliente)
-    val unicos = contatos.map { it.numeros.singleOrNull() ?: return false }
-    if (unicos.any { !numeroConfirmaCliente(it, telefoneCliente) }) return false
-    for (i in unicos.indices) {
-        for (j in i + 1 until unicos.size) {
-            if (!mesmoTelefone(unicos[i], unicos[j])) return false
-        }
-    }
-    return true
+    if (!saoMesmaPessoa(contatos)) return false
+    return contatos.all { contatoTemOTelefone(it, telefoneCliente) }
 }
 
 private fun contatoTemOTelefone(contato: ContatoCelular, telefoneCliente: String): Boolean =

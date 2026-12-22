@@ -285,11 +285,15 @@ private fun LinhaDoResultado(linha: LinhaImportacao, primeiro: Boolean, ultimo: 
                 }
                 is LinhaImportacao.TelefoneCompletado ->
                     DetalheComIcone(Icons.Outlined.Check, BarberColors.Ok, ContatosTextos.TELEFONE_COMPLETADO, BarberColors.OkText)
-                is LinhaImportacao.Bloqueado ->
+                is LinhaImportacao.Bloqueado -> {
+                    val temAviso = !linha.jaEstava && linha.outrosQueEscreveram.isNotEmpty()
                     DetalheComIcone(
-                        Icons.Outlined.Block, cores.onSurfaceVariant,
-                        if (linha.jaEstava) ContatosTextos.JA_ESTAVA_BLOQUEADO else ContatosTextos.BLOQUEADO, cores.onSurfaceVariant,
+                        icone = if (temAviso) Icons.Outlined.WarningAmber else Icons.Outlined.Block,
+                        corDoIcone = if (temAviso) BarberColors.WaitingDot else cores.onSurfaceVariant,
+                        texto = ContatosTextos.bloqueadoDetalhe(linha.jaEstava, linha.outrosQueEscreveram),
+                        corDoTexto = if (temAviso) BarberColors.WaitingText else cores.onSurfaceVariant,
                     )
+                }
                 is LinhaImportacao.Pulado ->
                     DetalheComIcone(Icons.Outlined.WarningAmber, BarberColors.WaitingDot, ContatosTextos.motivoDoPulo(linha.motivo), BarberColors.WaitingText)
             }

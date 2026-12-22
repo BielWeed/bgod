@@ -144,4 +144,22 @@ class ContatosTextosImportacaoTest {
         )
         assertEquals("Nada para desfazer.", ContatosTextos.desfeitoTexto(efeito()))
     }
+
+    @Test
+    fun `blocked row detail warns in singular and plural and cuts long lists of names`() {
+        assertEquals("Bloqueado", ContatosTextos.bloqueadoDetalhe(jaEstava = false))
+        assertEquals("Já estava bloqueado", ContatosTextos.bloqueadoDetalhe(jaEstava = true))
+        assertEquals(
+            "Bloqueado. O número também está em João, que já escreveu. Se for a mesma pessoa, bloqueie a conversa dela em Clientes.",
+            ContatosTextos.bloqueadoDetalhe(jaEstava = false, outrosQueEscreveram = listOf("João")),
+        )
+        assertEquals(
+            "Bloqueado. O número também está em João e João Trabalho, que já escreveram. Se for a mesma pessoa, bloqueie as conversas dela em Clientes.",
+            ContatosTextos.bloqueadoDetalhe(jaEstava = false, outrosQueEscreveram = listOf("João", "João Trabalho")),
+        )
+        assertEquals(
+            "Bloqueado. O número também está em A, B, C, D e mais 1, que já escreveram. Se for a mesma pessoa, bloqueie as conversas dela em Clientes.",
+            ContatosTextos.bloqueadoDetalhe(jaEstava = false, outrosQueEscreveram = listOf("A", "B", "C", "D", "E")),
+        )
+    }
 }

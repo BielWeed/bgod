@@ -62,8 +62,15 @@ internal sealed interface LinhaImportacao {
     data class ClienteNovo(override val nome: String, val clientId: String, val conversa: ConversaDoNovo) : LinhaImportacao
     data class TelefoneCompletado(override val nome: String, val clientId: String, val telefone: String) : LinhaImportacao
 
-    /** [jaEstava]: já estava bloqueado antes desta importação (o desfazer não o desbloqueia). */
-    data class Bloqueado(override val nome: String, val jaEstava: Boolean) : LinhaImportacao
+    /**
+     * [jaEstava]: já estava bloqueado antes desta importação (o desfazer não o desbloqueia).
+     * [outrosQueEscreveram]: outros contatos da agenda com número em comum que já têm conversa real aberta (o marcador pelo nome não a alcança).
+     */
+    data class Bloqueado(
+        override val nome: String,
+        val jaEstava: Boolean,
+        val outrosQueEscreveram: List<String> = emptyList(),
+    ) : LinhaImportacao
     data class Pulado(override val nome: String, val motivo: MotivoPulo) : LinhaImportacao
 }
 
@@ -298,12 +305,16 @@ internal class ContatosImportacao(
         val avisos = ArrayList<String>()
         private val linhasClientes = ArrayList<LinhaImportacao>()
         private val linhasTelefones = ArrayList<LinhaImportacao>()
-        private val linhasBloqueios = ArrayList<LinhaImportacao>()
+        private val linhasBloqueios = ArrayList<LinhaImportacao.Bloqueado>()
         private val linhasPulos = ArrayList<LinhaImportacao>()
         private val criados = ArrayList<ClienteGravado>()
         private val completados = ArrayList<TelefoneGravado>()
         private val marcadores = ArrayList<MarcadorGravado>()
         private val bloqueios = ArrayList<BloqueioGravado>()
+        /** Bloqueios que caíram no marcador (posição em [linhasBloqueios] e o contato): conferidos no fim de [executar]. */
+        private val bloqueiosComMarcador = ArrayList<Pair<Int, ContatoCelular>>()
+        /** Nomes (chave) já bloqueados nesta importação: dois contatos da mesma pessoa (mesmo nome e número) bloqueiam uma vez só. */
+        private val nomesBloqueados = HashSet<String>()
 
         /**
          * Os números que ESTA gravação já deu a alguém: um contato que traz o mesmo telefone não vira outro cliente. Guarda todas as
@@ -352,6 +363,7 @@ internal class ContatosImportacao(
                     TipoEscolha.BLOQUEAR -> bloquear(atual)
                 }
             }
+            anotarOutrosQueEscreveram()
             return ReciboImportacao(
                 linhas = linhasClientes + linhasTelefones + linhasBloqueios + linhasPulos,
                 clientes = criados,
@@ -395,10 +407,20 @@ internal class ContatosImportacao(
             }
             for ((clientId, doCliente) in porCliente) {
                 var completou = false
+                var chaveNomeCompletado: String? = null
+                var numeroCompletado: NumeroContato? = null
                 for (candidato in doCliente) {
                     val nome = candidato.contato.nome
                     when {
-                        completou -> pular(nome, MotivoPulo.MESMO_CLIENTE)
+                        completou -> {
+                            val primeiroNumero = numeroCompletado
+                            val numeroAtual = candidato.contato.numeros.singleOrNull()
+                            val mesmaDuplicata = chaveNomeCompletado == contactNameKey(nome) &&
+                                primeiroNumero != null &&
+                                numeroAtual != null &&
+                                mesmoTelefone(numeroAtual, primeiroNumero)
+                            if (!mesmaDuplicata) pular(nome, MotivoPulo.MESMO_CLIENTE)
+                        }
                         candidato.contato.numeros.size != 1 -> pular(nome, MotivoPulo.DOIS_NUMEROS)
                         else -> {
                             val numero = candidato.contato.numeros.single()
@@ -414,6 +436,8 @@ internal class ContatosImportacao(
                                     completados += TelefoneGravado(clientId, telefone)
                                     linhasTelefones += LinhaImportacao.TelefoneCompletado(nome, clientId, telefone)
                                     completou = true
+                                    chaveNomeCompletado = contactNameKey(nome)
+                                    numeroCompletado = numero
                                 }
                             }
                         }
@@ -533,6 +557,8 @@ internal class ContatosImportacao(
         private suspend fun bloquear(atual: ContatoReconhecido) {
             val contato = atual.contato
             val nome = contato.nome
+            val chaveDoNome = contactNameKey(nome)
+            if (chaveDoNome in nomesBloqueados) return
             if (atual.marcadorId != null) return pular(nome, MotivoPulo.TEM_MARCADOR)
             when (atual.reconhecimento) {
                 is Reconhecimento.JaECliente, is Reconhecimento.JaEClientePeloWhatsApp -> return pular(nome, MotivoPulo.JA_E_CLIENTE)
@@ -548,7 +574,7 @@ internal class ContatosImportacao(
             val reais = conversasDoNome(nome)
             if (reais.isEmpty()) {
                 val id = preBlockId(contato.chave)
-                if (dao.messagingBinding(id) != null) return pular(nome, MotivoPulo.TEM_MARCADOR)
+                if (dao.messagingBinding(id) != null || marcadorDoNome(nome)) return pular(nome, MotivoPulo.TEM_MARCADOR)
                 dao.saveMessagingBinding(
                     MessagingBindingEntity(
                         conversationId = id, displayLabel = rotulo, clientId = null, paused = true, lastSeenAt = 0L,
@@ -556,7 +582,9 @@ internal class ContatosImportacao(
                     ),
                 )
                 marcadores += MarcadorGravado(id, nome)
+                bloqueiosComMarcador += linhasBloqueios.size to contato
                 linhasBloqueios += LinhaImportacao.Bloqueado(nome, jaEstava = false)
+                nomesBloqueados += chaveDoNome
             } else {
                 // Foto e bloqueio numa transação só (esta): uma mensagem entre os dois não some no desfazer.
                 val fotos = acoes.bloquearComFotos(reais.map { it.conversationId })
@@ -565,6 +593,37 @@ internal class ContatosImportacao(
                     avisos += foto.binding.conversationId
                 }
                 linhasBloqueios += LinhaImportacao.Bloqueado(nome, jaEstava = fotos.isEmpty())
+                nomesBloqueados += chaveDoNome
+            }
+        }
+
+        /**
+         * Quando um bloqueio caiu no marcador (sem conversa própria), avisa se outro contato da agenda tem número em comum e
+         * conversa de verdade ainda aberta depois de toda a importação: o marcador pelo nome não alcança essa conversa.
+         */
+        private suspend fun anotarOutrosQueEscreveram() {
+            if (bloqueiosComMarcador.isEmpty()) return
+            // Relê as conversas do banco dentro da mesma transação para enxergar bloqueios feitos nesta importação.
+            conversas = clientes.allMessagingBindings()
+            val chavesAbertas = conversas
+                .filter { !isContactPreBlock(it) && !it.blocked && isMatchableLabel(it.displayLabel) }
+                .mapTo(HashSet()) { contactNameKey(it.displayLabel) }
+            if (chavesAbertas.isEmpty()) return
+            val comConversaAberta = contatos.filter { isMatchableLabel(it.nome) && contactNameKey(it.nome) in chavesAbertas }
+            if (comConversaAberta.isEmpty()) return
+            val telefonesAbertos = TelefonesVistos()
+            for (outro in comConversaAberta) outro.numeros.forEach { telefonesAbertos.adicionar(it) }
+            for ((indice, bloqueado) in bloqueiosComMarcador) {
+                if (bloqueado.numeros.none { telefonesAbertos.contem(it) }) continue
+                val vistosDoBloqueado = TelefonesVistos()
+                bloqueado.numeros.forEach { vistosDoBloqueado.adicionar(it) }
+                val outros = comConversaAberta
+                    .filter { outro -> outro.chave != bloqueado.chave && outro.numeros.any { vistosDoBloqueado.contem(it) } }
+                    .distinctBy { contactNameKey(it.nome) }
+                    .map { it.nome }
+                if (outros.isNotEmpty()) {
+                    linhasBloqueios[indice] = linhasBloqueios[indice].copy(outrosQueEscreveram = outros)
+                }
             }
         }
     }

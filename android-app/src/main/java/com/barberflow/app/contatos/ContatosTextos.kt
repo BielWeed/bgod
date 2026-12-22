@@ -173,6 +173,16 @@ internal object ContatosTextos {
     const val BLOQUEADO = "Bloqueado"
     const val JA_ESTAVA_BLOQUEADO = "Já estava bloqueado"
 
+    /** Detalhe de uma linha [LinhaImportacao.Bloqueado] na tela de resultado (10). */
+    fun bloqueadoDetalhe(jaEstava: Boolean, outrosQueEscreveram: List<String> = emptyList()): String = when {
+        jaEstava -> JA_ESTAVA_BLOQUEADO
+        outrosQueEscreveram.isEmpty() -> BLOQUEADO
+        outrosQueEscreveram.size == 1 ->
+            "$BLOQUEADO. O número também está em ${listaDeNomes(outrosQueEscreveram)}, que já escreveu. Se for a mesma pessoa, bloqueie a conversa dela em Clientes."
+        else ->
+            "$BLOQUEADO. O número também está em ${listaDeNomes(outrosQueEscreveram)}, que já escreveram. Se for a mesma pessoa, bloqueie as conversas dela em Clientes."
+    }
+
     /** Por que o contato ficou de fora: uma frase que diz o que fazer. */
     fun motivoDoPulo(motivo: MotivoPulo): String = when (motivo) {
         MotivoPulo.JA_E_CLIENTE -> "Já é cliente."

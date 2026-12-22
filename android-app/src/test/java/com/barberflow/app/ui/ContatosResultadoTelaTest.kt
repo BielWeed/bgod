@@ -2,6 +2,8 @@ package com.barberflow.app.ui
 
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import com.barberflow.app.contatos.ContatosResultadoTela
 import com.barberflow.app.contatos.ContatosTextos
 import com.barberflow.app.contatos.ConversaDoNovo
@@ -248,6 +250,40 @@ class ContatosResultadoTelaTest : ClientesHarness() {
         voltarDaJanelaDeCima()
         assertEquals("o voltar do celular sai da tela (e o desfazer acaba)", 2, fechou)
         assertEquals(0, desfeitos)
+    }
+
+    @Test
+    fun `blocked row warns in the singular and plural when the number is on another contact who already wrote`() {
+        val fraseSingular =
+            "Bloqueado. O número também está em João, que já escreveu. Se for a mesma pessoa, bloqueie a conversa dela em Clientes."
+        abrir(
+            ReciboImportacao(
+                listOf(LinhaImportacao.Bloqueado("Amigo João", jaEstava = false, outrosQueEscreveram = listOf("João"))),
+            ),
+        )
+        mostra("1 bloqueado.", "Amigo João", fraseSingular, "Desfazer esta importação")
+        assertEquals(
+            "o leitor de tela lê o nome e a frase inteira na mesma linha",
+            listOf("Amigo João", fraseSingular),
+            nodeWithText("Amigo João").config.getOrNull(SemanticsProperties.Text)?.map { it.text },
+        )
+        confereInteiro(textoSolto(fraseSingular), "aviso de bloqueio no singular")
+        fechaHarness()
+
+        val frasePlural =
+            "Bloqueado. O número também está em João e João Trabalho, que já escreveram. Se for a mesma pessoa, bloqueie as conversas dela em Clientes."
+        abrir(
+            ReciboImportacao(
+                listOf(LinhaImportacao.Bloqueado("Amigo João", jaEstava = false, outrosQueEscreveram = listOf("João", "João Trabalho"))),
+            ),
+        )
+        mostra("1 bloqueado.", "Amigo João", frasePlural, "Desfazer esta importação")
+        assertEquals(
+            "o leitor de tela lê o nome e a frase inteira no plural",
+            listOf("Amigo João", frasePlural),
+            nodeWithText("Amigo João").config.getOrNull(SemanticsProperties.Text)?.map { it.text },
+        )
+        confereInteiro(textoSolto(frasePlural), "aviso de bloqueio no plural")
     }
 
     // ---- 10b --------------------------------------------------------------------------------------------------------
