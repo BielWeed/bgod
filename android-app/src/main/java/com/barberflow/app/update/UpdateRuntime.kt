@@ -41,6 +41,13 @@ object UpdateRuntime {
     private val startupCleanupDone = AtomicBoolean(false)
     private val downloadActive = AtomicBoolean(false)
 
+    /**
+     * `issuedAt` do manifesto que trouxe cada oferta que este processo já viu, por `versionCode` (caça K4a). O cache guarda UMA versão
+     * só: quando a 7 o sobrescreve, o carimbo da 6, que a tela ainda mostra (esperando o diálogo do sistema), não pode se perder, senão
+     * uma leitura atrasada trata a 6 como oferta sem carimbo e a retira. Só cresce para a mesma versão. Sempre sob [scopeLock].
+     */
+    private val offerStamps = HashMap<Int, Long>()
+
     @Volatile
     private var lastAppContext: Context? = null
 
@@ -261,34 +268,14 @@ object UpdateRuntime {
                 it.versionCode > installedVersionCodeProvider() && !isUpdateExpired(it, nowMs)
             }
             if (validCandidate != null) {
-                runCatching { store.writeCachedUpdate(validCandidate, readingStamp) }
-                synchronized(scopeLock) {
-                    if (!isOperationRunningLocked()) {
-                        when (val current = _state.value) {
-                            is UpdateCheckState.NotConfigured,
-                            is UpdateCheckState.Idle,
-                            is UpdateCheckState.UpToDate,
-                            is UpdateCheckState.Available,
-                            is UpdateCheckState.Failed,
-                            is UpdateCheckState.InstallFailed -> {
-                                _availableBannerUpdate.value = validCandidate
-                                _state.value = UpdateCheckState.Available(validCandidate)
-                            }
-                            is UpdateCheckState.NeedsPermission -> {
-                                _availableBannerUpdate.value = validCandidate
-                                if (validCandidate != current.update) {
-                                    _state.value = current.copy(update = validCandidate)
-                                }
-                            }
-                            else -> Unit
-                        }
-                    }
-                }
+                synchronized(scopeLock) { acceptReadingOfferLocked(appContext, validCandidate, readingStamp) }
             } else {
                 // Só retira o que a leitura PROVA retirado (K3b): a abertura que leu o manifesto velho enquanto o vigia anunciava o novo
                 // não apaga a oferta, o cache nem o APK dele.
-                applyNoUpdateAvailable(nowMs, readingStamp)
-                clearCachedOfferIfWithdrawn(store, readingStamp)
+                synchronized(scopeLock) {
+                    applyNoUpdateAvailable(appContext, nowMs, readingStamp)
+                    clearCachedOfferIfWithdrawn(appContext, readingStamp)
+                }
                 // A consulta deu certo e o canal não oferece versão válida: o aviso da versão retirada sai da bandeja, como no
                 // vigia. Sem isto a consulta gravava `last_check`, o vigia pulava a rede e o aviso ficava até 1 h a mais.
                 clearWithdrawnNotice(appContext, readingStamp)
@@ -329,24 +316,24 @@ object UpdateRuntime {
      * tela não reabre a confirmação. Só se chega aqui com uma consulta que DEU CERTO (falha de rede nunca chama isto), e uma operação
      * em curso (baixando, conferindo) não é interrompida: ela termina e a próxima consulta decide.
      */
-    private fun applyNoUpdateAvailable(nowMs: Long, readingIssuedAt: Long) {
+    private fun applyNoUpdateAvailable(context: Context?, nowMs: Long, readingIssuedAt: Long) {
         synchronized(scopeLock) {
             if (!isOperationRunningLocked()) {
                 val current = _state.value
                 // K3b: uma leitura MAIS VELHA que o manifesto que trouxe a oferta (CDN atrasado, consulta que começou antes de o vigia
                 // anunciar a versão) não prova que o canal a retirou: a oferta, o APK e a sessão do instalador ficam.
                 val onScreen = offerOnScreen(current) ?: _availableBannerUpdate.value
-                if (onScreen != null && !ManifestReading.provesWithdrawal(offerIssuedAt(onScreen), readingIssuedAt)) return
+                if (onScreen != null && !ManifestReading.provesWithdrawal(offerIssuedAtLocked(storeFor(context), onScreen), readingIssuedAt)) return
                 _availableBannerUpdate.value = null
                 when (current) {
                     is UpdateCheckState.Available -> {
                         awaitingPermissionSettingsReturn = false
-                        discardWithdrawnOffer(current.update)
+                        discardWithdrawnOffer(context, current.update)
                         _state.value = UpdateCheckState.UpToDate
                     }
                     is UpdateCheckState.NeedsPermission -> {
                         awaitingPermissionSettingsReturn = false
-                        discardWithdrawnOffer(current.update)
+                        discardWithdrawnOffer(context, current.update)
                         _state.value = if (isUpdateExpired(current.update, nowMs)) {
                             UpdateCheckState.Failed(UpdateErrorKind.EXPIRED)
                         } else {
@@ -356,12 +343,12 @@ object UpdateRuntime {
                     // Falha que o "Tentar de novo" resolve repetindo o MESMO APK ou a mesma URL (fora de [refetchReasons]). As de
                     // [refetchReasons] ficam na tela com o erro: o botão delas apaga o APK e consulta o canal, então não instala nada.
                     is UpdateCheckState.InstallFailed -> if (current.reason !in refetchReasons) {
-                        discardWithdrawnOffer(current.update)
+                        discardWithdrawnOffer(context, current.update)
                         _state.value = UpdateCheckState.UpToDate
                     }
                     is UpdateCheckState.AwaitingConfirmation -> {
-                        abandonActiveSession(lastAppContext)
-                        discardWithdrawnOffer(current.update)
+                        abandonActiveSession(context ?: lastAppContext)
+                        discardWithdrawnOffer(context, current.update)
                         _state.value = UpdateCheckState.UpToDate
                     }
                     else -> Unit
@@ -379,27 +366,165 @@ object UpdateRuntime {
         else -> null
     }
 
-    /** `issuedAt` do manifesto que trouxe [offer] (guardado com o cache dela); 0 quando não se sabe. */
-    private fun offerIssuedAt(offer: VerifiedUpdate): Long {
-        val target = lastAppContext ?: return ManifestReading.UNKNOWN_ISSUED_AT
-        return runCatching { SharedPrefsUpdateCheckStore(target).readCachedOfferIssuedAt(offer.versionCode) }
-            .getOrDefault(ManifestReading.UNKNOWN_ISSUED_AT)
+    /** O cache de atualização de [context] (ou do último contexto conhecido); `null` se ainda não há nenhum. */
+    private fun storeFor(context: Context?): SharedPrefsUpdateCheckStore? {
+        val target = context?.let { it.applicationContext ?: it } ?: lastAppContext ?: return null
+        return runCatching { SharedPrefsUpdateCheckStore(target) }.getOrNull()
     }
 
-    /** Apaga a oferta do cache só se a leitura (que deu certo, sem versão válida) prova que o canal a retirou. Nunca lança. */
-    private fun clearCachedOfferIfWithdrawn(store: SharedPrefsUpdateCheckStore, readingIssuedAt: Long) {
-        runCatching {
-            val cached = store.readCachedUpdate()
-            if (cached == null || ManifestReading.provesWithdrawal(store.readCachedOfferIssuedAt(cached.versionCode), readingIssuedAt)) {
-                store.writeCachedUpdate(null)
+    /**
+     * A oferta que o app tem agora: a da tela, senão a do aviso em tela, senão a do cache; a primeira que ainda vale (maior que a
+     * instalada e dentro da validade). Com [scopeLock] adquirido.
+     */
+    private fun currentOfferLocked(store: SharedPrefsUpdateCheckStore?): VerifiedUpdate? {
+        val nowMs = clockMillis()
+        val installedVersion = installedVersionCodeProvider()
+        return listOfNotNull(
+            offerOnScreen(_state.value),
+            _availableBannerUpdate.value,
+            store?.let { runCatching { it.readCachedUpdate() }.getOrNull() },
+        ).firstOrNull { it.versionCode > installedVersion && !isUpdateExpired(it, nowMs) }
+    }
+
+    /** A oferta guardada no cache, se ainda vale (maior que a instalada e dentro da validade). Com [scopeLock] adquirido. */
+    private fun validCachedOfferLocked(store: SharedPrefsUpdateCheckStore?): VerifiedUpdate? {
+        val cached = store?.let { runCatching { it.readCachedUpdate() }.getOrNull() } ?: return null
+        return cached.takeIf { it.versionCode > installedVersionCodeProvider() && !isUpdateExpired(it, clockMillis()) }
+    }
+
+    /**
+     * A leitura de carimbo [readingIssuedAt] que oferece [candidate] é atrasada demais para trocar as ofertas que o app já conhece? Alguma
+     * oferta conhecida (a [current], da tela ou do aviso, e a do cache) é de OUTRA versão e a leitura não prova que o canal a retirou (K4d, K4j
+     * e K4l): um CDN atrasado serve um manifesto mais velho que o da oferta, e ele não a troca nem no cache. A mesma versão nunca é atrasada.
+     * Com [scopeLock] adquirido.
+     */
+    private fun isStaleAgainstKnownOffers(
+        store: SharedPrefsUpdateCheckStore?,
+        candidate: VerifiedUpdate,
+        readingIssuedAt: Long,
+        current: VerifiedUpdate?,
+    ): Boolean = listOfNotNull(current, validCachedOfferLocked(store)).distinctBy { it.versionCode }.any {
+        it.versionCode != candidate.versionCode && !ManifestReading.provesWithdrawal(offerIssuedAtLocked(store, it), readingIssuedAt)
+    }
+
+    /** Guarda o carimbo da oferta [versionCode] na memória do processo. Só cresce. Com [scopeLock] adquirido. */
+    private fun rememberOfferStamp(versionCode: Int, issuedAt: Long) {
+        if (issuedAt <= ManifestReading.UNKNOWN_ISSUED_AT) return
+        offerStamps[versionCode] = maxOf(offerStamps[versionCode] ?: ManifestReading.UNKNOWN_ISSUED_AT, issuedAt)
+    }
+
+    /**
+     * `issuedAt` do manifesto que trouxe [offer]; 0 quando não se sabe. É o maior entre o que o processo lembra por versão
+     * ([offerStamps]) e o que o cache guarda para ESSA versão (ou, no cache sem carimbo da 0.5.32, o do aviso da mesma versão, K4g): o
+     * cache só guarda uma versão, a memória guarda a que a tela mostra (K4a). Com [scopeLock] adquirido.
+     */
+    private fun offerIssuedAtLocked(store: SharedPrefsUpdateCheckStore?, offer: VerifiedUpdate): Long {
+        val remembered = offerStamps[offer.versionCode] ?: ManifestReading.UNKNOWN_ISSUED_AT
+        val stored = store?.let { runCatching { it.readOfferIssuedAtOrNotice(offer.versionCode) }.getOrNull() } ?: ManifestReading.UNKNOWN_ISSUED_AT
+        return maxOf(remembered, stored)
+    }
+
+    /**
+     * Uma leitura que DEU CERTO trouxe a versão [candidate] (maior que a instalada e dentro da validade), do manifesto de carimbo
+     * [readingIssuedAt]: grava a oferta no cache e, sem operação em curso, a põe na tela. Cache, carimbo e tela mudam sob [scopeLock],
+     * a mesma trava da retirada (K4b). Antes de o cache ser sobrescrito, o carimbo da oferta atual vai para a memória (K4a).
+     *
+     * K4d: uma leitura que oferece uma versão MENOR que a oferta atual só a troca se prova que o canal a retirou (carimbo igual ou
+     * maior que o da oferta, ver [ManifestReading.provesWithdrawal]): é a volta do canal para a versão anterior, que é legítima. Um CDN
+     * atrasado também oferece a versão anterior, com um manifesto MAIS VELHO, e então nada muda (nem o cache). Se a troca vale, o APK
+     * da versão que saiu também sai do disco.
+     *
+     * K4j: o simétrico. O canal voltou da 7 para a 6 e um CDN atrasado ainda serve o manifesto da 7 (mais velho que o da 6): a 7 retirada
+     * não toma o lugar da 6. Vale para toda versão diferente da oferta, menor ou maior: só com carimbo igual ou maior que o da oferta.
+     * Uma oferta sem carimbo conhecido não tem como ser comparada e é trocada como antes.
+     *
+     * K4e e K4m: se a leitura prova que a versão da sessão aberta no diálogo do sistema (AwaitingConfirmation) foi retirada, a sessão é
+     * abandonada e a tela passa a oferecer a versão anterior: sem isso a dona ainda instalaria a versão retirada. Só vale para versão
+     * MENOR que a da sessão (a volta do canal) e com a prova do carimbo da sessão: uma versão igual ou maior, ou uma oferta de outra
+     * versão que saiu do cache, não mexe no diálogo que a dona está prestes a confirmar. Deve ser chamado com [scopeLock] adquirido.
+     *
+     * Devolve `false` quando a leitura foi recusada por ser atrasada (nada mudou) e `true` quando a oferta foi aceita (K4o): o vigia só
+     * avisa na bandeja de uma oferta aceita.
+     */
+    private fun acceptReadingOfferLocked(appContext: Context, candidate: VerifiedUpdate, readingIssuedAt: Long): Boolean {
+        val store = storeFor(appContext)
+        val current = currentOfferLocked(store)
+        val currentStamp = current?.let { offerIssuedAtLocked(store, it) } ?: ManifestReading.UNKNOWN_ISSUED_AT
+        val replaced = current?.takeIf { candidate.versionCode < it.versionCode }
+        // K4j e K4l: qualquer versão DIFERENTE de uma oferta conhecida (a atual e a do cache) exige a prova do carimbo dela.
+        if (isStaleAgainstKnownOffers(store, candidate, readingIssuedAt, current)) return false
+        // K4m: a sessão do diálogo do sistema é a da versão da TELA, não a da oferta que sai do cache: só cai com versão MENOR que a dela e a
+        // prova do carimbo dela. Decidido antes de o cache ser sobrescrito (o carimbo dela pode estar só nele).
+        val session = (_state.value as? UpdateCheckState.AwaitingConfirmation)?.update
+        val abandonSession = session != null && candidate.versionCode < session.versionCode &&
+            ManifestReading.provesWithdrawal(offerIssuedAtLocked(store, session), readingIssuedAt)
+        if (session != null) rememberOfferStamp(session.versionCode, offerIssuedAtLocked(store, session))
+        if (current != null) rememberOfferStamp(current.versionCode, currentStamp)
+        validCachedOfferLocked(store)?.let { rememberOfferStamp(it.versionCode, offerIssuedAtLocked(store, it)) }
+        rememberOfferStamp(candidate.versionCode, readingIssuedAt)
+        runCatching { store?.writeCachedUpdate(candidate, readingIssuedAt) }
+        if (isOperationRunningLocked()) return true
+        if (replaced != null) discardWithdrawnOffer(appContext, replaced)
+        if (abandonSession && session != null) {
+            abandonActiveSession(appContext)
+            discardWithdrawnOffer(appContext, session)
+        }
+        when (val state = _state.value) {
+            is UpdateCheckState.NotConfigured,
+            is UpdateCheckState.Idle,
+            is UpdateCheckState.UpToDate,
+            is UpdateCheckState.Available,
+            is UpdateCheckState.Failed,
+            is UpdateCheckState.InstallFailed -> {
+                _availableBannerUpdate.value = candidate
+                _state.value = UpdateCheckState.Available(candidate)
+            }
+            is UpdateCheckState.NeedsPermission -> {
+                _availableBannerUpdate.value = candidate
+                if (candidate != state.update) {
+                    _state.value = state.copy(update = candidate)
+                }
+            }
+            is UpdateCheckState.AwaitingConfirmation -> if (abandonSession) {
+                _availableBannerUpdate.value = candidate
+                _state.value = UpdateCheckState.Available(candidate)
+            }
+            else -> Unit
+        }
+        return true
+    }
+
+    /**
+     * Apaga a oferta do cache só se a leitura (que deu certo, sem versão válida) prova que o canal a retirou. Ler, decidir e gravar
+     * rodam sob [scopeLock], a mesma trava de quem grava a oferta nova ([acceptReadingOfferLocked]): antes o vigia podia gravar a 7
+     * entre a leitura e o `null`, e a 7 era apagada (K4b). O APK baixado da versão retirada sai junto (K4f: o vigia acordado com o app
+     * fechado só apagava o cache), menos com uma operação em curso: baixar, conferir e instalar usam esse arquivo, e a consulta
+     * seguinte decide. Nunca lança.
+     */
+    private fun clearCachedOfferIfWithdrawn(context: Context?, readingIssuedAt: Long) {
+        synchronized(scopeLock) {
+            runCatching {
+                val store = storeFor(context) ?: return@runCatching
+                val cached = store.readCachedUpdate()
+                if (cached == null || ManifestReading.provesWithdrawal(offerIssuedAtLocked(store, cached), readingIssuedAt)) {
+                    store.writeCachedUpdate(null)
+                    if (cached != null && !isOperationRunningLocked()) {
+                        deleteCachedApk(context, cached.versionCode)
+                        offerStamps.remove(cached.versionCode)
+                    }
+                }
             }
         }
     }
 
-    /** O canal retirou [update]: apaga a oferta guardada e o APK dela (o arquivo conferido que o "Tentar de novo" instalaria). Nunca lança. */
-    private fun discardWithdrawnOffer(update: VerifiedUpdate) {
-        clearCachedUpdate(null)
-        deleteCachedApk(null, update.versionCode)
+    /**
+     * O canal retirou [update]: apaga a oferta guardada e o APK dela (o arquivo conferido que o "Tentar de novo" instalaria). O cache
+     * só é apagado se é DESTA versão: uma 7 que chegou depois e o sobrescreveu não sai com a retirada da 6 (K4a). Nunca lança.
+     */
+    private fun discardWithdrawnOffer(context: Context?, update: VerifiedUpdate) {
+        clearCachedUpdateIfVersion(context, update.versionCode)
+        deleteCachedApk(context, update.versionCode)
+        offerStamps.remove(update.versionCode)
     }
 
     /**
@@ -410,23 +535,33 @@ object UpdateRuntime {
         if (!selfUpdateEnabled()) return
         val appContext = context.applicationContext ?: context
         lastAppContext = appContext
-        applyNoUpdateAvailable(clockMillis(), readingIssuedAt)
-        clearCachedOfferIfWithdrawn(SharedPrefsUpdateCheckStore(appContext), readingIssuedAt)
+        synchronized(scopeLock) {
+            applyNoUpdateAvailable(appContext, clockMillis(), readingIssuedAt)
+            clearCachedOfferIfWithdrawn(appContext, readingIssuedAt)
+        }
     }
 
+    /**
+     * Traz a oferta do cache para a tela. Ler, decidir e gravar rodam sob [scopeLock], a mesma trava de quem grava e retira a oferta (K4p):
+     * antes a leitura ficava fora dela, e uma oferta retirada no meio voltava para a tela, ou o `null` de uma oferta vencida apagava a versão
+     * válida que o vigia gravou no meio. O `null` só vale para a versão que foi lida.
+     */
     private fun hydrateCachedUpdate(appContext: Context) {
         if (!selfUpdateEnabled() || configProvider() == null) return
-        val store = SharedPrefsUpdateCheckStore(appContext)
-        val cached = runCatching { store.readCachedUpdate() }.getOrNull() ?: return
-        val nowMs = clockMillis()
-        if (cached.versionCode <= installedVersionCodeProvider() || isUpdateExpired(cached, nowMs)) {
-            runCatching { store.writeCachedUpdate(null) }
-            if (_availableBannerUpdate.value == cached) {
-                _availableBannerUpdate.value = null
-            }
-            return
-        }
         synchronized(scopeLock) {
+            val store = SharedPrefsUpdateCheckStore(appContext)
+            val cached = runCatching { store.readCachedUpdate() }.getOrNull() ?: return
+            val nowMs = clockMillis()
+            if (cached.versionCode <= installedVersionCodeProvider() || isUpdateExpired(cached, nowMs)) {
+                clearCachedUpdateIfVersion(appContext, cached.versionCode)
+                if (_availableBannerUpdate.value == cached) {
+                    _availableBannerUpdate.value = null
+                }
+                return
+            }
+            // K4n: o carimbo do disco entra na memória do processo novo junto com a oferta; sem ele, depois de o cache sair (a instalação
+            // falhou) a K4a ficava sem como saber o carimbo da oferta que a tela ainda mostra.
+            rememberOfferStamp(cached.versionCode, offerIssuedAtLocked(store, cached))
             if (isOperationRunningLocked()) return
             when (val current = _state.value) {
                 is UpdateCheckState.NotConfigured,
@@ -466,38 +601,31 @@ object UpdateRuntime {
         runCatching { SharedPrefsUpdateCheckStore(target).writeCachedUpdate(null) }
     }
 
+    /**
+     * Apaga o cache da oferta só se ele ainda é da versão [versionCode] (K4k): o vigia pode ter gravado uma versão mais nova por cima
+     * enquanto esta baixava ou era conferida, e o cache da mais nova não sai com a falha da mais velha. Ler e apagar rodam sob
+     * [scopeLock], a mesma trava de quem grava a oferta (K4b); ele é reentrante, então vale de dentro e de fora da trava. Nunca lança.
+     */
+    private fun clearCachedUpdateIfVersion(context: Context?, versionCode: Int) {
+        synchronized(scopeLock) {
+            runCatching {
+                val store = storeFor(context)
+                if (store != null && store.readCachedVersionCode() == versionCode) store.writeCachedUpdate(null)
+            }
+        }
+    }
+
     internal fun publishBackgroundUpdate(
         context: Context,
         update: VerifiedUpdate,
         manifestIssuedAt: Long = ManifestReading.UNKNOWN_ISSUED_AT,
-    ) {
-        if (!selfUpdateEnabled()) return
+    ): Boolean {
+        if (!selfUpdateEnabled()) return false
         val appContext = context.applicationContext ?: context
         lastAppContext = appContext
         val nowMs = clockMillis()
-        if (update.versionCode <= installedVersionCodeProvider() || isUpdateExpired(update, nowMs)) return
-        runCatching { SharedPrefsUpdateCheckStore(appContext).writeCachedUpdate(update, manifestIssuedAt) }
-        synchronized(scopeLock) {
-            if (isOperationRunningLocked()) return
-            when (val current = _state.value) {
-                is UpdateCheckState.NotConfigured,
-                is UpdateCheckState.Idle,
-                is UpdateCheckState.UpToDate,
-                is UpdateCheckState.Available,
-                is UpdateCheckState.Failed,
-                is UpdateCheckState.InstallFailed -> {
-                    _availableBannerUpdate.value = update
-                    _state.value = UpdateCheckState.Available(update)
-                }
-                is UpdateCheckState.NeedsPermission -> {
-                    _availableBannerUpdate.value = update
-                    if (update != current.update) {
-                        _state.value = current.copy(update = update)
-                    }
-                }
-                else -> Unit
-            }
-        }
+        if (update.versionCode <= installedVersionCodeProvider() || isUpdateExpired(update, nowMs)) return false
+        return synchronized(scopeLock) { acceptReadingOfferLocked(appContext, update, manifestIssuedAt) }
     }
 
     /**
@@ -554,15 +682,40 @@ object UpdateRuntime {
                             // Só no sucesso: com falha de rede a próxima abertura ainda tenta.
                             recordCheckDone(targetContext)
                             if (candidate == null) {
-                                _availableBannerUpdate.value = null
-                                clearCachedUpdate(targetContext)
-                                _state.value = UpdateCheckState.UpToDate
-                                withdrawn = true
-                                withdrawnContext = targetContext
+                                // K4c: a mesma regra do carimbo das outras rotas. Um CDN atrasado também responde "sem versão nova", com
+                                // um manifesto mais velho que o da oferta: isso não a retira. Quando a retirada é provada, sai tudo, o APK baixado junto.
+                                val store = storeFor(targetContext)
+                                val offer = currentOfferLocked(store)
+                                if (offer == null || ManifestReading.provesWithdrawal(offerIssuedAtLocked(store, offer), reading.issuedAt)) {
+                                    _availableBannerUpdate.value = null
+                                    if (offer != null) discardWithdrawnOffer(targetContext, offer) else clearCachedUpdate(targetContext)
+                                    _state.value = UpdateCheckState.UpToDate
+                                    // A oferta que o cache guarda pode ser de OUTRA versão que a da tela: ela tem a prova dela.
+                                    clearCachedOfferIfWithdrawn(targetContext, reading.issuedAt)
+                                    withdrawn = true
+                                    withdrawnContext = targetContext
+                                } else {
+                                    _availableBannerUpdate.value = offer
+                                    _state.value = UpdateCheckState.Available(offer)
+                                }
                             } else {
-                                _availableBannerUpdate.value = candidate
-                                saveCachedUpdate(targetContext, candidate, reading.issuedAt)
-                                _state.value = UpdateCheckState.Available(candidate)
+                                val store = storeFor(targetContext)
+                                val current = currentOfferLocked(store)
+                                val currentStamp = current?.let { offerIssuedAtLocked(store, it) } ?: ManifestReading.UNKNOWN_ISSUED_AT
+                                val replaced = current?.takeIf { candidate.versionCode < it.versionCode }
+                                if (current != null && isStaleAgainstKnownOffers(store, candidate, reading.issuedAt, current)) {
+                                    // K4d, K4j e K4l: leitura atrasada que oferece outra versão (menor ou maior): a oferta atual fica, na tela e no cache.
+                                    _availableBannerUpdate.value = current
+                                    _state.value = UpdateCheckState.Available(current)
+                                } else {
+                                    if (current != null) rememberOfferStamp(current.versionCode, currentStamp)
+                                    validCachedOfferLocked(store)?.let { rememberOfferStamp(it.versionCode, offerIssuedAtLocked(store, it)) }
+                                    rememberOfferStamp(candidate.versionCode, reading.issuedAt)
+                                    _availableBannerUpdate.value = candidate
+                                    saveCachedUpdate(targetContext, candidate, reading.issuedAt)
+                                    _state.value = UpdateCheckState.Available(candidate)
+                                    if (replaced != null) discardWithdrawnOffer(targetContext, replaced)
+                                }
                             }
                         }
                     }
@@ -598,6 +751,19 @@ object UpdateRuntime {
             }
             activeJob = job
             job.start()
+        }
+    }
+
+    /**
+     * O toque em "Atualizar agora" (K4q): o botão vem de um retrato da tela (Compose); entre o toque e a trava o vigia pode ter retirado
+     * a versão ou trocado a oferta. Sob [scopeLock], só inicia se a tela AINDA mostra essa versão. É a mesma ideia do "Tentar de novo"
+     * (`onSecondaryAction`), que decide sob a trava com o estado de agora.
+     */
+    fun startUpdateIfShown(context: Context, shown: VerifiedUpdate) {
+        if (!selfUpdateEnabled()) return
+        synchronized(scopeLock) {
+            if ((_state.value as? UpdateCheckState.Available)?.update != shown) return
+            startUpdate(context, shown)
         }
     }
 
@@ -645,11 +811,14 @@ object UpdateRuntime {
         if (!opened) {
             synchronized(scopeLock) {
                 awaitingPermissionSettingsReturn = false
-                enterInstallFailed(
-                    context = appContext,
-                    reason = UpdateFailureReason.PERMISSION_SETTINGS_UNAVAILABLE,
-                    update = current.update,
-                )
+                // K4q: só vira falha se a tela ainda espera a permissão DESSA versão; uma retirada no meio fica "atualizado".
+                if ((_state.value as? UpdateCheckState.NeedsPermission)?.update == current.update) {
+                    enterInstallFailed(
+                        context = appContext,
+                        reason = UpdateFailureReason.PERMISSION_SETTINGS_UNAVAILABLE,
+                        update = current.update,
+                    )
+                }
             }
         }
     }
@@ -745,7 +914,7 @@ object UpdateRuntime {
                     if (_availableBannerUpdate.value == current.update) {
                         _availableBannerUpdate.value = null
                     }
-                    clearCachedUpdate(appContext)
+                    clearCachedUpdateIfVersion(appContext, current.update.versionCode)
                     checkForUpdates(appContext)
                 } else {
                     startUpdate(context, current.update)
@@ -789,7 +958,7 @@ object UpdateRuntime {
             if (_availableBannerUpdate.value == update) {
                 _availableBannerUpdate.value = null
             }
-            clearCachedUpdate(context)
+            clearCachedUpdateIfVersion(context, update.versionCode)
         }
         _state.value = UpdateCheckState.InstallFailed(reason, update)
     }
@@ -989,6 +1158,7 @@ object UpdateRuntime {
             startupJob?.cancel()
             startupJob = null
             awaitingPermissionSettingsReturn = false
+            offerStamps.clear()
             workScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         }
         synchronized(confirmLock) {
