@@ -46,6 +46,9 @@ class ConfirmationCancelDeliveryRaceTest : BarberWaitingTestBase() {
         safetyPrefs.getInt("op_count_${NotificationParser.digest(chat)}", 0)
 
     private suspend fun goToReview(prefix: String = "pre") {
+        // Testes de várias partes: a conversa concluída da parte anterior não pode encurtar o caminho até a revisão.
+        db.dao().deleteConversation(chat)
+        db.menus().delete(chat)
         for ((i, body) in listOf("oi", "1", "1", "1", "1", "1").withIndex()) {
             t += 1_000L
             proc().process(batch(event("$prefix$i", body, t)))
