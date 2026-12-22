@@ -97,6 +97,8 @@ $novo  = Get-Carimbo "$base\novo.json"
 if ($novo.issuedAt -gt $velho.issuedAt -and $novo.versionCode -gt $velho.versionCode) { 'OK: pode subir' } else { 'PARE: assine de novo' }
 ```
 
+(Reassinando a MESMA versão com `--canal`, o `versionCode` é igual e o bloco responde `PARE`: nesse caso confira só que o `issuedAt` novo é maior.)
+
 Só com `OK: pode subir`:
 
 ```powershell
