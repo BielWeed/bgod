@@ -123,6 +123,19 @@ class ClientesAcoesTest {
     // ------------------------------------------------------------------ desfazer bloqueio
 
     @Test
+    fun `undoing a block gives back the earlier manual unblock with its original time`() = runBlocking {
+        dao.saveMessagingBinding(conversa(brunoId, "Bruno Lima", null, lastSeenAt = at("08:00")).copy(blocked = true, paused = true))
+        assertTrue(bindings.unblock(brunoId, at("08:30")))
+        assertEquals(at("08:30"), dao.inboundEventAt(soltaEventKey(brunoId)))
+
+        val fotos = acoes.bloquearComFotos(listOf(brunoId))
+        assertNull("bloquear apaga o desbloqueio anterior", dao.inboundEventAt(soltaEventKey(brunoId)))
+        assertTrue(acoes.desfazerBloqueios(fotos, at("09:12")))
+        assertFalse(requireNotNull(dao.messagingBinding(brunoId)).blocked)
+        assertEquals("volta com a hora de antes", at("08:30"), dao.inboundEventAt(soltaEventKey(brunoId)))
+    }
+
+    @Test
     fun `undo after block restores com voce volta 09 58 and the barber request session`() = runBlocking {
         dao.saveClient(cliente("c-bruno", "Bruno Lima", "34997023344"))
         dao.saveClient(cliente("c-felipe", "Felipe Ramos", "34995401188"))

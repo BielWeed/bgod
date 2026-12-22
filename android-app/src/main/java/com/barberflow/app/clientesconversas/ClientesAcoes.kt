@@ -4,11 +4,13 @@ import androidx.room.withTransaction
 import com.barberflow.app.contatos.apagarMarcasDoMarcador
 import com.barberflow.app.contatos.contactDisplayName
 import com.barberflow.app.contatos.contactNameKey
+import com.barberflow.app.contatos.gravarEscolhaDoDono
 import com.barberflow.app.contatos.gravarMarcaComHora
 import com.barberflow.app.contatos.isContactPreBlock
 import com.barberflow.app.contatos.isMatchableLabel
 import com.barberflow.app.contatos.marcadoEventKey
 import com.barberflow.app.contatos.preBlockId
+import com.barberflow.app.contatos.soltaEventKey
 import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.AppointmentEntity
@@ -25,7 +27,13 @@ import com.barberflow.app.messaging.nextGeneration
  * [menu] é o menu numerado que o robô tinha mandado ("1 = Remarcar..."): o bloqueio o apaga junto com a sessão, e sem ele o "1"
  * do cliente depois do Desfazer não teria a que se referir.
  */
-internal class FotoBloqueio(val binding: MessagingBindingEntity, val session: ConversationSessionEntity?, val menu: ConversationMenuEntity? = null)
+internal class FotoBloqueio(
+    val binding: MessagingBindingEntity,
+    val session: ConversationSessionEntity?,
+    val menu: ConversationMenuEntity? = null,
+    /** A hora em que o dono tinha desbloqueado esta conversa à mão, se tinha: o bloqueio apaga a marca e o desfazer a devolve. */
+    val soltaEm: Long? = null,
+)
 
 /** Por que um cliente pode ou não ser removido (D4: qualquer linha de horário, de qualquer estado, impede). */
 internal sealed interface PodeRemover {
@@ -88,7 +96,7 @@ class ClientesAcoes(
             for (id in ids.distinct()) {
                 val binding = dao.messagingBinding(id) ?: continue
                 if (binding.blocked) continue
-                val foto = FotoBloqueio(binding, dao.conversation(id), db.menus().get(id))
+                val foto = FotoBloqueio(binding, dao.conversation(id), db.menus().get(id), dao.inboundEventAt(soltaEventKey(id)))
                 // O ConversationBindings interno não avisa ninguém (ver [religarELimpar]): o aviso é nosso, depois da transação.
                 if (ConversationBindings(db).block(id)) bloqueadas += foto
             }
@@ -155,6 +163,7 @@ class ClientesAcoes(
                 lastProcessedAt = atual.lastProcessedAt.coerceAtMost(now),
             ),
         )
+        foto.soltaEm?.let { gravarMarcaComHora(dao, soltaEventKey(antes.conversationId), it) }
         val sessao = foto.session
         if (sessao != null && dao.conversation(atual.conversationId) == null && dao.client(sessao.clientId) != null) dao.saveConversation(sessao)
         // O menu volta com a mesma regra da sessão (só se não existir) e só junto de uma sessão: menu sem sessão não tem a que servir.
@@ -304,7 +313,7 @@ class ClientesAcoes(
                     blocked = true, pausedAt = 0L,
                 ),
             )
-            gravarMarcaComHora(dao, marcadoEventKey(id), now)
+            gravarEscolhaDoDono(dao, marcadoEventKey(id), now)
             true
         }
     }

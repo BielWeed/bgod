@@ -716,7 +716,7 @@ internal class ContatosImportacao(
             } else {
                 dao.deleteInboundEvent(variosEventKey(id))
             }
-            gravarMarcaComHora(dao, marcadoEventKey(id), agoraMs)
+            gravarEscolhaDoDono(dao, marcadoEventKey(id), agoraMs)
             marcadores += MarcadorGravado(id, contato.nome, umNumeroSo = numerosDistintos(contato).size <= 1)
         }
 
@@ -726,7 +726,7 @@ internal class ContatosImportacao(
             val doNome = conversas.filter { isContactPreBlock(it) && contactNameKey(it.displayLabel) in chavesDoNome }
             for (id in (ids + doNome.map { it.conversationId }).distinct()) {
                 val marcador = dao.messagingBinding(id) ?: continue
-                if (isContactPreBlock(marcador)) gravarMarcaComHora(dao, marcadoEventKey(id), agoraMs)
+                if (isContactPreBlock(marcador)) gravarEscolhaDoDono(dao, marcadoEventKey(id), agoraMs)
             }
         }
 
