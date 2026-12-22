@@ -194,4 +194,16 @@ class ContatosTextosImportacaoTest {
             ContatosTextos.bloqueadoDetalhe(jaEstava = false, outrosQueEscreveram = listOf("A", "B", "C", "D", "E")),
         )
     }
+
+    @Test
+    fun `the question before undo also says who stays blocked in singular and plural`() {
+        assertEquals(
+            "Ninguém sai nem é desbloqueado. Gelo continua bloqueado. Desbloqueie em Clientes.",
+            ContatosTextos.desfazerTexto(efeito(seguem = listOf("Gelo"))),
+        )
+        assertEquals(
+            "Sai 1 cliente. Carlos Mendes sai de Clientes. Gelo e João continuam bloqueados. Desbloqueie em Clientes.",
+            ContatosTextos.desfazerTexto(efeito(saem = listOf("Carlos Mendes"), seguem = listOf("Gelo", "João"))),
+        )
+    }
 }

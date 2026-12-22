@@ -262,6 +262,10 @@ internal object ContatosTextos {
         }
         val ficam = efeito.ficamComoEstao
         if (ficam.isNotEmpty()) frases += if (ficam.size == 1) "Fica como está: ${ficam[0]}." else "Ficam como estão: ${listaDeNomes(ficam)}."
+        val seguem = efeito.seguemBloqueados
+        if (seguem.isNotEmpty()) {
+            frases += "${listaDeNomes(seguem)} ${if (seguem.size == 1) "continua bloqueado" else "continuam bloqueados"}. Desbloqueie em Clientes."
+        }
         return frases.joinToString(" ")
     }
 

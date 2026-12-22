@@ -172,8 +172,11 @@ internal suspend fun reconhecerNaPrimeiraMensagem(
  * Aplica o bloqueio na mesma transação do chamador com a mesma limpeza de `ConversationBindings.block` (fila de saída,
  * sessão, menu). A conversa mantém o próprio `clientId`, seja qual for (nunca pega o do marcador). Só UM marcador sem
  * cliente ou do mesmo cliente da conversa é consumido; marcador de outro cliente fica, e não bloqueia a conversa de um
- * cliente confirmado (a dona bloqueou outro cadastro com o mesmo nome). Só age na MUDANÇA da chave: com
- * o rótulo igual nada roda, senão desbloquear pela tela seria desfeito na próxima mensagem.
+ * cliente confirmado (a dona bloqueou outro cadastro com o mesmo nome), salvo quando o telefone do cliente do marcador
+ * é o mesmo do rótulo antigo (quando é telefone) ou do cliente da conversa com DDD dos dois lados
+ * ([mesmoTelefoneSemDuvidaDeDdd]): aí são dois cadastros da mesma pessoa e a conversa bloqueia mantendo o próprio
+ * `clientId` e o marcador do outro. Só age na MUDANÇA da chave: com o rótulo igual nada roda, senão desbloquear pela
+ * tela seria desfeito na próxima mensagem.
  */
 internal suspend fun bloquearAoMudarRotulo(
     db: AppDatabase,
@@ -194,9 +197,14 @@ internal suspend fun bloquearAoMudarRotulo(
     val dao = db.dao()
     if (consumido != null) {
         clientes.deleteMessagingBinding(consumido.conversationId)
-    } else if (atual.clientId?.let { dao.client(it) }?.ehProvisorioDoRobo() == false) {
-        // Só há marcador de OUTRO cliente e esta conversa já é de um cliente confirmado: são dois cadastros, só o nome é igual.
-        return false
+    } else {
+        val clienteDaConversa = atual.clientId?.let { dao.client(it) }
+        if (clienteDaConversa != null && !clienteDaConversa.ehProvisorioDoRobo() &&
+            !mesmoTelefoneDeOutroMarcador(db, atual.displayLabel, clienteDaConversa, marcadores)
+        ) {
+            // Só há marcador de OUTRO cliente e esta conversa já é de um cliente confirmado: são dois cadastros, só o nome é igual.
+            return false
+        }
     }
     val id = atual.conversationId
     dao.cancelPendingOutbox(id)
@@ -214,6 +222,41 @@ internal suspend fun bloquearAoMudarRotulo(
         ),
     )
     return true
+}
+
+/**
+ * O telefone do cliente de algum [marcadores] é o mesmo do rótulo antigo (quando é telefone) ou do [clienteDaConversa],
+ * com DDD dos dois lados ([mesmoTelefoneSemDuvidaDeDdd])? Nesse caso são dois cadastros da mesma pessoa.
+ */
+private suspend fun mesmoTelefoneDeOutroMarcador(
+    db: AppDatabase,
+    rotuloAntigo: String,
+    clienteDaConversa: ClientEntity,
+    marcadores: List<MessagingBindingEntity>,
+): Boolean {
+    val telefonesDaConversa = ArrayList<NumeroContato>(2)
+    val rotuloLimpo = contactDisplayName(rotuloAntigo)
+    if (pareceRotuloDeTelefone(rotuloLimpo)) {
+        val numeroRotulo = NumeroContato(rotuloLimpo, null, 0, null)
+        if (numeroRotulo.temDdd()) telefonesDaConversa += numeroRotulo
+    }
+    val telefoneCliente = contactDisplayName(clienteDaConversa.phone)
+    if (telefoneCliente.isNotEmpty()) {
+        val numeroCliente = NumeroContato(telefoneCliente, null, 0, null)
+        if (numeroCliente.temDdd()) telefonesDaConversa += numeroCliente
+    }
+    if (telefonesDaConversa.isEmpty()) return false
+    val dao = db.dao()
+    for (marcador in marcadores) {
+        val donoMarcador = marcador.clientId?.let { dao.client(it) } ?: continue
+        val telefoneMarcador = contactDisplayName(donoMarcador.phone)
+        if (telefoneMarcador.isEmpty()) continue
+        val numeroMarcador = NumeroContato(telefoneMarcador, null, 0, null)
+        if (numeroMarcador.temDdd() && telefonesDaConversa.any { mesmoTelefoneSemDuvidaDeDdd(numeroMarcador, it) }) {
+            return true
+        }
+    }
+    return false
 }
 
 /**

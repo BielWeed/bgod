@@ -266,7 +266,8 @@ class OperationalMessageProcessor(
             }
             return@withLock null
         }
-        val bindings = ConversationBindings(db)
+        val observedLeftWaiting = mutableListOf<String>()
+        val bindings = ConversationBindings(db, onLeftWaiting = { observedLeftWaiting += it })
         val wasEnabled = enabled()
         // Ouvinte caiu entre a checagem do serviço e aqui: a bandeja não está legível, então "robô desligado" seria falso e
         // queimaria a mensagem em inbound_events. Nada é gravado; a releitura da bandeja na reconexão traz a mensagem de volta.
@@ -275,6 +276,9 @@ class OperationalMessageProcessor(
         // Conversa já conhecida continua atualizando nome/lastSeenAt; fala do dono sem vínculo continua pausando dentro da transação.
         if (wasEnabled && (events.any { !it.own && !it.media } || bindings.get(batch.identityHash) != null)) {
             bindings.observe(batch.identityHash, batch.displayLabel, currentTime)
+            if (observedLeftWaiting.isNotEmpty()) {
+                deliverOwnerNotices(observedLeftWaiting.map { OwnerNotice.LeftWaiting(it, resetThrottle = true) })
+            }
         }
         // Avisos recolhidos DENTRO da transação e entregues só se ela gravar: lote desfeito (StaleBatchException) não avisa.
         val ownerNotices = mutableListOf<OwnerNotice>()
