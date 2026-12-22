@@ -264,7 +264,9 @@ fun TeamSchedulePanel(
         }
     }
     // Dias marcados sem salvar ou edição de horário aberta contam como alteração pendente; padrões vazios da tela não.
-    SideEffect { onUnsavedChangesChange(editing != null || dayMask != 0) }
+    // Lido aqui, na composição: lido só dentro do SideEffect, marcar um dia não redesenharia este trecho e o aviso não sairia.
+    val unsavedChanges = editing != null || dayMask != 0
+    SideEffect { onUnsavedChangesChange(unsavedChanges) }
     Text("Horários de atendimento", style = MaterialTheme.typography.titleLarge)
     if (readError) {
         Card(modifier = Modifier.fillMaxWidth()) {
