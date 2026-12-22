@@ -32,6 +32,7 @@ import com.barberflow.app.screens.barbeariaNowEpochMs
 import com.barberflow.app.screens.canDismissBarbeariaSheet
 import com.barberflow.app.ui.theme.BarberTheme
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -202,6 +203,14 @@ class BarbeariaSheetBusyDismissTest {
         settle()
     }
 
+    /** Altura do botão na janela da folha: quem desliza a folha para fora (o defeito) muda este número, mesmo com o texto ainda montado. */
+    private fun BarbeariaSheetBusyTestActivity.topOf(label: String): Float = findButton(label).boundsInWindow.top
+
+    private fun BarbeariaSheetBusyTestActivity.assertStayedAt(top: Float, label: String, action: String) {
+        repeat(5) { settle() }
+        assertEquals("a folha não pode deslizar para fora no $action enquanto salva", top, topOf(label), 1f)
+    }
+
     private fun awaitCondition(message: String, condition: () -> Boolean) {
         var tries = 0
         while (!condition() && tries++ < 40) {
@@ -242,12 +251,15 @@ class BarbeariaSheetBusyDismissTest {
 
         val sheetDialog = ShadowDialog.getShownDialogs().lastOrNull { it.isShowing } as? ComponentDialog
         assertNotNull("esperava ModalBottomSheet aberto enquanto busy = true", sheetDialog)
+        repeat(5) { settle() }
+        val topBeforeDismiss = activity.topOf("Salvar serviço")
 
         // Voltar não pode fechar enquanto busy = true.
         sheetDialog!!.onBackPressedDispatcher.onBackPressed()
         settle()
         assertTrue("folha de serviço não pode fechar no voltar enquanto busy = true", sheetDialog.isShowing)
         activity.shows("Editar serviço", "Salvar serviço")
+        activity.assertStayedAt(topBeforeDismiss, "Salvar serviço", "voltar")
 
         // Dismiss da folha (arrastar/scrim) também precisa ser barrado pelo confirmValueChange enquanto busy = true.
         roots(activity).last().walk()
@@ -256,6 +268,7 @@ class BarbeariaSheetBusyDismissTest {
         settle()
         assertTrue("folha de serviço não pode fechar no dismiss enquanto busy = true", sheetDialog.isShowing)
         activity.shows("Editar serviço", "Salvar serviço")
+        activity.assertStayedAt(topBeforeDismiss, "Salvar serviço", "arrastar")
 
         // Mesmo via ação direta de acessibilidade, Cancelar não pode fechar enquanto busy = true.
         activity.findButton("Cancelar").config[SemanticsActions.OnClick].action?.invoke()
@@ -307,11 +320,14 @@ class BarbeariaSheetBusyDismissTest {
 
         val sheetDialog = ShadowDialog.getShownDialogs().lastOrNull { it.isShowing } as? ComponentDialog
         assertNotNull("esperava ModalBottomSheet aberto enquanto busy = true", sheetDialog)
+        repeat(5) { settle() }
+        val topBeforeDismiss = activity.topOf("Adicionar profissional")
 
         sheetDialog!!.onBackPressedDispatcher.onBackPressed()
         settle()
         assertTrue("folha de novo profissional não pode fechar no voltar enquanto busy = true", sheetDialog.isShowing)
         activity.shows("Novo profissional", "Adicionar profissional")
+        activity.assertStayedAt(topBeforeDismiss, "Adicionar profissional", "voltar")
 
         roots(activity).last().walk()
             .filter { it.config.contains(SemanticsActions.Dismiss) }
@@ -319,6 +335,7 @@ class BarbeariaSheetBusyDismissTest {
         settle()
         assertTrue("folha de novo profissional não pode fechar no dismiss enquanto busy = true", sheetDialog.isShowing)
         activity.shows("Novo profissional", "Adicionar profissional")
+        activity.assertStayedAt(topBeforeDismiss, "Adicionar profissional", "arrastar")
 
         activity.findButton("Cancelar").config[SemanticsActions.OnClick].action?.invoke()
         settle()
