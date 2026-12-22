@@ -347,6 +347,12 @@ class UpdateAndLaunchDefectsTest : CacaK4UpdateBase() {
         assertEquals(UpdateCheckState.InstallFailed(UpdateFailureReason.INSTALL_FAILED, v52), failed)
         assertFalse("erro que nao e de espaco continua apagando o APK em cache", cachedApk.exists())
         assertNull("erro que nao e de espaco continua limpando o cache", store.readCachedUpdate())
+
+        // Recusa do Android ja ao criar a sessao: vem so no texto, sem ErrnoException.
+        assertEquals(
+            UpdateFailureReason.STORAGE_FULL,
+            classifyInstallException(IOException("Requested internal only, but not enough space")),
+        )
     }
 
     // ---------- Defeito 4: confirmacao guardada vencida abandona sessao e mostra EXPIRED ----------
