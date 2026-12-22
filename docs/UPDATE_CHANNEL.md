@@ -72,9 +72,9 @@ As chaves e o manifesto são gerados localmente pelo módulo `:license-tool`, us
 
 - Lê `applicationId`, `versionCode` e `versionName` direto do `output-metadata.json` gerado pelo Android Gradle Plugin.
 - Calcula o SHA-256 do APK exato.
-- **Assine na hora de publicar.** Um manifesto assinado ANTES de uma retirada e publicado DEPOIS dela sai com o carimbo `issuedAt` mais velho que o do canal: a partir da 0.5.34, o aparelho que já conhece a oferta mais nova o recusa sem aviso, até a oferta vencer ou ser instalada. A ferramenta ainda NÃO confere isso (só compara o `versionCode`): confira o carimbo como em R4 em TODA publicação.
+- **Assine na hora de publicar.** Um manifesto assinado ANTES de uma retirada e publicado DEPOIS dela sai com o carimbo `issuedAt` mais velho que o do canal: a partir da 0.5.34, o aparelho que já conhece a oferta mais nova o recusa sem aviso, até a oferta vencer ou ser instalada. A ferramenta agora confere o carimbo antes de assinar e de gravar: exige `--anterior <manifest.json>` (`versionCode` e `issuedAt` maiores), `--canal <manifest.json>` (confere pacote e exige `issuedAt` maior sem comparar `versionCode`, para retirada) ou ambos; sem nenhum dos dois recusa, salvo com `--primeira` (apenas na primeira publicação de um canal).
 - Define `issuedAt = agora - 24h` (tolerância a relógios ligeiramente atrasados) e `expiresAt = issuedAt + dias` (padrão 120, máximo 180).
-- Recusa publicar se `--anterior` tiver `versionCode >= novo`. Para **retirar** uma versão o `versionCode` é, de propósito, menor que o do canal, e então `--anterior` fica de fora (ver "Retirar uma versão do canal").
+- Recusa publicar se `--anterior` tiver `versionCode >= novo` ou `issuedAt >= novo`. Para **retirar** uma versão o `versionCode` é, de propósito, menor que o do canal, e então usa-se `--canal` em vez de `--anterior` (ver "Retirar uma versão do canal").
 - Assina com `chave-atualizacao.pk8` (`SHA256withECDSA`) e **auto-confere** o arquivo salvo reabrindo com a chave pública e rodando a mesma regra de validação do app.
 
 ## Retirar uma versão do canal
@@ -87,7 +87,7 @@ Por quê: o app só tira o aviso "Nova versão" da bandeja quando o manifesto qu
 
 Quem **já** instalou a N continua com ela: o Android não aceita instalar por cima uma versão com `versionCode` menor. A correção para esses aparelhos é sempre publicar uma versão com `versionCode` maior.
 
-Por que **sem `--anterior`**: a ferramenta compara o `versionCode` do APK com o do manifesto passado em `--anterior` e recusa menor ou igual (`UpdateManifestPublisher.publish`: "A versão nova ... precisa ser maior que a do manifesto anterior"). Na retirada o `versionCode` é MENOR que o do canal; só sem `--anterior` a ferramenta o aceita. É a única situação em que `--anterior` fica de fora, e a conferência do carimbo no passo R4 existe para compensar.
+Por que **`--canal` em vez de `--anterior`**: a ferramenta compara o `versionCode` do APK com o do manifesto passado em `--anterior` e recusa menor ou igual (`UpdateManifestPublisher.publish`: "A versão nova ... precisa ser maior que a do manifesto anterior"). Na retirada o `versionCode` é MENOR que o do canal; com `--canal` (o manifesto que está no ar), a ferramenta não compara `versionCode`, confere o pacote e exige `issuedAt` novo maior que o do canal antes de assinar.
 
 Precisa do APK da N-1 (o mesmo que está na Release `v<versionName da N-1>`) e da chave de atualização, como numa publicação normal. Nenhum caminho de chave entra nestes comandos: a ferramenta usa a pasta de cofre padrão.
 
@@ -131,10 +131,10 @@ Tem de aparecer `name='com.barberflow.app'` e o `versionCode`/`versionName` da v
 '@ | Set-Content -Encoding UTF8 "$ret\output-metadata.json"
 ```
 
-**R3. Gerar e assinar** (a mesma ferramenta de sempre, com o APK e os metadados de `$ret`, **sem `--anterior`** e com a `--url` da Release da versão anterior):
+**R3. Gerar e assinar** (a mesma ferramenta de sempre, com o APK e os metadados de `$ret`, com **`--canal`** apontando para o manifesto no ar em vez de `--anterior`, e com a `--url` da Release da versão anterior):
 
 ```powershell
-.\gradlew.bat --no-daemon :license-tool:run --args="atualizacao-manifesto --apk $($ret -replace '\\','/')/android-app-release.apk --metadata $($ret -replace '\\','/')/output-metadata.json --url https://github.com/BielWeed/bgod/releases/download/v$ant/android-app-release.apk --dias 120 --saida $($ret -replace '\\','/')/manifest.json"
+.\gradlew.bat --no-daemon :license-tool:run --args="atualizacao-manifesto --apk $($ret -replace '\\','/')/android-app-release.apk --metadata $($ret -replace '\\','/')/output-metadata.json --url https://github.com/BielWeed/bgod/releases/download/v$ant/android-app-release.apk --dias 120 --canal $($canal -replace '\\','/')/manifest.json --saida $($ret -replace '\\','/')/manifest.json"
 ```
 
 Saída esperada: `Manifesto gerado e auto-conferido com sucesso`, com a versão anterior.
