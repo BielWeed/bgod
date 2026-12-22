@@ -217,7 +217,11 @@ internal class RobotAlerts(
             RobotAlertKind.FALHAS,
             RobotAlertKind.PAUSA_HORA,
             -> REQUEST_OPEN_APP to Intent(context, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                )
         }
         val open = PendingIntent.getActivity(
             context,

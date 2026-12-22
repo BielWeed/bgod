@@ -289,10 +289,13 @@ internal object RobotWatchdog {
      * do app, o sistema cancela as notificações do pacote (REASON_PACKAGE_CHANGED), mesmo com EXTRA_REPLACING. Então o
      * "já avisei" gravado não vale mais e o vigia precisa poder avisar de novo.
      */
-    fun onBootOrUpdate(context: Context, trayCleared: Boolean = true) {
+    fun onBootOrUpdate(context: Context, trayCleared: Boolean = true, packageReplaced: Boolean = false) {
         val app = context.applicationContext
         try {
             UpdateNotification.clearIfInstalled(app)
+            if (packageReplaced) {
+                UpdateNotification.forgetPendingAfterPackageReplaced(app)
+            }
         } catch (error: Exception) {
             Log.w(TAG, "limpeza de aviso de atualização no boot falhou: ${error.javaClass.simpleName}")
         }
@@ -345,7 +348,7 @@ class RobotWatchdogReceiver : BroadcastReceiver() {
         val work: () -> Unit = when (action) {
             RobotWatchdog.ACTION_TICK -> { { RobotWatchdog.run(context, expectedAt) } }
             Intent.ACTION_BOOT_COMPLETED -> { { RobotWatchdog.onBootOrUpdate(context) } }
-            Intent.ACTION_MY_PACKAGE_REPLACED -> { { RobotWatchdog.onBootOrUpdate(context) } }
+            Intent.ACTION_MY_PACKAGE_REPLACED -> { { RobotWatchdog.onBootOrUpdate(context, packageReplaced = true) } }
             else -> return
         }
         if (action == RobotWatchdog.ACTION_TICK) {
