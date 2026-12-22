@@ -3935,4 +3935,233 @@ class ContatosImportacaoTest {
         assertEquals(listOf(LinhaImportacao.Pulado("Henrique", MotivoPulo.TEM_MARCADOR)), segundo.linhas)
         assertEquals("vale a hora do pedido mais novo", 2_000_000L, runBlocking { dao.inboundEventAt(hora) })
     }
+
+    @Test
+    fun `undo of import restores the old hour of a renewed marker or removes it when there was none, only if unchanged`() {
+        configurarRobo()
+        var relogio = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
+        val mensagensLocais = FakeMessagingAdapter()
+        val proc = OperationalMessageProcessor(db, mensagensLocais, { true }, now = { relogio })
+        val imp = ContatosImportacao(db, fonte, agora = { relogio }, novoId = { "desf-ren-${++sequencia}" })
+
+        // Caso 1: marcador tinha hora antiga < solta:; nova importação renova marcado:; Desfazer devolve os dois e mudar o rótulo não bloqueia de novo.
+        val chatRui = "wa:" + "e1".repeat(32)
+        val rui = contato("k-rui-desf", "Rui", "(34) 99710-1001", "(34) 99710-2002")
+        val mRui = preBlockId(rui.chave)
+        runBlocking { dao.saveMessagingBinding(conversa(chatRui, "+55 34 99710-1001").copy(lastSeenAt = relogio - 10_000L)) }
+        fonte.leitura = lidos(listOf(rui))
+        val escolhasRui = daTela(listOf(rui), cliqueBloquear(rui))
+        recibo(runBlocking { imp.gravar(escolhasRui) })
+        val horaAntes = requireNotNull(runBlocking { dao.inboundEventAt(marcadoEventKey(mRui)) })
+
+        relogio += 5_000L
+        assertEquals(1, runBlocking { ClientesAcoes(db).desbloquear(listOf(chatRui), relogio) })
+        val soltaAntes = requireNotNull(runBlocking { dao.inboundEventAt(soltaEventKey(chatRui)) })
+        assertTrue(soltaAntes > horaAntes)
+
+        relogio += 5_000L
+        val reciboRui2 = recibo(runBlocking { imp.gravar(escolhasRui) })
+        assertEquals(listOf(LinhaImportacao.Bloqueado("Rui", jaEstava = false)), reciboRui2.linhas)
+        val horaNova = requireNotNull(runBlocking { dao.inboundEventAt(marcadoEventKey(mRui)) })
+        assertTrue("nova importação renovou o marcador para depois do solta:", horaNova > soltaAntes)
+
+        relogio += 5_000L
+        val efeitoRui = (runBlocking { imp.desfazer(reciboRui2) } as ResultadoDesfazer.Desfeito).efeito
+        assertEquals(listOf("Rui"), efeitoRui.desbloqueados)
+        assertFalse(runBlocking { dao.messagingBinding(chatRui) }!!.blocked)
+        assertEquals(soltaAntes, runBlocking { dao.inboundEventAt(soltaEventKey(chatRui)) })
+        assertEquals("Desfazer devolveu a hora antiga do marcador renovado", horaAntes, runBlocking { dao.inboundEventAt(marcadoEventKey(mRui)) })
+
+        relogio += 5_000L
+        assertEquals(
+            "mudar o rótulo da conversa solta para o nome do marcador não pode bloqueá-la de novo após o Desfazer",
+            SendResult.Sent,
+            runBlocking {
+                proc.process(
+                    OperationalBatch(chatRui, OperationalIdentitySource.SHORTCUT, "Rui", listOf(OperationalEvent("ev-rui-1", "Oi", relogio, false))),
+                )
+            },
+        )
+        assertFalse(runBlocking { dao.messagingBinding(chatRui) }!!.blocked)
+        assertNotNull("o marcador segue guardado para o outro número", runBlocking { dao.messagingBinding(mRui) })
+
+        // Caso 2: marcador legado sem marcado: -> importação grava marcado: -> Desfazer apaga marcado:.
+        val chatFabio = "wa:" + "e2".repeat(32)
+        val fabio = contato("k-fabio-legado", "Fábio", "(34) 99720-1001", "(34) 99720-2002")
+        val mFabio = preBlockId(fabio.chave)
+        runBlocking { dao.saveMessagingBinding(conversa(chatFabio, "+55 34 99720-1001").copy(lastSeenAt = relogio - 10_000L)) }
+        fonte.leitura = lidos(listOf(fabio))
+        val escolhasFabio = daTela(listOf(fabio), cliqueBloquear(fabio))
+        runBlocking { dao.saveMessagingBinding(marcador(mFabio, "Fábio")) }
+        assertNull("marcador legado não tem marcado:", runBlocking { dao.inboundEventAt(marcadoEventKey(mFabio)) })
+
+        relogio += 5_000L
+        val reciboFabio = recibo(runBlocking { imp.gravar(escolhasFabio) })
+        assertNotNull(runBlocking { dao.inboundEventAt(marcadoEventKey(mFabio)) })
+
+        relogio += 5_000L
+        runBlocking { imp.desfazer(reciboFabio) } as ResultadoDesfazer.Desfeito
+        assertNull("Desfazer apagou marcado: porque não havia antes", runBlocking { dao.inboundEventAt(marcadoEventKey(mFabio)) })
+        assertNotNull("o marcador em si continua existindo", runBlocking { dao.messagingBinding(mFabio) })
+
+        // Caso 3: outra importação renovou marcado: depois -> Desfazer da 1ª não sobrescreve a hora mais nova.
+        val chatCaio = "wa:" + "e3".repeat(32)
+        val caio = contato("k-caio-outro", "Caio", "(34) 99730-1001", "(34) 99730-2002")
+        val mCaio = preBlockId(caio.chave)
+        runBlocking { dao.saveMessagingBinding(conversa(chatCaio, "+55 34 99730-1001").copy(lastSeenAt = relogio - 10_000L)) }
+        fonte.leitura = lidos(listOf(caio))
+        val escolhasCaio = daTela(listOf(caio), cliqueBloquear(caio))
+        val horaOriginalCaio = relogio
+        runBlocking {
+            dao.saveMessagingBinding(marcador(mCaio, "Caio"))
+            gravarMarcaComHora(dao, marcadoEventKey(mCaio), horaOriginalCaio)
+        }
+
+        relogio += 5_000L
+        val reciboCaio1 = recibo(runBlocking { imp.gravar(escolhasCaio) })
+        val horaDaPrimeira = requireNotNull(runBlocking { dao.inboundEventAt(marcadoEventKey(mCaio)) })
+        assertTrue(horaDaPrimeira > horaOriginalCaio)
+
+        relogio += 5_000L
+        val impOutro = ContatosImportacao(db, fonte, agora = { relogio }, novoId = { "desf-ren2-${++sequencia}" })
+        recibo(runBlocking { impOutro.gravar(escolhasCaio) })
+        val horaDaSegunda = requireNotNull(runBlocking { dao.inboundEventAt(marcadoEventKey(mCaio)) })
+        assertTrue(horaDaSegunda > horaDaPrimeira)
+
+        relogio += 5_000L
+        runBlocking { imp.desfazer(reciboCaio1) } as ResultadoDesfazer.Desfeito
+        assertEquals(
+            "hora do marcador já mudou depois desta importação: não pode voltar atrás",
+            horaDaSegunda,
+            runBlocking { dao.inboundEventAt(marcadoEventKey(mCaio)) },
+        )
+
+        // Controle: recibo construído sem o campo novo opcional continua funcionando.
+        assertTrue(ReciboImportacao(emptyList()).marcadoresRenovados.isEmpty())
+    }
+
+    @Test
+    fun `re-importing a block when the marker already existed records junto and manually unblocking releases both numbers`() {
+        configurarRobo()
+        val chat1 = "wa:" + "e4".repeat(32)
+        val chat2 = "wa:" + "e5".repeat(32)
+        val mensagensLocais = FakeMessagingAdapter()
+        var relogio = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
+        val zona = ZoneId.of("America/Sao_Paulo")
+        val proc = OperationalMessageProcessor(db, mensagensLocais, { true }, now = { relogio })
+        val imp = ContatosImportacao(db, fonte, agora = { relogio }, novoId = { "junto-ren-${++sequencia}" })
+
+        // 1. Primeira importação com 1 número e sem conversa: cria marcador SEM varios: e SEM junto:.
+        val brunoUm = contato("k-bruno-junto", "Bruno", "(34) 99810-1001")
+        val mBruno = preBlockId(brunoUm.chave)
+        fonte.leitura = lidos(listOf(brunoUm))
+        val escolhas = daTela(listOf(brunoUm), cliqueBloquear(brunoUm))
+        recibo(runBlocking { imp.gravar(escolhas) })
+        assertNotNull(runBlocking { dao.messagingBinding(mBruno) })
+        assertEquals(0, runBlocking { dao.inboundEventCount(variosEventKey(mBruno)) })
+
+        // 2. Conversa real de Bruno é desbloqueada à mão; o marcador continua intacto, sem varios: e sem junto:.
+        relogio += 5_000L
+        runBlocking { dao.saveMessagingBinding(conversa(chat1, "Bruno", bloqueada = true).copy(lastSeenAt = relogio - 1_000L)) }
+        assertEquals(1, runBlocking { ClientesAcoes(db).desbloquear(listOf(chat1), relogio) })
+        assertNotNull(runBlocking { dao.messagingBinding(mBruno) })
+        assertEquals(0, runBlocking { dao.inboundEventCount(variosEventKey(mBruno)) })
+        assertEquals(0, runBlocking { dao.inboundEventCount(juntoEventKey(mBruno, chat1)) })
+
+        // 3. Reimportar o bloqueio (agora com 2 números) entra no ramo renovarMarcadores e grava junto:<marcador>:<conversa>.
+        relogio += 5_000L
+        val brunoDois = contato("k-bruno-junto", "Bruno", "(34) 99810-1001", "(34) 99810-2002")
+        fonte.leitura = lidos(listOf(brunoDois))
+        val reimportado = recibo(runBlocking { imp.gravar(escolhas) })
+        assertEquals(listOf(LinhaImportacao.Bloqueado("Bruno", jaEstava = false)), reimportado.linhas)
+        assertTrue(runBlocking { dao.messagingBinding(chat1) }!!.blocked)
+        assertNotNull(runBlocking { dao.messagingBinding(mBruno) })
+        assertEquals("continua sem varios:", 0, runBlocking { dao.inboundEventCount(variosEventKey(mBruno)) })
+        assertEquals("ramo renovarMarcadores gravou junto:", 1, runBlocking { dao.inboundEventCount(juntoEventKey(mBruno, chat1)) })
+
+        // 4. Desbloquear à mão pela tela Clientes solta a conversa E apaga o marcador do outro número.
+        val modelo = runBlocking {
+            montarClientes(
+                clients = clientes.allClients(),
+                bindings = clientes.allMessagingBindings(),
+                sessions = emptyList(),
+                appointments = emptyList(),
+                now = relogio,
+                zone = zona,
+                filtro = FiltroClientes.BLOQUEADOS,
+            )
+        }
+        assertEquals(1, modelo.bloqueados)
+        val linha = modelo.linhas.single()
+        val detalhe = runBlocking {
+            montarDetalhe(linha, clientes.allClients(), clientes.allMessagingBindings(), emptyList(), emptyList(), relogio, zona, RoboAgora.RESPONDE)
+        }
+        relogio += 5_000L
+        assertEquals(2, runBlocking { ClientesAcoes(db).desbloquear(detalhe.desbloquearConversaIds, relogio) })
+        assertFalse(runBlocking { dao.messagingBinding(chat1) }!!.blocked)
+        assertNull("marcador apagado porque junto: liga os dois números", runBlocking { dao.messagingBinding(mBruno) })
+        assertEquals(0, runBlocking { dao.inboundEventCount(juntoEventKey(mBruno, chat1)) })
+
+        // 5. Os dois números recebem resposta do robô e nenhum é bloqueado de novo.
+        relogio += 5_000L
+        assertEquals(
+            SendResult.Sent,
+            runBlocking {
+                proc.process(OperationalBatch(chat1, OperationalIdentitySource.SHORTCUT, "Bruno", listOf(OperationalEvent("ev-br1", "Oi", relogio, false))))
+            },
+        )
+        relogio += 5_000L
+        assertEquals(
+            SendResult.Sent,
+            runBlocking {
+                proc.process(
+                    OperationalBatch(chat2, OperationalIdentitySource.SHORTCUT, "Bruno", listOf(OperationalEvent("ev-br2", "Oi pelo 2º número", relogio, false))),
+                )
+            },
+        )
+        assertFalse(runBlocking { dao.messagingBinding(chat1) }!!.blocked)
+        assertFalse(runBlocking { dao.messagingBinding(chat2) }!!.blocked)
+        assertEquals(2, mensagensLocais.sent.size)
+    }
+
+    @Test
+    fun `delayed device clock still records marker hour ahead of a future solta across gravarMarcador, renovarMarcadores and preBloquearCliente`() {
+        val relogioAtrasado = 1_000_000L
+        val chatSolto = "wa:" + "e6".repeat(32)
+        val imp = ContatosImportacao(db, fonte, agora = { relogioAtrasado }, novoId = { "atraso-${++sequencia}" })
+        val cesar = contato("k-cesar-atraso", "César", "(34) 99610-1001")
+        val mCesar = preBlockId(cesar.chave)
+        fonte.leitura = lidos(listOf(cesar))
+        val escolhasCesar = daTela(listOf(cesar), cliqueBloquear(cesar))
+
+        // 1. gravarMarcador com solta: no futuro (relógio do celular atrasado).
+        val soltaFuturo1 = relogioAtrasado + 86_400_000L
+        runBlocking { gravarMarcaComHora(dao, soltaEventKey(chatSolto), soltaFuturo1) }
+        recibo(runBlocking { imp.gravar(escolhasCesar) })
+        val horaGravada = requireNotNull(runBlocking { dao.inboundEventAt(marcadoEventKey(mCesar)) })
+        assertTrue("gravarMarcador deve superar solta: futuro ($horaGravada > $soltaFuturo1)", horaGravada > soltaFuturo1)
+
+        // 2. renovarMarcadores com um solta: ainda mais futuro e o relógio ainda atrasado.
+        val soltaFuturo2 = horaGravada + 86_400_000L
+        runBlocking { gravarMarcaComHora(dao, soltaEventKey(chatSolto), soltaFuturo2) }
+        recibo(runBlocking { imp.gravar(escolhasCesar) })
+        val horaRenovada = requireNotNull(runBlocking { dao.inboundEventAt(marcadoEventKey(mCesar)) })
+        assertTrue("renovarMarcadores deve superar solta: futuro ($horaRenovada > $soltaFuturo2)", horaRenovada > soltaFuturo2)
+
+        // 3. preBloquearCliente com um solta: ainda mais futuro e o relógio ainda atrasado.
+        val soltaFuturo3 = horaRenovada + 86_400_000L
+        runBlocking {
+            dao.saveClient(cliente("cli-davi-atraso", "Davi", "(34) 99610-2002"))
+            dao.saveMessagingBinding(conversa(chatSolto, "~Visitante"))
+            gravarMarcaComHora(dao, soltaEventKey(chatSolto), soltaFuturo3)
+            assertTrue(ClientesAcoes(db).preBloquearCliente("cli-davi-atraso", "Davi", now = relogioAtrasado))
+        }
+        val mDavi = preBlockId("cliente:cli-davi-atraso")
+        val horaPreBloqueio = requireNotNull(runBlocking { dao.inboundEventAt(marcadoEventKey(mDavi)) })
+        assertTrue("preBloquearCliente deve superar solta: futuro ($horaPreBloqueio > $soltaFuturo3)", horaPreBloqueio > soltaFuturo3)
+
+        // Prova prática: o marcador de preBloquearCliente vence o solta: futuro quando o rótulo muda para o nome do cliente.
+        runBlocking { ConversationBindings(db).observe(chatSolto, "Davi", relogioAtrasado) }
+        assertTrue("bloqueio com relógio atrasado venceu o solta: futuro", runBlocking { dao.messagingBinding(chatSolto) }!!.blocked)
+    }
 }
