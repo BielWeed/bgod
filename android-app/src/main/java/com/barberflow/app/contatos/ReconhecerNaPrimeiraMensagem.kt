@@ -76,7 +76,7 @@ internal fun marcadoEventKey(marcadorId: String): String =
     "$MARCADO_EVENT_PREFIX$marcadorId"
 
 /**
- * Prova que esta conversa e o marcador são da mesma pessoa: gravada na importação (quando o marcador nasce junto das
+ * Registra que o marcador bloqueou esta conversa, e desbloqueá-la à mão solta os dois: gravada na importação (quando o marcador nasce junto das
  * conversas bloqueadas) e quando um marcador com [variosEventKey] bloqueia uma conversa e continua ativo. Sem esta marca, o
  * marcador pode ser de um homônimo e fica ao desbloquear a conversa à mão. É apagada com o marcador, acompanha a troca de id
  * em `ContatosRenomeSync` e vai na cópia de segurança junto do marcador.

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -114,6 +115,14 @@ private const val SERVICE_NAME_REQUIRED_MESSAGE = "Informe o nome do serviço."
 private const val PROFESSIONAL_NAME_REQUIRED_MESSAGE = "Informe o nome do profissional."
 private const val SERVICE_ACTIVE_UPDATED_MESSAGE =
     "Serviço atualizado. Agendamentos existentes foram preservados."
+private const val SERVICE_ACTIVATED_PENDING_MESSAGE =
+    "Serviço ativado. Falta salvar as outras mudanças."
+private const val SERVICE_DEACTIVATED_PENDING_MESSAGE =
+    "Serviço desativado. Falta salvar as outras mudanças."
+private const val DEFAULT_NEW_SERVICE_DURATION = "30"
+private const val DEFAULT_NEW_SERVICE_PRICE = "30,00"
+private const val DEFAULT_NEW_SERVICE_DURATION_MINUTES = 30
+private const val DEFAULT_NEW_SERVICE_PRICE_CENTS = 3_000L
 private const val PROFESSIONAL_ACTIVE_UPDATED_MESSAGE =
     "Profissional atualizado. Agendamentos existentes foram preservados."
 private const val SERVICE_DELETED_ERROR_MESSAGE =
@@ -121,19 +130,47 @@ private const val SERVICE_DELETED_ERROR_MESSAGE =
 private const val PROFESSIONAL_DELETED_ERROR_MESSAGE =
     "Este profissional foi apagado. Volte e confira a lista."
 internal const val MAX_CATALOG_NAME_LENGTH = 120
+private val CATALOG_NAME_LINE_BREAKS = Regex("[\r\n\t\u0085\u2028\u2029]+")
 
-/** Limita a digitação/colagem de nome no cadastro sem partir par substituto (emoji) ao meio. */
+/** Troca quebras de linha e tabulação por um espaço e limita o nome sem partir par substituto (emoji) ao meio. */
 internal fun limitCatalogName(raw: String, maxChars: Int = MAX_CATALOG_NAME_LENGTH): String {
-    if (raw.length <= maxChars) return raw
+    if (maxChars <= 0) return ""
+    val singleLine = if (raw.any { it == '\n' || it == '\r' || it == '\t' || it == '\u0085' || it == '\u2028' || it == '\u2029' }) {
+        CATALOG_NAME_LINE_BREAKS.replace(raw, " ")
+    } else {
+        raw
+    }
+    if (singleLine.length <= maxChars) return singleLine
     var cut = maxChars
-    while (cut > 0 && raw[cut - 1].isHighSurrogate()) {
+    while (cut > 0 && singleLine[cut - 1].isHighSurrogate()) {
         cut -= 1
     }
-    return raw.substring(0, cut)
+    return singleLine.substring(0, cut)
+}
+
+private fun hasUnsavedServiceEdits(
+    saved: ServiceEntity?,
+    name: String,
+    duration: String,
+    price: String,
+): Boolean {
+    if (saved == null) {
+        val durationChanged = duration.trim() != DEFAULT_NEW_SERVICE_DURATION &&
+            parseDurationMinutes(duration) != DEFAULT_NEW_SERVICE_DURATION_MINUTES
+        val priceChanged = price.trim() != DEFAULT_NEW_SERVICE_PRICE &&
+            parsePriceCents(price) != DEFAULT_NEW_SERVICE_PRICE_CENTS
+        return name.isNotBlank() || durationChanged || priceChanged
+    }
+    val nameChanged = name.trim() != saved.name.trim()
+    val durationChanged = duration.trim() != saved.durationMinutes.toString() &&
+        parseDurationMinutes(duration) != saved.durationMinutes
+    val priceChanged = price.trim() != formatPriceInput(saved.priceCents) &&
+        parsePriceCents(price) != saved.priceCents
+    return nameChanged || durationChanged || priceChanged
 }
 
 private sealed interface ActiveUpdateResult {
-    data object Saved : ActiveUpdateResult
+    data class Saved(val service: ServiceEntity? = null) : ActiveUpdateResult
     data class NeedsConfirmation(val futureCount: Int) : ActiveUpdateResult
 }
 
@@ -156,8 +193,9 @@ private suspend fun setServiceActiveCheckingConflicts(
             return@withTransaction ActiveUpdateResult.NeedsConfirmation(futureCount)
         }
     }
-    dao.saveService(latest.copy(active = active))
-    ActiveUpdateResult.Saved
+    val updated = latest.copy(active = active)
+    dao.saveService(updated)
+    ActiveUpdateResult.Saved(updated)
 }
 
 private suspend fun setProfessionalActiveCheckingConflicts(
@@ -180,7 +218,7 @@ private suspend fun setProfessionalActiveCheckingConflicts(
         }
     }
     dao.saveProfessional(latest.copy(active = active))
-    ActiveUpdateResult.Saved
+    ActiveUpdateResult.Saved()
 }
 
 @Volatile
@@ -209,8 +247,8 @@ internal fun BarbeariaScreen(
     var serviceSheetOpen by rememberSaveable { mutableStateOf(false) }
     var editingServiceId by rememberSaveable { mutableStateOf<String?>(null) }
     var serviceName by rememberSaveable { mutableStateOf("") }
-    var serviceDuration by rememberSaveable { mutableStateOf("30") }
-    var servicePrice by rememberSaveable { mutableStateOf("30,00") }
+    var serviceDuration by rememberSaveable { mutableStateOf(DEFAULT_NEW_SERVICE_DURATION) }
+    var servicePrice by rememberSaveable { mutableStateOf(DEFAULT_NEW_SERVICE_PRICE) }
     var serviceNameError by rememberSaveable { mutableStateOf<String?>(null) }
     var serviceDurationError by rememberSaveable { mutableStateOf(false) }
     var servicePriceError by rememberSaveable { mutableStateOf<String?>(null) }
@@ -218,11 +256,13 @@ internal fun BarbeariaScreen(
     var serviceSheetNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDeactivateServiceId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDeactivateServiceCount by rememberSaveable { mutableIntStateOf(0) }
+    var confirmDiscardServiceSheet by rememberSaveable { mutableStateOf(false) }
 
     var newProSheetOpen by rememberSaveable { mutableStateOf(false) }
     var newProName by rememberSaveable { mutableStateOf("") }
     var newProNameError by rememberSaveable { mutableStateOf<String?>(null) }
     var newProSaveError by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmDiscardNewProSheet by rememberSaveable { mutableStateOf(false) }
 
     var selectedProfessionalId by rememberSaveable { mutableStateOf<String?>(null) }
     var editProName by rememberSaveable { mutableStateOf("") }
@@ -233,6 +273,8 @@ internal fun BarbeariaScreen(
     var editProNameError by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDeactivateProId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDeactivateProCount by rememberSaveable { mutableIntStateOf(0) }
+    var hasUnsavedProSchedule by rememberSaveable { mutableStateOf(false) }
+    var confirmDiscardProDetail by rememberSaveable { mutableStateOf(false) }
 
     var handledSectionRequest by rememberSaveable { mutableIntStateOf(0) }
     var pendingInitialScroll by rememberSaveable { mutableStateOf(section == BarbeariaSection.EQUIPE) }
@@ -244,12 +286,16 @@ internal fun BarbeariaScreen(
             proNameBeingSaved = null
             editProNameError = null
             confirmDeactivateProId = null
+            hasUnsavedProSchedule = false
+            confirmDiscardProDetail = false
             serviceSheetOpen = false
             serviceSheetError = null
             serviceSheetNotice = null
             confirmDeactivateServiceId = null
+            confirmDiscardServiceSheet = false
             newProSheetOpen = false
             newProSaveError = null
+            confirmDiscardNewProSheet = false
             handledSectionRequest = sectionRequest
             pendingInitialScroll = true
         }
@@ -263,6 +309,8 @@ internal fun BarbeariaScreen(
             lastSavedProName = null
             proNameBeingSaved = null
             confirmDeactivateProId = null
+            hasUnsavedProSchedule = false
+            confirmDiscardProDetail = false
         }
     }
     LaunchedEffect(selectedProfessional?.id, selectedProfessional?.name) {
@@ -286,6 +334,7 @@ internal fun BarbeariaScreen(
             serviceSheetError = null
             serviceSheetNotice = null
             confirmDeactivateServiceId = null
+            confirmDiscardServiceSheet = false
         }
     }
 
@@ -331,10 +380,18 @@ internal fun BarbeariaScreen(
                         }
                         ""
                     }
-                    ActiveUpdateResult.Saved -> {
+                    is ActiveUpdateResult.Saved -> {
                         withContext(Dispatchers.Main) {
                             serviceSheetError = null
-                            serviceSheetNotice = SERVICE_ACTIVE_UPDATED_MESSAGE
+                            val saved = result.service
+                            val hasPendingEdits = saved != null &&
+                                editingServiceId == targetId &&
+                                hasUnsavedServiceEdits(saved, serviceName, serviceDuration, servicePrice)
+                            serviceSheetNotice = when {
+                                !hasPendingEdits -> SERVICE_ACTIVE_UPDATED_MESSAGE
+                                active -> SERVICE_ACTIVATED_PENDING_MESSAGE
+                                else -> SERVICE_DEACTIVATED_PENDING_MESSAGE
+                            }
                         }
                         ""
                     }
@@ -361,16 +418,36 @@ internal fun BarbeariaScreen(
                     }
                     ""
                 }
-                ActiveUpdateResult.Saved -> PROFESSIONAL_ACTIVE_UPDATED_MESSAGE
+                is ActiveUpdateResult.Saved -> PROFESSIONAL_ACTIVE_UPDATED_MESSAGE
             }
         }
     }
 
-    BackHandler(enabled = selectedProfessional != null) {
+    // Um nome que esta tela mandou gravar e ainda está chegando do banco não conta como alteração não salva.
+    val effectiveSavedProName = proNameBeingSaved ?: lastSavedProName ?: selectedProfessional?.name.orEmpty()
+    val hasUnsavedProName = selectedProfessional != null && editProName.trim() != effectiveSavedProName.trim()
+    val hasUnsavedProDetail = hasUnsavedProName || hasUnsavedProSchedule
+
+    fun closeProfessionalDetail() {
         selectedProfessionalId = null
         lastSavedProName = null
         proNameBeingSaved = null
+        editProNameError = null
         confirmDeactivateProId = null
+        hasUnsavedProSchedule = false
+        confirmDiscardProDetail = false
+    }
+
+    fun requestCloseProfessionalDetail() {
+        if (hasUnsavedProDetail) {
+            confirmDiscardProDetail = true
+        } else {
+            closeProfessionalDetail()
+        }
+    }
+
+    BackHandler(enabled = selectedProfessional != null) {
+        requestCloseProfessionalDetail()
     }
 
     val scroll = rememberScrollState()
@@ -463,12 +540,10 @@ internal fun BarbeariaScreen(
             onToggleActive = { active ->
                 saveProfessionalActive(selectedProfessional.id, active = active, force = active)
             },
-            onBack = {
-                selectedProfessionalId = null
-                lastSavedProName = null
-                proNameBeingSaved = null
-                confirmDeactivateProId = null
+            onUnsavedScheduleChange = { dirty ->
+                if (hasUnsavedProSchedule != dirty) hasUnsavedProSchedule = dirty
             },
+            onBack = { requestCloseProfessionalDetail() },
         )
     } else if (activeSelectedProfessionalId != null && !data.professionalsLoaded) {
         Box(Modifier.fillMaxSize())
@@ -493,14 +568,15 @@ internal fun BarbeariaScreen(
                 onAction = {
                     editingServiceId = null
                     serviceName = ""
-                    serviceDuration = "30"
-                    servicePrice = "30,00"
+                    serviceDuration = DEFAULT_NEW_SERVICE_DURATION
+                    servicePrice = DEFAULT_NEW_SERVICE_PRICE
                     serviceNameError = null
                     serviceDurationError = false
                     servicePriceError = null
                     serviceSheetError = null
                     serviceSheetNotice = null
                     confirmDeactivateServiceId = null
+                    confirmDiscardServiceSheet = false
                     serviceSheetOpen = true
                 },
             )
@@ -537,6 +613,7 @@ internal fun BarbeariaScreen(
                                     serviceSheetError = null
                                     serviceSheetNotice = null
                                     confirmDeactivateServiceId = null
+                                    confirmDiscardServiceSheet = false
                                     serviceSheetOpen = true
                                 },
                             )
@@ -555,6 +632,7 @@ internal fun BarbeariaScreen(
                     newProName = ""
                     newProNameError = null
                     newProSaveError = null
+                    confirmDiscardNewProSheet = false
                     newProSheetOpen = true
                 },
                 modifier = Modifier.onGloballyPositioned {
@@ -595,6 +673,8 @@ internal fun BarbeariaScreen(
                                     proNameBeingSaved = null
                                     editProNameError = null
                                     confirmDeactivateProId = null
+                                    hasUnsavedProSchedule = false
+                                    confirmDiscardProDetail = false
                                 },
                             )
                         }
@@ -679,19 +759,45 @@ internal fun BarbeariaScreen(
     }
 
     if (serviceSheetOpen && !hasPendingSectionRequest) {
+        val hasUnsavedServiceChanges = when {
+            editingServiceId == null -> hasUnsavedServiceEdits(null, serviceName, serviceDuration, servicePrice)
+            editingService != null -> hasUnsavedServiceEdits(editingService, serviceName, serviceDuration, servicePrice)
+            else -> false
+        }
         val busyNow by rememberUpdatedState(host.busy)
-        val sheetState = rememberModalBottomSheetState(
-            skipPartiallyExpanded = true,
-            confirmValueChange = { target -> target != SheetValue.Hidden || canDismissBarbeariaSheet(busyNow) },
-        )
+        val hasUnsavedServiceNow by rememberUpdatedState(hasUnsavedServiceChanges)
         val closeSheet = {
             if (canDismissBarbeariaSheet(busyNow)) {
                 serviceSheetOpen = false
                 serviceSheetError = null
                 serviceSheetNotice = null
                 confirmDeactivateServiceId = null
+                confirmDiscardServiceSheet = false
             }
         }
+        val requestCloseSheet = {
+            if (canDismissBarbeariaSheet(busyNow)) {
+                if (hasUnsavedServiceNow) {
+                    confirmDiscardServiceSheet = true
+                } else {
+                    closeSheet()
+                }
+            }
+        }
+        val sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { target ->
+                when {
+                    target != SheetValue.Hidden -> true
+                    !canDismissBarbeariaSheet(busyNow) -> false
+                    hasUnsavedServiceNow -> {
+                        confirmDiscardServiceSheet = true
+                        false
+                    }
+                    else -> true
+                }
+            },
+        )
         val fechamento = rememberFechamentoDaFolha(
             sheetState = sheetState,
             podeFechar = canDismissBarbeariaSheet(host.busy),
@@ -704,7 +810,14 @@ internal fun BarbeariaScreen(
             containerColor = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         ) {
-            VoltarDaFolha(fechamento)
+            VoltarDaFolha(
+                fechamento = fechamento,
+                passoAnterior = if (hasUnsavedServiceChanges) {
+                    { confirmDiscardServiceSheet = true }
+                } else {
+                    null
+                },
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -920,14 +1033,15 @@ internal fun BarbeariaScreen(
                                         serviceSheetOpen = false
                                         editingServiceId = null
                                         serviceName = ""
-                                        serviceDuration = "30"
-                                        servicePrice = "30,00"
+                                        serviceDuration = DEFAULT_NEW_SERVICE_DURATION
+                                        servicePrice = DEFAULT_NEW_SERVICE_PRICE
                                         serviceNameError = null
                                         serviceDurationError = false
                                         servicePriceError = null
                                         serviceSheetError = null
                                         serviceSheetNotice = null
                                         confirmDeactivateServiceId = null
+                                        confirmDiscardServiceSheet = false
                                     }
                                     "Serviço salvo."
                                 }
@@ -947,14 +1061,7 @@ internal fun BarbeariaScreen(
 
                 TextButton(
                     enabled = !host.busy,
-                    onClick = {
-                        if (canDismissBarbeariaSheet(busyNow)) {
-                            serviceSheetOpen = false
-                            serviceSheetError = null
-                            serviceSheetNotice = null
-                            confirmDeactivateServiceId = null
-                        }
-                    },
+                    onClick = requestCloseSheet,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Text("Cancelar", style = MaterialTheme.typography.labelLarge)
@@ -966,17 +1073,39 @@ internal fun BarbeariaScreen(
     }
 
     if (newProSheetOpen && !hasPendingSectionRequest) {
+        val hasUnsavedNewPro = newProName.isNotBlank()
         val busyNow by rememberUpdatedState(host.busy)
-        val sheetState = rememberModalBottomSheetState(
-            skipPartiallyExpanded = true,
-            confirmValueChange = { target -> target != SheetValue.Hidden || canDismissBarbeariaSheet(busyNow) },
-        )
+        val hasUnsavedNewProNow by rememberUpdatedState(hasUnsavedNewPro)
         val closeSheet = {
             if (canDismissBarbeariaSheet(busyNow)) {
                 newProSheetOpen = false
                 newProSaveError = null
+                confirmDiscardNewProSheet = false
             }
         }
+        val requestCloseSheet = {
+            if (canDismissBarbeariaSheet(busyNow)) {
+                if (hasUnsavedNewProNow) {
+                    confirmDiscardNewProSheet = true
+                } else {
+                    closeSheet()
+                }
+            }
+        }
+        val sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { target ->
+                when {
+                    target != SheetValue.Hidden -> true
+                    !canDismissBarbeariaSheet(busyNow) -> false
+                    hasUnsavedNewProNow -> {
+                        confirmDiscardNewProSheet = true
+                        false
+                    }
+                    else -> true
+                }
+            },
+        )
         val fechamento = rememberFechamentoDaFolha(
             sheetState = sheetState,
             podeFechar = canDismissBarbeariaSheet(host.busy),
@@ -989,7 +1118,14 @@ internal fun BarbeariaScreen(
             containerColor = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         ) {
-            VoltarDaFolha(fechamento)
+            VoltarDaFolha(
+                fechamento = fechamento,
+                passoAnterior = if (hasUnsavedNewPro) {
+                    { confirmDiscardNewProSheet = true }
+                } else {
+                    null
+                },
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1064,6 +1200,7 @@ internal fun BarbeariaScreen(
                                         newProName = ""
                                         newProNameError = null
                                         newProSaveError = null
+                                        confirmDiscardNewProSheet = false
                                     }
                                     "Profissional salvo. Toque nele para configurar o expediente."
                                 }
@@ -1078,12 +1215,7 @@ internal fun BarbeariaScreen(
 
                 TextButton(
                     enabled = !host.busy,
-                    onClick = {
-                        if (canDismissBarbeariaSheet(busyNow)) {
-                            newProSheetOpen = false
-                            newProSaveError = null
-                        }
-                    },
+                    onClick = requestCloseSheet,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Text("Cancelar", style = MaterialTheme.typography.labelLarge)
@@ -1157,6 +1289,75 @@ internal fun BarbeariaScreen(
             },
         )
     }
+
+    if (confirmDiscardServiceSheet && serviceSheetOpen && !hasPendingSectionRequest) {
+        ConfirmDiscardChangesDialog(
+            busy = host.busy,
+            onContinueEditing = { confirmDiscardServiceSheet = false },
+            onDiscard = {
+                if (canDismissBarbeariaSheet(host.busy)) {
+                    confirmDiscardServiceSheet = false
+                    serviceSheetOpen = false
+                    serviceSheetError = null
+                    serviceSheetNotice = null
+                    confirmDeactivateServiceId = null
+                }
+            },
+        )
+    }
+
+    if (confirmDiscardNewProSheet && newProSheetOpen && !hasPendingSectionRequest) {
+        ConfirmDiscardChangesDialog(
+            busy = host.busy,
+            onContinueEditing = { confirmDiscardNewProSheet = false },
+            onDiscard = {
+                if (canDismissBarbeariaSheet(host.busy)) {
+                    confirmDiscardNewProSheet = false
+                    newProSheetOpen = false
+                    newProSaveError = null
+                }
+            },
+        )
+    }
+
+    if (confirmDiscardProDetail && selectedProfessional != null && !hasPendingSectionRequest) {
+        ConfirmDiscardChangesDialog(
+            busy = host.busy,
+            onContinueEditing = { confirmDiscardProDetail = false },
+            onDiscard = {
+                if (!host.busy) {
+                    closeProfessionalDetail()
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ConfirmDiscardChangesDialog(
+    busy: Boolean,
+    onContinueEditing: () -> Unit,
+    onDiscard: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onContinueEditing,
+        title = { Text("Sair sem salvar?") },
+        text = { Text("Você fez alterações que ainda não foram salvas. Se sair agora, elas serão perdidas.") },
+        confirmButton = {
+            TextButton(
+                enabled = !busy,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                onClick = onDiscard,
+            ) {
+                Text("Sair sem salvar")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onContinueEditing) {
+                Text("Continuar editando")
+            }
+        },
+    )
 }
 
 @Composable
@@ -1170,6 +1371,7 @@ private fun ProfessionalDetailView(
     onNameChange: (String) -> Unit,
     onSaveName: () -> Unit,
     onToggleActive: (Boolean) -> Unit,
+    onUnsavedScheduleChange: (Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -1265,6 +1467,7 @@ private fun ProfessionalDetailView(
                     busy = host.busy,
                     execute = host.execute,
                     initialProfessionalId = professional.id,
+                    onUnsavedChangesChange = onUnsavedScheduleChange,
                 )
             }
         }
