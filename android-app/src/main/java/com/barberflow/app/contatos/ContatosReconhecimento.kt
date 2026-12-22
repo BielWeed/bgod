@@ -97,8 +97,8 @@ private class ProcuraPorTelefone(clientes: List<ClientEntity>) {
 
 /**
  * Todos os [contatos] (de um mesmo nome) contam como UMA pessoa: se há mais de um, todos têm exatamente um número e é o mesmo
- * telefone entre todos, comparado par a par com [mesmoTelefone]. Qualquer outro caso (números diferentes, algum contato com dois
- * números ou sem número, ou um sem DDD contra dois DDDs diferentes) devolve falso.
+ * telefone entre todos, comparado par a par com [mesmoTelefoneSemDuvidaDeDdd]. Qualquer outro caso (números diferentes, algum
+ * contato com dois números ou sem número, ou um sem DDD contra outro com DDD) devolve falso.
  */
 internal fun saoMesmaPessoa(contatos: List<ContatoCelular>): Boolean {
     if (contatos.isEmpty()) return false
@@ -106,7 +106,7 @@ internal fun saoMesmaPessoa(contatos: List<ContatoCelular>): Boolean {
     val unicos = contatos.map { it.numeros.singleOrNull() ?: return false }
     for (i in unicos.indices) {
         for (j in i + 1 until unicos.size) {
-            if (!mesmoTelefone(unicos[i], unicos[j])) return false
+            if (!mesmoTelefoneSemDuvidaDeDdd(unicos[i], unicos[j])) return false
         }
     }
     return true

@@ -5,8 +5,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.room.withTransaction
 import com.barberflow.app.barbearia.isValidClientPhone
-import com.barberflow.app.barbearia.phoneComparisonKey
-import com.barberflow.app.barbearia.phonesMatchForComparison
 import com.barberflow.app.clientesconversas.ClientesAcoes
 import com.barberflow.app.clientesconversas.FotoBloqueio
 import com.barberflow.app.clientesconversas.ResultadoRemocao
@@ -98,9 +96,9 @@ internal object ManutencoesTerminadas {
 
 /**
  * Um cliente como a importação o gravou: o desfazer só o remove se ele ainda estiver assim. [antes]: o cadastro provisório do robô que a
- * importação confirmou (nulo: o cliente nasceu nela), com [horariosAntes] horários já marcados.
+ * importação confirmou (nulo: o cliente nasceu nela), com os ids dos [horariosAntes] horários que já existiam antes da importação.
  */
-internal class ClienteGravado(val cliente: ClientEntity, val antes: ClientEntity? = null, val horariosAntes: Int = 0)
+internal class ClienteGravado(val cliente: ClientEntity, val antes: ClientEntity? = null, val horariosAntes: Set<String> = emptySet())
 internal class TelefoneGravado(val clientId: String, val telefone: String)
 internal class MarcadorGravado(val id: String, val nomeContato: String)
 internal class BloqueioGravado(val nomeContato: String, val foto: FotoBloqueio)
@@ -349,6 +347,8 @@ internal class ContatosImportacao(
         private val telefonesComProvisorio = TelefonesVistos()
         /** Chaves dos contatos marcados Bloquear (e válidos na leitura de agora) nesta importação. */
         private val chavesParaBloquear = HashSet<String>()
+        /** Conversas ligadas a um cliente novo nesta importação: não entram na exceção de bloqueio por conversa própria. */
+        private val conversasLigadas = HashSet<String>()
 
         suspend fun executar(): ReciboImportacao {
             todosClientes = clientes.allClients()
@@ -515,17 +515,6 @@ internal class ContatosImportacao(
         ): MessagingBindingEntity? =
             doNome.singleOrNull()?.takeIf { !atual.nomeRepetido && semCliente(it) }
 
-        /** Mesmo telefone sem supor DDD ausente: ou os dois têm DDD (e o mesmo) ou nenhum dos dois tem. */
-        private fun mesmoTelefoneSemDuvidaDeDdd(a: NumeroContato, b: NumeroContato): Boolean {
-            val aTemDdd = a.temDdd()
-            if (aTemDdd != b.temDdd()) return false
-            if (!aTemDdd) return mesmoTelefone(a, b)
-            val formasB = b.formasParaComparar().filter { phoneComparisonKey(it).length >= 10 }
-            return a.formasParaComparar()
-                .filter { phoneComparisonKey(it).length >= 10 }
-                .any { fa -> formasB.any { fb -> phonesMatchForComparison(fa, fb) } }
-        }
-
         /**
          * O provisório da mesma pessoa salva com OUTRO nome nos contatos: a dona escolheu "Amigo João", e quem escreveu foi o "João",
          * com o mesmo número. Sem isto nascia um segundo cadastro, e a conversa e os horários ficavam no provisório.
@@ -589,12 +578,13 @@ internal class ContatosImportacao(
             )
             dao.saveClient(novo)
             telefonesGravados.adicionar(numero)
-            criados += ClienteGravado(novo, antes, horariosAntes = if (antes == null) 0 else clientes.appointmentRowCount(id))
+            criados += ClienteGravado(novo, antes, horariosAntes = if (antes == null) emptySet() else clientes.appointmentIds(id).toSet())
             val conversa = when {
                 // Confirmado no próprio cadastro: a conversa já é dele. Se ele pediu o barbeiro, o pedido e o aviso continuam.
                 antes != null -> ConversaDoNovo.LIGADA
                 doNome.isEmpty() -> ConversaDoNovo.NAO_ESCREVEU
                 conversaParaLigar != null && acoes.religarELimpar(conversaParaLigar.conversationId, id, agoraMs) -> {
+                    conversasLigadas += conversaParaLigar.conversationId
                     avisos += conversaParaLigar.conversationId
                     ConversaDoNovo.LIGADA
                 }
@@ -627,9 +617,12 @@ internal class ContatosImportacao(
             // Um contato que traz o telefone de um cliente que ESTA importação acabou de criar também já é cliente: o reconhecimento
             // da lista foi feito antes e não o viu (H3). Os clientes novos já foram criados (ver [executar]), então a ordem da lista
             // não muda a resposta (F3). Exceção: quando este contato continua dono de um cadastro provisório não confirmado (porque
-            // [provisorioDoMesmoTelefone] recusou dá-lo ao outro contato), o bloqueio pedido nele continua valendo.
+            // [provisorioDoMesmoTelefone] recusou dá-lo ao outro contato) ou tem conversa própria aberta não ligada a cliente
+            // confirmado (nem ligada nesta importação), o bloqueio pedido nele continua valendo.
             val aindaProvisorio = atual.provisorioId?.let { dao.client(it)?.ehProvisorioDoRobo() } == true
-            if (!aindaProvisorio && atual.contato.numeros.any { jaGravado(it) }) return pular(nome, MotivoPulo.JA_E_CLIENTE)
+            if (!aindaProvisorio && !temConversaPropriaAberta(atual) && atual.contato.numeros.any { jaGravado(it) }) {
+                return pular(nome, MotivoPulo.JA_E_CLIENTE)
+            }
             if (atual.nomeRepetido) return pular(nome, MotivoPulo.NOME_REPETIDO)
             val rotulo = rotuloGravado(nome)
             if (!isMatchableLabel(rotulo)) return pular(nome, MotivoPulo.NOME_NAO_SERVE)
@@ -660,6 +653,23 @@ internal class ContatosImportacao(
         }
 
         /**
+         * Este contato tem conversa real aberta (não marcador) que não foi ligada a um cliente nesta importação nem pertence a
+         * um cliente confirmado? Com nome repetido não há conversa própria.
+         */
+        private suspend fun temConversaPropriaAberta(atual: ContatoReconhecido): Boolean {
+            if (atual.nomeRepetido) return false
+            val abertas = conversasDoNome(atual.contato.nome)
+                .mapNotNull { dao.messagingBinding(it.conversationId) }
+                .filter { !isContactPreBlock(it) && !it.blocked }
+            if (abertas.isEmpty()) return false
+            return abertas.all { conversa ->
+                if (conversa.conversationId in conversasLigadas) return@all false
+                val dono = conversa.clientId?.let { dao.client(it) }
+                dono == null || dono.ehProvisorioDoRobo()
+            }
+        }
+
+        /**
          * Quando um bloqueio caiu no marcador (sem conversa própria), avisa se outro contato da agenda tem número em comum e
          * conversa de verdade ainda aberta depois de toda a importação: o marcador pelo nome não alcança essa conversa.
          */
@@ -671,7 +681,9 @@ internal class ContatosImportacao(
                 .filter { !isContactPreBlock(it) && !it.blocked && isMatchableLabel(it.displayLabel) }
                 .mapTo(HashSet()) { contactNameKey(it.displayLabel) }
             if (chavesAbertas.isEmpty()) return
-            val comConversaAberta = contatos.filter { isMatchableLabel(it.nome) && contactNameKey(it.nome) in chavesAbertas }
+            val comConversaAberta = comConversa
+                .filter { !it.nomeRepetido && isMatchableLabel(it.contato.nome) && contactNameKey(it.contato.nome) in chavesAbertas }
+                .map { it.contato }
             if (comConversaAberta.isEmpty()) return
             val telefonesAbertos = TelefonesVistos()
             for (outro in comConversaAberta) outro.numeros.forEach { telefonesAbertos.adicionar(it) }
@@ -789,7 +801,8 @@ internal class ContatosImportacao(
             when {
                 antes != null && comoFoiGravado -> {
                     if (executar) dao.saveClient(antes)
-                    if (horarios > gravado.horariosAntes) voltamComHorario += atual.name else voltam += atual.name
+                    val temHorarioNovo = clientes.confirmedAppointmentIds(atual.id).any { it !in gravado.horariosAntes }
+                    if (temHorarioNovo) voltamComHorario += atual.name else voltam += atual.name
                 }
                 temHorario || temConversa -> when {
                     // O telefone que o provisório já tinha não veio dos contatos: volta ele, nunca o vazio.

@@ -72,6 +72,20 @@ internal fun mesmoTelefone(a: NumeroContato, b: NumeroContato): Boolean {
 }
 
 /**
+ * Mesmo telefone sem supor DDD ausente: quando os dois têm DDD (inclusive pelo número normalizado), compara só as formas
+ * com DDD; quando só um tem DDD, é dúvida e devolve falso.
+ */
+internal fun mesmoTelefoneSemDuvidaDeDdd(a: NumeroContato, b: NumeroContato): Boolean {
+    val aTemDdd = a.temDdd()
+    if (aTemDdd != b.temDdd()) return false
+    if (!aTemDdd) return mesmoTelefone(a, b)
+    val formasB = b.formasParaComparar().filter { phoneComparisonKey(it).length >= 10 }
+    return a.formasParaComparar()
+        .filter { phoneComparisonKey(it).length >= 10 }
+        .any { fa -> formasB.any { fb -> phonesMatchForComparison(fa, fb) } }
+}
+
+/**
  * Os telefones que já foram dados a alguém, para perguntar "algum deles é o mesmo telefone deste?" ([contem]) sem varrer a lista
  * inteira a cada pergunta (o que gasta tempo ao quadrado com o número de contatos marcados).
  *

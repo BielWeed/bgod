@@ -473,15 +473,42 @@ class ContatosReconhecimentoTest {
         )
         assertTrue(conflitoDdd.all { it.nomeRepetido && !it.bloquearLiberado && it.provisorioId == null })
 
-        // Provisório com DDD 11 contra contato sem DDD e contato com DDD 34: não confirma o provisório.
+        // Um contato sem DDD contra outro com DDD também é dúvida: continua homônimo e não confirma o provisório.
         val provDdd11 = clientes.map { if (it.id == "c-gustavo") it.copy(nameConfirmed = false, phone = "(11) 99555-0001") else it }
         val semDddContraDdd = reconhecer(
             contato("k-g0", "Gustavo Reis", "99555-0001"),
             contato("k-g1", "Gustavo Reis", "(34) 99555-0001"),
             clientes = provDdd11,
         )
-        assertTrue(semDddContraDdd.none { it.nomeRepetido })
-        assertTrue(semDddContraDdd.all { it.provisorioId == null })
+        assertTrue(semDddContraDdd.all { it.nomeRepetido && !it.bloquearLiberado && it.provisorioId == null })
+    }
+
+    @Test
+    fun `same name with normalized area code and another area code or missing area code stays homonym`() {
+        val joaoNorm34 = ContatoCelular(1, "k-j1", "João", listOf(NumeroContato("99000-1111", "+5534990001111", 2, null)))
+        val joaoDdd11 = contato("k-j2", "João", "(11) 99000-1111")
+        val joaoDdd34 = contato("k-j3", "João", "(34) 99000-1111")
+        val joaoSemDdd = contato("k-j4", "João", "99000-1111")
+        val joaoSemDddSemNove = contato("k-j5", "João", "9000-1111")
+
+        // Forma sem DDD nunca casa quando os dois lados têm DDD (inclusive pelo número normalizado).
+        assertFalse(saoMesmaPessoa(listOf(joaoNorm34, joaoDdd11)))
+        val dddsDiferentes = reconhecer(joaoNorm34, joaoDdd11)
+        assertTrue(dddsDiferentes.all { it.nomeRepetido && !it.bloquearLiberado })
+
+        // Mesmo DDD (um via normalizado, outro explícito): continua sendo a mesma pessoa.
+        assertTrue(saoMesmaPessoa(listOf(joaoNorm34, joaoDdd34)))
+        val mesmoDdd = reconhecer(joaoNorm34, joaoDdd34)
+        assertTrue(mesmoDdd.none { it.nomeRepetido } && mesmoDdd.all { it.bloquearLiberado })
+
+        // Um sem DDD contra outro com DDD: dúvida, continua homônimo.
+        assertFalse(saoMesmaPessoa(listOf(joaoSemDdd, joaoDdd34)))
+        assertFalse(saoMesmaPessoa(listOf(joaoSemDdd, joaoNorm34)))
+        val umSemDdd = reconhecer(joaoSemDdd, joaoDdd34)
+        assertTrue(umSemDdd.all { it.nomeRepetido && !it.bloquearLiberado })
+
+        // Nenhum dos dois tem DDD: continua contando como uma pessoa.
+        assertTrue(saoMesmaPessoa(listOf(joaoSemDdd, joaoSemDddSemNove)))
     }
 
     @Test
