@@ -642,7 +642,6 @@ internal class ContatosImportacao(
             val nome = contato.nome
             val chaveDoNome = contactNameKey(nome)
             if (chaveDoNome in nomesBloqueados) return
-            if (atual.marcadorId != null) return pular(nome, MotivoPulo.TEM_MARCADOR)
             when (atual.reconhecimento) {
                 is Reconhecimento.JaECliente, is Reconhecimento.JaEClientePeloWhatsApp -> return pular(nome, MotivoPulo.JA_E_CLIENTE)
                 is Reconhecimento.JaConversou, Reconhecimento.Livre -> Unit
@@ -662,7 +661,9 @@ internal class ContatosImportacao(
             val reais = conversasParaBloquear(contato)
             if (reais.isEmpty()) {
                 val id = preBlockId(contato.chave)
-                if (dao.messagingBinding(id) != null || marcadorDoNome(nome)) return pular(nome, MotivoPulo.TEM_MARCADOR)
+                if (atual.marcadorId != null || dao.messagingBinding(id) != null || marcadorDoNome(nome)) {
+                    return pular(nome, MotivoPulo.TEM_MARCADOR)
+                }
                 gravarMarcador(id, rotulo, contato)
                 bloqueiosFeitos += linhasBloqueios.size to contato
                 linhasBloqueios += LinhaImportacao.Bloqueado(nome, jaEstava = false)
@@ -680,11 +681,11 @@ internal class ContatosImportacao(
                     bloqueios += BloqueioGravado(nome, foto)
                 }
                 val jaBloqueadas = reais.filter { it.conversationId in jaBloqueadasNoInicio }.mapTo(HashSet()) { it.conversationId }
-                // Achada só pelo telefone, a conversa é a de UM número. Se o contato tem outro sem conversa alcançada, quem
-                // escrever dele chega como conversa nova com o nome: o marcador é que a bloqueia.
+                // Se o contato tem mais números distintos do que conversas alcançadas, quem escrever por um número ainda
+                // sem conversa chega como conversa nova com o nome: o marcador é que a bloqueia.
                 val id = preBlockId(contato.chave)
-                val faltaOutroNumero = conversasDoNome(nome).isEmpty() && algumNumeroSemConversaAlcancada(contato, reais) &&
-                    dao.messagingBinding(id) == null && !marcadorDoNome(nome)
+                val faltaOutroNumero = algumNumeroSemConversaAlcancada(contato, reais) &&
+                    atual.marcadorId == null && dao.messagingBinding(id) == null && !marcadorDoNome(nome)
                 if (faltaOutroNumero) gravarMarcador(id, rotulo, contato)
                 val mudou = fotosDoContato.isNotEmpty() || faltaOutroNumero
                 if (mudou) {
@@ -713,8 +714,9 @@ internal class ContatosImportacao(
         }
 
         /**
-         * Algum número distinto do contato ficou sem conversa alcançada em [alcancadas]? Só usado quando as conversas foram
-         * achadas pelo telefone: se todos os números já têm conversa alcançada, o marcador sobraria.
+         * Algum número distinto do contato ficou sem conversa alcançada em [alcancadas]? Conversas com rótulo de telefone
+         * cobrem os números a que correspondem; conversas pelo nome cobrem até a própria quantidade (não se sabe de qual
+         * número vieram). Se todos os números já estão cobertos, o marcador sobraria.
          */
         private fun algumNumeroSemConversaAlcancada(
             contato: ContatoCelular,
@@ -722,13 +724,19 @@ internal class ContatosImportacao(
         ): Boolean {
             val distintos = numerosDistintos(contato)
             if (distintos.size <= 1) return false
-            val idsAlcancados = alcancadas.mapTo(HashSet()) { it.conversationId }
-            val numerosAlcancados = conversasPorTelefone.mapNotNull { (conversa, numero) ->
-                numero.takeIf { conversa.conversationId in idsAlcancados }
+            val numerosAlcancados = if (conversasPorTelefone.isEmpty()) {
+                emptyList()
+            } else {
+                val idsAlcancados = alcancadas.mapTo(HashSet()) { it.conversationId }
+                conversasPorTelefone.mapNotNull { (conversa, numero) ->
+                    numero.takeIf { conversa.conversationId in idsAlcancados }
+                }
             }
-            return distintos.any { numero ->
+            val semTelefoneAlcancado = distintos.count { numero ->
                 numerosAlcancados.none { alcancado -> mesmoTelefoneSemDuvidaDeDdd(numero, alcancado) }
             }
+            val peloNome = alcancadas.size - numerosAlcancados.size
+            return semTelefoneAlcancado > peloNome
         }
 
         /**

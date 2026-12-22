@@ -2,6 +2,7 @@ package com.barberflow.app.clientesconversas
 
 import androidx.room.withTransaction
 import com.barberflow.app.contatos.contactDisplayName
+import com.barberflow.app.contatos.contactNameKey
 import com.barberflow.app.contatos.isContactPreBlock
 import com.barberflow.app.contatos.isMatchableLabel
 import com.barberflow.app.contatos.preBlockId
@@ -169,12 +170,18 @@ class ClientesAcoes(
         val desbloqueadas = mutableListOf<String>()
         val feitos = db.withTransaction {
             desbloqueadas.clear()
+            val unicos = ids.distinct()
+            val linhas = unicos.mapNotNull { id -> dao.messagingBinding(id)?.takeIf { it.blocked } }
+            val protegidos = if (unicos.size > 1 && linhas.any { isContactPreBlock(it) }) {
+                marcadoresComOutroBloqueado(linhas, unicos.toHashSet())
+            } else {
+                emptySet()
+            }
             var feitos = 0
-            for (id in ids.distinct()) {
-                val binding = dao.messagingBinding(id) ?: continue
-                if (!binding.blocked) continue
+            for (binding in linhas) {
+                val id = binding.conversationId
                 if (isContactPreBlock(binding)) {
-                    if (clientes.deleteMessagingBinding(id) == 1) feitos++
+                    if (id !in protegidos && clientes.deleteMessagingBinding(id) == 1) feitos++
                 } else if (ConversationBindings(db).unblock(id, now)) {
                     desbloqueadas += id
                     feitos++
@@ -184,6 +191,30 @@ class ClientesAcoes(
         }
         desbloqueadas.forEach(onLeftWaiting)
         return feitos
+    }
+
+    /**
+     * Ao desbloquear uma conversa real junto de um marcador sem cliente confirmado, protege o marcador se existir
+     * outro vínculo bloqueado fora do pedido com a mesma chave de nome (possível homônimo).
+     */
+    private suspend fun marcadoresComOutroBloqueado(
+        linhas: List<MessagingBindingEntity>,
+        idsDoPedido: Set<String>,
+    ): Set<String> {
+        val candidatos = ArrayList<Pair<String, String>>()
+        for (binding in linhas) {
+            if (!isContactPreBlock(binding) || !isMatchableLabel(binding.displayLabel)) continue
+            val dono = binding.clientId?.let { dao.client(it) }
+            if (dono != null && !dono.ehProvisorioDoRobo()) continue
+            candidatos += binding.conversationId to contactNameKey(binding.displayLabel)
+        }
+        if (candidatos.isEmpty()) return emptySet()
+        val chavesOutrasBloqueadas = HashSet<String>()
+        for (outra in clientes.allMessagingBindings()) {
+            if (!outra.blocked || outra.conversationId in idsDoPedido || !isMatchableLabel(outra.displayLabel)) continue
+            chavesOutrasBloqueadas += contactNameKey(outra.displayLabel)
+        }
+        return candidatos.mapNotNullTo(HashSet()) { (id, chave) -> id.takeIf { chave in chavesOutrasBloqueadas } }
     }
 
     /** Pode remover? Leitura só; [removerCliente] confere de novo dentro da transação. */

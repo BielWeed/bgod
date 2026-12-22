@@ -757,4 +757,41 @@ class ClientesAcoesTest {
         assertEquals(PodeRemover.TemFuturo(at("10:00", "2026-12-22")), podeRemoverDe("c-futuro", todos, now))
         assertEquals(PodeRemover.TemHistorico, podeRemoverDe("c-cancelado", todos, now))
     }
+
+    @Test
+    fun `unblock releases the real conversation and deletes the name-matched marker in one transaction and protects a homonym marker`() = runBlocking {
+        // Parte 1: conversa real + marcador solto na mesma transação (falha ao apagar o marcador reverte o desbloqueio).
+        val marcadorId = preBlockId("k-caio")
+        dao.saveMessagingBinding(conversa(brunoId, "Caio", null, paused = true, blocked = true))
+        dao.saveMessagingBinding(conversa(marcadorId, "Caio", null, paused = true, blocked = true, lastSeenAt = 0L))
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER nao_apaga_marcador BEFORE DELETE ON messaging_bindings BEGIN SELECT RAISE(ABORT, 'falha de teste'); END",
+        )
+        val falhou = runCatching { acoes.desbloquear(listOf(brunoId, marcadorId), at("09:12")) }
+        assertTrue(falhou.isFailure)
+        assertTrue("rollback mantém a conversa bloqueada", requireNotNull(dao.messagingBinding(brunoId)).blocked)
+        assertNotNull("rollback mantém o marcador", dao.messagingBinding(marcadorId))
+        assertTrue("aviso só sai depois de gravar", saiuDaEspera.isEmpty())
+
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER nao_apaga_marcador")
+        assertEquals(2, acoes.desbloquear(listOf(brunoId, marcadorId), at("09:12")))
+        assertFalse(requireNotNull(dao.messagingBinding(brunoId)).blocked)
+        assertNull(dao.messagingBinding(marcadorId))
+        assertEquals(listOf(brunoId), saiuDaEspera)
+
+        // Parte 2: havendo outra conversa real bloqueada com o mesmo nome (homônimo), o marcador não é apagado junto.
+        val marcadorHomonimo = preBlockId("k-caio-homonimo")
+        dao.saveMessagingBinding(conversa(felipeId, "Caio", null, paused = true, blocked = true))
+        dao.saveMessagingBinding(conversa(gustavoId, "caio ", null, paused = true, blocked = true))
+        dao.saveMessagingBinding(conversa(marcadorHomonimo, "Caio", null, paused = true, blocked = true, lastSeenAt = 0L))
+
+        assertEquals(1, acoes.desbloquear(listOf(felipeId, marcadorHomonimo), at("09:13")))
+        assertFalse("a conversa escolhida foi desbloqueada", requireNotNull(dao.messagingBinding(felipeId)).blocked)
+        assertTrue("a conversa do homônimo continua bloqueada", requireNotNull(dao.messagingBinding(gustavoId)).blocked)
+        assertNotNull("na dúvida de homônimo, o marcador continua", dao.messagingBinding(marcadorHomonimo))
+
+        // Desbloquear o marcador diretamente na linha própria dele continua apagando.
+        assertEquals(1, acoes.desbloquear(listOf(marcadorHomonimo), at("09:14")))
+        assertNull(dao.messagingBinding(marcadorHomonimo))
+    }
 }
