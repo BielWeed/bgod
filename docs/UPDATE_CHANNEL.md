@@ -72,11 +72,14 @@ As chaves e o manifesto são gerados localmente pelo módulo `:license-tool`, us
 
 - Lê `applicationId`, `versionCode` e `versionName` direto do `output-metadata.json` gerado pelo Android Gradle Plugin.
 - Calcula o SHA-256 do APK exato.
+- **Assine na hora de publicar.** Um manifesto assinado ANTES de uma retirada e publicado DEPOIS dela sai com o carimbo `issuedAt` mais velho que o do canal: a partir da 0.5.34, o aparelho que já conhece a oferta mais nova o recusa sem aviso, até a oferta vencer ou ser instalada. A ferramenta ainda NÃO confere isso (só compara o `versionCode`): confira o carimbo como em R4 em TODA publicação.
 - Define `issuedAt = agora - 24h` (tolerância a relógios ligeiramente atrasados) e `expiresAt = issuedAt + dias` (padrão 120, máximo 180).
 - Recusa publicar se `--anterior` tiver `versionCode >= novo`. Para **retirar** uma versão o `versionCode` é, de propósito, menor que o do canal, e então `--anterior` fica de fora (ver "Retirar uma versão do canal").
 - Assina com `chave-atualizacao.pk8` (`SHA256withECDSA`) e **auto-confere** o arquivo salvo reabrindo com a chave pública e rodando a mesma regra de validação do app.
 
 ## Retirar uma versão do canal
+
+**A partir de qual versão:** as regras de carimbo da caça K4 descritas aqui valem para o aparelho que já roda a **0.5.34** ou mais nova. Quem ainda está na 0.5.33 ou antes não as tem: numa retirada, conte com aparelhos dos dois tipos e nunca pule apagar a Release primeiro.
 
 Para tirar do ar a versão N (a que está no canal) para quem ainda não atualizou, **publique um manifesto NOVO, assinado agora, da versão anterior (N-1)**. **Nunca** use `git revert` (nem volte um commit) na branch `canal-atualizacao`: isso devolve o manifesto antigo com o carimbo `issuedAt` ANTIGO. A retirada começa SEMPRE apagando a Release da versão retirada (passo R0): enquanto o APK dela existir, um aparelho que leu o manifesto dela na última hora ainda a instala pelo botão "Atualizar agora".
 
