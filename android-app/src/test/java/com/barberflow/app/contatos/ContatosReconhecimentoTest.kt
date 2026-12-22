@@ -414,4 +414,28 @@ class ContatosReconhecimentoTest {
         assertEquals(null, resultado[2].marcadorId)
         assertEquals(null, resultado[3].marcadorId)
     }
+
+    @Test
+    fun `a provisional robot client with two conversations has null provisorioId`() {
+        val provisorio = clientes.map { if (it.id == "c-gustavo") it.copy(nameConfirmed = false) else it }
+        val eu = contato("k-gustavo", "Gustavo Reis", "(34) 99555-0001")
+
+        // Duas conversas do mesmo cadastro provisório com nomes diferentes.
+        val nomesDiferentes = reconhecer(
+            eu,
+            clientes = provisorio,
+            conversas = conversas + conversa("wa:gustavo-outro", "Gustavo Trabalho", "c-gustavo"),
+        ).single()
+        assertEquals(Reconhecimento.JaConversou("wa:gustavo"), nomesDiferentes.reconhecimento)
+        assertNull("cadastro provisório com duas conversas não pode ser confirmado automaticamente", nomesDiferentes.provisorioId)
+
+        // Duas conversas do mesmo cadastro provisório com o mesmo nome.
+        val mesmoNome = reconhecer(
+            eu,
+            clientes = provisorio,
+            conversas = conversas + conversa("wa:gustavo-2", "Gustavo Reis", "c-gustavo"),
+        ).single()
+        assertEquals(Reconhecimento.JaConversou("wa:gustavo"), mesmoNome.reconhecimento)
+        assertNull(mesmoNome.provisorioId)
+    }
 }
