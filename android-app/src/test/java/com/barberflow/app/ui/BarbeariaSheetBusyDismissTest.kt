@@ -46,6 +46,7 @@ import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowDialog
 import java.time.Duration
 import java.time.LocalDate
@@ -203,6 +204,12 @@ class BarbeariaSheetBusyDismissTest {
         } ?: error("nenhum scrim encontrado na janela da folha")
         val ret = scrim.config[SemanticsActions.OnClick].action!!.invoke()
         check(ret) { "o toque fora da folha foi recusado" }
+    }
+
+    /** Sem isto o Robolectric roda a descida inteira num idle só, e não existe "enquanto a folha desce". */
+    private fun umQuadroPorVez() {
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
     }
 
     private fun advance(millis: Long) {
@@ -437,6 +444,7 @@ class BarbeariaSheetBusyDismissTest {
         assertNotNull("esperava folha de serviço aberta", sheetDialog)
         repeat(5) { settle() }
         val topBeforeDismiss = activity.topOf("Salvar serviço")
+        umQuadroPorVez()
 
         // Toca fora da folha e, enquanto ela desce, toca em Salvar serviço.
         activity.tapOutsideSheet()
@@ -516,6 +524,7 @@ class BarbeariaSheetBusyDismissTest {
         assertNotNull("esperava folha de serviço aberta", sheetDialog)
         repeat(5) { settle() }
         val topBeforeDismiss = activity.topOf("Salvar serviço")
+        umQuadroPorVez()
 
         // Aperta Voltar e, com a folha descendo, toca em Salvar; a gravação falha ANTES de a descida acabar.
         sheetDialog!!.onBackPressedDispatcher.onBackPressed()
