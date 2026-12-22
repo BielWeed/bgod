@@ -50,6 +50,25 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class RoboGuiaScreenTest : ShellHarness() {
 
+    private fun recreateActivity(): ShellTestActivity {
+        ShellTestActivity.initial = null
+        val active = requireNotNull(controller)
+        active.recreate()
+        settle()
+        return active.get()
+    }
+
+    private fun ShellTestActivity.awaitNotShowing(vararg unexpected: String) {
+        var on = texts(this)
+        var tries = 0
+        while (unexpected.any { text -> on.any { it == text } } && tries++ < 40) {
+            Thread.sleep(25)
+            settle()
+            on = texts(this)
+        }
+        doesNotShow(*unexpected)
+    }
+
     private fun installFakePackage(context: Context, packageName: String, enabled: Boolean = true) {
         val info = PackageInfo().apply {
             this.packageName = packageName
@@ -325,6 +344,108 @@ class RoboGuiaScreenTest : ShellHarness() {
             robotSdkIntProvider = previousSdkProvider
             ActivationRuntime.resetForTest()
             keysDir?.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `step shortcut guidance survives resume and rotation and clears when shortcut opens or step advances`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = MessagingSettings(context)
+        val previousLauncher = settingsActivityLauncher
+        val fallbackNotificacoes = "Abra as Configurações do celular e procure “Acesso a notificações”."
+        val fallbackAppInfo = "Não foi possível abrir as informações do app. Abra Configurações › Apps › Barber Flow."
+        try {
+            settings.operationalEnabled = true
+            settingsActivityLauncher = { _, _ -> throw SecurityException("bloqueado pela ROM") }
+
+            val activity = launch(AppNavigationState().navigate(Destination.RoboGuia))
+            activity.shows("Passo 2 de 3", "Abrir acesso a notificações")
+
+            activity.click("Abrir acesso a notificações")
+            activity.shows(fallbackNotificacoes)
+
+            // Voltar das configurações sem resolver o passo 2 preserva o caminho escrito.
+            controller!!.pause(); settle()
+            controller!!.resume(); settle()
+            activity.shows(fallbackNotificacoes)
+
+            // Girar a tela preserva o caminho escrito enquanto o passo 2 continua pendente.
+            val rotated = recreateActivity()
+            rotated.shows("Passo 2 de 3", fallbackNotificacoes)
+
+            // Quando o atalho abre, o texto de erro some.
+            settingsActivityLauncher = { _, _ -> }
+            rotated.click("Abrir acesso a notificações")
+            rotated.doesNotShow(fallbackNotificacoes)
+
+            // Falha no segundo atalho e avança para o passo 3: o erro some ao mudar de passo e não volta depois.
+            settingsActivityLauncher = { _, _ -> throw SecurityException("bloqueado pela ROM") }
+            rotated.click("Abrir informações do app")
+            rotated.shows(fallbackAppInfo)
+
+            Settings.Secure.putString(
+                context.contentResolver,
+                "enabled_notification_listeners",
+                "${context.packageName}/com.barberflow.app.messaging.WhatsAppNotificationService",
+            )
+            controller!!.pause(); settle()
+            controller!!.resume(); settle()
+            rotated.shows("Passo 3 de 3")
+            settle()
+            rotated.doesNotShow(fallbackAppInfo)
+
+            Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners", "")
+            controller!!.pause(); settle()
+            controller!!.resume(); settle()
+            rotated.shows("Passo 2 de 3")
+            rotated.doesNotShow(fallbackAppInfo)
+        } finally {
+            settingsActivityLauncher = previousLauncher
+        }
+    }
+
+    @Test
+    fun `store guidance survives resume and rotation and clears when store opens or WhatsApp Business is installed`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val previousLauncher = settingsActivityLauncher
+        val fallbackLoja = "Abra a Play Store e procure “WhatsApp Business”."
+        try {
+            settingsActivityLauncher = { _, _ -> throw ActivityNotFoundException("sem loja") }
+
+            val activity = launch(AppNavigationState().navigate(Destination.RoboGuia))
+            activity.shows("Instalar WhatsApp Business")
+
+            activity.click("Instalar WhatsApp Business")
+            activity.shows(fallbackLoja)
+
+            // Voltar sem instalar mantém o caminho escrito.
+            controller!!.pause(); settle()
+            controller!!.resume(); settle()
+            activity.shows(fallbackLoja)
+
+            // Girar a tela mantém o caminho escrito.
+            val rotated = recreateActivity()
+            rotated.shows("Instalar WhatsApp Business", fallbackLoja)
+
+            // Quando a loja abre, o erro some.
+            settingsActivityLauncher = { _, _ -> }
+            rotated.click("Instalar WhatsApp Business")
+            rotated.doesNotShow(fallbackLoja)
+
+            // Falha de novo e o WhatsApp Business aparece instalado: erro some.
+            settingsActivityLauncher = { _, _ -> throw ActivityNotFoundException("sem loja") }
+            rotated.click("Instalar WhatsApp Business")
+            rotated.shows(fallbackLoja)
+
+            installFakePackage(context, WHATSAPP_BUSINESS_PACKAGE)
+            controller!!.pause(); settle()
+            controller!!.resume(); settle()
+            rotated.awaitNotShowing("Instalar WhatsApp Business", fallbackLoja)
+
+            val afterRotate = recreateActivity()
+            afterRotate.awaitNotShowing("Instalar WhatsApp Business", fallbackLoja)
+        } finally {
+            settingsActivityLauncher = previousLauncher
         }
     }
 }
