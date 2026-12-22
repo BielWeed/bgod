@@ -9,11 +9,11 @@ import com.barberflow.app.data.MessagingBindingEntity
 import java.util.concurrent.CancellationException
 
 private const val ROTULO_MAX = 120
-private const val DEVOLVIDA_EVENT_PREFIX = "devolvida:"
-private const val SEPARADA_EVENT_PREFIX = "separada:"
-private const val SOLTA_EVENT_PREFIX = "solta:"
-private const val VARIOS_EVENT_PREFIX = "varios:"
-private const val MARCADO_EVENT_PREFIX = "marcado:"
+internal const val DEVOLVIDA_EVENT_PREFIX = "devolvida:"
+internal const val SEPARADA_EVENT_PREFIX = "separada:"
+internal const val SOLTA_EVENT_PREFIX = "solta:"
+internal const val VARIOS_EVENT_PREFIX = "varios:"
+internal const val MARCADO_EVENT_PREFIX = "marcado:"
 
 /** Onde o reconhecimento lê a agenda do celular. Quem monta o app põe aqui; sem fonte, nunca se liga a cliente. */
 internal object FonteDeContatos {
@@ -30,7 +30,8 @@ internal fun ehConversaDaDonaSemCliente(b: MessagingBindingEntity): Boolean =
 
 /**
  * Marca gravada em `inbound_events` na mesma transação do "Devolver ao robô" para manter o reconhecimento de uma conversa
- * que nasceu só pela fala da dona, amarrada à geração exata ([automationSince]) criada pelo resume.
+ * que nasceu só pela fala da dona, amarrada à geração exata ([automationSince]) criada pelo resume. Vai na cópia de
+ * segurança (`LocalDataTransfer`, campo `ownerMarks`) para recriar a marca na geração nova ao restaurar.
  */
 internal fun devolvidaEventKey(conversationId: String, automationSince: Long): String =
     "$DEVOLVIDA_EVENT_PREFIX$conversationId:$automationSince"
@@ -41,8 +42,8 @@ internal fun devolvidaEventKey(conversationId: String, automationSince: Long): S
  * (`pruneUnknownBindings`). Não impede marcador de bloqueio antes de escrever e é apagada quando o dono religa a conversa
  * de propósito (`ConversationBindings.relink`).
  *
- * Ao restaurar uma cópia de segurança (`LocalDataTransfer`), a tabela `inbound_events` é apagada (não vai na cópia) e
- * vínculos sem cliente, ativos e não bloqueados também não são restaurados; portanto esta marca não sobrevive à restauração.
+ * Vai na cópia de segurança (`LocalDataTransfer`, campo `ownerMarks`) com a hora original, sobrevivendo à restauração;
+ * "Apagar todos os dados" continua apagando tudo.
  */
 internal fun separadaEventKey(conversationId: String): String =
     "$SEPARADA_EVENT_PREFIX$conversationId"
@@ -51,7 +52,7 @@ internal fun separadaEventKey(conversationId: String): String =
  * Marca gravada em `inbound_events` na mesma transação do desbloqueio à mão (`ConversationBindings.unblock`) para impedir
  * que um marcador de bloqueio de mesmo nome bloqueie esta conversa de novo ao mudar o rótulo (ou se a linha sem cliente for
  * removida após 7 dias em `pruneUnknownBindings` e recriada), sem gastar o marcador do outro número. É apagada ao bloquear
- * novamente (`ConversationBindings.block`), perde para um marcador pedido depois dela ([marcadoEventKey]) e não sobrevive à restauração de cópia (`LocalDataTransfer` limpa `inbound_events`).
+ * novamente (`ConversationBindings.block`), perde para um marcador pedido depois dela ([marcadoEventKey]) e vai na cópia de segurança (`LocalDataTransfer`, campo `ownerMarks`) com a hora original.
  */
 internal fun soltaEventKey(conversationId: String): String =
     "$SOLTA_EVENT_PREFIX$conversationId"
@@ -59,7 +60,8 @@ internal fun soltaEventKey(conversationId: String): String =
 /**
  * Marca gravada em `inbound_events` na mesma transação do marcador de bloqueio quando o contato tem mais de um número ainda
  * sem conversa alcançada: o marcador não é apagado ao virar conversa, continuando válido para os outros números. É apagada
- * junto com o marcador, acompanha a troca de id em `ContatosRenomeSync` e não sobrevive à restauração de cópia.
+ * junto com o marcador, acompanha a troca de id em `ContatosRenomeSync` e vai na cópia de segurança (`LocalDataTransfer`,
+ * campo `ownerMarks`) junto do marcador.
  */
 internal fun variosEventKey(marcadorId: String): String =
     "$VARIOS_EVENT_PREFIX$marcadorId"
@@ -67,6 +69,7 @@ internal fun variosEventKey(marcadorId: String): String =
 /**
  * A hora em que o dono pediu o bloqueio que o marcador guarda. Entre ela e a de [soltaEventKey] vence a escolha mais nova:
  * sem a hora, um desbloqueio antigo valeria para sempre contra um bloqueio pedido depois. Marcador de versão antiga não tem.
+ * Vai na cópia de segurança (`LocalDataTransfer`, campo `ownerMarks`) com a hora original junto do marcador.
  */
 internal fun marcadoEventKey(marcadorId: String): String =
     "$MARCADO_EVENT_PREFIX$marcadorId"
@@ -109,13 +112,20 @@ private suspend fun marcadoresQueValem(
 }
 
 /**
+ * Forma da conversa que a marca `devolvida:` mantém reconhecível (sem cliente, não bloqueada, nunca processada e com
+ * geração positiva). Usada por [ehConversaReconhecivel] e pela restauração de cópia (`LocalDataTransfer`).
+ */
+internal fun ehConversaDevolvidaReconhecivel(b: MessagingBindingEntity): Boolean =
+    b.clientId == null && !b.blocked && b.lastProcessedAt == 0L && b.automationSince > 0L
+
+/**
  * Conversa ainda elegível para o reconhecimento na primeira mensagem: a forma atual ([ehConversaDaDonaSemCliente]) OU
  * uma conversa devolvida a partir dela que segue na geração marcada em `inbound_events` (sem cliente, não bloqueada, nunca
  * processada, `automationSince > 0`). Só consulta o banco quando a forma barata já bate.
  */
 internal suspend fun ehConversaReconhecivel(db: AppDatabase, b: MessagingBindingEntity): Boolean {
     if (ehConversaDaDonaSemCliente(b)) return true
-    if (b.clientId != null || b.blocked || b.lastProcessedAt != 0L || b.automationSince <= 0L) return false
+    if (!ehConversaDevolvidaReconhecivel(b)) return false
     return db.dao().inboundEventCount(devolvidaEventKey(b.conversationId, b.automationSince)) > 0
 }
 
