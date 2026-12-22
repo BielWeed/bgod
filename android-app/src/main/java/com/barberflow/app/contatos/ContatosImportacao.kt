@@ -694,6 +694,10 @@ internal class ContatosImportacao(
                 } else {
                     renovarMarcadores(nome, listOfNotNull(atual.marcadorId, id))
                 }
+                // O marcador deste contato e as conversas dele são a mesma pessoa: desbloquear à mão solta os dois.
+                if (dao.messagingBinding(id)?.let { isContactPreBlock(it) } == true) {
+                    for (conversa in reais) dao.insertEvent(InboundEventEntity(juntoEventKey(id, conversa.conversationId), agoraMs))
+                }
                 val mudou = fotosDoContato.isNotEmpty() || faltaOutroNumero
                 if (mudou) {
                     if (jaBloqueadas.isNotEmpty()) jaBloqueadasPorNome[nome] = jaBloqueadas

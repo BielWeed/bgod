@@ -31,6 +31,7 @@ import com.barberflow.app.contatos.ehConversaReconhecivel
 import com.barberflow.app.contatos.encodeOrigem
 import com.barberflow.app.contatos.gravarMarcaComHora
 import com.barberflow.app.contatos.isContactPreBlock
+import com.barberflow.app.contatos.juntoEventKey
 import com.barberflow.app.contatos.marcadoEventKey
 import com.barberflow.app.contatos.preBlockId
 import com.barberflow.app.contatos.reconhecerContatos
@@ -2588,7 +2589,7 @@ class LocalDataTransferTest {
     }
 
     @Test(timeout = 30_000)
-    fun `export and restore roundtrip preserves all five owner marks with original timestamps and ignores orphans or non-preblock markers`() = withDatabase { db ->
+    fun `export and restore roundtrip preserves all six owner marks with original timestamps and ignores orphans or non-preblock markers`() = withDatabase { db ->
         seedBackup(db)
         val t0 = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
         val exportNow = t0 + 5 * 60_000L
@@ -2630,6 +2631,7 @@ class LocalDataTransferTest {
         dao.insertEvent(InboundEventEntity(separadaEventKey(chatSeparada), separadaAt))
         dao.insertEvent(InboundEventEntity(marcadoEventKey(marcadorId), marcadoAt))
         dao.insertEvent(InboundEventEntity(variosEventKey(marcadorId), variosAt))
+        dao.insertEvent(InboundEventEntity(juntoEventKey(marcadorId, chatBloqueadaReal), variosAt + 1L))
         dao.insertEvent(InboundEventEntity(devolvidaEventKey(chatDevolvida, genAntiga), genAntiga))
 
         val exported = LocalDataTransfer(db, now = { exportNow }).exportJson()
@@ -2647,6 +2649,7 @@ class LocalDataTransferTest {
                 separadaEventKey(chatSeparada) to separadaAt,
                 marcadoEventKey(marcadorId) to marcadoAt,
                 variosEventKey(marcadorId) to variosAt,
+                juntoEventKey(marcadorId, chatBloqueadaReal) to variosAt + 1L,
                 devolvidaEventKey(chatDevolvida, genAntiga) to genAntiga,
             ),
             exportedMap,
@@ -2664,10 +2667,11 @@ class LocalDataTransferTest {
         assertEquals("devolvida: da cópia nunca entra com geração antiga", 0, dao.inboundEventCount(devolvidaEventKey(chatDevolvida, genAntiga)))
         assertEquals("devolvida: entra com a geração nova", restoreNow, dao.inboundEventAt(devolvidaEventKey(chatDevolvida, restoreNow)))
         assertTrue(ehConversaReconhecivel(db, requireNotNull(dao.messagingBinding(chatDevolvida))))
-        assertEquals(5, countTableRows(db, "inbound_events"))
+        assertEquals(variosAt + 1L, dao.inboundEventAt(juntoEventKey(marcadorId, chatBloqueadaReal)))
+        assertEquals(6, countTableRows(db, "inbound_events"))
 
         // ownerMarks vindo ANTES de tables, com campos desconhecidos no objeto, marcas órfãs, marcas em conversa real
-        // bloqueada (!isContactPreBlock), prefixos fora dos cinco e ids inválidos: tudo ignorado sem recusar.
+        // bloqueada (!isContactPreBlock), prefixos fora dos seis e ids inválidos: tudo ignorado sem recusar.
         val marksWithExtras = JSONArray()
         for (i in 0 until exportedMarks.length()) {
             val item = JSONObject(exportedMarks.getJSONObject(i).toString())
@@ -2678,6 +2682,8 @@ class LocalDataTransferTest {
         marksWithExtras.put(JSONObject().put("key", variosEventKey(marcadorOrfao)).put("at", 100L))
         marksWithExtras.put(JSONObject().put("key", marcadoEventKey(chatBloqueadaReal)).put("at", 100L))
         marksWithExtras.put(JSONObject().put("key", variosEventKey(chatBloqueadaReal)).put("at", 100L))
+        marksWithExtras.put(JSONObject().put("key", juntoEventKey(marcadorOrfao, chatSolta)).put("at", 100L))
+        marksWithExtras.put(JSONObject().put("key", "junto:$marcadorId:fora-do-padrao").put("at", 100L))
         marksWithExtras.put(JSONObject().put("key", "desconhecido:$chatSolta").put("at", 100L))
         marksWithExtras.put(JSONObject().put("key", "solta:chat-fora-do-padrao").put("at", 100L))
         marksWithExtras.put(JSONObject().put("key", "devolvida:$chatDevolvida:0").put("at", 100L))
@@ -2705,7 +2711,7 @@ class LocalDataTransferTest {
         assertNull(dao.inboundEventAt(variosEventKey(marcadorOrfao)))
         assertNull(dao.inboundEventAt(marcadoEventKey(chatBloqueadaReal)))
         assertNull(dao.inboundEventAt(variosEventKey(chatBloqueadaReal)))
-        assertEquals(5, countTableRows(db, "inbound_events"))
+        assertEquals(6, countTableRows(db, "inbound_events"))
 
         // Apagar todos os dados continua limpando todas as marcas.
         restoreTransfer.erase()

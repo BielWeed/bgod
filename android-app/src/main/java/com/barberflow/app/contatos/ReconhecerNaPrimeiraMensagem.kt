@@ -14,6 +14,7 @@ internal const val SEPARADA_EVENT_PREFIX = "separada:"
 internal const val SOLTA_EVENT_PREFIX = "solta:"
 internal const val VARIOS_EVENT_PREFIX = "varios:"
 internal const val MARCADO_EVENT_PREFIX = "marcado:"
+internal const val JUNTO_EVENT_PREFIX = "junto:"
 
 /** Onde o reconhecimento lê a agenda do celular. Quem monta o app põe aqui; sem fonte, nunca se liga a cliente. */
 internal object FonteDeContatos {
@@ -74,6 +75,19 @@ internal fun variosEventKey(marcadorId: String): String =
 internal fun marcadoEventKey(marcadorId: String): String =
     "$MARCADO_EVENT_PREFIX$marcadorId"
 
+/**
+ * A importação bloqueou esta conversa e criou o marcador para outro número do MESMO contato: os dois são a mesma pessoa, e
+ * desbloqueá-la à mão solta os dois. Sem esta marca (nem [variosEventKey]), o marcador pode ser de um homônimo e fica. É apagada
+ * com o marcador, acompanha a troca de id em `ContatosRenomeSync` e vai na cópia de segurança junto do marcador.
+ */
+internal fun juntoEventKey(marcadorId: String, conversationId: String): String =
+    "${juntoPrefixo(marcadorId)}$conversationId"
+
+private fun juntoPrefixo(marcadorId: String): String = "$JUNTO_EVENT_PREFIX$marcadorId:"
+
+private suspend fun chavesJunto(dao: BarberDao, marcadorId: String): List<String> =
+    juntoPrefixo(marcadorId).let { dao.chavesDeEventos(it, it.dropLast(1) + ";") }
+
 /** Grava a marca com esta hora mesmo se ela já existir (`insertEvent` sozinho manteria a hora velha). */
 internal suspend fun gravarMarcaComHora(dao: BarberDao, eventKey: String, hora: Long) {
     dao.deleteInboundEvent(eventKey)
@@ -96,6 +110,16 @@ internal suspend fun gravarEscolhaDoDono(dao: BarberDao, eventKey: String, agora
 internal suspend fun apagarMarcasDoMarcador(dao: BarberDao, marcadorId: String) {
     dao.deleteInboundEvent(variosEventKey(marcadorId))
     dao.deleteInboundEvent(marcadoEventKey(marcadorId))
+    chavesJunto(dao, marcadorId).forEach { dao.deleteInboundEvent(it) }
+}
+
+/** O marcador trocou de id: as conversas da mesma pessoa continuam ligadas a ele. */
+internal suspend fun levarJunto(dao: BarberDao, de: String, para: String) {
+    for (chave in chavesJunto(dao, de)) {
+        val nova = juntoEventKey(para, chave.removePrefix(juntoPrefixo(de)))
+        dao.inboundEventAt(chave)?.let { dao.insertEvent(InboundEventEntity(nova, it)) }
+        dao.deleteInboundEvent(chave)
+    }
 }
 
 /**
