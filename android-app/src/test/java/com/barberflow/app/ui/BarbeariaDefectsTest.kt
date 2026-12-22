@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.ComponentDialog
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
+import androidx.room.withTransaction
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.semantics.SemanticsActions
@@ -2156,5 +2157,133 @@ class BarbeariaDefectsTest : ShellHarness() {
         } finally {
             agendaNowEpochMs = System::currentTimeMillis
         }
+    }
+
+    @Test
+    fun `rotating while a professional name save fails clears the pending marker so leaving warns and restoring the real name leaves directly`() {
+        runBlocking {
+            db.dao().saveProfessional(ProfessionalEntity("p-giro-falha", "Mateus Vieira", active = true))
+        }
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+        activity.shows("Mateus Vieira")
+        activity.click("Mateus Vieira")
+        activity.shows("Salvar nome")
+        activity.setText("Nome do profissional", "Mateus Braga")
+
+        val rotated: ShellTestActivity
+        val hold = CountDownLatch(1)
+        val holding = CountDownLatch(1)
+        val blocker = thread {
+            runBlocking {
+                db.withTransaction {
+                    holding.countDown()
+                    hold.await(20, TimeUnit.SECONDS)
+                    // Outro profissional recebe o mesmo nome antes de o lock soltar -> a gravação em andamento falha por duplicidade após o giro.
+                    db.dao().saveProfessional(ProfessionalEntity("p-duplicado", "Mateus Braga", active = true))
+                }
+            }
+        }
+        try {
+            assertTrue(holding.await(10, TimeUnit.SECONDS))
+            activity.click("Salvar nome")
+            Thread.sleep(100)
+            rotated = recreateActivity()
+        } finally {
+            hold.countDown()
+            blocker.join(10_000)
+        }
+
+        assertNotNull(awaitDb({ db.dao().professional("p-duplicado") }, { it != null }))
+        rotated.shows("Salvar nome")
+        Thread.sleep(200)
+        settle()
+        assertEquals("Mateus Vieira", runBlocking { db.dao().professional("p-giro-falha")?.name })
+        assertEquals("Mateus Braga", rotated.editableText("Nome do profissional"))
+
+        // 1) Sair com o nome não salvo precisa perguntar "Sair sem salvar?".
+        rotated.onBackPressedDispatcher.onBackPressed()
+        settle()
+        rotated.shows("Sair sem salvar?", "Continuar editando", "Sair sem salvar")
+        rotated.click("Continuar editando")
+        rotated.doesNotShow("Sair sem salvar?")
+        assertEquals("Mateus Braga", rotated.editableText("Nome do profissional"))
+
+        // 2) Digitar de volta o nome verdadeiro do banco precisa sair direto sem perguntar.
+        rotated.setText("Nome do profissional", "Mateus Vieira")
+        rotated.onBackPressedDispatcher.onBackPressed()
+        settle()
+        rotated.shows("Serviços", "Equipe", "Mateus Vieira")
+        rotated.doesNotShow("Sair sem salvar?")
+    }
+
+    @Test
+    fun `rotating while a professional name save succeeds still preserves extra typing and leaves directly when unchanged`() {
+        runBlocking {
+            db.dao().saveProfessional(ProfessionalEntity("p-giro-ok-1", "Marcos Silva", active = true))
+            db.dao().saveProfessional(ProfessionalEntity("p-giro-ok-2", "Renan Costa", active = true))
+        }
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+        activity.shows("Marcos Silva", "Renan Costa")
+
+        // 1) Gira no meio da gravação com digitação extra: preserva o texto digitado e sai direto ao voltar para o nome salvo.
+        activity.click("Marcos Silva")
+        activity.shows("Salvar nome")
+        activity.setText("Nome do profissional", "Marcos Prado")
+
+        val rotated: ShellTestActivity
+        val holdFirst = CountDownLatch(1)
+        val holdingFirst = CountDownLatch(1)
+        val firstBlocker = thread { db.runInTransaction { holdingFirst.countDown(); holdFirst.await(20, TimeUnit.SECONDS) } }
+        try {
+            assertTrue(holdingFirst.await(10, TimeUnit.SECONDS))
+            activity.click("Salvar nome")
+            activity.setText("Nome do profissional", "Marcos Prado Jr")
+            Thread.sleep(100)
+            rotated = recreateActivity()
+        } finally {
+            holdFirst.countDown()
+            firstBlocker.join(10_000)
+        }
+
+        assertEquals("Marcos Prado", awaitDb({ db.dao().professional("p-giro-ok-1")?.name }, { it == "Marcos Prado" }))
+        rotated.shows("Marcos Prado", "Salvar nome")
+        Thread.sleep(100)
+        settle()
+        assertEquals("Marcos Prado Jr", rotated.editableText("Nome do profissional"))
+
+        rotated.onBackPressedDispatcher.onBackPressed()
+        settle()
+        rotated.shows("Sair sem salvar?", "Continuar editando", "Sair sem salvar")
+        rotated.click("Continuar editando")
+        rotated.doesNotShow("Sair sem salvar?")
+
+        rotated.setText("Nome do profissional", "Marcos Prado")
+        rotated.onBackPressedDispatcher.onBackPressed()
+        settle()
+        rotated.shows("Serviços", "Equipe", "Marcos Prado")
+        rotated.doesNotShow("Sair sem salvar?")
+
+        // 2) Sem giro, enquanto a gravação ainda está em andamento, digitar e voltar ao nome em gravação continua saindo direto.
+        rotated.click("Renan Costa")
+        rotated.shows("Salvar nome")
+        rotated.setText("Nome do profissional", "Renan Souza")
+
+        val holdSecond = CountDownLatch(1)
+        val holdingSecond = CountDownLatch(1)
+        val secondBlocker = thread { db.runInTransaction { holdingSecond.countDown(); holdSecond.await(20, TimeUnit.SECONDS) } }
+        try {
+            assertTrue(holdingSecond.await(10, TimeUnit.SECONDS))
+            rotated.click("Salvar nome")
+            rotated.setText("Nome do profissional", "Renan Souza Neto")
+            rotated.setText("Nome do profissional", "Renan Souza")
+            rotated.onBackPressedDispatcher.onBackPressed()
+            settle()
+            rotated.shows("Serviços", "Equipe")
+            rotated.doesNotShow("Sair sem salvar?")
+        } finally {
+            holdSecond.countDown()
+            secondBlocker.join(10_000)
+        }
+        assertEquals("Renan Souza", awaitDb({ db.dao().professional("p-giro-ok-2")?.name }, { it == "Renan Souza" }))
     }
 }
