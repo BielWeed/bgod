@@ -281,9 +281,8 @@ internal suspend fun reconhecerNaPrimeiraMensagem(
  *
  * Aplica o bloqueio na mesma transação do chamador com a mesma limpeza de `ConversationBindings.block` (fila de saída,
  * sessão, menu). A conversa mantém o próprio `clientId`, seja qual for (nunca pega o do marcador). Um marcador sem
- * cliente que a [agenda] (lida fora da transação) prova ser de OUTRA pessoa — contato achado pelo `preBlockId(chave)`,
- * todos os números dele com DDD, conversa com ao menos um telefone conhecido com DDD e nenhum batendo
- * ([mesmoTelefoneSemDuvidaDeDdd]) — não bloqueia nem é gasto; na dúvida, vale e bloqueia. Só UM marcador sem cliente
+ * cliente que a [agenda] (lida fora da transação) prova ser de OUTRA pessoa ([marcadoresSemOutraPessoa]) não bloqueia
+ * nem é gasto; na dúvida, vale e bloqueia. Só UM marcador sem cliente
  * válido ou do mesmo cliente da conversa é consumido; marcador de outro cliente fica, e não bloqueia a conversa de um
  * cliente confirmado (a dona bloqueou outro cadastro com o mesmo nome), salvo quando o telefone do cliente do marcador
  * é o mesmo do rótulo antigo (quando é telefone) ou do cliente da conversa com DDD dos dois lados
@@ -311,7 +310,7 @@ internal suspend fun bloquearAoMudarRotulo(
     val marcadores = marcadoresQueValem(dao, atual.conversationId, comEsteNome)
     if (marcadores.isEmpty()) return false
     val clienteDaConversa = atual.clientId?.let { dao.client(it) }
-    val validos = marcadoresSemOutraPessoa(marcadores, agenda, atual.displayLabel, clienteDaConversa)
+    val validos = marcadoresSemOutraPessoa(marcadores, agenda, keyNova, atual.displayLabel, clienteDaConversa)
     if (validos.isEmpty()) return false
     val consumido = validos.firstOrNull { atual.clientId != null && it.clientId == atual.clientId }
         ?: validos.firstOrNull { it.clientId == null }
@@ -364,19 +363,23 @@ private fun telefonesComDddDaConversa(rotuloAntigo: String, clienteDaConversa: C
 }
 
 /**
- * Retira os marcadores sem cliente que a agenda prova serem de outra pessoa (contato achado pelo `preBlockId(chave)`,
- * todos os números com DDD e nenhum batendo com o telefone com DDD da conversa). Em qualquer dúvida o marcador fica.
+ * Retira os marcadores sem cliente que a agenda prova serem de outra pessoa: existe um contato com o nome novo e o telefone
+ * desta conversa, e o contato do marcador (achado pelo `preBlockId(chave)`) tem só números com DDD, nenhum deles o desta
+ * conversa. Só o telefone diferente não basta: o do cadastro pode estar velho ou errado. Em qualquer dúvida o marcador fica.
  */
 private fun marcadoresSemOutraPessoa(
     marcadores: List<MessagingBindingEntity>,
     agenda: LeituraContatos?,
+    keyNova: String,
     rotuloAntigo: String,
     clienteDaConversa: ClientEntity?,
 ): List<MessagingBindingEntity> {
     if (marcadores.none { it.clientId == null }) return marcadores
     val lidos = agenda as? LeituraContatos.Lidos ?: return marcadores
     val telefonesDaConversa = telefonesComDddDaConversa(rotuloAntigo, clienteDaConversa)
-    if (telefonesDaConversa.isEmpty()) return marcadores
+    fun ehDestaConversa(contato: ContatoCelular) =
+        contato.numeros.any { numero -> telefonesDaConversa.any { mesmoTelefoneSemDuvidaDeDdd(numero, it) } }
+    if (lidos.contatos.none { contactNameKey(it.nome) == keyNova && ehDestaConversa(it) }) return marcadores
     val idsSemCliente = marcadores.filter { it.clientId == null }.mapTo(HashSet()) { it.conversationId }
     val contatoDoMarcador = HashMap<String, ContatoCelular?>(idsSemCliente.size)
     for (contato in lidos.contatos) {
@@ -390,7 +393,7 @@ private fun marcadoresSemOutraPessoa(
         val contato = contatoDoMarcador[marcador.conversationId] ?: return@filterNot false
         contato.numeros.isNotEmpty() &&
             contato.numeros.all { it.temDdd() } &&
-            contato.numeros.none { numero -> telefonesDaConversa.any { mesmoTelefoneSemDuvidaDeDdd(numero, it) } }
+            !ehDestaConversa(contato)
     }
 }
 

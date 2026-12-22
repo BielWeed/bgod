@@ -928,7 +928,9 @@ class ConversationBindingsTest {
                     lastProcessedAt = t0 - 5_000L,
                 ),
             )
-            fonte.leitura = LeituraContatos.Lidos(listOf(contatoSemDdd), truncado = false)
+            // O outro Carlos, com o telefone da conversa, está na agenda: só o número sem DDD deixa a dúvida.
+            val outroCarlos = ContatoCelular(5L, "k-outro-carlos", "Carlos", listOf(NumeroContato("(34) 99877-2222", null, 2, null)))
+            fonte.leitura = LeituraContatos.Lidos(listOf(contatoSemDdd, outroCarlos), truncado = false)
 
             bindings.observe(other, "Carlos", t0)
 
@@ -983,6 +985,29 @@ class ConversationBindingsTest {
             assertTrue("conversa sem telefone com DDD deve bloquear", bindings.get(chatSemDdd)!!.blocked)
             assertNull(bindings.get(mDiego))
             assertEquals("sem telefone com DDD não lê a agenda à toa", 3, fonte.chamadas)
+
+            // 5. O telefone do cadastro é outro (fixo antigo), mas só existe um "Otávio" na agenda: é ele, bloqueia.
+            val chatFixo = "wa:" + "e".repeat(64)
+            db.dao().saveClient(ClientEntity("c-fixo", "Otávio", "(34) 3232-1111"))
+            val contatoOtavio = ContatoCelular(6L, "k-otavio", "Otávio", listOf(NumeroContato("(34) 99999-1111", null, 2, null)))
+            val mOtavio = salvarMarcador(contatoOtavio.chave, "Otávio")
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    conversationId = chatFixo,
+                    displayLabel = "Tavinho",
+                    clientId = "c-fixo",
+                    paused = false,
+                    lastSeenAt = t0 - 5_000L,
+                    automationSince = t0 - 10_000L,
+                    lastProcessedAt = t0 - 5_000L,
+                ),
+            )
+            fonte.leitura = LeituraContatos.Lidos(listOf(contatoOtavio), truncado = false)
+
+            bindings.observe(chatFixo, "Otávio", t0)
+
+            assertTrue("telefone velho no cadastro não prova que é outra pessoa", bindings.get(chatFixo)!!.blocked)
+            assertNull(bindings.get(mOtavio))
         }
     }
 
