@@ -321,7 +321,16 @@ class BarbeariaDefectsTest : ShellHarness() {
             "hora $hour não encontrada no seletor '$buttonLabel'; descrições: " +
                 dialogRoot.walk().flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }.toList(),
         )
-        check(hourNode.config[SemanticsActions.OnClick].action!!.invoke()) { "hora $hour recusou o toque" }
+        // Toque de verdade no mostrador: a ação de semântica do TimePicker calcula o ângulo sem a posição do número neste ambiente.
+        val alvo = hourNode.boundsInWindow.center
+        val janela = ShadowDialog.getShownDialogs().last { it.isShowing }.window!!.decorView
+        val agora = android.os.SystemClock.uptimeMillis()
+        for (acao in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+            val evento = android.view.MotionEvent.obtain(agora, agora + 40L, acao, alvo.x, alvo.y, 0)
+            janela.dispatchTouchEvent(evento)
+            evento.recycle()
+            settle()
+        }
         repeat(6) { settle() }
         click("Selecionar")
         doesNotShow("Selecionar")
