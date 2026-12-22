@@ -12,6 +12,7 @@ import com.barberflow.app.agenda.limparPermitirEncaixe
 import com.barberflow.app.agenda.permitirEncaixe
 import com.barberflow.app.agenda.salvarPermitirEncaixe
 import com.barberflow.app.contatos.DEVOLVIDA_EVENT_PREFIX
+import com.barberflow.app.contatos.JUNTO_EVENT_PREFIX
 import com.barberflow.app.contatos.MARCADO_EVENT_PREFIX
 import com.barberflow.app.contatos.SEPARADA_EVENT_PREFIX
 import com.barberflow.app.contatos.SOLTA_EVENT_PREFIX
@@ -100,6 +101,7 @@ class LocalDataTransfer(
             SOLTA_EVENT_PREFIX,
             MARCADO_EVENT_PREFIX,
             VARIOS_EVENT_PREFIX,
+            JUNTO_EVENT_PREFIX,
             SEPARADA_EVENT_PREFIX,
             DEVOLVIDA_EVENT_PREFIX,
         ).map { prefix ->
@@ -157,7 +159,7 @@ class LocalDataTransfer(
         internal val permitirEncaixe: Boolean?,
     )
 
-    private enum class OwnerMarkKind { SOLTA, MARCADO, VARIOS, SEPARADA, DEVOLVIDA }
+    private enum class OwnerMarkKind { SOLTA, MARCADO, VARIOS, JUNTO, SEPARADA, DEVOLVIDA }
 
     private data class RawOwnerMark(
         val key: String,
@@ -1050,7 +1052,7 @@ class LocalDataTransfer(
                 // Hora original mantida sem limitar ao relógio local: o que vale é a ordem entre solta: e marcado:.
                 OwnerMarkKind.SOLTA, OwnerMarkKind.SEPARADA ->
                     ownerMarkEvents.add(InboundEventEntity(mark.key, mark.at))
-                OwnerMarkKind.MARCADO, OwnerMarkKind.VARIOS ->
+                OwnerMarkKind.MARCADO, OwnerMarkKind.VARIOS, OwnerMarkKind.JUNTO ->
                     if (mark.targetId in restoredPreBlockIds) {
                         ownerMarkEvents.add(InboundEventEntity(mark.key, mark.at))
                     }
@@ -1526,6 +1528,14 @@ class LocalDataTransfer(
             key.startsWith(SOLTA_EVENT_PREFIX) -> singleId(SOLTA_EVENT_PREFIX, OwnerMarkKind.SOLTA)
             key.startsWith(MARCADO_EVENT_PREFIX) -> singleId(MARCADO_EVENT_PREFIX, OwnerMarkKind.MARCADO)
             key.startsWith(VARIOS_EVENT_PREFIX) -> singleId(VARIOS_EVENT_PREFIX, OwnerMarkKind.VARIOS)
+            key.startsWith(JUNTO_EVENT_PREFIX) -> {
+                val rest = key.removePrefix(JUNTO_EVENT_PREFIX)
+                val sep = rest.lastIndexOf(":wa:")
+                if (sep <= 0) return null
+                val marcadorId = rest.substring(0, sep)
+                if (!WA_CONVERSATION_ID.matches(marcadorId) || !WA_CONVERSATION_ID.matches(rest.substring(sep + 1))) return null
+                RawOwnerMark(key, OwnerMarkKind.JUNTO, marcadorId, at)
+            }
             key.startsWith(SEPARADA_EVENT_PREFIX) -> singleId(SEPARADA_EVENT_PREFIX, OwnerMarkKind.SEPARADA)
             key.startsWith(DEVOLVIDA_EVENT_PREFIX) -> {
                 val rest = key.removePrefix(DEVOLVIDA_EVENT_PREFIX)

@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.contatos.isContactPreBlock
+import com.barberflow.app.contatos.juntoEventKey
 import com.barberflow.app.contatos.marcadoEventKey
 import com.barberflow.app.contatos.preBlockId
 import com.barberflow.app.contatos.soltaEventKey
@@ -839,6 +840,21 @@ class ClientesAcoesTest {
         dao.saveMessagingBinding(conversa(ana2, "Ana", null, paused = true, blocked = true, lastSeenAt = 0L))
         assertEquals(2, acoes.desbloquearDoDesfazer(listOf(ana1, ana2), at("09:14")))
         assertNull(dao.messagingBinding(ana2))
+
+        // A marca de "mesma pessoa" amarra o marcador a UMA conversa: a de outra conversa não solta a Ana 2.
+        dao.saveMessagingBinding(conversa(ana1, "Ana", null, paused = true, blocked = true))
+        dao.saveMessagingBinding(conversa(ana2, "Ana", null, paused = true, blocked = true, lastSeenAt = 0L))
+        val deOutraConversa = juntoEventKey(ana2, "wa:" + "e".repeat(64))
+        dao.insertEvent(InboundEventEntity(deOutraConversa, at("09:15")))
+        assertEquals(1, acoes.desbloquear(listOf(ana1, ana2), at("09:16")))
+        assertNotNull(dao.messagingBinding(ana2))
+        // Bloqueados juntos pela importação: são a mesma pessoa, os dois saem e as marcas também.
+        dao.saveMessagingBinding(conversa(ana1, "Ana", null, paused = true, blocked = true))
+        dao.insertEvent(InboundEventEntity(juntoEventKey(ana2, ana1), at("09:17")))
+        assertEquals(2, acoes.desbloquear(listOf(ana1, ana2), at("09:18")))
+        assertNull(dao.messagingBinding(ana2))
+        assertEquals(0, dao.inboundEventCount(juntoEventKey(ana2, ana1)))
+        assertEquals(0, dao.inboundEventCount(deOutraConversa))
     }
 
     @Test
