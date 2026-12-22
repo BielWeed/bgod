@@ -1824,6 +1824,18 @@ class BarbeariaDefectsTest : ShellHarness() {
             activity.shows("Serviços", "Equipe")
             activity.doesNotShow("Sair sem salvar?")
 
+            // 4b) Salvar um dia mantém as horas escolhidas para o próximo dia, e sair depois não pergunta.
+            activity.click("Vítor Alencar")
+            activity.pickHour("Abertura", 8, "08:00")
+            activity.clickByContentDescription("Segunda-feira")
+            activity.click("Salvar jornada")
+            assertEquals(1, awaitDb({ db.dao().workingHours().first().size }, { it == 1 }))
+            activity.shows("08:00–18:00")
+            assertTrue("a abertura escolhida continua pronta para o próximo dia", activity.buttonTexts("Abertura").contains("08:00"))
+            activity.clickByContentDescription("Voltar")
+            activity.shows("Serviços", "Equipe")
+            activity.doesNotShow("Sair sem salvar?")
+
             // 5) Data de folga diferente de hoje pergunta; voltar para hoje sai direto.
             activity.click("Vítor Alencar")
             activity.click("Folgas e bloqueios")

@@ -982,7 +982,7 @@ class ClientesAcoesTest {
 
         // Lembrete com sufixo de sequência (:2), chave v1 (sem startsAt), ids parecidos, curingas %/_ e caixa diferente.
         dao.insertReminder(
-            ReminderEntity("r-seq", "a-troca", at("14:15"), "CANCELLED", scopedReminderRequestKey(reminderRequestKey("a-troca", at("14:15")), "c-seq", inicio, sequence = 2), inicio),
+            ReminderEntity("r-seq", "a-troca", at("14:15"), "DONE", scopedReminderRequestKey(reminderRequestKey("a-troca", at("14:15")), "c-seq", inicio, sequence = 2), inicio),
         )
         dao.insertReminder(
             ReminderEntity("r-v1", "a-troca", at("14:20"), "DONE", scopedReminderRequestKey(reminderRequestKey("a-troca", at("14:20")), "c-v1")),
@@ -1003,18 +1003,18 @@ class ClientesAcoesTest {
             ReminderEntity("r-falso", "a-troca", at("14:45"), "DONE", "c:7:c-falso:nao-e-hash", inicio),
         )
         dao.insertReminder(
-            ReminderEntity("r-prov", "a-troca", at("14:50"), "CANCELLED", scopedReminderRequestKey(reminderRequestKey("a-troca", at("14:50")), "prov-rem", inicio), inicio),
+            ReminderEntity("r-prov", "a-troca", at("14:50"), "DONE", scopedReminderRequestKey(reminderRequestKey("a-troca", at("14:50")), "prov-rem", inicio), inicio),
         )
 
-        // Todos os clientes que aparecem em lembrete válido são recusados como TemHistorico e ficam no banco.
-        for (bloqueado in listOf("c-ana", "c-seq", "c-v1", "c10", "aXbYc", "d%e_f", "C-CASE")) {
+        // Todos os clientes que aparecem em lembrete pendente ou concluído são recusados como TemHistorico e ficam no banco.
+        for (bloqueado in listOf("c-seq", "c-v1", "c10", "aXbYc", "d%e_f", "C-CASE")) {
             assertEquals(bloqueado, PodeRemover.TemHistorico, acoes.podeRemover(bloqueado, now))
             assertEquals(bloqueado, ResultadoRemocao.Recusado(PodeRemover.TemHistorico), acoes.removerCliente(bloqueado, now))
             assertNotNull(bloqueado, dao.client(bloqueado))
         }
 
-        // Prefixo parecido (c1 vs c10), curingas %/_ literais, caixa diferente e chave inválida não bloqueiam.
-        for (livre in listOf("c1", "a%b_c", "dXeYf", "c-case", "c-falso")) {
+        // Lembrete só cancelado (Ana, o cadastro duplicado), prefixo parecido (c1 vs c10), curingas %/_ literais, caixa diferente e chave inválida não bloqueiam.
+        for (livre in listOf("c-ana", "c1", "a%b_c", "dXeYf", "c-case", "c-falso")) {
             assertEquals(livre, PodeRemover.Pode, acoes.podeRemover(livre, now))
             assertEquals(livre, ResultadoRemocao.Removido, acoes.removerCliente(livre, now))
             assertNull(livre, dao.client(livre))

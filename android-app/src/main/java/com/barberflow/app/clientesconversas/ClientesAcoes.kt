@@ -285,7 +285,7 @@ class ClientesAcoes(
         return if (futuro != null) PodeRemover.TemFuturo(futuro.startsAtEpochMs) else PodeRemover.TemHistorico
     }
 
-    /** O cliente ainda aparece em algum lembrete (mesmo após trocar o cliente do horário); removê-lo trocaria o nome por "Cliente". */
+    /** O cliente aparece em lembrete pendente ou concluído; removê-lo trocaria o nome por "Cliente". Cancelado não prende cadastro duplicado. */
     private suspend fun temLembreteDoCliente(clientId: String): Boolean {
         val (de, ate) = reminderClientKeyRange(clientId) ?: return false
         return clientes.reminderKeysInRange(de, ate).any { reminderClientIdFromRequestKey(it) == clientId }

@@ -229,6 +229,12 @@ fun TeamSchedulePanel(
     var lunch by rememberSaveable { mutableStateOf(false) }
     var lunchStart by rememberSaveable { mutableIntStateOf(DEFAULT_LUNCH_START) }
     var lunchEnd by rememberSaveable { mutableIntStateOf(DEFAULT_LUNCH_END) }
+    // Ponto de partida do rascunho: depois de salvar, as mesmas horas ficam prontas para o próximo dia e não contam como mudança.
+    var baseStart by rememberSaveable { mutableIntStateOf(DEFAULT_SCHEDULE_START) }
+    var baseEnd by rememberSaveable { mutableIntStateOf(DEFAULT_SCHEDULE_END) }
+    var baseLunch by rememberSaveable { mutableStateOf(false) }
+    var baseLunchStart by rememberSaveable { mutableIntStateOf(DEFAULT_LUNCH_START) }
+    var baseLunchEnd by rememberSaveable { mutableIntStateOf(DEFAULT_LUNCH_END) }
     var workingExpanded by rememberSaveable { mutableStateOf(true) }
     val lifecycleOwner = LocalLifecycleOwner.current
     var nowEpochMs by remember { mutableLongStateOf(agendaNowEpochMs()) }
@@ -267,12 +273,20 @@ fun TeamSchedulePanel(
         editing = null
         editingSavedSnapshot = null
         dayMask = 0
-        start = DEFAULT_SCHEDULE_START
-        end = DEFAULT_SCHEDULE_END
-        lunch = false
-        lunchStart = DEFAULT_LUNCH_START
-        lunchEnd = DEFAULT_LUNCH_END
+        start = baseStart
+        end = baseEnd
+        lunch = baseLunch
+        lunchStart = baseLunchStart
+        lunchEnd = baseLunchEnd
         savingDraftSignature = null
+    }
+    fun workingDraftSaved() {
+        baseStart = start
+        baseEnd = end
+        baseLunch = lunch
+        baseLunchStart = lunchStart
+        baseLunchEnd = lunchEnd
+        resetWorkingDraft()
     }
     fun resetBlockDraft() {
         datePicked = false
@@ -326,7 +340,7 @@ fun TeamSchedulePanel(
         val expected = signature.split('|').filter { it.isNotEmpty() }
         val existingSnapshots = hours.mapTo(HashSet()) { workingHoursSnapshot(it) }
         if (expected.isNotEmpty() && expected.all { it in existingSnapshots }) {
-            resetWorkingDraft()
+            workingDraftSaved()
         }
     }
     LaunchedEffect(busy, selected, savingBlockSignature, blocks) {
@@ -347,13 +361,14 @@ fun TeamSchedulePanel(
                 end != saved.third ||
                 lunch
         } else {
-            dayMask != 0 || start != DEFAULT_SCHEDULE_START || end != DEFAULT_SCHEDULE_END || lunch
+            dayMask != 0 || start != baseStart || end != baseEnd || lunch
         }
     } else {
         dayMask != 0 ||
-            start != DEFAULT_SCHEDULE_START ||
-            end != DEFAULT_SCHEDULE_END ||
-            lunch
+            start != baseStart ||
+            end != baseEnd ||
+            lunch != baseLunch ||
+            (lunch && (lunchStart != baseLunchStart || lunchEnd != baseLunchEnd))
     }
     val unsavedBlock = (datePicked && dateValue != today.toString()) || !allDay
     val unsavedChanges = unsavedWorking || unsavedBlock
@@ -478,7 +493,7 @@ fun TeamSchedulePanel(
                     }
                     ScheduleSaveResult.Saved -> {
                         withContext(Dispatchers.Main) {
-                            resetWorkingDraft()
+                            workingDraftSaved()
                         }
                         SCHEDULE_SAVED_MESSAGE
                     }
@@ -751,7 +766,7 @@ fun TeamSchedulePanel(
                                     )
                                 }
                                 withContext(Dispatchers.Main) {
-                                    resetWorkingDraft()
+                                    workingDraftSaved()
                                 }
                                 SCHEDULE_SAVED_MESSAGE
                             }
