@@ -3414,14 +3414,14 @@ class LocalDataTransferTest {
             ),
         )
         assertTrue(db.dao().messagingBinding(chat1)!!.blocked)
-        db.dao().insertEvent(InboundEventEntity(juntoEventKey(mLaura, chat1), t0 + 1_000L))
+        db.dao().insertEvent(InboundEventEntity(juntoEventKey(mLaura, chat1), t0))
 
         // Exporta e restaura em banco limpo: junto: volta com o marcador.
         val exported = LocalDataTransfer(db, now = { t0 + 2_000L }).exportJson()
         val restoreTransfer = LocalDataTransfer(db, now = { t0 + 3_000L })
         restoreTransfer.erase()
         restoreTransfer.restoreJson(exported)
-        assertEquals(t0 + 1_000L, db.dao().inboundEventAt(juntoEventKey(mLaura, chat1)))
+        assertEquals(t0, db.dao().inboundEventAt(juntoEventKey(mLaura, chat1)))
         assertEquals(1, db.dao().inboundEventCount(variosEventKey(mLaura)))
 
         // Após a restauração, desbloquear à mão solta a conversa E apaga o marcador, liberando o 2º número.

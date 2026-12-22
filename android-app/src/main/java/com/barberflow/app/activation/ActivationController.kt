@@ -62,8 +62,11 @@ private val ACTIVATION_CLOCK: Instant = Instant.parse("9999-01-01T00:00:00Z")
 private val REVIEW_MAX_DURATION: Duration = Duration.ofDays(DeviceCode.REVIEW_MAX_DAYS.toLong())
 /** Até quanto o relógio pode adiantar de uma vez sem desconfiança: erro desse tamanho custa no máximo um dia do plano. */
 private const val JUMP_LIMIT_MS = 24 * 60 * 60 * 1000L
-/** Quanto tempo um salto maior tem de ficar de pé para valer. */
-private const val JUMP_CONFIRM_MS = 60 * 60 * 1000L
+/**
+ * Quanto tempo um salto maior tem de ficar de pé para valer. Mais que uma tarde com a data adiantada de propósito (jogo, teste) e
+ * menos que um dia: há celular que encerra o app todo dia, e nele o relógio visto pararia de andar.
+ */
+private const val JUMP_CONFIRM_MS = 6 * 60 * 60 * 1000L
 /** Folga entre a hora do celular e o tempo desde que ele ligou (acertos automáticos de segundos). */
 private const val JUMP_DRIFT_MS = 2 * 60 * 1000L
 
@@ -160,9 +163,9 @@ class ActivationController internal constructor(
     private val deviceId: () -> UUID?,
     private val clockStore: ActivationClockStore,
     private val acceptReviewCode: Boolean = false,
-    private val clock: () -> Instant = Instant::now,
     /** Milissegundos desde que o celular ligou (não muda com o ajuste da hora). Sem ele, todo instante é aceito na hora. */
     private val uptime: (() -> Long)? = null,
+    private val clock: () -> Instant = Instant::now,
 ) {
     constructor(store: ActivationStore, verifier: LicenseVerifier, deviceId: () -> UUID?) :
         this(store, verifier, deviceId, MemoryActivationClockStore(), acceptReviewCode = false, clock = Instant::now)

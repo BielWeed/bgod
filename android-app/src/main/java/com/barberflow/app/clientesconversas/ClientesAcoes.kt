@@ -260,8 +260,12 @@ class ClientesAcoes(
             if (!isContactPreBlock(marcador) || contactNameKey(marcador.displayLabel) !in chavesDasConversas) continue
             val dono = marcador.clientId?.let { dao.client(it) }
             if (dono != null && !dono.ehProvisorioDoRobo()) continue
+            // Até a 0.5.48 a marca também nascia quando só o nome casava, com a hora da mensagem: mais nova que o pedido dos contatos.
+            // Essa não prova nada; a da importação nunca passa da hora do pedido.
+            val pedidoEm = dao.inboundEventAt(marcadoEventKey(marcador.conversationId)) ?: Long.MAX_VALUE
             val daMesmaPessoa = linhas.any {
-                !isContactPreBlock(it) && dao.inboundEventCount(juntoEventKey(marcador.conversationId, it.conversationId)) > 0
+                val juntoEm = if (isContactPreBlock(it)) null else dao.inboundEventAt(juntoEventKey(marcador.conversationId, it.conversationId))
+                juntoEm != null && juntoEm <= pedidoEm
             }
             if (!daMesmaPessoa) ficam += marcador.conversationId
         }

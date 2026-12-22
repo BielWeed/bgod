@@ -463,22 +463,22 @@ class ActivationPaidTest {
         val real = now
 
         now = Instant.parse("2027-01-01T00:00:00Z")
-        repeat(20) {
+        repeat(30) {
             assertFalse("com a data errada o plano aparece vencido", c.view().automationAllowed)
-            pass(Duration.ofMinutes(1))
+            pass(Duration.ofMinutes(10))
             c.checkpointClock()
         }
-        now = real.plus(Duration.ofMinutes(20))
+        now = real.plus(Duration.ofHours(5))
         assertTrue("data corrigida: o plano pago volta", c.view().automationAllowed)
         c.checkpointClock()
-        assertTrue(clockStore.value!!.isBefore(real.plus(Duration.ofHours(1))))
+        assertEquals("a data errada não foi gravada", now, clockStore.value)
 
         // E continua valendo depois de o processo reiniciar, inclusive se foi ele que abriu com a data errada.
         now = Instant.parse("2027-01-01T00:00:00Z")
         val restarted = phone(store, clockStore)
         restarted.initialize()
         assertFalse(restarted.view().automationAllowed)
-        now = real.plus(Duration.ofMinutes(30))
+        now = real.plus(Duration.ofHours(6))
         assertTrue(restarted.view().automationAllowed)
     }
 
@@ -490,7 +490,7 @@ class ActivationPaidTest {
         c.activate(paid(days = 30))
         // Celular guardado por 31 dias: o plano venceu de verdade.
         pass(Duration.ofDays(31))
-        repeat(7) {
+        repeat(37) {
             assertFalse(c.view().automationAllowed)
             c.checkpointClock()
             pass(Duration.ofMinutes(10))
