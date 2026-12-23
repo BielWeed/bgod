@@ -27,12 +27,24 @@ typealias ConversationBinding = com.barberflow.app.data.MessagingBindingEntity
 /** Pausa por conversa (fala do dono ou limite/anti-loop) expira sozinha 1 hora depois. */
 internal const val PAUSE_AUTO_RESUME_MS = OperationalEventAge.OWN_OBSERVABLE_MS
 
+/** Verdadeiro quando o robô desistiu na 3ª mensagem não entendida (espera em HUMAN de 1 hora, com `paused = false`). */
+internal fun isLoopBreakerHumanWait(
+    binding: ConversationBinding,
+    session: ConversationSessionEntity?,
+): Boolean =
+    !binding.paused &&
+        binding.pausedAt > 0L &&
+        binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT &&
+        session?.step == "HUMAN"
+
 /** Verdadeiro quando o pedido de barbeiro ainda sem resposta foi pausado por limite (nunca expira sozinho). */
 internal fun isUnansweredHumanLimitPause(
     binding: ConversationBinding,
     session: ConversationSessionEntity?,
 ): Boolean =
-    session?.step == "HUMAN" && binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT
+    binding.paused &&
+        session?.step == "HUMAN" &&
+        binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT
 
 /** Verdadeiro quando a pausa desta conversa já passou de 1 hora e pode voltar sozinha ao robô (`pausedAt = 0` ou pedido de barbeiro sem resposta pausado por limite nunca expiram). */
 internal fun pauseExpired(
@@ -40,11 +52,10 @@ internal fun pauseExpired(
     now: Long,
     session: ConversationSessionEntity? = null,
 ): Boolean =
-    binding.paused &&
-        !binding.blocked &&
-        binding.pausedAt > 0 &&
-        !isUnansweredHumanLimitPause(binding, session) &&
-        now - binding.pausedAt >= PAUSE_AUTO_RESUME_MS
+    !binding.blocked &&
+        binding.pausedAt > 0L &&
+        now - binding.pausedAt >= PAUSE_AUTO_RESUME_MS &&
+        ((binding.paused && !isUnansweredHumanLimitPause(binding, session)) || isLoopBreakerHumanWait(binding, session))
 
 internal const val CLIENT_LINKED_ELSEWHERE_MESSAGE =
     "Esse cliente já tem outra conversa ligada a ele, e o robô não assume duas: uma pessoa veria o horário da outra. Abra o cliente, toque em Corrigir e em \"Separar de …\" na conversa que não é dele."
@@ -210,6 +221,9 @@ class ConversationBindings(
         val expiredPause = pauseExpired(current, now, session)
         val activePause = current.paused && !expiredPause
         val keepPaused = activePause || (!expiredPause && (session?.paused == true || session?.step == "HUMAN"))
+        // A parada da 3ª mensagem não entendida leva a hora dela junto: a sessão HUMAN é apagada aqui, e sem a hora nunca voltaria.
+        val keepReturnHour = (activePause && !unansweredHumanLimit) ||
+            (!expiredPause && isLoopBreakerHumanWait(current, session))
         // Lê confirmações PENDING e o cliente anterior na mesma transação, antes de cancelar a fila e trocar o vínculo.
         val pendingConfirmations = dao.pendingConfirmations(id)
         val previousClientId = current.clientId ?: session?.clientId
@@ -221,7 +235,7 @@ class ConversationBindings(
                 clientId = clientId,
                 paused = keepPaused,
                 invalidStreak = 0,
-                pausedAt = if (activePause && !unansweredHumanLimit) current.pausedAt else 0L,
+                pausedAt = if (keepReturnHour) current.pausedAt else 0L,
                 automationSince = nextGeneration(current.automationSince, now),
                 lastProcessedAt = current.lastProcessedAt.coerceAtMost(now),
             ),
@@ -242,8 +256,11 @@ class ConversationBindings(
             0
         }
         // Limite (needsAttention) com pedido de barbeiro ainda sem resposta (vínculo não pausado + HUMAN, ou já em pausa por limite + HUMAN) nunca volta sozinho.
+        // Quando a sessão HUMAN veio da 3ª mensagem não entendida (isLoopBreakerHumanWait), a pausa por limite continua valendo 1 hora e não vira pedido sem prazo.
         val session = if (needsAttention) db.dao().conversation(id) else null
+        val loopBreakerWait = needsAttention && isLoopBreakerHumanWait(current, session)
         val waitingUnanswered = needsAttention &&
+            !loopBreakerWait &&
             session?.step == "HUMAN" &&
             (!current.paused || isUnansweredHumanLimitPause(current, session))
         val pausedAt = when {
@@ -253,6 +270,10 @@ class ConversationBindings(
         }
         db.dao().saveMessagingBinding(current.copy(paused = true, invalidStreak = nextStreak, pausedAt = pausedAt))
         db.dao().cancelPendingOutbox(id)
+        if (loopBreakerWait) {
+            db.dao().deleteConversation(id)
+            db.menus().delete(id)
+        }
         true
     }
     private data class ResumeOutcome(
@@ -340,14 +361,15 @@ class ConversationBindings(
         if (binding.blocked || now < 0L) return null
         val futureAutomation = binding.automationSince - now > FUTURE_GENERATION_TOLERANCE_MS
         val futureProcessed = binding.lastProcessedAt - now > FUTURE_GENERATION_TOLERANCE_MS
-        val candidateFuturePausedAt = binding.paused &&
+        val candidateFuturePausedAt = (binding.paused || binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT) &&
             binding.pausedAt > 0L &&
             binding.pausedAt - now > FUTURE_GENERATION_TOLERANCE_MS
         if (!futureAutomation && !futureProcessed && !candidateFuturePausedAt) return null
         return db.withTransaction {
+            val session = if (candidateFuturePausedAt) db.dao().conversation(binding.conversationId) else null
             val futurePausedAt = candidateFuturePausedAt && (
-                binding.invalidStreak < OperationalMessageProcessor.LOOP_BREAKER_LIMIT ||
-                    !isUnansweredHumanLimitPause(binding, db.dao().conversation(binding.conversationId))
+                (binding.paused && !isUnansweredHumanLimitPause(binding, session)) ||
+                    isLoopBreakerHumanWait(binding, session)
                 )
             if (!futureAutomation && !futureProcessed && !futurePausedAt) return@withTransaction null
             val pulled = pulledBackClockMark(now)
