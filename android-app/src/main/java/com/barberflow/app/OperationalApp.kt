@@ -233,6 +233,14 @@ internal fun OperationalApp(
     var nav by rememberSaveable(stateSaver = AppNavigationState.Saver) {
         mutableStateOf(initialState ?: AppNavigationState(showOnboarding = !onboardingPreferences.getBoolean("completed", false)))
     }
+    // Sobrevive à recriação (e a erro temporário de leitura) para atender cada aviso uma vez só.
+    var handledOpenUpdatesRequest by rememberSaveable { mutableIntStateOf(0) }
+    var handledOpenActivationRequest by rememberSaveable { mutableIntStateOf(0) }
+    var handledOpenRoboGuiaRequest by rememberSaveable { mutableIntStateOf(0) }
+    var handledOpenBateriaRequest by rememberSaveable { mutableIntStateOf(0) }
+    var handledOpenTabRequest by rememberSaveable { mutableIntStateOf(0) }
+    // Se a notificação chegou durante uma gravação, preserva o aviso de erro/atenção que nascer dela ao navegar.
+    var deferredNotificationFeedbackSeq by rememberSaveable { mutableIntStateOf(-1) }
     if (dbReadFailed) {
         DatabaseReadErrorScreen(onRetry = { dbReadFailed = false; dbRetry += 1 })
         return
@@ -343,13 +351,6 @@ internal fun OperationalApp(
     }
     // Trocar de lugar limpa o aviso da tela anterior (como a troca de aba sempre fez); a orientação inicial fecha dentro do estado.
     val go: (AppNavigationState) -> Unit = { nav = it; clearFeedback() }
-    var handledOpenUpdatesRequest by remember { mutableIntStateOf(0) }
-    var handledOpenActivationRequest by remember { mutableIntStateOf(0) }
-    var handledOpenRoboGuiaRequest by remember { mutableIntStateOf(0) }
-    var handledOpenBateriaRequest by remember { mutableIntStateOf(0) }
-    var handledOpenTabRequest by remember { mutableIntStateOf(0) }
-    // Se a notificação chegou durante uma gravação, preserva o aviso de erro/atenção que nascer dela ao navegar.
-    var deferredNotificationFeedbackSeq by remember { mutableIntStateOf(-1) }
     fun hasPendingOpenRequest(): Boolean =
         openUpdatesRequest > handledOpenUpdatesRequest ||
             openActivationRequest > handledOpenActivationRequest ||
