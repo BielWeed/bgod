@@ -55,12 +55,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -573,12 +574,6 @@ internal fun EncaixeSlotControls(
         aberturas++
         onOpenTimePicker()
     }
-    LaunchedEffect(errorMessage, aberturas) {
-        if (!errorMessage.isNullOrBlank()) {
-            withFrameNanos { }
-            motivoNaTela.bringIntoView()
-        }
-    }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -638,6 +633,11 @@ internal fun EncaixeSlotControls(
             )
         }
         if (!errorMessage.isNullOrBlank()) {
+            // Pedir a rolagem antes de o texto ter lugar na tela não faz nada.
+            var temLugar by remember { mutableStateOf(false) }
+            LaunchedEffect(errorMessage, aberturas, temLugar) {
+                if (temLugar) motivoNaTela.bringIntoView()
+            }
             Text(
                 text = errorMessage,
                 style = MaterialTheme.typography.bodySmall,
@@ -646,6 +646,7 @@ internal fun EncaixeSlotControls(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .bringIntoViewRequester(motivoNaTela)
+                    .onPlaced { temLugar = true }
                     .semantics { liveRegion = LiveRegionMode.Assertive },
             )
         }
