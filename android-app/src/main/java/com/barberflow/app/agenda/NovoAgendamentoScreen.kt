@@ -78,6 +78,7 @@ import com.barberflow.app.barbearia.formatDuplicatePhoneWarning
 import com.barberflow.app.barbearia.formatPhone
 import com.barberflow.app.barbearia.isValidClientPhone
 import com.barberflow.app.barbearia.sortClientsForDisplay
+import com.barberflow.app.clientesconversas.candidatosDeCliente
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.BookingStore
@@ -86,7 +87,9 @@ import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.shell.Destination
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -132,6 +135,9 @@ internal fun NovoAgendamentoScreen(
     var newClientPhoneError by rememberSaveable { mutableStateOf(false) }
     var newClientSaveError by rememberSaveable { mutableStateOf<String?>(null) }
     var duplicateNewClientId by rememberSaveable { mutableStateOf<String?>(null) }
+    // ID do cliente novo mantido entre rotação e repetição de toque; só renova ao salvar ou fechar o diálogo.
+    var pendingNewClientId by rememberSaveable { mutableStateOf(UUID.randomUUID().toString()) }
+    var savingNewClientId by rememberSaveable { mutableStateOf<String?>(null) }
 
     var professionalId by rememberSaveable { mutableStateOf(args.professionalId.orEmpty()) }
     var serviceId by rememberSaveable { mutableStateOf("") }
@@ -146,6 +152,18 @@ internal fun NovoAgendamentoScreen(
     var showTimePicker by rememberSaveable { mutableStateOf(false) }
     var encaixeError by rememberSaveable { mutableStateOf<String?>(null) }
     var reserveError by rememberSaveable { mutableStateOf<String?>(null) }
+    // ID idempotente do novo agendamento: preserva em rotação/segundo toque e muda ao trocar a escolha ou concluir.
+    var pendingAppointmentId by rememberSaveable(
+        clientId,
+        serviceId,
+        professionalId,
+        selectedDateText,
+        selectedTimeText,
+    ) {
+        mutableStateOf(UUID.randomUUID().toString())
+    }
+    // Agendamento que esta tela mandou gravar: se girar no meio, fecha a tela quando ele chegar do banco.
+    var savingAppointmentId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(zone, today, initialDate) {
         val currentSelected = parseIsoDateOrDefault(selectedDateText, initialDate)
         val fellBehindToday = currentSelected.isBefore(today)
@@ -165,6 +183,7 @@ internal fun NovoAgendamentoScreen(
                 selectedTimeText = ""
                 encaixeError = null
                 reserveError = null
+                savingAppointmentId = null
             }
         }
     }
@@ -283,9 +302,42 @@ internal fun NovoAgendamentoScreen(
         }
     }
 
+    LaunchedEffect(data.appointmentsLoaded, host.busy, savingAppointmentId, data.appointments) {
+        val pendingId = savingAppointmentId ?: return@LaunchedEffect
+        if (!data.appointmentsLoaded || host.busy) return@LaunchedEffect
+        if (data.appointments.any { it.id == pendingId }) {
+            savingAppointmentId = null
+            pendingAppointmentId = UUID.randomUUID().toString()
+            reserveError = null
+            onBack()
+        }
+    }
+    LaunchedEffect(data.clientsLoaded, showNewClientDialog, host.busy, savingNewClientId, data.clients) {
+        val pendingId = savingNewClientId ?: return@LaunchedEffect
+        if (!data.clientsLoaded || !showNewClientDialog || host.busy) return@LaunchedEffect
+        if (data.clients.any { it.id == pendingId }) {
+            savingNewClientId = null
+            pendingNewClientId = UUID.randomUUID().toString()
+            clientId = pendingId
+            clientSearch = ""
+            reserveError = null
+            savingAppointmentId = null
+            showNewClientDialog = false
+            newClientName = ""
+            newClientPhone = ""
+            newClientPhoneError = false
+            newClientSaveError = null
+            duplicateNewClientId = null
+        }
+    }
+
     val dayChips = remember(selectedDate, today) { buildBookingDayStrip(selectedDate, today) }
-    val sortedClients = remember(data.clients) { sortClientsForDisplay(data.clients) }
-    val filteredClients = remember(sortedClients, clientSearch) { filterClients(sortedClients, clientSearch) }
+    // A lista de escolha esconde provisórios do robô com conversa (como a aba Clientes); a checagem de telefone repetido olha todos.
+    val allSortedClients = remember(data.clients) { sortClientsForDisplay(data.clients) }
+    val selectableClients = remember(data.clients, data.messagingBindings) {
+        candidatosDeCliente(data.clients, data.messagingBindings)
+    }
+    val filteredClients = remember(selectableClients, clientSearch) { filterClients(selectableClients, clientSearch) }
 
     Column(
         modifier = Modifier
@@ -337,15 +389,17 @@ internal fun NovoAgendamentoScreen(
                 if (selectedClient != null) {
                     SelectedClientCard(
                         client = selectedClient,
+                        enabled = !host.busy,
                         onChangeClient = {
                             clientId = ""
                             clientSearch = ""
                             reserveError = null
+                            savingAppointmentId = null
                         },
                     )
                 } else {
                     ClientPickerSection(
-                        totalClients = data.clients.size,
+                        totalClients = selectableClients.size,
                         filteredClients = filteredClients,
                         searchQuery = clientSearch,
                         showAll = showAllClients,
@@ -356,6 +410,7 @@ internal fun NovoAgendamentoScreen(
                             clientId = picked.id
                             clientSearch = ""
                             reserveError = null
+                            savingAppointmentId = null
                         },
                         onRequestNewClient = {
                             val trimmed = clientSearch.trim()
@@ -374,6 +429,8 @@ internal fun NovoAgendamentoScreen(
                             newClientPhoneError = false
                             newClientSaveError = null
                             duplicateNewClientId = null
+                            savingNewClientId = null
+                            pendingNewClientId = UUID.randomUUID().toString()
                             showNewClientDialog = true
                         },
                     )
@@ -403,6 +460,7 @@ internal fun NovoAgendamentoScreen(
                                     serviceId = service.id
                                     encaixeError = null
                                     reserveError = null
+                                    savingAppointmentId = null
                                     if (selectedProfessional != null && selectedLocalTime != null) {
                                         val nextSlots = bookingFreeSlots(
                                             date = selectedDate,
@@ -461,6 +519,7 @@ internal fun NovoAgendamentoScreen(
                                     professionalId = professional.id
                                     encaixeError = null
                                     reserveError = null
+                                    savingAppointmentId = null
                                     if (selectedService != null && selectedLocalTime != null) {
                                         val nextSlots = bookingFreeSlots(
                                             date = selectedDate,
@@ -509,6 +568,7 @@ internal fun NovoAgendamentoScreen(
                         selectedDateText = picked.toString()
                         encaixeError = null
                         reserveError = null
+                        savingAppointmentId = null
                         if (selectedService != null && selectedProfessional != null && selectedLocalTime != null) {
                             val nextSlots = bookingFreeSlots(
                                 date = picked,
@@ -561,6 +621,7 @@ internal fun NovoAgendamentoScreen(
                                 selectedTimeText = slot.format(TIME_FORMATTER)
                                 encaixeError = null
                                 reserveError = null
+                                savingAppointmentId = null
                             },
                             emptyMessage = "Sem horários livres neste dia. Escolha outra data ou outro profissional.",
                             hideEmptyState = selectedEncaixe != null,
@@ -636,17 +697,21 @@ internal fun NovoAgendamentoScreen(
                         readySlot != null
                     Button(
                         onClick = {
+                            if (host.busy) return@Button
                             val client = selectedClient ?: return@Button
                             val professional = selectedProfessional ?: return@Button
                             val service = selectedService ?: return@Button
                             val slot = readySlot ?: return@Button
                             val date = selectedDate
+                            val apptId = pendingAppointmentId
                             reserveError = null
+                            savingAppointmentId = apptId
                             host.execute {
                                 val startEpochMs = unambiguousEpochMs(date, slot, zone)
                                 val currentNow = agendaNowEpochMs()
                                 if (startEpochMs == null) {
                                     withContext(Dispatchers.Main) {
+                                        if (savingAppointmentId == apptId) savingAppointmentId = null
                                         nowEpochMs = currentNow
                                         selectedTimeText = ""
                                         reserveError = encaixeMensagemErro(EncaixeResultado.ForaDoExpediente)
@@ -654,32 +719,48 @@ internal fun NovoAgendamentoScreen(
                                     ""
                                 } else if (startEpochMs <= currentNow) {
                                     withContext(Dispatchers.Main) {
+                                        if (savingAppointmentId == apptId) savingAppointmentId = null
                                         nowEpochMs = currentNow
                                         selectedTimeText = ""
                                         reserveError = PAST_SLOT_ERROR_MESSAGE
                                     }
                                     ""
                                 } else {
-                                    val saved = BookingStore(db).reserve(
-                                        AppointmentEntity(
-                                            id = UUID.randomUUID().toString(),
-                                            clientId = client.id,
-                                            professionalId = professional.id,
-                                            serviceId = service.id,
-                                            startsAtEpochMs = startEpochMs,
-                                            endsAtEpochMs = startEpochMs + service.durationMinutes * 60_000L,
-                                            status = STATUS_CONFIRMED,
-                                            priceCents = service.priceCents,
-                                        ),
-                                    )
+                                    val saved = try {
+                                        // Sobrevive ao giro enquanto grava; na tela recriada, savingAppointmentId fecha a tela quando chegar.
+                                        withContext(NonCancellable) {
+                                            BookingStore(db).reserve(
+                                                AppointmentEntity(
+                                                    id = apptId,
+                                                    clientId = client.id,
+                                                    professionalId = professional.id,
+                                                    serviceId = service.id,
+                                                    startsAtEpochMs = startEpochMs,
+                                                    endsAtEpochMs = startEpochMs + service.durationMinutes * 60_000L,
+                                                    status = STATUS_CONFIRMED,
+                                                    priceCents = service.priceCents,
+                                                ),
+                                            )
+                                        }
+                                    } catch (error: Exception) {
+                                        if (error !is CancellationException) {
+                                            withContext(Dispatchers.Main) {
+                                                if (savingAppointmentId == apptId) savingAppointmentId = null
+                                            }
+                                        }
+                                        throw error
+                                    }
                                     if (saved) {
                                         withContext(Dispatchers.Main) {
+                                            savingAppointmentId = null
+                                            pendingAppointmentId = UUID.randomUUID().toString()
                                             reserveError = null
                                             onBack()
                                         }
                                         "Agendamento salvo."
                                     } else {
                                         withContext(Dispatchers.Main) {
+                                            if (savingAppointmentId == apptId) savingAppointmentId = null
                                             reserveError = "Horário indisponível. Confira expediente e conflitos."
                                         }
                                         ""
@@ -720,6 +801,7 @@ internal fun NovoAgendamentoScreen(
                 showDatePicker = false
                 encaixeError = null
                 reserveError = null
+                savingAppointmentId = null
                 if (selectedService != null && selectedProfessional != null && selectedLocalTime != null) {
                     val nextSlots = bookingFreeSlots(
                         date = picked,
@@ -788,6 +870,7 @@ internal fun NovoAgendamentoScreen(
                 if (resultado == EncaixeResultado.Ok) {
                     selectedTimeText = picked.format(TIME_FORMATTER)
                     encaixeError = null
+                    savingAppointmentId = null
                 } else {
                     encaixeError = encaixeMensagemErro(resultado)
                 }
@@ -796,8 +879,9 @@ internal fun NovoAgendamentoScreen(
     }
 
     if (showNewClientDialog) {
-        val duplicateNewClient = duplicateNewClientId?.let { id -> sortedClients.find { it.id == id } }
+        val duplicateNewClient = duplicateNewClientId?.let { id -> allSortedClients.find { it.id == id } }
         fun saveNewClient() {
+            if (host.busy) return
             val trimmedName = newClientName.trim()
             val trimmedPhone = newClientPhone.trim()
             newClientSaveError = null
@@ -807,15 +891,25 @@ internal fun NovoAgendamentoScreen(
                 return
             }
             newClientPhoneError = false
+            val createdId = pendingNewClientId
+            savingNewClientId = createdId
             host.execute {
-                runInsideOverlay(onError = { newClientSaveError = it }) {
+                runInsideOverlay(onError = {
+                    if (savingNewClientId == createdId) savingNewClientId = null
+                    newClientSaveError = it
+                }) {
                     require(trimmedName.isNotBlank())
-                    val createdId = UUID.randomUUID().toString()
-                    db.dao().saveClient(ClientEntity(createdId, trimmedName, trimmedPhone))
+                    // Sobrevive ao giro enquanto grava; na tela recriada, savingNewClientId fecha o diálogo e seleciona o cliente.
+                    withContext(NonCancellable) {
+                        db.dao().saveClient(ClientEntity(createdId, trimmedName, trimmedPhone))
+                    }
                     withContext(Dispatchers.Main) {
+                        savingNewClientId = null
+                        pendingNewClientId = UUID.randomUUID().toString()
                         clientId = createdId
                         clientSearch = ""
                         reserveError = null
+                        savingAppointmentId = null
                         showNewClientDialog = false
                         newClientName = ""
                         newClientPhone = ""
@@ -834,6 +928,8 @@ internal fun NovoAgendamentoScreen(
                     newClientPhoneError = false
                     newClientSaveError = null
                     duplicateNewClientId = null
+                    savingNewClientId = null
+                    pendingNewClientId = UUID.randomUUID().toString()
                 }
             },
             title = { Text("Novo cliente") },
@@ -845,6 +941,7 @@ internal fun NovoAgendamentoScreen(
                     OutlinedTextField(
                         value = newClientName,
                         onValueChange = {
+                            savingNewClientId = null
                             newClientName = it
                             newClientSaveError = null
                         },
@@ -859,6 +956,7 @@ internal fun NovoAgendamentoScreen(
                     OutlinedTextField(
                         value = newClientPhone,
                         onValueChange = {
+                            savingNewClientId = null
                             newClientPhone = it
                             duplicateNewClientId = null
                             if (newClientPhoneError && isValidClientPhone(it)) newClientPhoneError = false
@@ -916,12 +1014,15 @@ internal fun NovoAgendamentoScreen(
                                         clientId = duplicateNewClient.id
                                         clientSearch = ""
                                         reserveError = null
+                                        savingAppointmentId = null
                                         showNewClientDialog = false
                                         newClientName = ""
                                         newClientPhone = ""
                                         newClientPhoneError = false
                                         newClientSaveError = null
                                         duplicateNewClientId = null
+                                        savingNewClientId = null
+                                        pendingNewClientId = UUID.randomUUID().toString()
                                     },
                                     shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -957,7 +1058,7 @@ internal fun NovoAgendamentoScreen(
                                 return@TextButton
                             }
                             newClientPhoneError = false
-                            val duplicate = findDuplicateClientByPhone(trimmedPhone, sortedClients)
+                            val duplicate = findDuplicateClientByPhone(trimmedPhone, allSortedClients)
                             if (duplicate != null) {
                                 duplicateNewClientId = duplicate.id
                             } else {
@@ -975,6 +1076,8 @@ internal fun NovoAgendamentoScreen(
                         newClientPhoneError = false
                         newClientSaveError = null
                         duplicateNewClientId = null
+                        savingNewClientId = null
+                        pendingNewClientId = UUID.randomUUID().toString()
                     },
                 ) { Text("Cancelar") }
             },
@@ -985,6 +1088,7 @@ internal fun NovoAgendamentoScreen(
 @Composable
 private fun SelectedClientCard(
     client: ClientEntity,
+    enabled: Boolean,
     onChangeClient: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1040,12 +1144,13 @@ private fun SelectedClientCard(
                 }
             }
             TextButton(
-                onClick = onChangeClient,
+                onClick = { if (enabled) onChangeClient() },
+                enabled = enabled,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary),
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text(
                     text = "Trocar",
-                    color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
                     softWrap = false,
                 )
@@ -1082,7 +1187,10 @@ private fun ClientPickerSection(
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = if (searchQuery.isNotEmpty()) {
                     {
-                        IconButton(onClick = { onSearchChange("") }) {
+                        IconButton(
+                            onClick = { if (enabled) onSearchChange("") },
+                            enabled = enabled,
+                        ) {
                             Icon(Icons.Outlined.Close, contentDescription = "Limpar busca")
                         }
                     }
@@ -1162,14 +1270,15 @@ private fun ClientPickerSection(
                     if (visibleClients.size < filteredClients.size) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         TextButton(
-                            onClick = onToggleShowAll,
+                            onClick = { if (enabled) onToggleShowAll() },
+                            enabled = enabled,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp),
                         ) {
                             Text(
                                 text = "Ver todos (${filteredClients.size})",
-                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }
