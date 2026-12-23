@@ -467,7 +467,7 @@ class AvisosDoRoboScreenTest : ShellHarness() {
         semServico.doesNotShow("Robô respondendo no WhatsApp")
         assertFalse("o aviso não pode desligar o robô", MessagingSettings(context).paused)
         semServico.click("Sem nenhum serviço ativo, o robô não consegue marcar horário.")
-        semServico.shows("Serviços e equipe", "Barbearia", "Degradê")
+        semServico.shows("SERVIÇOS E EQUIPE", "Barbearia", "Degradê")
 
         // 2) Com serviço ativo, mas sem profissional ativo.
         runBlocking {
@@ -478,7 +478,7 @@ class AvisosDoRoboScreenTest : ShellHarness() {
         semProfissional.shows("Sem nenhum profissional ativo, o robô não consegue marcar horário.", "Arrumar")
         semProfissional.doesNotShow("Robô respondendo no WhatsApp")
         semProfissional.click("Sem nenhum profissional ativo, o robô não consegue marcar horário.")
-        semProfissional.shows("Serviços e equipe", "Barbearia", "Danilo")
+        semProfissional.shows("SERVIÇOS E EQUIPE", "Barbearia", "Danilo")
 
         // 3) Com serviço e profissional ativos, mas sem jornada.
         runBlocking {
@@ -489,7 +489,7 @@ class AvisosDoRoboScreenTest : ShellHarness() {
         semJornada.shows("Sem nenhum horário na jornada, o robô não consegue marcar horário.", "Arrumar")
         semJornada.doesNotShow("Robô respondendo no WhatsApp")
         semJornada.click("Sem nenhum horário na jornada, o robô não consegue marcar horário.")
-        semJornada.shows("Serviços e equipe", "Barbearia", "Danilo")
+        semJornada.shows("SERVIÇOS E EQUIPE", "Barbearia", "Danilo")
 
         // 4) Quando a jornada volta, a faixa volta para "Robô respondendo no WhatsApp".
         runBlocking {
