@@ -4316,14 +4316,14 @@ class ContatosImportacaoTest {
         assertEquals("conversa casada pelo telefone recebe junto:", 1, runBlocking { dao.inboundEventCount(juntoEventKey(mDanilo, chatDaniloTel)) })
         assertEquals("homônimo casado só pelo nome não recebe junto:", 0, runBlocking { dao.inboundEventCount(juntoEventKey(mDanilo, chatDaniloHom)) })
 
-        // 3. Caso que tem de continuar igual: 1 número só + única conversa com aquele nome na barbearia, já bloqueados juntos.
+        // 3. Caso que tem de continuar igual: 1 número só, marcador antigo e a única conversa com aquele nome na barbearia.
         relogio += 5_000L
         val chatSergio = "wa:" + "c4".repeat(32)
         val sergioUm = contato("k-sergio-1", "Sérgio", "(34) 99160-1001")
         val mSergio = preBlockId(sergioUm.chave)
         runBlocking {
             dao.saveMessagingBinding(marcador(mSergio, "Sérgio"))
-            dao.saveMessagingBinding(conversa(chatSergio, "Sérgio", bloqueada = true))
+            dao.saveMessagingBinding(conversa(chatSergio, "Sérgio"))
         }
         fonte.leitura = lidos(listOf(sergioUm))
         recibo(runBlocking { imp.gravar(daTela(listOf(sergioUm), cliqueBloquear(sergioUm))) })
