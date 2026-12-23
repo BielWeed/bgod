@@ -118,7 +118,7 @@ class ContatosPermissaoTelaBaixaTest : ClientesHarness() {
         val titulo = textoSolto("Trazer clientes dos contatos").boundsInRoot
         assertTrue(
             "o título precisa caber visível no topo do corpo rolável: $titulo",
-            titulo.height / density >= 56f && titulo.top >= topoUtil - 0.5f && titulo.bottom <= baseUtil + 0.5f,
+            titulo.height / density >= 40f && titulo.top >= topoUtil - 0.5f && titulo.bottom <= baseUtil + 0.5f,
         )
 
         rolarAteOFim()

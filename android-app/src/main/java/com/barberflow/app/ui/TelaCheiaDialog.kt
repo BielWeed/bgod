@@ -63,19 +63,11 @@ fun TelaCheiaDialog(
 }
 
 /**
- * Pede à janela do Dialog o modo de teclado desde o Android 12 e, a partir do Android 15, a tela inteira sem se encaixar
- * entre as barras do sistema e a cor dos ícones das barras. Pode rodar várias vezes (a janela só é atualizada se faltar algo).
+ * Pede à janela do Dialog a tela inteira, sem se encaixar entre as barras do sistema, e acerta a cor dos ícones das barras.
+ * Só do Android 15 em diante: antes disso o Dialog já ficava certo e não se mexe no que funciona. Pode rodar várias vezes
+ * (a janela só é atualizada se faltar algo).
  */
 internal fun Window.prepararTelaCheia(iconesEscurosNaBarraDeStatus: Boolean) {
-    // O Compose 1.7.6 não diz à janela do Dialog como tratar o teclado (Android 12+); sem isto o `imePadding` pode não
-    // receber o inset e o sistema empurra a janela para cima.
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        @Suppress("DEPRECATION")
-        val ajuste = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-        if (attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST != ajuste) {
-            setSoftInputMode((attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE) or ajuste)
-        }
-    }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return
     @Suppress("DEPRECATION")
     val pedido = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR
@@ -93,6 +85,10 @@ internal fun Window.prepararTelaCheia(iconesEscurosNaBarraDeStatus: Boolean) {
     if (attributes.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS) {
         attributes = attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS }
     }
+    // O Compose 1.7.6 não diz à janela do Dialog como tratar o teclado (Android 12+); sem isto o `imePadding` pode não
+    // receber o inset e o sistema empurra a janela para cima.
+    @Suppress("DEPRECATION")
+    setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     val controle = WindowCompat.getInsetsController(this, decorView)
     controle.isAppearanceLightStatusBars = iconesEscurosNaBarraDeStatus
     controle.isAppearanceLightNavigationBars = true
