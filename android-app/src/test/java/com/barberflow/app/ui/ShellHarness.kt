@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -25,6 +26,8 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ProfessionalEntity
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
@@ -95,6 +98,7 @@ abstract class ShellHarness {
 
     @Before fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        preparaTrava(context)
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         // Abre o banco já, na thread do teste: o Room abre sob demanda na primeira consulta, e um teste que termina
         // antes disso (só lê a primeira composição) fechava o banco enquanto outra thread ainda o abria. Resultado:
@@ -111,6 +115,7 @@ abstract class ShellHarness {
         ShellTestActivity.database = null
         ShellTestActivity.fontScale = null
         db.close()
+        confereTrava()
     }
 
     protected fun finishOnboarding(done: Boolean) {
@@ -196,3 +201,21 @@ abstract class ShellHarness {
         return launch(state)
     }
 }
+
+@Volatile private var travaVenceu = false
+
+/**
+ * Com a gravação em curso, o indicador de progresso anima sem fim e o `idleFor` do Robolectric só volta quando a trava
+ * vence: o teste "girar durante a gravação" passava com a gravação já terminada. Sem animação, o controle volta na hora.
+ */
+internal fun preparaTrava(context: Context) {
+    travaVenceu = false
+    Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+}
+
+/** Segura o banco até o teste soltar. Se vencer sozinha, [confereTrava] reprova: nada foi testado durante a gravação. */
+internal fun CountDownLatch.segura() {
+    if (!await(20, TimeUnit.SECONDS)) travaVenceu = true
+}
+
+internal fun confereTrava() = check(!travaVenceu) { "A trava do banco venceu sozinha: o teste não agiu durante a gravação." }
