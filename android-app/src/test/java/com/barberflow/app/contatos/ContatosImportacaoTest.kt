@@ -975,6 +975,54 @@ class ContatosImportacaoTest {
     // ------------------------------------------------------------------ Bloquear
 
     @Test
+    fun `blocking a contact whose name belongs to a client with another phone also blocks the chosen person before writing`() {
+        runBlocking {
+            dao.saveClient(cliente("c-marcos", "Marcos Silva", "(34) 99555-1010"))
+            dao.saveMessagingBinding(conversa("wa:marcos", "Marcos Silva", "c-marcos"))
+        }
+        val marcos = contato("k-marcos", "Marcos Silva", "(34) 98888-7777")
+        val id = preBlockId("k-marcos")
+        fonte.leitura = lidos(listOf(marcos))
+
+        val primeiro = recibo(gravar(daTela(listOf(marcos), cliqueBloquear(marcos))))
+
+        // O telefone do cadastro pode estar velho: a conversa continua bloqueada, como sempre.
+        assertTrue(runBlocking { dao.messagingBinding("wa:marcos") }!!.blocked)
+        // E a pessoa escolhida, que pode ser outra, tem o próprio bloqueio.
+        assertTrue(runBlocking { dao.messagingBinding(id) }!!.blocked)
+        assertEquals("um número só", 0, runBlocking { dao.inboundEventCount(variosEventKey(id)) })
+        assertEquals("nada prova que são a mesma pessoa", 0, runBlocking { dao.inboundEventCount(juntoEventKey(id, "wa:marcos")) })
+        assertEquals(listOf(LinhaImportacao.Bloqueado("Marcos Silva", jaEstava = false)), primeiro.linhas)
+
+        desfazer(primeiro)
+        assertFalse(runBlocking { dao.messagingBinding("wa:marcos") }!!.blocked)
+        assertNull(runBlocking { dao.messagingBinding(id) })
+
+        // Desbloquear à mão a conversa que já existia não solta a pessoa escolhida nos contatos.
+        gravar(daTela(listOf(marcos), cliqueBloquear(marcos)))
+        runBlocking { ClientesAcoes(db).desbloquear(listOf("wa:marcos", id), agora + 1L) }
+        assertFalse(runBlocking { dao.messagingBinding("wa:marcos") }!!.blocked)
+        assertTrue(runBlocking { dao.messagingBinding(id) }!!.blocked)
+    }
+
+    @Test
+    fun `blocking by name leaves no extra marker when the client phone is the contact one or is unknown`() {
+        for ((sufixo, telefone) in listOf("igual" to "34988887777", "vazio" to "")) {
+            runBlocking {
+                dao.saveClient(cliente("c-$sufixo", "Marcos $sufixo", telefone, confirmado = false))
+                dao.saveMessagingBinding(conversa("wa:$sufixo", "Marcos $sufixo", "c-$sufixo"))
+            }
+            val marcos = contato("k-$sufixo", "Marcos $sufixo", "(34) 98888-7777")
+            fonte.leitura = lidos(listOf(marcos))
+
+            gravar(daTela(listOf(marcos), cliqueBloquear(marcos)))
+
+            assertTrue(sufixo, runBlocking { dao.messagingBinding("wa:$sufixo") }!!.blocked)
+            assertNull(sufixo, runBlocking { dao.messagingBinding(preBlockId("k-$sufixo")) })
+        }
+    }
+
+    @Test
     fun `block closes every conversation that has the name, each with its photo`() {
         runBlocking {
             dao.saveMessagingBinding(conversa("wa:gelo-1", "Distribuidora Gelo"))

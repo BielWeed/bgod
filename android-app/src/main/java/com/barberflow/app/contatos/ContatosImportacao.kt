@@ -794,27 +794,30 @@ internal class ContatosImportacao(
         /**
          * Quantos números distintos do contato ficaram sem conversa alcançada em [alcancadas]. Conversas com rótulo de
          * telefone cobrem os números a que correspondem; conversas pelo nome cobrem até a própria quantidade (não se sabe
-         * de qual número vieram). Acima de 1, o marcador ganha a marca `varios:` para continuar valendo para os outros números.
+         * de qual número vieram), menos as de cliente com outro telefone ([cadastroDeOutroTelefone]): essas continuam bloqueadas, mas
+         * podem ser de outra pessoa com o mesmo nome, e a escolhida ficaria sem bloqueio nenhum.
+         * Acima de 1, o marcador ganha a marca `varios:` para continuar valendo para os outros números.
          */
-        private fun numerosSemConversaAlcancada(
+        private suspend fun numerosSemConversaAlcancada(
             contato: ContatoCelular,
             alcancadas: List<MessagingBindingEntity>,
         ): Int {
             val distintos = numerosDistintos(contato)
-            if (distintos.size <= 1) return 0
-            val numerosAlcancados = if (conversasPorTelefone.isEmpty()) {
-                emptyList()
-            } else {
-                val idsAlcancados = alcancadas.mapTo(HashSet()) { it.conversationId }
-                conversasPorTelefone.mapNotNull { (conversa, numero) ->
-                    numero.takeIf { conversa.conversationId in idsAlcancados }
-                }
-            }
+            val idsAlcancados = alcancadas.mapTo(HashSet()) { it.conversationId }
+            val comTelefone = conversasPorTelefone.filter { (conversa, _) -> conversa.conversationId in idsAlcancados }
+            val idsComTelefone = comTelefone.mapTo(HashSet()) { (conversa, _) -> conversa.conversationId }
+            val numerosAlcancados = comTelefone.map { (_, numero) -> numero }
             val semTelefoneAlcancado = distintos.count { numero ->
                 numerosAlcancados.none { alcancado -> mesmoTelefoneSemDuvidaDeDdd(numero, alcancado) }
             }
-            val peloNome = alcancadas.size - numerosAlcancados.size
+            val peloNome = alcancadas.count { it.conversationId !in idsComTelefone && !cadastroDeOutroTelefone(it, contato) }
             return (semTelefoneAlcancado - peloNome).coerceAtLeast(0)
+        }
+
+        /** O cliente da [conversa] tem telefone, e nenhum número do [contato] é ele. Não prova outra pessoa: o do cadastro pode estar velho. */
+        private suspend fun cadastroDeOutroTelefone(conversa: MessagingBindingEntity, contato: ContatoCelular): Boolean {
+            val telefone = conversa.clientId?.let { dao.client(it) }?.phone.orEmpty()
+            return telefone.isNotBlank() && contato.numeros.none { mesmoTelefone(it, NumeroContato(telefone, null, 0, null)) }
         }
 
         /**
@@ -870,9 +873,7 @@ internal class ContatosImportacao(
             if (clientes.contactPreBlocks().any { it.conversationId != marcadorId && contactNameKey(it.displayLabel) in chaves }) {
                 return emptyList()
             }
-            val telefone = unica.clientId?.let { dao.client(it) }?.phone.orEmpty()
-            val deOutro = telefone.isNotBlank() && contato.numeros.none { mesmoTelefone(it, NumeroContato(telefone, null, 0, null)) }
-            return if (deOutro) emptyList() else listOf(unica)
+            return if (cadastroDeOutroTelefone(unica, contato)) emptyList() else listOf(unica)
         }
 
         /**
