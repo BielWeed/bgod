@@ -51,6 +51,8 @@ jobs:
           chmod +x scripts/*.sh
           test ! -f gradlew || chmod +x gradlew
           test ! -f android-app/gradlew || chmod +x android-app/gradlew
+      - name: Resolver os plugins do Gradle (com repeticao)
+        run: bash scripts/plugins-ci.sh
       - name: Unit tests (fatia ${{ matrix.shard }} de ${{ strategy.job-total }})
         run: |
           # Memoria do runner e os 3 processos que mais usam RAM, a cada minuto (sem JVM extra).
@@ -90,6 +92,8 @@ jobs:
           chmod +x scripts/*.sh
           test ! -f gradlew || chmod +x gradlew
           test ! -f android-app/gradlew || chmod +x android-app/gradlew
+      - name: Resolver os plugins do Gradle (com repeticao)
+        run: bash scripts/plugins-ci.sh
       - name: Unit tests (classes de desenho nativo, um processo por classe)
         run: |
           # Memoria do runner e os 3 processos que mais usam RAM, a cada minuto (sem JVM extra).
@@ -185,6 +189,8 @@ jobs:
           chmod +x scripts/*.sh
           test ! -f gradlew || chmod +x gradlew
           test ! -f android-app/gradlew || chmod +x android-app/gradlew
+      - name: Resolver os plugins do Gradle (com repeticao)
+        run: bash scripts/plugins-ci.sh
       - name: Other modules tests, contract tests, lint, and debug APK
         run: |
           # Memoria do runner e os 3 processos que mais usam RAM, a cada minuto (sem JVM extra).
@@ -223,6 +229,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Baixar as imagens do Robolectric (com repeticao)
         run: bash scripts/robolectric-ci.sh
+      - name: Resolver os plugins do Gradle (com repeticao)
+        run: |
+          chmod +x gradlew
+          bash scripts/plugins-ci.sh
       - name: Play build, distribution tests and lint
         # So os testes escritos para as duas distribuicoes: os do atualizador e do religar por WRITE_SECURE_SETTINGS
         # descrevem o APK de venda (na Play eles nao existem) e rodam nos jobs android-tests (fatias) e android-tests-nativos.
