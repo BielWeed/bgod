@@ -71,8 +71,8 @@ internal fun Window.prepararTelaCheia(iconesEscurosNaBarraDeStatus: Boolean) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
         // Android 11 a 14: sem isto o sistema sobe a janela E o `imePadding` sobe o conteúdo, e a tela sobe duas vezes. O tipo
         // fica explícito porque, com ADJUST_RESIZE e nada definido, o sistema junta o teclado a ele: a janela encolhe, o Compose
-        // continua medindo a tela toda e o teclado cobre o campo. Medido no Android 14 (22/12/2026). Do 10 para trás o teclado
-        // não chega ao Compose sem ADJUST_RESIZE, então a tela já sobe uma vez só: não se mexe.
+        // continua medindo a tela toda e o teclado cobre o campo. Medido no Android 14 (22/12/2026). Do 10 para trás esse tipo
+        // não existe e o próprio Compose já pede ADJUST_RESIZE: fica como estava, sem medição com teclado de verdade.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             @Suppress("DEPRECATION")
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
