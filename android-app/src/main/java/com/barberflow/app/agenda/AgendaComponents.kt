@@ -3,6 +3,7 @@ package com.barberflow.app.agenda
 import android.content.res.Configuration
 import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,6 +22,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -50,7 +53,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -549,6 +556,7 @@ internal fun AgendaDatePickerDialog(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun EncaixeSlotControls(
     selectedEncaixe: LocalTime?,
@@ -557,13 +565,27 @@ internal fun EncaixeSlotControls(
     onOpenTimePicker: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // O motivo da recusa nasce embaixo do botão, quase sempre atrás do rodapé: a tela rola até ele. [aberturas] faz
+    // valer também para a mesma recusa repetida, que não muda o texto.
+    val motivoNaTela = remember { BringIntoViewRequester() }
+    var aberturas by remember { mutableIntStateOf(0) }
+    val abrirRelogio = {
+        aberturas++
+        onOpenTimePicker()
+    }
+    LaunchedEffect(errorMessage, aberturas) {
+        if (!errorMessage.isNullOrBlank()) {
+            withFrameNanos { }
+            motivoNaTela.bringIntoView()
+        }
+    }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (selectedEncaixe != null) {
             Surface(
-                onClick = onOpenTimePicker,
+                onClick = abrirRelogio,
                 enabled = enabled,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -596,7 +618,7 @@ internal fun EncaixeSlotControls(
             }
         }
         TextButton(
-            onClick = onOpenTimePicker,
+            onClick = abrirRelogio,
             enabled = enabled,
             modifier = Modifier.heightIn(min = 48.dp),
             contentPadding = PaddingValues(start = 0.dp, top = 8.dp, end = 12.dp, bottom = 8.dp),
@@ -622,7 +644,9 @@ internal fun EncaixeSlotControls(
                 color = MaterialTheme.colorScheme.error,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                modifier = Modifier
+                    .bringIntoViewRequester(motivoNaTela)
+                    .semantics { liveRegion = LiveRegionMode.Assertive },
             )
         }
     }
