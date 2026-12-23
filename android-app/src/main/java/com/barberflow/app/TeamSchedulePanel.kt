@@ -438,7 +438,26 @@ fun TeamSchedulePanel(
             first = { ScheduleTime("Início do intervalo", lunchStart, !busy, it) { savingDraftSignature = null; lunchStart = it } },
             second = { ScheduleTime("Fim do intervalo", lunchEnd, !busy, it) { savingDraftSignature = null; lunchEnd = it } },
         )
-        Button(enabled = !busy && selected.isNotEmpty() && dayMask != 0, onClick = {
+        val jornadaFalta = when {
+            selected.isEmpty() -> if (professionals.isEmpty()) {
+                "Cadastre um profissional para salvar."
+            } else {
+                "Escolha um profissional para salvar."
+            }
+            dayMask == 0 -> "Marque pelo menos um dia para salvar."
+            else -> null
+        }
+        if (jornadaFalta != null) {
+            Text(
+                text = jornadaFalta,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Button(
+            enabled = !busy && selected.isNotEmpty() && dayMask != 0,
+            modifier = Modifier.semantics { jornadaFalta?.let { stateDescription = it } },
+            onClick = {
             val person = selected
             val replace = editing
             val mask = dayMask
@@ -577,7 +596,22 @@ fun TeamSchedulePanel(
             second = { ScheduleTime("Fim", blockEnd, !busy, it, allowEndOfDay = true) { savingBlockSignature = null; blockEnd = it } },
         )
         Text("Agendamentos já marcados não são cancelados. Confira a agenda ao criar uma folga.")
-        Button(enabled = !busy && selected.isNotEmpty(), onClick = {
+        val bloqueioFalta = when {
+            selected.isNotEmpty() -> null
+            professionals.isEmpty() -> "Cadastre um profissional para salvar."
+            else -> "Escolha um profissional para salvar."
+        }
+        if (bloqueioFalta != null) {
+            Text(
+                text = bloqueioFalta,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Button(
+            enabled = !busy && selected.isNotEmpty(),
+            modifier = Modifier.semantics { bloqueioFalta?.let { stateDescription = it } },
+            onClick = {
             val person = selected
             val date = LocalDate.parse(dateValue)
             val full = allDay

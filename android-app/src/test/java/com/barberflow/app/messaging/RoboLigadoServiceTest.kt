@@ -384,6 +384,7 @@ class RoboLigadoServiceTest {
             MessagingSettings(context).operationalEnabled = false
             assertFalse(KeepAlive.start(context))
             MessagingSettings(context).operationalEnabled = true
+            MessagingSettings(context).paused = false // religar deixa o robô pausado
 
             KeepAlive.starter = { _, _ -> throw ForegroundServiceStartNotAllowedException("app em segundo plano") }
             assertFalse(KeepAlive.start(context))
