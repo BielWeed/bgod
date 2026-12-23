@@ -495,7 +495,7 @@ class NovoAgendamentoTelaCortadaTest : ShellHarness() {
     }
 
     @Test
-    fun `refused manual time scrolls to the reason above the fixed footer and again on a second refusal`() {
+    fun `refused manual time scrolls to the reason above the fixed footer, again on a second refusal, and not on rotation`() {
         agendaNowEpochMs = { fakeNow }
         try {
             runBlocking {
@@ -522,6 +522,18 @@ class NovoAgendamentoTelaCortadaTest : ShellHarness() {
             recusaMostrandoOMotivo("primeira recusa")
             activity.scrollToTop()
             recusaMostrandoOMotivo("mesma recusa de novo")
+
+            // Girar com o motivo guardado não puxa de volta quem já rolou para outra parte da tela.
+            activity.scrollToTop()
+            ShellTestActivity.initial = null
+            val girando = requireNotNull(controller)
+            girando.recreate()
+            settle()
+            val girada = girando.get()
+            girada.shows(motivo)
+            repeat(4) { settle() }
+            val rolagem = girada.findVerticalScrollable().config[SemanticsProperties.VerticalScrollAxisRange].value()
+            assertTrue("girar puxou a tela até o motivo antigo: rolagem=$rolagem", rolagem <= 1f)
         } finally {
             agendaNowEpochMs = System::currentTimeMillis
         }

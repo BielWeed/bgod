@@ -570,6 +570,8 @@ internal fun EncaixeSlotControls(
     // valer também para a mesma recusa repetida, que não muda o texto.
     val motivoNaTela = remember { BringIntoViewRequester() }
     var aberturas by remember { mutableIntStateOf(0) }
+    // Motivo que já estava na tela antes de girar: a pessoa pode ter rolado para outra parte, e a tela não pula de volta.
+    val herdado = remember { errorMessage }
     val abrirRelogio = {
         aberturas++
         onOpenTimePicker()
@@ -636,7 +638,7 @@ internal fun EncaixeSlotControls(
             // Pedir a rolagem antes de o texto ter lugar na tela não faz nada.
             var temLugar by remember { mutableStateOf(false) }
             LaunchedEffect(errorMessage, aberturas, temLugar) {
-                if (temLugar) motivoNaTela.bringIntoView()
+                if (temLugar && (aberturas > 0 || errorMessage != herdado)) motivoNaTela.bringIntoView()
             }
             Text(
                 text = errorMessage,
