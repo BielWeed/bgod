@@ -590,7 +590,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                     for (step in firstStep..delays.lastIndex) {
                         val delayMs = delays[step]
                         // Com a tela apagada o celular dormiria no meio da espera curta e a mensagem venceria sem resposta.
-                        if (delayMs <= SWEEP_AWAKE_LIMIT_MS) withCpuAwake(delayMs + 5_000L) { delay(delayMs) } else delay(delayMs)
+                        if (delayMs < 0) withCpuAwake(delayMs + 5_000L) { delay(delayMs) } else delay(delayMs)
                         if (serviceDestroyed || !isCurrentConnectedInstance()) return@launch
                         val retry = readActiveNotificationsOrNull() ?: continue
                         synchronized(sweepLock) {

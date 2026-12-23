@@ -1118,7 +1118,7 @@ internal fun BarbeariaScreen(
                         serviceSheetError = null
                         serviceSheetNotice = null
                     },
-                    readOnly = host.busy,
+                    readOnly = false,
                     label = { Text("Nome do serviço") },
                     singleLine = true,
                     isError = serviceNameError != null,
@@ -1148,7 +1148,7 @@ internal fun BarbeariaScreen(
                         serviceSheetError = null
                         serviceSheetNotice = null
                     },
-                    readOnly = host.busy,
+                    readOnly = false,
                     label = { Text("Duração em minutos") },
                     singleLine = true,
                     isError = serviceDurationError,
@@ -1180,7 +1180,7 @@ internal fun BarbeariaScreen(
                         serviceSheetError = null
                         serviceSheetNotice = null
                     },
-                    readOnly = host.busy,
+                    readOnly = false,
                     label = { Text("Preço em reais") },
                     prefix = { Text("R$ ") },
                     singleLine = true,
@@ -1472,7 +1472,7 @@ internal fun BarbeariaScreen(
                         if (newProNameError != null) newProNameError = null
                         newProSaveError = null
                     },
-                    readOnly = host.busy,
+                    readOnly = false,
                     label = { Text("Nome do profissional") },
                     singleLine = true,
                     isError = newProNameError != null,
