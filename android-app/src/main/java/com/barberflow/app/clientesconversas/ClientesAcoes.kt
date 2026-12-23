@@ -427,7 +427,7 @@ class ClientesAcoes(
                     estado !is ConversaEstado.PediuBarbeiro &&
                     estado !is ConversaEstado.NaoEntendeu
             } == true
-            "bloquear" -> alvos.any { id -> dao.messagingBinding(id)?.blocked != false }
+            "bloquear" -> alvos.isNotEmpty() && alvos.all { id -> dao.messagingBinding(id)?.blocked != false }
             "desbloquear" -> alvos.any { id -> dao.messagingBinding(id)?.blocked != true }
             "separar" -> alvos.singleOrNull()?.let { id ->
                 val atual = dao.messagingBinding(id)

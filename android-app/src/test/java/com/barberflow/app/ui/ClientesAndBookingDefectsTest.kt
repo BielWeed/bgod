@@ -1610,12 +1610,12 @@ class ClientesAndBookingDefectsTest : ShellHarness() {
             repeat(3) { Thread.sleep(25); flowSettle() }
             assertTrue("folha não pode fechar antes das conversas carregarem", flowRoots(reopened).size >= 2)
 
+            esperarConferencia.set(true)
             liberarConversas.complete(Unit)
             awaitFlowCondition("folha precisa mostrar Bloquear quando as conversas carregam") {
                 flowRoots(reopened).size >= 2 && overlayTexts(reopened).any { it == "Bloquear" }
             }
 
-            esperarConferencia.set(true)
             liberarSessoes.complete(Unit)
             flowSettle()
             conferiuBanco.await(5, TimeUnit.SECONDS)
@@ -1831,12 +1831,12 @@ class ClientesAndBookingDefectsTest : ShellHarness() {
             repeat(3) { Thread.sleep(25); flowSettle() }
             assertTrue("folha não pode fechar antes das conversas carregarem", flowRoots(reopened).size >= 2)
 
+            esperarConferencia.set(true)
             liberarConversas.complete(Unit)
             awaitFlowCondition("folha precisa mostrar Desbloquear quando as conversas carregam") {
                 flowRoots(reopened).size >= 2 && overlayTexts(reopened).any { it == "Desbloquear" }
             }
 
-            esperarConferencia.set(true)
             liberarSessoes.complete(Unit)
             flowSettle()
             conferiuBanco.await(5, TimeUnit.SECONDS)
@@ -1944,12 +1944,12 @@ class ClientesAndBookingDefectsTest : ShellHarness() {
             repeat(3) { Thread.sleep(25); flowSettle() }
             assertTrue("folha não pode fechar antes das conversas carregarem", flowRoots(reopened).size >= 2)
 
+            esperarConferencia.set(true)
             liberarConversas.complete(Unit)
             awaitFlowCondition("folha precisa voltar para Corrigir conversa quando as conversas carregam") {
                 flowRoots(reopened).size >= 2 && overlayTexts(reopened).any { it == ClientesTextos.CORRIGIR_TITULO }
             }
 
-            esperarConferencia.set(true)
             liberarSessoes.complete(Unit)
             flowSettle()
             conferiuBanco.await(5, TimeUnit.SECONDS)
@@ -2051,12 +2051,12 @@ class ClientesAndBookingDefectsTest : ShellHarness() {
             repeat(3) { Thread.sleep(25); flowSettle() }
             assertTrue("folha não pode fechar antes das conversas carregarem", flowRoots(reopened).size >= 2)
 
+            esperarConferencia.set(true)
             liberarConversas.complete(Unit)
             awaitFlowCondition("folha precisa voltar para a escolha de cliente quando as conversas carregam") {
                 flowRoots(reopened).size >= 2 && overlayTexts(reopened).any { it == "Confirmar" }
             }
 
-            esperarConferencia.set(true)
             liberarSessoes.complete(Unit)
             flowSettle()
             conferiuBanco.await(5, TimeUnit.SECONDS)
@@ -2151,10 +2151,10 @@ class ClientesAndBookingDefectsTest : ShellHarness() {
             )
             reopened.flowShows("Flávio Cunha")
             repeat(3) { Thread.sleep(25); flowSettle() }
-            assertTrue("folha precisa esperar conversas e sessões carregarem", flowRoots(reopened).size >= 2)
+            assertTrue("folha precisa esperar as conversas carregarem", flowRoots(reopened).size >= 2)
 
+            // As sessões não carregam (cartão de erro da tela): bloquear não depende delas.
             liberarConversas.complete(Unit)
-            liberarSessoes.complete(Unit)
             awaitFlowCondition("folha não pode ficar presa aberta quando o bloqueio já gravou") {
                 flowRoots(reopened).size == 1
             }

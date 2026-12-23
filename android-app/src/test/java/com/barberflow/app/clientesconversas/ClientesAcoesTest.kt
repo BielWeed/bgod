@@ -1064,4 +1064,21 @@ class ClientesAcoesTest {
         assertTrue(acoes.religarELimpar(gustavoId, "c-dono", now))
         assertNotNull("provisório com lembrete continua no banco", dao.client("prov-rem"))
     }
+
+    @Test
+    fun `bloquear so conta como gravado quando todos os numeros da pessoa ficaram bloqueados`() = runBlocking {
+        dao.saveClient(cliente("c-dois", "Osvaldo Reis"))
+        dao.saveMessagingBinding(conversa(brunoId, "Osvaldo Reis", "c-dois"))
+        dao.saveMessagingBinding(conversa(felipeId, "Osvaldo Reis", "c-dois"))
+        val alvos = listOf(brunoId, felipeId)
+        assertFalse(acoes.acaoConfirmadaNoBanco("bloquear", alvos, "c-dois", now))
+
+        // O app morreu antes de gravar e o robô bloqueou sozinho só um dos números.
+        dao.saveMessagingBinding(requireNotNull(dao.messagingBinding(brunoId)).copy(blocked = true))
+        assertFalse("um número só não é a pessoa bloqueada", acoes.acaoConfirmadaNoBanco("bloquear", alvos, "c-dois", now))
+
+        dao.saveMessagingBinding(requireNotNull(dao.messagingBinding(felipeId)).copy(blocked = true))
+        assertTrue(acoes.acaoConfirmadaNoBanco("bloquear", alvos, "c-dois", now))
+        assertFalse("sem alvo não há o que confirmar", acoes.acaoConfirmadaNoBanco("bloquear", emptyList(), "c-dois", now))
+    }
 }
