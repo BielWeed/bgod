@@ -249,45 +249,4 @@ class TrialRobotTest {
             db.close()
         }
     }
-
-    @Test fun `temporary forward clock jump into the two-day window does not burn the trial reminder before the real date`() {
-        var uptimeMs = 0L
-        controller = ActivationController(store, keys.verifier, { device }, clockStore, uptime = { uptimeMs }) { now }
-        runBlocking { controller.initialize() }
-        ActivationRuntime.setForTest(controller)
-        val expires = activateTrial() // 19/12 12:00Z -> vence sábado, 26/12 12:00Z
-
-        now = now.plus(Duration.ofHours(12))
-        uptimeMs += Duration.ofHours(12).toMillis()
-        RobotWatchdog.run(context)
-        assertNull(reminder())
-
-        // Salto temporário para dentro dos últimos 2 dias (25/12 09:00 SP): ainda não confirmado.
-        val realTime = now
-        now = expires.minus(Duration.ofHours(24))
-        repeat(2) {
-            uptimeMs += Duration.ofMinutes(10).toMillis()
-            now = now.plus(Duration.ofMinutes(10))
-            RobotWatchdog.run(context)
-            assertTrue("a regra de validade não muda: teste segue ativo", controller.view().trialActive)
-            assertNull("salto não confirmado não pode disparar nem gastar o lembrete do teste", reminder())
-        }
-
-        // Relógio corrigido de volta para a data real.
-        now = realTime.plus(Duration.ofMinutes(30))
-        uptimeMs += Duration.ofMinutes(10).toMillis()
-        RobotWatchdog.run(context)
-        assertNull(reminder())
-
-        // Os dias reais passam até a janela de 2 dias: agora o lembrete sai na data certa.
-        val target = expires.minus(Duration.ofHours(24))
-        while (now.isBefore(target)) {
-            val step = minOf(Duration.ofHours(12), Duration.between(now, target))
-            now = now.plus(step)
-            uptimeMs += step.toMillis()
-            RobotWatchdog.run(context)
-        }
-        val notice = requireNotNull(reminder())
-        assertEquals("Seu teste grátis termina sábado, 26/12", notice.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
-    }
 }

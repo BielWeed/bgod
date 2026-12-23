@@ -748,15 +748,17 @@ class RobotWatchdogTest {
 
     @Test fun `boot and update keep keepAliveStoppedForLicense on start refusal, clear it on accept and clear it when Play disables keep-alive`() {
         for (action in listOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) {
-            RobotWatchState(context).keepAliveStoppedForLicense = true
-            KeepAlive.starter = { _, _ -> throw ForegroundServiceStartNotAllowedException("segundo plano") }
+            for (marcaAntes in listOf(true, false)) {
+                RobotWatchState(context).keepAliveStoppedForLicense = marcaAntes
+                KeepAlive.starter = { _, _ -> throw ForegroundServiceStartNotAllowedException("segundo plano") }
 
-            RobotWatchdogReceiver().onReceive(context, Intent(action))
+                RobotWatchdogReceiver().onReceive(context, Intent(action))
 
-            assertTrue(
-                "$action recusado pelo Android não pode gastar keepAliveStoppedForLicense",
-                RobotWatchState(context).keepAliveStoppedForLicense,
-            )
+                assertTrue(
+                    "$action recusado pelo Android tem de ficar marcado para tentar de novo (marca antes: $marcaAntes)",
+                    RobotWatchState(context).keepAliveStoppedForLicense,
+                )
+            }
         }
 
         starts.clear()

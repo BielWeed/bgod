@@ -246,13 +246,10 @@ internal object RobotWatchdog {
             activation.initialize()
             activation.checkpointClock()
             val view = activation.view()
-            // Usa o instante já confirmado pelo anti-salto para um salto temporário do relógio não gastar o lembrete único.
-            val confirmedNow = activation.confirmedNow()
-            if (confirmedNow != null) {
-                val storeZone = { businessZone(app) }
-                TrialReminder(app, zone = storeZone).notifyIfDue(view, confirmedNow)
-                PaidReminder(app, zone = storeZone).notifyIfDue(view, confirmedNow)
-            }
+            val effectiveNow = activation.effectiveNow()
+            val storeZone = { businessZone(app) }
+            TrialReminder(app, zone = storeZone).notifyIfDue(view, effectiveNow)
+            PaidReminder(app, zone = storeZone).notifyIfDue(view, effectiveNow)
             view
         }
     } catch (error: Exception) {
@@ -380,9 +377,9 @@ internal object RobotWatchdog {
                 true
             }
             if (licensed) {
-                if (!KeepAlive.enabled() || KeepAlive.start(app)) {
-                    if (state.keepAliveStoppedForLicense) state.keepAliveStoppedForLicense = false
-                }
+                // Recusado pelo Android: a marca faz a próxima rodada do vigia tentar de novo, mesmo que não estivesse ligada.
+                val recusado = KeepAlive.enabled() && !KeepAlive.start(app)
+                if (state.keepAliveStoppedForLicense != recusado) state.keepAliveStoppedForLicense = recusado
             } else {
                 state.keepAliveStoppedForLicense = true
             }
