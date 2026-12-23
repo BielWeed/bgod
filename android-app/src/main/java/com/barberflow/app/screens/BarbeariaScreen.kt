@@ -315,7 +315,7 @@ internal fun BarbeariaScreen(
         !waitingLoadedForSectionRequest &&
         !hasUnsavedForSectionRequest
 
-    LaunchedEffect(sectionRequest, data.professionalsLoaded, data.servicesLoaded) {
+    LaunchedEffect(sectionRequest, data.professionalsLoaded, data.servicesLoaded, waitingLoadedForSectionRequest) {
         if (sectionRequest > handledSectionRequest && !waitingLoadedForSectionRequest) {
             when {
                 hasUnsavedProDetail -> {
