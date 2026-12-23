@@ -581,7 +581,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
             if (serviceDestroyed || !isCurrentConnectedInstance()) return
             if (reconnectSweepJob?.isCompleted == false) return
             val sinceGoodSweep = clock() - lastGoodSweepAt
-            val firstStep = if (sinceGoodSweep in 0..SWEEP_BACKOFF_MEMORY_MS) nextSweepStep.coerceIn(0, delays.lastIndex.coerceAtLeast(0)) else 0
+            // Para no penúltimo passo: sobram sempre duas tentativas.
+            val lastStart = (delays.lastIndex - 1).coerceAtLeast(0)
+            val firstStep = if (sinceGoodSweep in 0..SWEEP_BACKOFF_MEMORY_MS) nextSweepStep.coerceIn(0, lastStart) else 0
             scope.launch(start = CoroutineStart.LAZY) {
                 val self = coroutineContext[Job]
                 try {
