@@ -83,7 +83,6 @@ import com.barberflow.app.instalacao.rotuloBotao
 import com.barberflow.app.instalacao.shouldShowSummaryCard
 import com.barberflow.app.instalacao.startSettingsActivitySafely
 import com.barberflow.app.instalacao.summarizeInstallation
-import com.barberflow.app.mensagens.isForeignPhoneKey
 import com.barberflow.app.mensagens.isUnpayableSavedPhone
 import com.barberflow.app.mensagens.mayBeMissing55
 import com.barberflow.app.messaging.RobotStatus
@@ -110,11 +109,6 @@ import java.time.ZoneId
 
 internal const val PRIVACY_POLICY_URL = "https://bielweed.github.io/privacidade/"
 private const val PRIVACY_POLICY_FALLBACK_MESSAGE = "Abra no navegador: bielweed.github.io/privacidade"
-
-private data class PixKeyRowNotice(
-    val subtitle: String,
-    val attention: Boolean,
-)
 
 /**
  * O que a Cópia de segurança precisa do dono do banco (OperationalApp): ele guarda os seletores de arquivo
@@ -175,19 +169,14 @@ internal fun InstalacaoScreen(
         }
     }
 
-    // Chave salva por versão antiga ou trazida por uma cópia: avisa aqui; telefone de outro país pode ser de propósito, então não acende "Atenção".
-    val pixKeyNotice by remember(db) {
+    // Chave salva por versão antiga ou trazida por uma cópia: o robô a envia, e o cliente não consegue pagar.
+    val pixKeyWarning by remember(db) {
         db.dao().conversationPreferencesFlow()
             .map {
-                val savedKey = it?.pixKey?.trim().orEmpty()
                 when {
                     it == null || it.paymentMode != "PIX" -> null
-                    isUnpayableSavedPhone(savedKey) ->
-                        PixKeyRowNotice("A chave Pix salva não recebe pagamento. Toque aqui para trocar.", attention = true)
-                    mayBeMissing55(savedKey) ->
-                        PixKeyRowNotice("Confira a chave Pix: pode estar faltando o 55. Toque aqui.", attention = true)
-                    isForeignPhoneKey(savedKey) ->
-                        PixKeyRowNotice("Confira a chave Pix: está como telefone de outro país. Toque aqui.", attention = false)
+                    isUnpayableSavedPhone(it.pixKey) -> "A chave Pix salva não recebe pagamento. Toque aqui para trocar."
+                    mayBeMissing55(it.pixKey) -> "Confira a chave Pix: pode estar faltando o 55. Toque aqui."
                     else -> null
                 }
             }
@@ -351,8 +340,8 @@ internal fun InstalacaoScreen(
                 InstalacaoActionRow(
                     icon = Icons.Outlined.Edit,
                     title = InstallItem.MENSAGENS.label,
-                    subtitle = pixKeyNotice?.subtitle ?: "Estilo, tempo de resposta e métricas",
-                    trailingLabel = if (pixKeyNotice?.attention == true) "Atenção" else null,
+                    subtitle = pixKeyWarning ?: "Estilo, tempo de resposta e métricas",
+                    trailingLabel = pixKeyWarning?.let { "Atenção" },
                     trailingColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     onClick = { onOpen(InstallItem.MENSAGENS) },
                 )

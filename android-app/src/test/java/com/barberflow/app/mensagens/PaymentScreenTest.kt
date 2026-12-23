@@ -13,7 +13,6 @@ import com.barberflow.app.ui.shell.InstallItem
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
@@ -114,58 +113,5 @@ class PaymentScreenTest : ShellHarness() {
         save("PIX", "+5534999991234")
         activity.shows("Estilo, tempo de resposta e métricas")
         activity.doesNotShow(warning)
-    }
-
-    private fun ShellTestActivity.rowTexts(title: String): List<String> {
-        val row = roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
-            node.config.contains(SemanticsActions.OnClick) &&
-                node.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == title } }
-        } ?: error("nenhuma linha '$title' na tela; tem: ${texts(this)}")
-        return row.walk().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }.toList()
-    }
-
-    @Test
-    fun `installation shows foreign phone check notice without Atencao badge and ignores valid local keys`() {
-        val foreignNotice = "Confira a chave Pix: está como telefone de outro país. Toque aqui."
-        val landlineWarning = "A chave Pix salva não recebe pagamento. Toque aqui para trocar."
-        val defaultSubtitle = "Estilo, tempo de resposta e métricas"
-        fun save(mode: String, key: String) = runBlocking {
-            db.dao().saveConversationPreferences(ConversationPreferencesEntity(paymentMode = mode, pixKey = key))
-        }
-
-        // "+3499991234": não cai em isUnpayableSavedPhone nem em mayBeMissing55, mas é telefone de outro país.
-        save("PIX", "+3499991234")
-        val activity = launch(AppNavigationState().navigate(Destination.Instalacao))
-        activity.shows("Mensagens do robô", foreignNotice)
-        activity.doesNotShow(landlineWarning, defaultSubtitle)
-        assertFalse(
-            "chave de outro país pode ser de propósito e não deve acender Atenção; tinha: ${activity.rowTexts("Mensagens do robô")}",
-            "Atenção" in activity.rowTexts("Mensagens do robô"),
-        )
-
-        // Celular brasileiro (+55), e-mail e CPF não mostram o aviso (volta para a chave de fora entre um e outro para esperar o Flow).
-        for (validKey in listOf("+5534999991234", "contato@barbearia-exemplo.com", "52998224725")) {
-            save("PIX", validKey)
-            activity.shows(defaultSubtitle)
-            activity.doesNotShow(foreignNotice, landlineWarning)
-            assertFalse("Atenção" in activity.rowTexts("Mensagens do robô"))
-
-            save("PIX", "+3499991234")
-            activity.shows(foreignNotice)
-        }
-
-        // Pagamento na barbearia não mostra o aviso mesmo com a chave de fora guardada.
-        save("BARBEARIA", "+3499991234")
-        activity.shows(defaultSubtitle)
-        activity.doesNotShow(foreignNotice, landlineWarning)
-
-        // Telefone fixo continua com o aviso atual e com o rótulo Atenção.
-        save("PIX", "+553432101234")
-        activity.shows("Mensagens do robô", landlineWarning)
-        activity.doesNotShow(foreignNotice, defaultSubtitle)
-        assertTrue(
-            "fixo precisa continuar marcando Atenção; tinha: ${activity.rowTexts("Mensagens do robô")}",
-            "Atenção" in activity.rowTexts("Mensagens do robô"),
-        )
     }
 }
