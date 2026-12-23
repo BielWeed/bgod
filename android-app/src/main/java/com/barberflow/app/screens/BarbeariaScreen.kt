@@ -511,7 +511,7 @@ internal fun BarbeariaScreen(
             // Mudar o preço com horários futuros também lança FeedbackNotice mesmo tendo gravado:
             // se o dado já está no banco, a folha vai fechar e o aviso fica no host, não dentro dela.
             val committed = if (pendingId != null) {
-                runCatching {
+                try {
                     withContext(Dispatchers.IO) {
                         val stored = dao.service(pendingId)
                         stored != null && (
@@ -522,7 +522,11 @@ internal fun BarbeariaScreen(
                                 )
                             )
                     }
-                }.getOrDefault(false)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
+                }
             } else {
                 false
             }

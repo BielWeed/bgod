@@ -12,6 +12,7 @@ import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
@@ -51,5 +52,25 @@ class PaymentScreenTest : ShellHarness() {
         val saved = runBlocking { db.dao().conversationPreferences() }
         assertEquals("PIX", saved?.paymentMode)
         assertEquals("34999990059", saved?.pixKey)
+    }
+
+    @Test
+    fun `landline saved by an older version is flagged on opening and cannot be saved again`() {
+        val landlineMessage = "Telefone fixo não é chave Pix: o banco só aceita celular. Digite o celular com DDD, assim: (34) 99999-1234, ou use outra chave."
+        runBlocking {
+            db.dao().saveConversationPreferences(ConversationPreferencesEntity(paymentMode = "PIX", pixKey = "+553432101234"))
+        }
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.shows(landlineMessage)
+        assertFalse("fixo não pode aparecer como celular", texts(activity).any { "Vai como" in it })
+
+        activity.clickLastSalvar()
+        activity.shows(landlineMessage)
+        activity.doesNotShow("Pagamento salvo. Já vale para os próximos agendamentos.")
+
+        activity.click("Pagar na barbearia")
+        activity.click("Pix")
+        activity.shows(landlineMessage)
+        assertEquals("+553432101234", runBlocking { db.dao().conversationPreferences() }?.pixKey)
     }
 }
