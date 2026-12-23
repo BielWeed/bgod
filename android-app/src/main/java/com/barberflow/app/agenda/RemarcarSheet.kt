@@ -775,7 +775,7 @@ internal fun RemarcarSheet(
                                     ""
                                 } else {
                                     // Sobrevive ao giro enquanto grava; na folha recriada, savingRescheduleStartEpochMs fecha quando chegar.
-                                    val (hadPendingReminder, updated) = withContext(NonCancellable) {
+                                    val (hadPendingReminder, updated) = withContext(kotlin.coroutines.EmptyCoroutineContext) {
                                         val hadReminder = db.dao().pendingReminderCount(apptId) > 0
                                         val ok = BookingStore(db).reschedule(
                                             id = apptId,
@@ -952,7 +952,7 @@ internal fun RemarcarSheet(
                             var cancelFailure: Exception? = null
                             val cancelled = try {
                                 // Sobrevive ao giro enquanto cancela; na folha recriada, savingCancel fecha quando chegar.
-                                withContext(NonCancellable) {
+                                withContext(kotlin.coroutines.EmptyCoroutineContext) {
                                     BookingStore(db).cancel(
                                         id = apptId,
                                         expectedStartsAtEpochMs = expectedStart,
@@ -1045,7 +1045,7 @@ internal fun RemarcarSheet(
                     var changeFailure: Exception? = null
                     val result = try {
                         // Sobrevive ao giro enquanto grava; na folha recriada, savingChangeClientId fecha quando chegar.
-                        withContext(NonCancellable) {
+                        withContext(kotlin.coroutines.EmptyCoroutineContext) {
                             BookingStore(db).changeClient(
                                 appointmentId = apptId,
                                 newClientId = targetId,

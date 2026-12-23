@@ -728,7 +728,7 @@ internal fun NovoAgendamentoScreen(
                                 } else {
                                     val saved = try {
                                         // Sobrevive ao giro enquanto grava; na tela recriada, savingAppointmentId fecha a tela quando chegar.
-                                        withContext(NonCancellable) {
+                                        withContext(kotlin.coroutines.EmptyCoroutineContext) {
                                             BookingStore(db).reserve(
                                                 AppointmentEntity(
                                                     id = apptId,
@@ -900,7 +900,7 @@ internal fun NovoAgendamentoScreen(
                 }) {
                     require(trimmedName.isNotBlank())
                     // Sobrevive ao giro enquanto grava; na tela recriada, savingNewClientId fecha o diálogo e seleciona o cliente.
-                    withContext(NonCancellable) {
+                    withContext(kotlin.coroutines.EmptyCoroutineContext) {
                         db.dao().saveClient(ClientEntity(createdId, trimmedName, trimmedPhone))
                     }
                     withContext(Dispatchers.Main) {

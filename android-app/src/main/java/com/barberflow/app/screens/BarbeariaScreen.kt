@@ -181,7 +181,7 @@ private suspend fun setServiceActiveCheckingConflicts(
     active: Boolean,
     nowEpochMs: Long,
     force: Boolean = false,
-): ActiveUpdateResult = withContext(NonCancellable) {
+): ActiveUpdateResult = withContext(kotlin.coroutines.EmptyCoroutineContext) {
     db.withTransaction {
         val dao = db.dao()
         val latest = dao.service(serviceId) ?: throw FeedbackNotice(SERVICE_DELETED_ERROR_MESSAGE)
@@ -207,7 +207,7 @@ private suspend fun setProfessionalActiveCheckingConflicts(
     active: Boolean,
     nowEpochMs: Long,
     force: Boolean = false,
-): ActiveUpdateResult = withContext(NonCancellable) {
+): ActiveUpdateResult = withContext(kotlin.coroutines.EmptyCoroutineContext) {
     db.withTransaction {
         val dao = db.dao()
         val latest = dao.professional(professionalId) ?: throw FeedbackNotice(PROFESSIONAL_DELETED_ERROR_MESSAGE)
@@ -599,7 +599,7 @@ internal fun BarbeariaScreen(
                     host.execute {
                         try {
                             // Sobrevive ao giro enquanto grava; na tela recriada, proNameBeingSaved preserva o que foi digitado depois.
-                            withContext(NonCancellable) {
+                            withContext(kotlin.coroutines.EmptyCoroutineContext) {
                                 db.withTransaction {
                                     val latest = dao.professional(targetId)
                                         ?: throw FeedbackNotice(PROFESSIONAL_DELETED_ERROR_MESSAGE)
@@ -1116,7 +1116,7 @@ internal fun BarbeariaScreen(
                                     serviceSheetError = it
                                 }) {
                                     // Sobrevive ao giro enquanto grava; na tela recriada, savingServiceId fecha a folha quando o serviço chegar.
-                                    val futureCount = withContext(NonCancellable) {
+                                    val futureCount = withContext(kotlin.coroutines.EmptyCoroutineContext) {
                                         db.withTransaction {
                                             // Editar não pode reativar um serviço que o dono desativou nem recriar um já apagado.
                                             val previous = existingId?.let { dao.service(it) }
@@ -1317,7 +1317,7 @@ internal fun BarbeariaScreen(
                                     newProSaveError = it
                                 }) {
                                     // Sobrevive ao giro enquanto grava; na tela recriada, savingNewProId fecha a folha quando o profissional chegar.
-                                    withContext(NonCancellable) {
+                                    withContext(kotlin.coroutines.EmptyCoroutineContext) {
                                         db.withTransaction {
                                             if (hasDuplicateProfessionalName(trimmed, dao.professionals().first())) {
                                                 throw FeedbackNotice(DUPLICATE_PROFESSIONAL_NAME_MESSAGE)
