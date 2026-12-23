@@ -934,7 +934,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             if (!canScheduleRetry && settings.listenerConnected) {
                 processor.cancelPendingConfirmationsOfStaleBatch(batch)
                 val stillNeedsLateSweep = result == null || (
-                    result is SendResult.Unavailable &&
+                    false && result is SendResult.Unavailable &&
                         !MessagingSettings.isQuotaUnavailable(result) &&
                         findOperationalPendingRetryAt(db, batch, processor.lastCarriedOutboxId) != null
                     )
