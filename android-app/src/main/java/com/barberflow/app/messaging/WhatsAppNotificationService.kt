@@ -584,13 +584,15 @@ class WhatsAppNotificationService : NotificationListenerService() {
             // Para no penúltimo passo: sobram sempre duas tentativas.
             val lastStart = (delays.lastIndex - 1).coerceAtLeast(0)
             val firstStep = if (sinceGoodSweep in 0..SWEEP_BACKOFF_MEMORY_MS) nextSweepStep.coerceIn(0, lastStart) else 0
+            // Bandeja oscilando há várias voltas: segurar o celular acordado a cada espera gastaria a bateria à toa.
+            val keepAwake = lastStart == 0 || firstStep < lastStart
             scope.launch(start = CoroutineStart.LAZY) {
                 val self = coroutineContext[Job]
                 try {
                     for (step in firstStep..delays.lastIndex) {
                         val delayMs = delays[step]
                         // Com a tela apagada o celular dormiria no meio da espera curta e a mensagem venceria sem resposta.
-                        if (delayMs <= SWEEP_AWAKE_LIMIT_MS) withCpuAwake(delayMs + 5_000L) { delay(delayMs) } else delay(delayMs)
+                        if (keepAwake && delayMs <= SWEEP_AWAKE_LIMIT_MS) withCpuAwake(delayMs + 5_000L) { delay(delayMs) } else delay(delayMs)
                         if (serviceDestroyed || !isCurrentConnectedInstance()) return@launch
                         val retry = readActiveNotificationsOrNull() ?: continue
                         synchronized(sweepLock) {
