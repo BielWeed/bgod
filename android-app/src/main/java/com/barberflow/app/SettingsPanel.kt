@@ -270,7 +270,7 @@ fun SettingsPanel(
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     // Sobrevive ao giro e à saída da tela enquanto grava no banco.
-                    withContext(Dispatchers.IO + NonCancellable) {
+                    withContext(Dispatchers.IO) {
                         action()
                     }
                     onSuccess()

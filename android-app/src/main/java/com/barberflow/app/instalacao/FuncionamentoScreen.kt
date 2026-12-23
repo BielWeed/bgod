@@ -412,7 +412,7 @@ internal fun FuncionamentoPanel(
                         val validZone = ZoneId.of(chosenZoneId)
                         val nowEpochMs = System.currentTimeMillis()
                         // Checa e, sem impacto, grava na mesma transação para não salvar sem perguntar se chegar agendamento no meio.
-                        val (impact, adjustedBlocks) = withContext(NonCancellable) {
+                        val (impact, adjustedBlocks) = withContext(kotlin.coroutines.EmptyCoroutineContext) {
                             db.withTransaction {
                                 val dao = db.dao()
                                 val current = dao.settingsValue() ?: BotSettingsEntity()
@@ -538,7 +538,7 @@ internal fun FuncionamentoPanel(
                         pendingTimezoneId = null
                         execute {
                             val validZone = ZoneId.of(targetZoneId)
-                            val adjustedBlocks = withContext(NonCancellable) {
+                            val adjustedBlocks = withContext(kotlin.coroutines.EmptyCoroutineContext) {
                                 saveBusinessTimezone(db, validZone)
                             }
                             withContext(Dispatchers.Main) {

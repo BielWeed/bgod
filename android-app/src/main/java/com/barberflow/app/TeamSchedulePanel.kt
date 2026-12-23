@@ -456,7 +456,7 @@ fun TeamSchedulePanel(
             execute {
                 val result = try {
                     // Sobrevive ao giro enquanto grava; na tela recriada, o rascunho limpa quando a jornada chegar do banco.
-                    withContext(NonCancellable) {
+                    withContext(kotlin.coroutines.EmptyCoroutineContext) {
                         saveScheduleDraftCheckingConflicts(
                             db = db,
                             professional = person,
@@ -592,7 +592,7 @@ fun TeamSchedulePanel(
                 val (result, range) = try {
                     val computedRange = scheduleBlockRange(date, zone, full, from, to)
                     // Sobrevive ao giro enquanto grava; na tela recriada, o rascunho limpa quando o bloqueio chegar do banco.
-                    val saveResult = withContext(NonCancellable) {
+                    val saveResult = withContext(kotlin.coroutines.EmptyCoroutineContext) {
                         saveTimeBlockCheckingConflicts(
                             db = db,
                             professional = person,
@@ -647,7 +647,7 @@ fun TeamSchedulePanel(
                         val to = Instant.ofEpochMilli(block.endsAtEpochMs).atZone(zone)
                         Text(from.format(brazilDate), style = MaterialTheme.typography.titleSmall)
                         Text(if (from.toLocalTime() == LocalTime.MIDNIGHT && to.toLocalTime() == LocalTime.MIDNIGHT && to.toLocalDate() == from.toLocalDate().plusDays(1)) "Dia inteiro" else "${from.format(DateTimeFormatter.ofPattern("HH:mm"))} até ${to.format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))}")
-                        ScheduleRemove("Remover bloqueio", "Este período ficará disponível conforme a jornada do profissional.", !busy) { execute { withContext(NonCancellable) { db.dao().deleteTimeBlock(block.id) }; "Bloqueio removido." } }
+                        ScheduleRemove("Remover bloqueio", "Este período ficará disponível conforme a jornada do profissional.", !busy) { execute { withContext(kotlin.coroutines.EmptyCoroutineContext) { db.dao().deleteTimeBlock(block.id) }; "Bloqueio removido." } }
                     }
                 }
             }
@@ -756,7 +756,7 @@ fun TeamSchedulePanel(
                                 breakEnd = activePending.breakEnd,
                             )
                             execute {
-                                withContext(NonCancellable) {
+                                withContext(kotlin.coroutines.EmptyCoroutineContext) {
                                     saveScheduleDraftCheckingConflicts(
                                         db = db,
                                         professional = activePending.professionalId,
@@ -795,7 +795,7 @@ fun TeamSchedulePanel(
                             savingBlockSignature = expectedBlockSignature
                             execute {
                                 try {
-                                    withContext(NonCancellable) {
+                                    withContext(kotlin.coroutines.EmptyCoroutineContext) {
                                         saveTimeBlockCheckingConflicts(
                                             db = db,
                                             professional = activePending.professionalId,
@@ -894,7 +894,7 @@ private suspend fun deleteWorkingHoursCheckingBookingGap(
     zone: ZoneId,
     nowEpochMs: Long,
     force: Boolean,
-): Pair<ScheduleSaveResult, String?> = withContext(NonCancellable) {
+): Pair<ScheduleSaveResult, String?> = withContext(kotlin.coroutines.EmptyCoroutineContext) {
     db.withTransaction {
         val dao = db.dao()
         val activeProfessionals = dao.activeProfessionals()

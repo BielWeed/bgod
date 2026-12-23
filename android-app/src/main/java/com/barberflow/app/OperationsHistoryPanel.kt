@@ -221,7 +221,7 @@ internal fun OperationsHistoryPanel(
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     // Sobrevive ao giro e à saída da tela enquanto grava no banco.
-                    val (message, isError) = withContext(Dispatchers.IO + NonCancellable) { action() }
+                    val (message, isError) = withContext(Dispatchers.IO) { action() }
                     onResult(message, isError)
                     now = System.currentTimeMillis()
                 } catch (cancelled: CancellationException) {

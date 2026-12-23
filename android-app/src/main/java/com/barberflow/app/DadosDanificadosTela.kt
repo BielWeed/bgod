@@ -58,7 +58,7 @@ internal fun DadosDanificadosTela(
         SaidaDoDano.falha = null
         val vista = dano
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withContext(NonCancellable + Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 try {
                     if (trabalho()) BancoDanificado.tirar(context, vista) else SaidaDoDano.falha = vista to falha(null)
                 } catch (cancelled: CancellationException) {
