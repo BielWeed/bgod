@@ -32,6 +32,7 @@ import com.barberflow.app.agenda.NovoAgendamentoScreen
 import com.barberflow.app.agenda.agendaNowEpochMs
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.AppointmentEntity
+import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.data.ProfessionalEntity
@@ -64,6 +65,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -274,6 +276,13 @@ class NovoAgendamentoBusyBackTest {
         check(ok) { "o campo '$label' recusou o texto '$value'" }
         settle()
     }
+
+    private fun NovoAgendamentoBusyTestActivity.findTextFieldByLabel(label: String): SemanticsNode =
+        roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { candidate ->
+            // Sem exigir SetText: quando desabilitado o campo perde SetText mas mantém EditableText e o rótulo.
+            candidate.config.contains(SemanticsProperties.EditableText) &&
+                candidate.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label } }
+        } ?: error("nenhum campo '$label' na tela; tem: ${texts(this)}")
 
     private fun NovoAgendamentoBusyTestActivity.findSearchField(): SemanticsNode =
         roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
@@ -588,7 +597,7 @@ class NovoAgendamentoBusyBackTest {
             awaitCondition { texts(rotatedAfterBook).none { it == "Confirmar agendamento" } },
         )
 
-        // 4) Reservar com giro + segundo toque antes de o lock soltar: reutiliza o mesmo id em rememberSaveable, grava 1 e fecha sem erro.
+        // 4) Reservar com giro + segundo toque antes de o Flow chegar: durante o lock Confirmar segue desabilitado; depois que busy libera, reutiliza o mesmo id em rememberSaveable, grava 1 e fecha sem erro.
         val henrique = twoClients.first { it.name == "Henrique Prado" }
         val pro = ProfessionalEntity("p1", "Rafael", active = true)
         val service = ServiceEntity("s1", "Corte", 30, 3_500L, active = true)
@@ -619,13 +628,21 @@ class NovoAgendamentoBusyBackTest {
             Thread.sleep(100)
             rotatedSecondTap = recreateActivity()
             rotatedSecondTap.shows("Confirmar agendamento")
-            rotatedSecondTap.click("Confirmar agendamento")
-            Thread.sleep(50)
+            assertTrue(
+                "Confirmar precisa ficar desabilitado após giro enquanto a primeira gravação ainda corre",
+                findClickableByText(rotatedSecondTap, "Confirmar agendamento").config.contains(SemanticsProperties.Disabled),
+            )
         } finally {
             holdSecond.countDown()
             secondBlocker.join(10_000)
         }
         val afterSecondTap = awaitDb({ db.dao().appointments().first() }, { it.size == 2 })
+        // Com apptsFlow congelado, simula um segundo toque depois que busy libera mas antes do Flow chegar.
+        assertTrue(
+            "Confirmar precisa reabilitar quando a primeira gravação termina",
+            awaitCondition { !findClickableByText(rotatedSecondTap, "Confirmar agendamento").config.contains(SemanticsProperties.Disabled) },
+        )
+        rotatedSecondTap.click("Confirmar agendamento")
         Thread.sleep(150)
         settle()
         assertEquals("segundo toque após giro não pode criar agendamento duplicado", 2, runBlocking { db.dao().appointments().first() }.size)
@@ -933,5 +950,314 @@ class NovoAgendamentoBusyBackTest {
         assertFalse("Trocar precisa reabilitar quando busy = false", findClickableByText(activity, "Trocar").config.contains(SemanticsProperties.Disabled))
         activity.click("Trocar")
         activity.shows("Cadastrar novo cliente")
+    }
+
+    @Test
+    fun `rotating while saving a new appointment keeps Confirmar disabled, prevents changing slot and saves only one`() {
+        val client = ClientEntity("c1", "Renato Viana", "34991112233")
+        val pro = ProfessionalEntity("p1", "Thiago", active = true)
+        val service = ServiceEntity("s1", "Barba", 30, 3_500L, active = true)
+        val wh = WorkingHoursEntity("w1", "p1", day.dayOfWeek.value, 9 * 60, 18 * 60)
+        runBlocking {
+            db.dao().saveClient(client)
+            db.dao().saveProfessional(pro)
+            db.dao().saveService(service)
+            db.dao().saveWorkingHours(wh)
+        }
+        val flows = OperationalDataFlows(
+            services = { MutableStateFlow(listOf(service)) },
+            professionals = { MutableStateFlow(listOf(pro)) },
+            clients = { MutableStateFlow(listOf(client)) },
+            appointments = { db.dao().appointments() },
+            workingHours = { MutableStateFlow(listOf(wh)) },
+            timeBlocks = { MutableStateFlow(emptyList()) },
+            messagingBindings = { MutableStateFlow(emptyList()) },
+            settings = { MutableStateFlow(null) },
+        )
+        val initialInBooking = AppNavigationState()
+            .navigate(Destination.Tab(MainTab.AGENDA))
+            .navigate(Destination.NovoAgendamento(date = day.toString()))
+        val activity = launch { OperationalApp(db = db, initialState = initialInBooking, dataFlows = flows) }
+        activity.shows("Novo agendamento", "Renato Viana", "10:00", "11:00", "Confirmar agendamento")
+        activity.click("Renato Viana")
+        activity.click("10:00")
+
+        val rotated: NovoAgendamentoBusyTestActivity
+        val hold = CountDownLatch(1)
+        val holding = CountDownLatch(1)
+        val blocker = thread { db.runInTransaction { holding.countDown(); hold.segura() } }
+        try {
+            assertTrue(holding.await(10, TimeUnit.SECONDS))
+            activity.click("Confirmar agendamento")
+            Thread.sleep(100)
+            rotated = recreateActivity()
+            rotated.shows("Novo agendamento", "Confirmar agendamento", "11:00")
+
+            assertTrue(
+                "Confirmar agendamento precisa continuar desabilitado após giro enquanto a gravação corre",
+                findClickableByText(rotated, "Confirmar agendamento").config.contains(SemanticsProperties.Disabled),
+            )
+            assertTrue(
+                "outro horário precisa ficar desabilitado após giro enquanto a gravação corre",
+                findClickableByText(rotated, "11:00").config.contains(SemanticsProperties.Disabled),
+            )
+            assertTrue(
+                "botão Fechar precisa continuar desabilitado após giro enquanto a gravação corre",
+                findCloseButton(rotated).config.contains(SemanticsProperties.Disabled),
+            )
+
+            // Mesmo tentando trocar o horário e confirmar de novo durante a gravação, nada pode mudar nem sair.
+            findClickableByText(rotated, "11:00").config[SemanticsActions.OnClick].action!!.invoke()
+            settle()
+            findClickableByText(rotated, "Confirmar agendamento").config[SemanticsActions.OnClick].action!!.invoke()
+            settle()
+            rotated.onBackPressedDispatcher.onBackPressed()
+            settle()
+            rotated.shows("Novo agendamento", "Confirmar agendamento")
+        } finally {
+            hold.countDown()
+            blocker.join(10_000)
+        }
+
+        val saved = awaitDb({ db.dao().appointments().first() }, { it.isNotEmpty() })
+        Thread.sleep(150)
+        settle()
+        val finalAppts = runBlocking { db.dao().appointments().first() }
+        assertEquals("só um horário pode ser gravado após girar no meio", 1, finalAppts.size)
+        val expected10 = LocalDateTime.of(day, LocalTime.of(10, 0)).atZone(zone).toInstant().toEpochMilli()
+        assertEquals("o horário original das 10:00 precisa ser o único gravado", expected10, saved.single().startsAtEpochMs)
+        rotated.shows("Dia", "Semana", "Renato Viana")
+        assertTrue(
+            "tela de novo agendamento precisa fechar voltando para a Agenda",
+            awaitCondition { texts(rotated).none { it == "Confirmar agendamento" } },
+        )
+    }
+
+    @Test
+    fun `rotating while saving a new appointment that fails shows error once on recreated screen and releases busy`() {
+        val client = ClientEntity("c1", "Lúcio Peixoto", "34992223344")
+        val pro = ProfessionalEntity("p1", "Igor", active = true)
+        val service = ServiceEntity("s1", "Corte social", 30, 4_000L, active = true)
+        val wh = WorkingHoursEntity("w1", "p1", day.dayOfWeek.value, 9 * 60, 18 * 60)
+        runBlocking {
+            db.dao().saveClient(client)
+            db.dao().saveProfessional(pro)
+            db.dao().saveService(service)
+            db.dao().saveWorkingHours(wh)
+        }
+        val flows = OperationalDataFlows(
+            services = { MutableStateFlow(listOf(service)) },
+            professionals = { MutableStateFlow(listOf(pro)) },
+            clients = { MutableStateFlow(listOf(client)) },
+            appointments = { db.dao().appointments() },
+            workingHours = { MutableStateFlow(listOf(wh)) },
+            timeBlocks = { MutableStateFlow(emptyList()) },
+            messagingBindings = { MutableStateFlow(emptyList()) },
+            settings = { MutableStateFlow(null) },
+        )
+        val initialInBooking = AppNavigationState()
+            .navigate(Destination.Tab(MainTab.AGENDA))
+            .navigate(Destination.NovoAgendamento(date = day.toString()))
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_appt_rotate BEFORE INSERT ON appointments BEGIN SELECT RAISE(ABORT, 'forced'); END",
+        )
+        try {
+            val activity = launch { OperationalApp(db = db, initialState = initialInBooking, dataFlows = flows) }
+            activity.shows("Novo agendamento", "Lúcio Peixoto", "10:00", "Confirmar agendamento")
+            activity.click("Lúcio Peixoto")
+            activity.click("10:00")
+
+            val rotated: NovoAgendamentoBusyTestActivity
+            val hold = CountDownLatch(1)
+            val holding = CountDownLatch(1)
+            val blocker = thread { db.runInTransaction { holding.countDown(); hold.segura() } }
+            try {
+                assertTrue(holding.await(10, TimeUnit.SECONDS))
+                activity.click("Confirmar agendamento")
+                Thread.sleep(100)
+                rotated = recreateActivity()
+                rotated.shows("Novo agendamento", "Confirmar agendamento", "10:00")
+                assertTrue(
+                    "Confirmar precisa ficar desabilitado após giro enquanto grava",
+                    findClickableByText(rotated, "Confirmar agendamento").config.contains(SemanticsProperties.Disabled),
+                )
+                assertTrue(
+                    "botão Fechar precisa ficar desabilitado após giro enquanto grava",
+                    findCloseButton(rotated).config.contains(SemanticsProperties.Disabled),
+                )
+            } finally {
+                hold.countDown()
+                blocker.join(10_000)
+            }
+
+            val expectedError = "Não foi possível salvar. Seus dados anteriores foram preservados."
+            rotated.shows(expectedError, "Novo agendamento", "Confirmar agendamento")
+            assertTrue(
+                "Confirmar precisa voltar a ficar habilitado após falha durante giro",
+                awaitCondition { !findClickableByText(rotated, "Confirmar agendamento").config.contains(SemanticsProperties.Disabled) },
+            )
+            assertFalse(
+                "botão Fechar precisa reabilitar após falha durante giro",
+                findCloseButton(rotated).config.contains(SemanticsProperties.Disabled),
+            )
+            assertTrue("nenhum agendamento pode ter sido gravado", runBlocking { db.dao().appointments().first() }.isEmpty())
+
+            // O aviso de erro é entregue uma vez só: depois de dispensado e girado de novo, não reaparece.
+            rotated.click(expectedError)
+            rotated.doesNotShow(expectedError)
+            val rotatedAgain = recreateActivity()
+            rotatedAgain.shows("Novo agendamento", "Confirmar agendamento")
+            rotatedAgain.doesNotShow(expectedError)
+
+            // Sem o gatilho de falha, tentar salvar de novo na tela recriada grava e fecha normalmente.
+            db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_appt_rotate")
+            rotatedAgain.click("Confirmar agendamento")
+            val retried = awaitDb({ db.dao().appointments().first() }, { it.size == 1 })
+            assertEquals("c1", retried.single().clientId)
+            rotatedAgain.shows("Dia", "Semana", "Lúcio Peixoto")
+        } finally {
+            db.openHelper.writableDatabase.execSQL("DROP TRIGGER IF EXISTS fail_appt_rotate")
+        }
+    }
+
+    @Test
+    fun `rotating near midnight in timezone behind Sao Paulo keeps savingAppointmentId and closes screen when save completes`() {
+        val acreZone = ZoneId.of("America/Rio_Branco")
+        // 2031-02-12T03:30:00Z = quarta 12/02 00:30 em São Paulo, ainda terça 11/02 22:30 no Acre.
+        val acreInstant = Instant.parse("2031-02-12T03:30:00Z").toEpochMilli()
+        val tuesday = LocalDate.of(2031, 2, 11)
+        val client = ClientEntity("c1", "Fábio Neves", "68991234567")
+        val pro = ProfessionalEntity("p1", "Mário", active = true)
+        val service = ServiceEntity("s1", "Corte", 30, 3_500L, active = true)
+        val whTue = WorkingHoursEntity("w-tue", "p1", tuesday.dayOfWeek.value, 20 * 60, 23 * 60 + 30)
+        val whWed = WorkingHoursEntity("w-wed", "p1", tuesday.plusDays(1).dayOfWeek.value, 9 * 60, 18 * 60)
+        agendaNowEpochMs = { acreInstant }
+        try {
+            runBlocking {
+                db.dao().saveSettings(BotSettingsEntity(timezone = acreZone.id))
+                db.dao().saveClient(client)
+                db.dao().saveProfessional(pro)
+                db.dao().saveService(service)
+                db.dao().saveWorkingHours(whTue)
+                db.dao().saveWorkingHours(whWed)
+            }
+            // settings e appointments vêm do banco real: durante o lock do giro, o primeiro quadro usa o fallback de São Paulo.
+            val flows = OperationalDataFlows(
+                services = { MutableStateFlow(listOf(service)) },
+                professionals = { MutableStateFlow(listOf(pro)) },
+                clients = { MutableStateFlow(listOf(client)) },
+                appointments = { db.dao().appointments() },
+                workingHours = { MutableStateFlow(listOf(whTue, whWed)) },
+                timeBlocks = { MutableStateFlow(emptyList()) },
+                messagingBindings = { MutableStateFlow(emptyList()) },
+                settings = { db.dao().settings() },
+            )
+            val initialInBooking = AppNavigationState()
+                .navigate(Destination.Tab(MainTab.AGENDA))
+                .navigate(Destination.NovoAgendamento(date = tuesday.toString()))
+            val activity = launch { OperationalApp(db = db, initialState = initialInBooking, dataFlows = flows) }
+            activity.shows("Novo agendamento", "Fábio Neves", "23:00", "Confirmar agendamento")
+            activity.click("Fábio Neves")
+            activity.click("23:00")
+
+            val rotated: NovoAgendamentoBusyTestActivity
+            val hold = CountDownLatch(1)
+            val holding = CountDownLatch(1)
+            val blocker = thread { db.runInTransaction { holding.countDown(); hold.segura() } }
+            try {
+                assertTrue(holding.await(10, TimeUnit.SECONDS))
+                activity.click("Confirmar agendamento")
+                Thread.sleep(100)
+                rotated = recreateActivity()
+                rotated.shows("Novo agendamento", "Confirmar agendamento")
+                assertTrue(
+                    "botão Fechar precisa seguir desabilitado após giro perto da meia-noite",
+                    findCloseButton(rotated).config.contains(SemanticsProperties.Disabled),
+                )
+            } finally {
+                hold.countDown()
+                blocker.join(10_000)
+            }
+
+            val saved = awaitDb({ db.dao().appointments().first() }, { it.size == 1 })
+            val expected23 = LocalDateTime.of(tuesday, LocalTime.of(23, 0)).atZone(acreZone).toInstant().toEpochMilli()
+            assertEquals("agendamento precisa ser gravado em 11/02 às 23:00 no fuso do Acre", expected23, saved.single().startsAtEpochMs)
+            rotated.shows("Dia", "Semana", "Fábio Neves")
+            assertTrue(
+                "tela precisa fechar após a gravação terminar mesmo com fuso atrás de São Paulo perto da meia-noite",
+                awaitCondition { texts(rotated).none { it == "Confirmar agendamento" } },
+            )
+        } finally {
+            agendaNowEpochMs = { fakeNow }
+        }
+    }
+
+    @Test
+    fun `new client dialog disables name and phone fields while saving and after rotation`() {
+        runBlocking {
+            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael", active = true))
+            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 3_500L, active = true))
+            db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", day.dayOfWeek.value, 9 * 60, 18 * 60))
+        }
+        val initialInBooking = AppNavigationState()
+            .navigate(Destination.Tab(MainTab.AGENDA))
+            .navigate(Destination.NovoAgendamento(date = day.toString()))
+        val activity = launch { OperationalApp(db = db, initialState = initialInBooking) }
+        activity.shows("Novo agendamento", "Cadastrar novo cliente")
+        activity.click("Cadastrar novo cliente")
+        activity.shows("Novo cliente", "Salvar cliente")
+        activity.setText("Nome do cliente", "Gerson Teles")
+        activity.setText("Telefone", "(34) 99600-1234")
+        assertFalse(activity.findTextFieldByLabel("Nome do cliente").config.contains(SemanticsProperties.Disabled))
+        assertFalse(activity.findTextFieldByLabel("Telefone").config.contains(SemanticsProperties.Disabled))
+
+        val rotated: NovoAgendamentoBusyTestActivity
+        val hold = CountDownLatch(1)
+        val holding = CountDownLatch(1)
+        val blocker = thread { db.runInTransaction { holding.countDown(); hold.segura() } }
+        try {
+            assertTrue(holding.await(10, TimeUnit.SECONDS))
+            activity.click("Salvar cliente")
+            Thread.sleep(100)
+
+            assertTrue(
+                "campo Nome do cliente precisa ficar desabilitado durante a gravação",
+                activity.findTextFieldByLabel("Nome do cliente").config.contains(SemanticsProperties.Disabled),
+            )
+            assertTrue(
+                "campo Telefone precisa ficar desabilitado durante a gravação",
+                activity.findTextFieldByLabel("Telefone").config.contains(SemanticsProperties.Disabled),
+            )
+            assertFalse(
+                "campo Nome do cliente não pode aceitar SetText durante a gravação",
+                activity.findTextFieldByLabel("Nome do cliente").config.contains(SemanticsActions.SetText),
+            )
+
+            rotated = recreateActivity()
+            rotated.shows("Novo cliente", "Salvar cliente")
+            assertTrue(
+                "campo Nome do cliente precisa seguir desabilitado após giro durante a gravação",
+                rotated.findTextFieldByLabel("Nome do cliente").config.contains(SemanticsProperties.Disabled),
+            )
+            assertTrue(
+                "campo Telefone precisa seguir desabilitado após giro durante a gravação",
+                rotated.findTextFieldByLabel("Telefone").config.contains(SemanticsProperties.Disabled),
+            )
+            assertTrue(
+                "botão Salvar cliente precisa seguir desabilitado após giro durante a gravação",
+                findClickableByText(rotated, "Salvar cliente").config.contains(SemanticsProperties.Disabled),
+            )
+        } finally {
+            hold.countDown()
+            blocker.join(10_000)
+        }
+
+        val saved = awaitDb({ db.dao().clients().first() }, { it.size == 1 })
+        assertEquals("Gerson Teles", saved.single().name)
+        rotated.shows("Gerson Teles", "Trocar")
+        assertTrue(
+            "diálogo de novo cliente precisa fechar sozinho após concluir a gravação",
+            awaitCondition { texts(rotated).none { it == "Salvar cliente" } },
+        )
     }
 }
