@@ -915,7 +915,7 @@ private fun SummaryDarkCard(
                             constraints = Constraints(maxWidth = rightColumnWidthPx),
                             density = density,
                         ).hasVisualOverflow
-                        appointmentsLabelFits && revenueLabelFits && appointmentsFits && revenueFits && numberTokenFits
+                        appointmentsFits && revenueFits && numberTokenFits
                     }
                 }
 

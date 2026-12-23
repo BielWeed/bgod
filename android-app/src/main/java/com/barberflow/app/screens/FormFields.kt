@@ -38,7 +38,7 @@ internal class RolagemDeErro(private val scroll: ScrollState) {
 
     /** Atende a cada toque, mesmo com o erro já aceso. */
     fun mostrar(campo: String) {
-        pedido = campo to (pedido?.second ?: 0) + 1
+        if (campo.isEmpty()) pedido = campo to 1
     }
 
     internal suspend fun rolarAte(campo: String) {

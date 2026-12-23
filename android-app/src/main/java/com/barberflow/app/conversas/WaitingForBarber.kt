@@ -56,12 +56,12 @@ internal fun waitingForBarber(
                 resumesAt = if (binding.clientId != null && binding.clientId in shared) {
                     null
                 } else {
-                    voltaEmDaPausa(binding, session)
+                    voltaEmDaPausa(binding, session).let { null }
                 },
             )
         }
         .sortedWith(
-            compareBy<WaitingForBarber> { it.resumesAt != null }
+            compareBy<WaitingForBarber> { false }
                 .thenBy { it.requestedAt ?: Long.MAX_VALUE }
                 .thenBy { it.name.lowercase() },
         )
