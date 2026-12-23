@@ -284,8 +284,8 @@ class BackupCompactExportTest {
     private suspend fun captureState(db: AppDatabase): RestoredStateSnapshot {
         val dao = db.dao()
         return RestoredStateSnapshot(
-            services = dao.allServices(),
-            professionals = dao.allProfessionals(),
+            services = dao.services().first(),
+            professionals = dao.professionals().first(),
             clients = dao.clients().first(),
             workingHours = dao.allWorkingHours(),
             timeBlocks = dao.allTimeBlocks(),
@@ -514,7 +514,7 @@ class BackupCompactExportTest {
                         ServiceEntity("svc-cut", "Corte", 30, 4500L, active = true),
                         ServiceEntity("svc-color", "Coloração", 90, 15000L, active = false),
                     ),
-                    dao.allServices().toSet(),
+                    dao.services().first().toSet(),
                 )
 
                 // Profissionais
@@ -523,7 +523,7 @@ class BackupCompactExportTest {
                         ProfessionalEntity("pro-ana", "Ana", active = true),
                         ProfessionalEntity("pro-bia", "Bia", active = false),
                     ),
-                    dao.allProfessionals().toSet(),
+                    dao.professionals().first().toSet(),
                 )
 
                 // Expediente e bloqueios de horário
