@@ -248,7 +248,7 @@ class ListenerReconnectTest {
         val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
         try {
             val service = controller.get()
-            assertEquals(listOf(1_000L, 3_000L), service.reconnectSweepRetryDelaysMs)
+            assertEquals(listOf(1_000L, 3_000L, 10_000L, 30_000L, 120_000L), service.reconnectSweepRetryDelaysMs)
             service.reconnectSweepRetryDelaysMs = listOf(40L, 80L)
             service.profileSerialProvider = { 7L }
             service.rebindRequester = { }
@@ -366,6 +366,48 @@ class ListenerReconnectTest {
             RobotWatchdog.cancel(context)
             state.keepAliveStartRefused = false
             state.clearKeepAliveFailure()
+            controller.destroy()
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `onListenerConnected records diagnostic when all sweep retries fail`() {
+        val settings = MessagingSettings(context).apply {
+            setListenerConnected(false)
+            clearLocalData()
+            operationalEnabled = true
+            paused = false
+            diagnostic("Nenhum evento")
+        }
+        val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        try {
+            val service = controller.get()
+            service.reconnectSweepRetryDelaysMs = listOf(40L, 80L, 120L)
+            service.profileSerialProvider = { 7L }
+            val reads = AtomicInteger(0)
+            service.activeNotificationsProvider = {
+                when (reads.incrementAndGet()) {
+                    1, 3 -> throw SecurityException("bandeja indisponível")
+                    else -> null
+                }
+            }
+
+            service.onListenerConnected()
+
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (settings.lastDiagnostic != TRAY_UNREADABLE_EXHAUSTED_DIAGNOSTIC) {
+                check(System.currentTimeMillis() < deadline) {
+                    "esgotamento das releituras deveria registrar diagnóstico para o dono (atual: ${settings.lastDiagnostic}, leituras: ${reads.get()})"
+                }
+                Thread.sleep(20)
+            }
+            assertEquals("leitura inicial e todas as releituras devem ser tentadas", 4, reads.get())
+            assertEquals(TRAY_UNREADABLE_EXHAUSTED_DIAGNOSTIC, settings.lastDiagnostic)
+            assertTrue("ouvinte segue conectado", settings.listenerConnected)
+            assertFalse("falha de leitura da bandeja não deve pausar o robô", settings.paused)
+        } finally {
             controller.destroy()
             settings.setListenerConnected(false)
             settings.clearLocalData()
