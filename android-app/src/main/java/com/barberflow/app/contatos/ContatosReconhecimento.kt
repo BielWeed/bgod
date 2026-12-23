@@ -15,8 +15,8 @@ internal sealed interface Reconhecimento {
     data class JaECliente(val clientId: String) : Reconhecimento
 
     /**
-     * O nome do contato é o de uma conversa do robô cujo cliente ficou sem telefone (cadastrado pelo robô): salvar completa
-     * o telefone dele, em vez de criar outro cliente.
+     * O nome do contato (ou o telefone dele, quando o rótulo da conversa é só o número) é o de uma conversa do robô cujo
+     * cliente ficou sem telefone (cadastrado pelo robô): salvar completa o telefone dele, em vez de criar outro cliente.
      */
     data class JaEClientePeloWhatsApp(val clientId: String) : Reconhecimento
 
@@ -123,6 +123,134 @@ private class ProcuraPorTelefone(clientes: List<ClientEntity>) {
 }
 
 /**
+ * Procura o único cliente confirmado e sem telefone dono de TODAS as conversas reais cujo rótulo é um telefone com DDD
+ * igual a algum número do contato ([mesmoTelefoneSemDuvidaDeDdd]), desde que nenhum outro contato da agenda com nome
+ * diferente tenha o mesmo número ([mesmoTelefone]). Os índices por sufixo só são montados quando há ao menos uma
+ * conversa elegível, evitando varrer conversas ou a agenda por contato.
+ */
+private class ProcuraPorRotuloDeTelefone private constructor(
+    private val conversasPorSufixo: Map<String, List<Pair<MessagingBindingEntity, NumeroContato>>>,
+    private val clientesPorId: Map<String, ClientEntity>,
+    private val contatosComDddPorSufixo: Map<String, List<Pair<String, NumeroContato>>>,
+    private val contatosSemDddPorSufixo: Map<String, List<Pair<String, NumeroContato>>>,
+    private val contatosCurtos: List<Pair<String, NumeroContato>>,
+) {
+    fun cliente(contato: ContatoCelular, chaveDoNome: String): ClientEntity? {
+        var donoId: String? = null
+        var numerosCasados: MutableList<NumeroContato>? = null
+        for (numero in contato.numeros) {
+            if (!numero.temDdd()) continue
+            var numeroCasou = false
+            for (forma in numero.formasParaComparar()) {
+                val key = phoneComparisonKey(forma)
+                if (key.length < DIGITOS_COM_DDD) continue
+                val candidatas = conversasPorSufixo[sufixoDaChave(key)] ?: continue
+                for ((conversa, numeroDaConversa) in candidatas) {
+                    if (!mesmoTelefoneSemDuvidaDeDdd(numero, numeroDaConversa)) continue
+                    val clientId = conversa.clientId ?: return null
+                    if (donoId != null && donoId != clientId) return null
+                    donoId = clientId
+                    numeroCasou = true
+                }
+            }
+            if (numeroCasou) {
+                (numerosCasados ?: ArrayList<NumeroContato>(1).also { numerosCasados = it }) += numero
+            }
+        }
+        val id = donoId ?: return null
+        val dono = clientesPorId[id] ?: return null
+        if (!dono.nameConfirmed || dono.phone.isNotBlank() || dono.ehProvisorioDoRobo()) return null
+        val casados = numerosCasados ?: return null
+        if (casados.any { outroContatoComMesmoNumero(it, chaveDoNome) }) return null
+        return dono
+    }
+
+    private fun outroContatoComMesmoNumero(numero: NumeroContato, chaveDoNome: String): Boolean {
+        fun bate(candidatos: List<Pair<String, NumeroContato>>?): Boolean =
+            candidatos?.any { (outraChave, outroNumero) ->
+                outraChave != chaveDoNome && mesmoTelefone(numero, outroNumero)
+            } == true
+        for (forma in numero.formasParaComparar()) {
+            val key = phoneComparisonKey(forma)
+            if (key.isEmpty()) continue
+            if (key.length < SUFIXO) {
+                if (bate(contatosCurtos)) return true
+            } else {
+                val sufixo = sufixoDaChave(key)
+                if (key.length >= DIGITOS_COM_DDD && bate(contatosComDddPorSufixo[sufixo])) return true
+                if (bate(contatosSemDddPorSufixo[sufixo])) return true
+            }
+        }
+        return false
+    }
+
+    companion object {
+        fun seElegivel(
+            contatos: List<ContatoCelular>,
+            clientesPorId: Map<String, ClientEntity>,
+            conversas: List<MessagingBindingEntity>,
+            chaveDe: (String) -> String,
+        ): ProcuraPorRotuloDeTelefone? {
+            var temElegivel = false
+            val comTelefone = ArrayList<Pair<MessagingBindingEntity, NumeroContato>>()
+            for (conversa in conversas) {
+                if (isContactPreBlock(conversa)) continue
+                val numero = telefonesComDddDaConversa(conversa.displayLabel).firstOrNull() ?: continue
+                // Guarda TODAS as conversas reais com telefone com DDD (inclusive sem cliente ou de outro) para detectar conflito.
+                comTelefone += conversa to numero
+                if (!temElegivel) {
+                    val dono = conversa.clientId?.let { clientesPorId[it] }
+                    if (dono != null && dono.nameConfirmed && dono.phone.isBlank() && !dono.ehProvisorioDoRobo()) {
+                        temElegivel = true
+                    }
+                }
+            }
+            if (!temElegivel) return null
+
+            val conversasPorSufixo = HashMap<String, MutableList<Pair<MessagingBindingEntity, NumeroContato>>>(comTelefone.size)
+            for (par in comTelefone) {
+                val key = phoneComparisonKey(par.second.numero)
+                if (key.length >= DIGITOS_COM_DDD) {
+                    conversasPorSufixo.getOrPut(sufixoDaChave(key)) { ArrayList(1) } += par
+                }
+            }
+
+            val comDdd = HashMap<String, MutableList<Pair<String, NumeroContato>>>()
+            val semDdd = HashMap<String, MutableList<Pair<String, NumeroContato>>>()
+            val curtos = ArrayList<Pair<String, NumeroContato>>()
+            for (contato in contatos) {
+                val chaveDoNome = chaveDe(contato.nome)
+                for (numero in contato.numeros) {
+                    val formas = numero.formasParaComparar()
+                    if (formas.isEmpty()) continue
+                    val temDdd = numero.temDdd()
+                    val entrada = chaveDoNome to numero
+                    for (forma in formas) {
+                        val key = phoneComparisonKey(forma)
+                        if (key.isEmpty()) continue
+                        when {
+                            temDdd && key.length >= DIGITOS_COM_DDD -> {
+                                val lista = comDdd.getOrPut(sufixoDaChave(key)) { ArrayList(1) }
+                                if (lista.lastOrNull()?.second !== numero) lista += entrada
+                            }
+                            !temDdd && key.length >= SUFIXO -> {
+                                val lista = semDdd.getOrPut(sufixoDaChave(key)) { ArrayList(1) }
+                                if (lista.lastOrNull()?.second !== numero) lista += entrada
+                            }
+                            !temDdd -> {
+                                if (curtos.lastOrNull()?.second !== numero) curtos += entrada
+                            }
+                        }
+                    }
+                }
+            }
+
+            return ProcuraPorRotuloDeTelefone(conversasPorSufixo, clientesPorId, comDdd, semDdd, curtos)
+        }
+    }
+}
+
+/**
  * Todos os [contatos] (de um mesmo nome) contam como UMA pessoa: se há mais de um, todos têm exatamente um número e é o mesmo
  * telefone entre todos, comparado par a par com [mesmoTelefoneSemDuvidaDeDdd]. Qualquer outro caso (números diferentes, algum
  * contato com dois números ou sem número, ou um sem DDD contra outro com DDD) devolve falso.
@@ -150,11 +278,15 @@ internal fun saoMesmaPessoa(contatos: List<ContatoCelular>): Boolean {
  * - Senão, nome igual ao de uma conversa: [Reconhecimento.JaConversou]. Vale também para quem só tem o cadastro PROVISÓRIO do robô
  *   (primeira mensagem, nome não confirmado): em Clientes ele "não é cliente" (D3), então aqui é a dona quem escolhe. Tratá-lo como
  *   cliente gravava o telefone nele sem ninguém marcar a linha.
+ * - Senão, sem conversa com o nome do contato, telefone do contato igual ao rótulo de telefone com DDD de conversa real de um
+ *   cliente confirmado e sem telefone ([mesmoTelefoneSemDuvidaDeDdd]): [Reconhecimento.JaEClientePeloWhatsApp], mas só sem dúvida
+ *   (nome do contato não repetido, todas as conversas reais casadas são desse único cliente não provisório e nenhum outro contato
+ *   da agenda com nome diferente tem o mesmo número).
  * - Senão: [Reconhecimento.Livre].
  *
- * Nomes que não servem para reconhecer (vazio, "Conversa", começando com "~", com cara de número) nunca casam. Marcador
- * de "bloquear antes de escrever" não é conversa. Comparação de nome ignora maiúscula, espaço e marcas invisíveis, mas
- * não tira acento (veja [contactNameKey]).
+ * Nomes que não servem para reconhecer (vazio, "Conversa", começando com "~", com cara de número) nunca casam pelo nome; rótulo
+ * com cara de número de telefone com DDD só pode casar no passo acima. Marcador de "bloquear antes de escrever" não é conversa.
+ * Comparação de nome ignora maiúscula, espaço e marcas invisíveis, mas não tira acento (veja [contactNameKey]).
  */
 internal fun reconhecerContatos(
     contatos: List<ContatoCelular>,
@@ -166,6 +298,7 @@ internal fun reconhecerContatos(
     fun chaveDe(nome: String): String = chavesPorNome.getOrPut(nome) { contactNameKey(nome) }
     val clientesPorId = clientes.associateBy { it.id }
     val porTelefone = ProcuraPorTelefone(clientes)
+    val porRotuloDeTelefone = ProcuraPorRotuloDeTelefone.seElegivel(contatos, clientesPorId, conversas) { chaveDe(it) }
     val conversasPorNome: Map<String, List<MessagingBindingEntity>> = conversas
         .filter { !isContactPreBlock(it) && isMatchableLabel(it.displayLabel) }
         .groupBy { chaveDe(it.displayLabel) }
@@ -187,7 +320,10 @@ internal fun reconhecerContatos(
         val porTelefoneCliente = porTelefone.cliente(contato, exceto = provisorio?.id)
         val reconhecimento: Reconhecimento = when {
             porTelefoneCliente != null -> Reconhecimento.JaECliente(porTelefoneCliente.id)
-            conversasDoNome.isEmpty() -> Reconhecimento.Livre
+            conversasDoNome.isEmpty() -> {
+                val donoPeloRotulo = if (repetido) null else porRotuloDeTelefone?.cliente(contato, chaveDoNome)
+                if (donoPeloRotulo != null) Reconhecimento.JaEClientePeloWhatsApp(donoPeloRotulo.id) else Reconhecimento.Livre
+            }
             else -> {
                 val donos = conversasDoNome.map { it.clientId }.toSet()
                 val dono = donos.singleOrNull()?.let { clientesPorId[it] }

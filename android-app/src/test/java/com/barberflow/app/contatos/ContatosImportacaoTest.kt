@@ -4353,4 +4353,63 @@ class ContatosImportacaoTest {
         assertEquals(0, runBlocking { dao.inboundEventCount(juntoEventKey(mRenan, chatRenan1)) })
         assertEquals(0, runBlocking { dao.inboundEventCount(juntoEventKey(mRenan, chatRenan2)) })
     }
+
+    @Test
+    fun `importing a contact whose robot client appears by phone number completes the phone without duplicating and undo restores it`() {
+        val antesLucas = cliente("c-lucas", "Lucas Prado", "", source = "whatsapp", confirmado = true)
+        val chatLucas = conversa("wa:lucas", "+55 34 99610-3344", "c-lucas")
+        val sessaoLucas = sessao("wa:lucas", "c-lucas")
+        runBlocking {
+            dao.saveClient(antesLucas)
+            dao.saveMessagingBinding(chatLucas)
+            dao.saveConversation(sessaoLucas)
+            dao.insertAppointment(horario("h-lucas", "c-lucas"))
+        }
+        val lucasAgenda = contato("k-lucas", "Lucas Vizinho", "(34) 99610-3344")
+        val agenda = listOf(carlos, lucasAgenda)
+        fonte.leitura = lidos(agenda)
+
+        // A lista reconhece Lucas pelo número do rótulo e o põe em completarTelefone (não entra como escolha de cliente novo).
+        val escolhas = daTela(agenda, cliqueCliente(carlos), cliqueCliente(lucasAgenda))
+        assertEquals(listOf("Carlos Mendes"), escolhas.escolhas.map { it.contato.contato.nome })
+        assertEquals(listOf("Lucas Vizinho"), escolhas.completarTelefone.map { it.contato.nome })
+
+        val recibo = recibo(gravar(escolhas, agenda))
+
+        assertEquals(1, recibo.clientesNovos)
+        assertEquals(1, recibo.telefonesCompletados)
+        assertEquals(0, recibo.pulados)
+        assertEquals(
+            listOf(LinhaImportacao.TelefoneCompletado("Lucas Vizinho", "c-lucas", "(34) 99610-3344")),
+            recibo.linhas.filterIsInstance<LinhaImportacao.TelefoneCompletado>(),
+        )
+        assertEquals("não cria segundo cadastro para Lucas", 2, runBlocking { clientes.allClients().size })
+        assertEquals("só o telefone é completado no cliente existente", antesLucas.copy(phone = "(34) 99610-3344"), runBlocking { dao.client("c-lucas") })
+        assertEquals(chatLucas, runBlocking { dao.messagingBinding("wa:lucas") })
+        assertEquals(sessaoLucas, runBlocking { dao.conversation("wa:lucas") })
+        assertEquals(1, runBlocking { clientes.appointmentRowCount("c-lucas") })
+
+        // Desfazer: prévia e execução batem, Carlos sai e Lucas volta exatamente ao estado anterior (sem telefone).
+        val previsao = runBlocking { importacao.preverDesfazer(recibo) }
+        assertEquals(listOf("Carlos Mendes"), previsao.saem)
+        assertEquals(listOf("Lucas Prado"), previsao.continuamSemTelefone)
+        val efeito = desfazer(recibo)
+        assertEquals(previsao, efeito)
+
+        assertEquals(listOf(antesLucas), runBlocking { clientes.allClients() })
+        assertEquals(chatLucas, runBlocking { dao.messagingBinding("wa:lucas") })
+        assertEquals(sessaoLucas, runBlocking { dao.conversation("wa:lucas") })
+        assertEquals(1, runBlocking { clientes.appointmentRowCount("c-lucas") })
+
+        // Mesmo com escolha vinda de lista velha (antes da conversa existir), gravar reconhece de novo e não cria duplicata.
+        val listaVelha = reconhecerContatos(listOf(lucasAgenda), emptyList(), emptyList())
+        val escolhaVelha = ContatosEscolhas(
+            escolhas = escolhasValidas(listaVelha, mapOf(lucasAgenda.chave to MarcaContato(TipoEscolha.CLIENTE))),
+            completarTelefone = emptyList(),
+        )
+        val reciboVelho = recibo(gravar(escolhaVelha, listOf(lucasAgenda)))
+        assertEquals(0, reciboVelho.clientesNovos)
+        assertEquals(listOf("Lucas Vizinho" to MotivoPulo.JA_E_CLIENTE), pulados(reciboVelho).map { it.nome to it.motivo })
+        assertEquals(listOf(antesLucas), runBlocking { clientes.allClients() })
+    }
 }
