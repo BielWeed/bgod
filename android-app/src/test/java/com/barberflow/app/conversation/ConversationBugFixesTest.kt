@@ -351,7 +351,7 @@ class ConversationBugFixesTest {
             assertTrue("Entrada '$typed' deve marcar unrecognizedInput", result.unrecognizedInput)
             assertTrue(
                 "Deve pedir número da ação para '$typed':\n${result.reply}",
-                result.reply!!.contains("Responda *1* para reagendar, *2* para cancelar ou *0* para o menu principal."),
+                result.reply!!.contains("Responda *1* para reagendar, *2* para cancelar, *3* para voltar ou *0* para o menu principal."),
             )
             assertFalse("Não pode vazar para a lista de serviços para '$typed':\n${result.reply}", result.reply!!.contains("Escolha um serviço"))
         }
