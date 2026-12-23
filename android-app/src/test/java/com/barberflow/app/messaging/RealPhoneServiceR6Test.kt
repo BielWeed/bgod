@@ -3519,20 +3519,17 @@ class RealPhoneServiceR6Test {
             service.activeNotificationsProvider = { emptyArray() }
             service.onListenerConnected()
 
-            // Conta exata das leituras até stillNeedsLateSweep (ReplyPacing.None):
-            // 1: attempt 0 (initialLookup -> null -> retry 1 s)
-            // 2: attempt 1 (initialLookup -> null -> retry 1 s)
-            // 3..9: attempt 2 (initialLookup + 6 checagens de snapshotCurrent até o commit em inbound_events e outbox PENDING)
-            // 10..12: evaluateDispatchGate (10) e deferGate pré/pós-claim em OutboxDispatcher (11, 12)
-            // 13: OperationalAndroidAdapter.send -> currentNotification() retorna null (Unavailable -> retryOutbox PENDING/attempts=1 -> stillNeedsLateSweep)
-            // 14+: releitura tardia agendada por stillNeedsLateSweep devolve a bandeja e conclui o envio.
+            // As duas primeiras leituras falham e gastam as tentativas rápidas; depois falha só a que acontece dentro do envio
+            // (reconhecida pela pilha, não pela contagem), quando a mensagem já está gravada. A seguinte é a releitura tardia.
             val reads = AtomicInteger(0)
+            val sendReadFailed = AtomicBoolean(false)
+            val stateCaptured = AtomicBoolean(false)
             val inboundBeforeSweep = AtomicBoolean(false)
             val outboxStateBeforeSweep = AtomicReference<String?>(null)
             val outboxAttemptsBeforeSweep = AtomicInteger(-1)
             service.activeNotificationsProvider = {
                 val n = reads.incrementAndGet()
-                if (n == 14) {
+                if (sendReadFailed.get() && stateCaptured.compareAndSet(false, true)) {
                     val sqlite = memoryDb.openHelper.writableDatabase
                     inboundBeforeSweep.set(
                         sqlite.query(
@@ -3554,8 +3551,10 @@ class RealPhoneServiceR6Test {
                         }
                     }
                 }
-                when (n) {
-                    1, 2, 13 -> null
+                val insideSend = Throwable().stackTrace.any { it.className.contains("OperationalAndroidAdapter") }
+                when {
+                    n <= 2 -> null
+                    insideSend && sendReadFailed.compareAndSet(false, true) -> null
                     else -> arrayOf(sbn)
                 }
             }
@@ -3573,8 +3572,8 @@ class RealPhoneServiceR6Test {
             val sent = shadowOf(context).broadcastIntents.filter { it.action == actionName }
             assertTrue("a mensagem já devia estar em inbound_events antes da releitura tardia", inboundBeforeSweep.get())
             assertEquals("a resposta devia estar PENDING no outbox antes da releitura tardia", "PENDING", outboxStateBeforeSweep.get())
-            assertEquals("a 13ª leitura falhou no envio e deixou attempts=1 antes da releitura tardia", 1, outboxAttemptsBeforeSweep.get())
-            assertTrue("a releitura tardia deve ocorrer a partir da 14ª leitura: ${reads.get()}", reads.get() >= 14)
+            assertEquals("a leitura que falhou no envio deixa attempts=1 antes da releitura tardia", 1, outboxAttemptsBeforeSweep.get())
+            assertTrue("a leitura dentro do envio precisa ter falhado", sendReadFailed.get())
             assertEquals("o cliente deve receber exatamente uma resposta", 1, sent.size)
             assertEquals("SENT", dao.outboxMessage("reply:$eventKey")?.state)
             assertFalse(settings.paused)
