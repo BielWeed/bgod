@@ -234,7 +234,8 @@ class ConversationBindings(
             current.copy(
                 clientId = clientId,
                 paused = keepPaused,
-                invalidStreak = 0,
+                // Com o contador zerado a tela diria "Você respondeu" sem o dono ter respondido.
+                invalidStreak = if (keepReturnHour) current.invalidStreak else 0,
                 pausedAt = if (keepReturnHour) current.pausedAt else 0L,
                 automationSince = nextGeneration(current.automationSince, now),
                 lastProcessedAt = current.lastProcessedAt.coerceAtMost(now),

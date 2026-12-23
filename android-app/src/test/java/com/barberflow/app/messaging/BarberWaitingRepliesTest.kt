@@ -1147,4 +1147,20 @@ class BarberWaitingRepliesTest {
             estadoDaConversa(bindings.get(chat), db.dao().conversation(chat), emptySet(), now = t + 2_000L, roboGeralLigado = true),
         )
     }
+
+    @Test fun `a booking confirmation still pending when the not understood wait expires warns the owner`() = runBlocking {
+        BarberRequestThrottle(context).clear()
+        t = clock
+        triggerThreeInvalidInMenu(prefix = "pend")
+        val key = PersistentConversationCoordinator.CONFIRMATION_DEDUP_PREFIX + "pend-ok"
+        db.dao().enqueue(OutboxEntity("reply:pend-ok", chat, "Horário confirmado", key))
+        assertEquals(listOf("reply:pend-ok"), db.dao().pendingConfirmations(chat).map { it.id })
+
+        t += 61 * 60_000L
+        proc().process(batch(event("pend-back", "oi", t)))
+
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:pend-ok")?.state)
+        assertTrue("o dono fica sabendo que a confirmação não saiu", settings.isConfirmationWarningRecorded("reply:pend-ok"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ *Agendar horário*"))
+    }
 }

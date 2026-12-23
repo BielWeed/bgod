@@ -376,6 +376,8 @@ class OperationalMessageProcessor(
                         !isEventSeen(event.eventKey) &&
                         isHumanOwnSpeech(batch.identityHash, event)
                 }
+                // A volta cancela a fila: confirmação de horário que sobrou nela avisa o dono antes de sumir.
+                if (!hasNewOwnerSpeech) cancelAllPending()
                 if (!hasNewOwnerSpeech && bindings.autoResumeIfExpired(batch.identityHash, currentTime)) {
                     ownerNotices += OwnerNotice.LeftWaiting(batch.identityHash, resetThrottle = true)
                     bindings.get(batch.identityHash)

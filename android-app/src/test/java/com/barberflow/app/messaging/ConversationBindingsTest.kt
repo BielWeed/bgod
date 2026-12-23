@@ -1557,6 +1557,7 @@ class ConversationBindingsTest {
         val trocado = requireNotNull(bindings.get(id))
         assertTrue(trocado.paused)
         assertEquals(t0, trocado.pausedAt)
+        assertEquals("o motivo continua sendo o robô não ter entendido", limite, trocado.invalidStreak)
         assertFalse(pauseExpired(trocado, t0 + PAUSE_AUTO_RESUME_MS - 1L, null))
         assertTrue("sem a hora a conversa nunca voltaria ao robô", pauseExpired(trocado, t0 + PAUSE_AUTO_RESUME_MS, null))
 
