@@ -1121,7 +1121,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         // onDestroy): não grava sinal de vida nem pausa o robô; a instância nova relê a bandeja em onListenerConnected.
         if (serviceDestroyed) return
         recordAliveSignal()
-        synchronized(trayOrderLock) { handlePosted(sbn) }
+        handlePosted(sbn)
         // Uma pausa da hora que terminou sozinha avisa o fim aqui (a trava só grava; quem fala com o sistema é fora dela).
         deliverPendingAlert()
     }
