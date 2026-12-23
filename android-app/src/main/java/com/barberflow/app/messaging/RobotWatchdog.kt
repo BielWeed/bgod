@@ -294,6 +294,19 @@ internal object RobotWatchdog {
     }
 
     /**
+     * A hora do celular mudou. Só interessa se o robô parou por licença vencida: a data errada pode ter causado isso, e este
+     * aviso é um dos poucos em que o Android deixa religar o modo "robô ligado" com o app fechado. Fora disso, nada.
+     */
+    fun onClockChanged(context: Context) {
+        val app = context.applicationContext
+        try {
+            if (RobotAlerts.isActivationKind(RobotWatchState(app).activeAlertKind)) run(app)
+        } catch (error: Exception) {
+            Log.w(TAG, "mudança de hora no vigia falhou: ${error.javaClass.simpleName}")
+        }
+    }
+
+    /**
      * Celular reiniciado ou app atualizado: rearma o vigia, liga o modo "robô ligado" e já tenta religar o ouvinte se
      * ele ainda está desconectado com permissão ([AppStartup.recover]). Se a dona já tinha dado a permissão, o primeiro
      * alarme (daqui a ~10 minutos) já conta como segunda rodada: se 10 minutos depois ele ainda não voltou, tenta
@@ -349,7 +362,7 @@ internal object RobotWatchdog {
     }
 }
 
-/** Recebe o alarme do vigia e o aviso de "celular ligou" / "app atualizado". Explícito, não exportado. */
+/** Recebe o alarme do vigia e o aviso de "celular ligou" / "app atualizado" / "hora mudou". Explícito, não exportado. */
 class RobotWatchdogReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
@@ -363,6 +376,7 @@ class RobotWatchdogReceiver : BroadcastReceiver() {
             RobotWatchdog.ACTION_TICK -> { { RobotWatchdog.run(context, expectedAt) } }
             Intent.ACTION_BOOT_COMPLETED -> { { RobotWatchdog.onBootOrUpdate(context) } }
             Intent.ACTION_MY_PACKAGE_REPLACED -> { { RobotWatchdog.onBootOrUpdate(context, packageReplaced = true) } }
+            Intent.ACTION_TIME_CHANGED -> { { RobotWatchdog.onClockChanged(context) } }
             else -> return
         }
         if (action == RobotWatchdog.ACTION_TICK) {

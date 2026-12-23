@@ -52,12 +52,13 @@ class ManifestContractTest {
         )
     }
 
-    @Test fun `watchdog receiver is private and listens only to boot and package replaced`() {
+    @Test fun `watchdog receiver is private and listens only to boot, package replaced and clock change`() {
         val receiver = Regex("""<receiver android:name="\.messaging\.RobotWatchdogReceiver"[^>]*>.*?</receiver>""", RegexOption.DOT_MATCHES_ALL)
             .find(manifest)?.value ?: error("RobotWatchdogReceiver não está no manifesto")
         assertTrue(receiver.contains("""android:exported="false""""))
         assertTrue(receiver.contains("android.intent.action.BOOT_COMPLETED"))
         assertTrue(receiver.contains("android.intent.action.MY_PACKAGE_REPLACED"))
+        assertTrue(receiver.contains("android.intent.action.TIME_SET"))
         assertFalse("o alarme é explícito, sem filtro", receiver.contains(RobotWatchdog.ACTION_TICK))
     }
 
