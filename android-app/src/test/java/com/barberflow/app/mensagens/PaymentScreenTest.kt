@@ -39,6 +39,10 @@ class PaymentScreenTest : ShellHarness() {
         }
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
         activity.shows("Vai como CPF: 34999990059")
+        // Ir para a outra forma e voltar não troca a chave: a leitura continua à vista.
+        activity.click("Pagar na barbearia")
+        activity.click("Pix")
+        activity.shows("Vai como CPF: 34999990059")
 
         activity.clickLastSalvar()
 
