@@ -238,10 +238,11 @@ class ContatosImportacaoTest {
         assertEquals("a chave do contato vai junto: é só por ela que a T14 o acha", preBlockId("k-carlos"), origem.chaveHash)
         assertNotNull(clientePorNome("Diego Costa"))
 
-        // O Gelo já tinha conversa: a conversa de verdade é que fica bloqueada, e não nasce marcador.
+        // O Gelo já tinha conversa: a conversa de verdade fica bloqueada. Como o telefone do cadastro dela é outro, ela pode ser de
+        // outra pessoa com o mesmo nome: o contato escolhido também ganha o próprio marcador.
         val geloBloqueado = requireNotNull(runBlocking { dao.messagingBinding("wa:gelo") })
         assertTrue(geloBloqueado.blocked)
-        assertNull(runBlocking { dao.messagingBinding(preBlockId("k-gelo")) })
+        assertTrue(isContactPreBlock(requireNotNull(runBlocking { dao.messagingBinding(preBlockId("k-gelo")) })))
         // A Mãe nunca escreveu: nasce o marcador "bloquear antes de escrever" (semente = a chave do contato).
         val marcadorMae = requireNotNull(runBlocking { dao.messagingBinding(preBlockId("k-mae")) })
         assertTrue(isContactPreBlock(marcadorMae))
@@ -1007,12 +1008,15 @@ class ContatosImportacaoTest {
 
     @Test
     fun `blocking by name leaves no extra marker when the client phone is the contact one or is unknown`() {
-        for ((sufixo, telefone) in listOf("igual" to "34988887777", "vazio" to "")) {
+        for ((sufixo, telefone, doContato) in listOf(
+            Triple("igual", "34988887777", "(34) 98888-7777"),
+            Triple("vazio", "", "(34) 98888-6666"),
+        )) {
             runBlocking {
                 dao.saveClient(cliente("c-$sufixo", "Marcos $sufixo", telefone, source = "whatsapp", confirmado = false))
                 dao.saveMessagingBinding(conversa("wa:$sufixo", "Marcos $sufixo", "c-$sufixo"))
             }
-            val marcos = contato("k-$sufixo", "Marcos $sufixo", "(34) 98888-7777")
+            val marcos = contato("k-$sufixo", "Marcos $sufixo", doContato)
             fonte.leitura = lidos(listOf(marcos))
 
             gravar(daTela(listOf(marcos), cliqueBloquear(marcos)))
