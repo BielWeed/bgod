@@ -104,6 +104,9 @@ internal fun isUnpayableSavedPhone(key: String): Boolean =
 internal fun mayBeMissing55(key: String): Boolean =
     key.trim().let { it.startsWith("+") && !it.startsWith("+55") && normalizePixKey(it) == null }
 
+/** Pode ser certo (dono de fora), mas quase sempre é erro de digitação: a tela precisa dizer isso ANTES de salvar. */
+internal fun isForeignPhoneKey(key: String): Boolean = key.startsWith("+") && !key.startsWith("+55")
+
 private fun looksLikeCellphone(digits: String): Boolean =
     digits.length == 11 && digits[0] != '0' && digits[1] != '0' && digits[2] == '9'
 
@@ -111,6 +114,7 @@ private fun looksLikeCellphone(digits: String): Boolean =
 /** Como a chave salva vai ser lida pelo banco, para o dono conferir antes de valer. */
 internal fun describePixKey(key: String): String = when {
     '@' in key -> "E-mail"
+    isForeignPhoneKey(key) -> "telefone de outro país"
     key.startsWith("+") -> "Celular"
     key.length == 11 && key.all { it.isDigit() } -> "CPF"
     key.length == 14 -> "CNPJ"

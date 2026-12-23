@@ -115,14 +115,20 @@ class ClientesAndBookingDefectsTest : ShellHarness() {
         return context
     }
 
-    private fun launchClientesFlow(
-        database: AppDatabase,
-        flows: OperationalDataFlows = OperationalDataFlows.from(database),
-    ): ClientesRotationFlowActivity {
+    // Abrir e reabrir precisam passar por esta MESMA lambda: o Compose acha o que foi salvo pela posição no código, e
+    // com duas lambdas iguais a tela renascida perderia tudo (no aparelho é sempre a mesma).
+    private fun mostrarClientes(database: AppDatabase, flows: OperationalDataFlows) {
         val state = AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES))
         ClientesRotationFlowActivity.contentProvider = {
             OperationalApp(db = database, initialState = state, dataFlows = flows)
         }
+    }
+
+    private fun launchClientesFlow(
+        database: AppDatabase,
+        flows: OperationalDataFlows = OperationalDataFlows.from(database),
+    ): ClientesRotationFlowActivity {
+        mostrarClientes(database, flows)
         val started = Robolectric.buildActivity(ClientesRotationFlowActivity::class.java).setup()
         flowController = started
         flowSettle()
@@ -141,10 +147,7 @@ class ClientesAndBookingDefectsTest : ShellHarness() {
         savedState: Bundle,
         flows: OperationalDataFlows = OperationalDataFlows.from(database),
     ): ClientesRotationFlowActivity {
-        val state = AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES))
-        ClientesRotationFlowActivity.contentProvider = {
-            OperationalApp(db = database, initialState = state, dataFlows = flows)
-        }
+        mostrarClientes(database, flows)
         val reopened = Robolectric.buildActivity(ClientesRotationFlowActivity::class.java).setup(savedState)
         flowController = reopened
         flowSettle()

@@ -81,6 +81,7 @@ class PixKeyTest {
     fun `describes the saved key so the owner can check it`() {
         assertEquals("E-mail", describePixKey("a@b.com"))
         assertEquals("Celular", describePixKey("+5534999991234"))
+        assertEquals("telefone de outro país", describePixKey("+5434999991234"))
         assertEquals("CPF", describePixKey("52998224725"))
         assertEquals("CNPJ", describePixKey("11222333000181"))
         assertEquals("CNPJ", describePixKey("12ABC34501DE35"))

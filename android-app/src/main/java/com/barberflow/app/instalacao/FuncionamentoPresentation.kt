@@ -87,7 +87,7 @@ private val BRAZIL_TIMEZONE_IDS: Set<String> = setOf(
 /**
  * Escolhe qual opção de [BRAZIL_TIMEZONE_OPTIONS] corresponde a [deviceZone] em [now]:
  * primeiro pelo identificador exato (mantém Manaus distinto de Cuiabá), depois pela primeira
- * opção com a mesma diferença de UTC agora. Sem correspondência, devolve `null`.
+ * opção com a mesma diferença de UTC agora. Fuso de fora do Brasil devolve `null`: Nova York viraria "Acre".
  */
 internal fun resolveBrazilTimezoneOptionId(
     deviceZone: ZoneId,
@@ -95,6 +95,9 @@ internal fun resolveBrazilTimezoneOptionId(
 ): String? {
     val cleanId = deviceZone.id.trim()
     BRAZIL_TIMEZONE_OPTIONS.firstOrNull { it.id == cleanId }?.let { return it.id }
+    if (!isBrazilTimezone(deviceZone)) return null
+    // A tela chama America/Manaus de "Amazonas, Rondônia e Roraima": quem é de lá não pode ver "Mato Grosso".
+    if (cleanId in setOf("America/Porto_Velho", "America/Boa_Vista", "Brazil/West")) return "America/Manaus"
     val deviceOffset = deviceZone.rules.getOffset(now)
     return BRAZIL_TIMEZONE_OPTIONS.firstOrNull { option ->
         ZoneId.of(option.id).rules.getOffset(now) == deviceOffset
