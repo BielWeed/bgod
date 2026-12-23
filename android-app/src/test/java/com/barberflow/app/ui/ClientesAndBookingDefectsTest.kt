@@ -2335,6 +2335,7 @@ class ClientesAndBookingDefectsTest : ShellHarness() {
         try {
             runBlocking {
                 dbLocal.dao().saveClient(ClientEntity("c-lig", "Otávio Lima", "(34) 99710-1002"))
+                dbLocal.dao().saveClient(ClientEntity("c-outra", "Renata Moura", "(34) 99710-1003"))
                 dbLocal.dao().saveMessagingBinding(
                     MessagingBindingEntity("conv-lig", estranho, null, paused = false, lastSeenAt = fakeNow - 120_000L, blocked = false),
                 )
@@ -2365,7 +2366,8 @@ class ClientesAndBookingDefectsTest : ShellHarness() {
             rotated.flowShows("Otávio Lima", "Cliente da conversa atualizado.")
             awaitFlowCondition("a folha de quem sumiu não pode ficar aberta") { flowRoots(rotated).size == 1 }
 
-            rotated.flowClick("Otávio Lima")
+            // Outra pessoa, de propósito: a conversa ligada não é dela, e o estado herdado concluiria "já saiu daqui".
+            rotated.flowClick("Renata Moura")
             awaitFlowCondition("a ficha do cliente precisa abrir") { flowRoots(rotated).size == 2 }
             repeat(6) { Thread.sleep(25); flowSettle() }
             assertEquals("a ficha do cliente não pode fechar sozinha", 2, flowRoots(rotated).size)
