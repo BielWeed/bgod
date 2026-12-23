@@ -339,6 +339,10 @@ internal fun OperationalApp(
             currentShowFeedback(message, kind)
         }
     }
+    // A folha recriada pode assumir o erro depois de ele já ter saído aqui, atrás dela.
+    LaunchedEffect(executionState.claimedFailure) {
+        if (feedback.isNotEmpty() && feedback == executionState.claimedFailure) clearFeedback()
+    }
     val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> restoreUriText = uri?.toString() }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {

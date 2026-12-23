@@ -32,6 +32,12 @@ internal class OperationalExecutionState {
     var failureSeq: Int by mutableIntStateOf(0)
         private set
 
+    /** Erro que a folha ou o diálogo aberto assumiu: o aviso geral fica atrás dele e não deve repeti-lo. */
+    var claimedFailure: String? by mutableStateOf(null)
+        private set
+
+    /** Falha da última gravação que não achou a tela que a pediu (giro no meio); ver [claimFailure]. */
+    private var lastUndeliveredFailure: String? = null
     private var currentRunCommitted = false
     private var currentRunFailed = false
     private val lock = Any()
@@ -59,6 +65,8 @@ internal class OperationalExecutionState {
             if (active) {
                 currentRunCommitted = false
                 currentRunFailed = false
+                lastUndeliveredFailure = null
+                claimedFailure = null
                 busy = true
             } else {
                 if (!currentRunCommitted && !currentRunFailed) {
@@ -88,12 +96,26 @@ internal class OperationalExecutionState {
                 currentRunCommitted = true
             }
             val currentSink = if (activeToken === originToken) activeFeedbackSink else null
-            if (currentSink == null && kind != FeedbackKind.SUCCESS && message.isNotEmpty()) {
+            if (currentSink == null) {
+                // Sucesso também espera a tela voltar: confirma o que foi feito e tira da frente um erro antigo (vazio só limpa).
                 pendingFeedback = message to kind
+                if (kind != FeedbackKind.SUCCESS) lastUndeliveredFailure = message.ifEmpty { null }
             }
             currentSink
         }
         sink?.invoke(message, kind)
+    }
+
+    /**
+     * A folha ou o diálogo que pediu a gravação foi recriado pelo giro e ela falhou: devolve a mensagem para aparecer dentro
+     * dele e a tira do aviso geral, que ficaria escondido atrás. Uma vez só; nulo quando não há falha a mostrar.
+     */
+    fun claimFailure(): String? = synchronized(lock) {
+        val message = lastUndeliveredFailure ?: return null
+        lastUndeliveredFailure = null
+        pendingFeedback = null
+        claimedFailure = message
+        message
     }
 
     fun consumePendingFeedback(): Pair<String, FeedbackKind>? = synchronized(lock) {

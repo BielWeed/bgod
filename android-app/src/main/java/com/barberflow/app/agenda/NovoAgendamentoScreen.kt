@@ -322,13 +322,23 @@ internal fun NovoAgendamentoScreen(
     }
 
     LaunchedEffect(host.busy, savingAppointmentId, savingAppointmentFailureSeq, executionFailureSeq) {
-        if (savingAppointmentId != null && !host.busy && executionFailureSeq != savingAppointmentFailureSeq) {
+        if (savingAppointmentId == null || host.busy) return@LaunchedEffect
+        if (executionFailureSeq < savingAppointmentFailureSeq) {
+            // O Android matou o app e o contador recomeçou: ainda não se sabe se gravou, quem responde é o banco.
+            savingAppointmentFailureSeq = executionFailureSeq
+        } else if (executionFailureSeq != savingAppointmentFailureSeq) {
             savingAppointmentId = null
         }
     }
     LaunchedEffect(host.busy, savingNewClientId, savingNewClientFailureSeq, executionFailureSeq) {
-        if (savingNewClientId != null && !host.busy && executionFailureSeq != savingNewClientFailureSeq) {
+        if (savingNewClientId == null || host.busy) return@LaunchedEffect
+        if (executionFailureSeq < savingNewClientFailureSeq) {
+            // O Android matou o app e o contador recomeçou: ainda não se sabe se gravou, quem responde é o banco.
+            savingNewClientFailureSeq = executionFailureSeq
+        } else if (executionFailureSeq != savingNewClientFailureSeq) {
             savingNewClientId = null
+            // O aviso geral ficaria atrás do diálogo aberto.
+            if (showNewClientDialog) executionState?.claimFailure()?.let { newClientSaveError = it }
         }
     }
 

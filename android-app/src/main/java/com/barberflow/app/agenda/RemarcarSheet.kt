@@ -327,19 +327,41 @@ internal fun RemarcarSheet(
         }
     }
 
+    // Falhou depois do giro: o erro aparece nesta folha, e não no aviso geral atrás dela. Já cancelado, a folha não mostra erro.
+    fun claimFailureForSheet(): String? {
+        if (!isConfirmed) return null
+        val message = executionState?.claimFailure()
+        if (message == APPOINTMENT_TIME_CHANGED_MESSAGE) acknowledgeTimeChangeNotice(appointment.startsAtEpochMs)
+        return message
+    }
     LaunchedEffect(host.busy, savingRescheduleStartEpochMs, savingRescheduleFailureSeq, executionFailureSeq) {
-        if (savingRescheduleStartEpochMs != null && !host.busy && executionFailureSeq != savingRescheduleFailureSeq) {
+        if (savingRescheduleStartEpochMs == null || host.busy) return@LaunchedEffect
+        if (executionFailureSeq < savingRescheduleFailureSeq) {
+            // O Android matou o app e o contador recomeçou: ainda não se sabe se gravou, quem responde é o banco.
+            savingRescheduleFailureSeq = executionFailureSeq
+        } else if (executionFailureSeq != savingRescheduleFailureSeq) {
             savingRescheduleStartEpochMs = null
+            claimFailureForSheet()?.let { rescheduleError = it }
         }
     }
     LaunchedEffect(host.busy, savingCancel, savingCancelFailureSeq, executionFailureSeq) {
-        if (savingCancel && !host.busy && executionFailureSeq != savingCancelFailureSeq) {
+        if (!savingCancel || host.busy) return@LaunchedEffect
+        if (executionFailureSeq < savingCancelFailureSeq) {
+            // O Android matou o app e o contador recomeçou: ainda não se sabe se gravou, quem responde é o banco.
+            savingCancelFailureSeq = executionFailureSeq
+        } else if (executionFailureSeq != savingCancelFailureSeq) {
             savingCancel = false
+            claimFailureForSheet()?.let { cancelError = it }
         }
     }
     LaunchedEffect(host.busy, savingChangeClientId, savingChangeClientFailureSeq, executionFailureSeq) {
-        if (savingChangeClientId != null && !host.busy && executionFailureSeq != savingChangeClientFailureSeq) {
+        if (savingChangeClientId == null || host.busy) return@LaunchedEffect
+        if (executionFailureSeq < savingChangeClientFailureSeq) {
+            // O Android matou o app e o contador recomeçou: ainda não se sabe se gravou, quem responde é o banco.
+            savingChangeClientFailureSeq = executionFailureSeq
+        } else if (executionFailureSeq != savingChangeClientFailureSeq) {
             savingChangeClientId = null
+            claimFailureForSheet()?.let { changeClientError = it }
         }
     }
 

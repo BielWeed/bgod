@@ -1159,6 +1159,23 @@ class NovoAgendamentoBusyBackTest {
             activity.shows("Novo agendamento", "Fábio Neves", "23:00", "Confirmar agendamento")
             activity.click("Fábio Neves")
             activity.click("23:00")
+            val resumo = "Hoje, 11 de fev · 23:00 às 23:30 · R$ 35"
+            activity.shows(resumo)
+
+            // Girar sem gravar nada: o fuso do Acre chega atrasado, e o dia e a hora escolhidos ficam.
+            val giradoParado: NovoAgendamentoBusyTestActivity
+            val holdZone = CountDownLatch(1)
+            val holdingZone = CountDownLatch(1)
+            val zoneBlocker = thread { db.runInTransaction { holdingZone.countDown(); holdZone.segura() } }
+            try {
+                assertTrue(holdingZone.await(10, TimeUnit.SECONDS))
+                giradoParado = recreateActivity()
+                giradoParado.shows("Novo agendamento")
+            } finally {
+                holdZone.countDown()
+                zoneBlocker.join(10_000)
+            }
+            giradoParado.shows(resumo)
 
             val rotated: NovoAgendamentoBusyTestActivity
             val hold = CountDownLatch(1)
@@ -1166,7 +1183,7 @@ class NovoAgendamentoBusyBackTest {
             val blocker = thread { db.runInTransaction { holding.countDown(); hold.segura() } }
             try {
                 assertTrue(holding.await(10, TimeUnit.SECONDS))
-                activity.click("Confirmar agendamento")
+                giradoParado.click("Confirmar agendamento")
                 Thread.sleep(100)
                 rotated = recreateActivity()
                 rotated.shows("Novo agendamento", "Confirmar agendamento")
@@ -1259,5 +1276,157 @@ class NovoAgendamentoBusyBackTest {
             "diálogo de novo cliente precisa fechar sozinho após concluir a gravação",
             awaitCondition { texts(rotated).none { it == "Salvar cliente" } },
         )
+    }
+
+    /** Dados fixos menos os agendamentos, que vêm do banco: é o que muda nas gravações destes testes. */
+    private fun fluxosComAgendaDoBanco(client: ClientEntity, pro: ProfessionalEntity, service: ServiceEntity, wh: WorkingHoursEntity) =
+        OperationalDataFlows(
+            services = { MutableStateFlow(listOf(service)) },
+            professionals = { MutableStateFlow(listOf(pro)) },
+            clients = { MutableStateFlow(listOf(client)) },
+            appointments = { db.dao().appointments() },
+            workingHours = { MutableStateFlow(listOf(wh)) },
+            timeBlocks = { MutableStateFlow(emptyList()) },
+            messagingBindings = { MutableStateFlow(emptyList()) },
+            settings = { MutableStateFlow(null) },
+        )
+
+    private fun segurandoBanco(acao: () -> Unit) {
+        val hold = CountDownLatch(1)
+        val holding = CountDownLatch(1)
+        val blocker = thread { db.runInTransaction { holding.countDown(); hold.segura() } }
+        try {
+            assertTrue(holding.await(10, TimeUnit.SECONDS))
+            acao()
+        } finally {
+            hold.countDown()
+            blocker.join(10_000)
+        }
+    }
+
+    @Test
+    fun `leaving the app while saving still confirms success and replaces the old error, and survives process death`() {
+        val client = ClientEntity("c1", "Lauro Pinheiro", "34992229988")
+        val pro = ProfessionalEntity("p1", "Igor", active = true)
+        val service = ServiceEntity("s1", "Corte social", 30, 4_000L, active = true)
+        val wh = WorkingHoursEntity("w1", "p1", day.dayOfWeek.value, 9 * 60, 18 * 60)
+        runBlocking {
+            db.dao().saveClient(client)
+            db.dao().saveProfessional(pro)
+            db.dao().saveService(service)
+            db.dao().saveWorkingHours(wh)
+        }
+        val initialInBooking = AppNavigationState()
+            .navigate(Destination.Tab(MainTab.AGENDA))
+            .navigate(Destination.NovoAgendamento(date = day.toString()))
+        val erro = "Não foi possível salvar. Seus dados anteriores foram preservados."
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_appt_stop BEFORE INSERT ON appointments BEGIN SELECT RAISE(ABORT, 'forced'); END",
+        )
+        try {
+            val flows = fluxosComAgendaDoBanco(client, pro, service, wh)
+            val activity = launch { OperationalApp(db = db, initialState = initialInBooking, dataFlows = flows) }
+            activity.shows("Lauro Pinheiro", "10:00")
+            activity.click("Lauro Pinheiro")
+            activity.click("10:00")
+            activity.click("Confirmar agendamento")
+            activity.shows(erro)
+
+            // Tenta de novo e sai do app antes de terminar: na volta, o sucesso aparece e o erro antigo some.
+            db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_appt_stop")
+            val ativo = requireNotNull(controller)
+            segurandoBanco {
+                activity.click("Confirmar agendamento")
+                ativo.pause().stop()
+            }
+            awaitDb({ db.dao().appointments().first() }, { it.size == 1 })
+            settle()
+            ativo.restart().resume()
+            activity.shows("Agendamento salvo.", "Dia", "Semana")
+            activity.doesNotShow(erro)
+
+            // O contador de falhas desta sessão já passou de zero. O Android mata o app no meio da próxima gravação: quem volta
+            // tem o contador zerado, e a tela precisa fechar quando o agendamento chegar, sem deixar marcar outro.
+            val segunda = launch { OperationalApp(db = db, initialState = initialInBooking, dataFlows = flows) }
+            segunda.click("Lauro Pinheiro")
+            segunda.click("11:00")
+            db.openHelper.writableDatabase.execSQL(
+                "CREATE TRIGGER fail_appt_stop BEFORE INSERT ON appointments BEGIN SELECT RAISE(ABORT, 'forced'); END",
+            )
+            segunda.click("Confirmar agendamento")
+            segunda.shows(erro)
+            db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_appt_stop")
+            val salvo = Bundle()
+            val renascida: NovoAgendamentoBusyTestActivity
+            val hold = CountDownLatch(1)
+            val holding = CountDownLatch(1)
+            val blocker = thread { db.runInTransaction { holding.countDown(); hold.segura() } }
+            try {
+                assertTrue(holding.await(10, TimeUnit.SECONDS))
+                segunda.click("Confirmar agendamento")
+                Thread.sleep(100)
+                requireNotNull(controller).pause().stop().saveInstanceState(salvo).destroy()
+                val novo = Robolectric.buildActivity(NovoAgendamentoBusyTestActivity::class.java).setup(salvo)
+                controller = novo
+                settle()
+                renascida = novo.get()
+                renascida.shows("Novo agendamento")
+            } finally {
+                hold.countDown()
+                blocker.join(10_000)
+            }
+            awaitDb({ db.dao().appointments().first() }, { it.size == 2 })
+            assertTrue(
+                "a tela precisa fechar sozinha; tem: ${texts(renascida)}",
+                awaitCondition { texts(renascida).none { it == "Confirmar agendamento" } },
+            )
+            renascida.shows("Dia", "Semana")
+        } finally {
+            db.openHelper.writableDatabase.execSQL("DROP TRIGGER IF EXISTS fail_appt_stop")
+        }
+    }
+
+    @Test
+    fun `new client save that fails during rotation shows the error only inside the dialog`() {
+        runBlocking {
+            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael", active = true))
+            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 3_500L, active = true))
+            db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", day.dayOfWeek.value, 9 * 60, 18 * 60))
+        }
+        val initialInBooking = AppNavigationState()
+            .navigate(Destination.Tab(MainTab.AGENDA))
+            .navigate(Destination.NovoAgendamento(date = day.toString()))
+        val erro = "Não foi possível salvar. Seus dados anteriores foram preservados."
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_client_rotate BEFORE INSERT ON clients BEGIN SELECT RAISE(ABORT, 'forced'); END",
+        )
+        try {
+            val activity = launch { OperationalApp(db = db, initialState = initialInBooking) }
+            activity.shows("Cadastrar novo cliente")
+            activity.click("Cadastrar novo cliente")
+            activity.setText("Nome do cliente", "Gerson Teles")
+            activity.setText("Telefone", "(34) 99600-1234")
+            var girada: NovoAgendamentoBusyTestActivity? = null
+            segurandoBanco {
+                activity.click("Salvar cliente")
+                Thread.sleep(100)
+                girada = recreateActivity()
+            }
+            val rotated = requireNotNull(girada)
+            rotated.shows(erro, "Salvar cliente")
+            settle()
+            val porJanela = roots(rotated).map { raiz ->
+                raiz.walk().count { no -> no.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == erro } }
+            }
+            assertEquals("o erro aparece no diálogo, uma vez; por janela, de trás para a frente: $porJanela", 1, porJanela.last())
+            assertEquals("e não atrás dele; por janela: $porJanela", 1, porJanela.sum())
+
+            db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_client_rotate")
+            rotated.click("Salvar cliente")
+            awaitDb({ db.dao().clients().first() }, { it.size == 1 })
+            rotated.shows("Gerson Teles", "Trocar")
+        } finally {
+            db.openHelper.writableDatabase.execSQL("DROP TRIGGER IF EXISTS fail_client_rotate")
+        }
     }
 }

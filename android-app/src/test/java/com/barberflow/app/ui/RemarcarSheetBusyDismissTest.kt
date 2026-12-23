@@ -218,6 +218,18 @@ class RemarcarSheetBusyDismissTest {
         }
     }
 
+    /** O texto aparece uma vez só, e dentro da janela da frente (a folha): atrás dela ninguém o vê. */
+    private fun RemarcarSheetBusyTestActivity.mostraSoNaFolha(texto: String) {
+        shows(texto)
+        settle()
+        val porJanela = roots(this).map { raiz ->
+            raiz.walk().count { no -> no.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == texto } }
+        }
+        assertTrue("a folha precisa estar aberta", porJanela.size > 1)
+        assertEquals("'$texto' só na folha, uma vez; por janela, de trás para a frente: $porJanela", 1, porJanela.last())
+        assertEquals("'$texto' não pode estar atrás da folha; por janela: $porJanela", 1, porJanela.sum())
+    }
+
     private fun RemarcarSheetBusyTestActivity.doesNotShow(vararg unexpected: String) {
         val on = texts(this)
         for (text in unexpected) {
@@ -716,7 +728,8 @@ class RemarcarSheetBusyDismissTest {
                 rescheduleBlocker.join(10_000)
             }
 
-            rotatedReschedule.shows(expectedError, "Confirmar novo horário")
+            rotatedReschedule.shows("Confirmar novo horário")
+            rotatedReschedule.mostraSoNaFolha(expectedError)
             awaitCondition("Confirmar novo horário precisa voltar a habilitar após falha durante giro") {
                 !rotatedReschedule.isDisabled("Confirmar novo horário")
             }
@@ -763,7 +776,8 @@ class RemarcarSheetBusyDismissTest {
                 cancelBlocker.join(10_000)
             }
 
-            rotatedCancel.shows(expectedError, "Cancelar agendamento")
+            rotatedCancel.shows("Cancelar agendamento")
+            rotatedCancel.mostraSoNaFolha(expectedError)
             awaitCondition("Cancelar agendamento precisa voltar a habilitar após falha durante giro") {
                 !rotatedCancel.isDisabled("Cancelar agendamento")
             }
@@ -777,6 +791,33 @@ class RemarcarSheetBusyDismissTest {
                 settle()
             }
             rotatedCancel.shows("Cancelado", "Fechar")
+
+            // 3) Trocar o cliente falha durante o giro: o erro também aparece dentro da folha.
+            db.openHelper.writableDatabase.execSQL(
+                "CREATE TRIGGER fail_appt_update_rotate BEFORE UPDATE ON appointments BEGIN SELECT RAISE(ABORT, 'forced'); END",
+            )
+            val changeFlows = flowsWithSnapshot(runBlocking { db.dao().appointments().first() })
+            val changeActivity = launch { OperationalApp(db = db, initialState = initialInAgenda, dataFlows = changeFlows) }
+            changeActivity.shows("Vagner Couto")
+            changeActivity.click("Vagner Couto")
+            changeActivity.click("Trocar cliente")
+            changeActivity.click("Osvaldo Melo")
+            changeActivity.shows("Passar horário")
+            val rotatedChange: RemarcarSheetBusyTestActivity
+            val holdChange = CountDownLatch(1)
+            val holdingChange = CountDownLatch(1)
+            val changeBlocker = thread { db.runInTransaction { holdingChange.countDown(); holdChange.segura() } }
+            try {
+                assertTrue(holdingChange.await(10, TimeUnit.SECONDS))
+                changeActivity.click("Passar horário")
+                Thread.sleep(100)
+                rotatedChange = recreateActivity()
+            } finally {
+                holdChange.countDown()
+                changeBlocker.join(10_000)
+            }
+            rotatedChange.mostraSoNaFolha(expectedError)
+            assertEquals("c1", runBlocking { db.dao().appointment("a1")?.clientId })
         } finally {
             db.openHelper.writableDatabase.execSQL("DROP TRIGGER IF EXISTS fail_appt_update_rotate")
         }
