@@ -635,7 +635,12 @@ internal class ContatosImportacao(
             val conversaDoContato = atual.conversaId?.let { dao.messagingBinding(it) }
             if (doNome.any { it.blocked } || conversaDoContato?.blocked == true) return pular(nome, MotivoPulo.CONVERSA_BLOQUEADA)
             val conversaParaLigar = conversaParaLigar(atual, doNome)
-            val antesProprio = atual.provisorioId?.let { dao.client(it) }?.takeIf { it.ehProvisorioDoRobo() }
+            // Achado só pelo rótulo de telefone, o provisório é de quem usa AQUELE número. Escolhido o outro número do contato, a
+            // conversa pode ser da mãe, e o cadastro com os horários dela viraria o dele.
+            val provisorioEhDoNumero = doNome.isNotEmpty() || conversasPorTelefone.any { (conversa, doRotulo) ->
+                conversa.conversationId == atual.conversaId && mesmoTelefoneSemDuvidaDeDdd(numero, doRotulo)
+            }
+            val antesProprio = atual.provisorioId?.takeIf { provisorioEhDoNumero }?.let { dao.client(it) }?.takeIf { it.ehProvisorioDoRobo() }
             val provisorioDeOutro = if (antesProprio == null && doNome.isEmpty()) provisorioDoMesmoTelefone(numero) else null
             val antes = antesProprio ?: provisorioDeOutro?.cliente
             // Quem é confirmado no provisório já tem a conversa: não há nome a esperar.

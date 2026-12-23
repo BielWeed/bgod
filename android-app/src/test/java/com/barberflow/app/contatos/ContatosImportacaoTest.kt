@@ -1009,7 +1009,7 @@ class ContatosImportacaoTest {
     fun `blocking by name leaves no extra marker when the client phone is the contact one or is unknown`() {
         for ((sufixo, telefone) in listOf("igual" to "34988887777", "vazio" to "")) {
             runBlocking {
-                dao.saveClient(cliente("c-$sufixo", "Marcos $sufixo", telefone, confirmado = false))
+                dao.saveClient(cliente("c-$sufixo", "Marcos $sufixo", telefone, source = "whatsapp", confirmado = false))
                 dao.saveMessagingBinding(conversa("wa:$sufixo", "Marcos $sufixo", "c-$sufixo"))
             }
             val marcos = contato("k-$sufixo", "Marcos $sufixo", "(34) 98888-7777")
@@ -4547,6 +4547,36 @@ class ContatosImportacaoTest {
             ),
             pulados(reciboVelho).toSet(),
         )
+    }
+
+    @Test
+    fun `two-number contact only takes the provisional client when the chosen number is the one of the chat`() {
+        val provisorio = cliente("c-maria", "+55 34 99711-1111", "", source = "whatsapp", confirmado = false)
+        runBlocking {
+            dao.saveClient(provisorio)
+            dao.saveMessagingBinding(conversa("wa:maria", "+55 34 99711-1111", "c-maria"))
+            dao.insertAppointment(horario("h-maria", "c-maria"))
+        }
+        val joao = contato("k-joao", "João Vizinho", "(34) 99822-2222", "(34) 99711-1111")
+        fonte.leitura = lidos(listOf(joao))
+
+        // Escolheu o número que não é o da conversa: ela é de outra pessoa, e o cadastro com o horário fica com ela.
+        val outro = recibo(gravar(daTela(listOf(joao), cliqueCliente(joao, 0))))
+        val novo = outro.linhas.single() as LinhaImportacao.ClienteNovo
+        assertTrue("nasce outro cadastro", novo.clientId != "c-maria")
+        assertEquals(ConversaDoNovo.NAO_ESCREVEU, novo.conversa)
+        assertEquals("(34) 99822-2222", runBlocking { dao.client(novo.clientId) }!!.phone)
+        assertEquals(provisorio, runBlocking { dao.client("c-maria") })
+        assertEquals("c-maria", runBlocking { dao.messagingBinding("wa:maria") }!!.clientId)
+        assertEquals(setOf("h-maria"), runBlocking { clientes.appointmentIds("c-maria") }.toSet())
+        desfazer(outro)
+        assertEquals(provisorio, runBlocking { dao.client("c-maria") })
+
+        // Escolheu o número da conversa: é a mesma pessoa, e o cadastro com o horário é aproveitado.
+        val mesmo = recibo(gravar(daTela(listOf(joao), cliqueCliente(joao, 1))))
+        assertEquals(listOf(LinhaImportacao.ClienteNovo("João Vizinho", "c-maria", ConversaDoNovo.LIGADA)), mesmo.linhas)
+        assertEquals("(34) 99711-1111", runBlocking { dao.client("c-maria") }!!.phone)
+        assertEquals(1, runBlocking { clientes.allClients().size })
     }
 
     @Test
