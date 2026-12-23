@@ -6,10 +6,16 @@ import com.barberflow.app.ScheduleInputException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -297,9 +303,180 @@ class FeedbackTest {
         assertEquals(3, overlayErrors.size)
     }
 
+    /** Gira (cancela quem chamou) durante a gravação, com um filho ainda encerrando, como o `withTransaction` do Room deixa. */
+    private fun resultadoAposGirar(gravar: suspend (suspend () -> String) -> String): String? = runBlocking {
+        val gravando = CompletableDeferred<Unit>()
+        val podeTerminar = CompletableDeferred<Unit>()
+        val filhoTermina = CompletableDeferred<Unit>()
+        var recebido: String? = null
+        val tela = launch(Dispatchers.Default) {
+            recebido = try {
+                gravar {
+                    CoroutineScope(currentCoroutineContext()).launch(start = CoroutineStart.UNDISPATCHED) { filhoTermina.await() }
+                    gravando.complete(Unit)
+                    podeTerminar.await()
+                    "salvo com aviso"
+                }
+            } catch (notice: FeedbackNotice) {
+                "recusa: ${notice.message}"
+            }
+        }
+        gravando.await()
+        tela.cancel()
+        podeTerminar.complete(Unit)
+        delay(1_000)
+        filhoTermina.complete(Unit)
+        tela.join()
+        recebido
+    }
+
+    @Test fun `finishDespiteRotation still returns the result when the screen rotates while saving`() {
+        assertNull(
+            "controle: sem a ajuda o resultado se perde; se isto mudar, finishDespiteRotation pode sair",
+            resultadoAposGirar { gravacao -> withContext(NonCancellable) { gravacao() } },
+        )
+        assertEquals("salvo com aviso", resultadoAposGirar { gravacao -> finishDespiteRotation { gravacao() } })
+        assertEquals(
+            "recusa: não deu",
+            resultadoAposGirar { gravacao ->
+                finishDespiteRotation {
+                    gravacao()
+                    throw FeedbackNotice("não deu")
+                }
+            },
+        )
+    }
+
     @Test fun `restore preferences cleanup notice points to Conversas and Ligar o robo without obsolete copy`() {
         assertTrue(RESTORE_PREFERENCES_CLEANUP_NOTICE.contains("Instalação › Ligar o robô"))
         assertFalse(RESTORE_PREFERENCES_CLEANUP_NOTICE.contains("teste de mensagens", ignoreCase = true))
         assertFalse(RESTORE_PREFERENCES_CLEANUP_NOTICE.contains("Instalação › Funcionamento", ignoreCase = true))
+    }
+
+    @Test fun `updateScreenAfterSave runs update while active and skips without throwing when cancelled`() = runBlocking {
+        var ranActive = false
+        val activeResult = withContext(Dispatchers.IO) {
+            updateScreenAfterSave(mainDispatcher = Dispatchers.Default) {
+                ranActive = true
+            }
+        }
+        assertTrue(activeResult)
+        assertTrue(ranActive)
+
+        val tela = Job()
+        var ranCancelled = false
+        var cancelledResult: Boolean? = null
+        val job = CoroutineScope(coroutineContext + tela).launch(Dispatchers.IO) {
+            withContext(NonCancellable) {
+                tela.cancel()
+            }
+            cancelledResult = updateScreenAfterSave(mainDispatcher = Dispatchers.Default) {
+                ranCancelled = true
+            }
+        }
+        job.join()
+        assertEquals(false, cancelledResult)
+        assertFalse(ranCancelled)
+    }
+
+    @Test fun `execute with updateScreenAfterSave delivers success and FeedbackNotice after rotation`() = runBlocking {
+        // 1) Texto de sucesso sobrevive ao giro quando a limpeza da tela usa updateScreenAfterSave.
+        val shownSuccess = mutableListOf<Pair<String, FeedbackKind>>()
+        val busySuccess = mutableListOf<Boolean>()
+        val gravandoSuccess = CompletableDeferred<Unit>()
+        val soltarSuccess = CountDownLatch(1)
+        var limpouTelaSuccess = false
+        val telaSuccess = Job()
+        val executeSuccess = operationalExecute(
+            scope = CoroutineScope(coroutineContext + telaSuccess),
+            dispatcher = Dispatchers.IO,
+            onBusyChange = { busySuccess += it },
+            onFeedback = { text, kind -> shownSuccess += text to kind },
+        )
+        executeSuccess {
+            withContext(NonCancellable) {
+                gravandoSuccess.complete(Unit)
+                check(soltarSuccess.await(10, TimeUnit.SECONDS)) { "a tela não foi cancelada" }
+            }
+            updateScreenAfterSave(mainDispatcher = Dispatchers.Default) {
+                limpouTelaSuccess = true
+            }
+            "Agendamento salvo."
+        }
+        gravandoSuccess.await()
+        telaSuccess.cancel()
+        soltarSuccess.countDown()
+        telaSuccess.join()
+        assertFalse(limpouTelaSuccess)
+        assertEquals(listOf("Agendamento salvo." to FeedbackKind.SUCCESS), shownSuccess)
+        assertEquals(listOf(true, false), busySuccess)
+
+        // 2) Ressalva (FeedbackNotice) lançada depois da limpeza também sobrevive ao giro.
+        val shownNotice = mutableListOf<Pair<String, FeedbackKind>>()
+        val busyNotice = mutableListOf<Boolean>()
+        val gravandoNotice = CompletableDeferred<Unit>()
+        val soltarNotice = CountDownLatch(1)
+        var limpouTelaNotice = false
+        val telaNotice = Job()
+        val executeNotice = operationalExecute(
+            scope = CoroutineScope(coroutineContext + telaNotice),
+            dispatcher = Dispatchers.IO,
+            onBusyChange = { busyNotice += it },
+            onFeedback = { text, kind -> shownNotice += text to kind },
+        )
+        executeNotice {
+            withContext(NonCancellable) {
+                gravandoNotice.complete(Unit)
+                check(soltarNotice.await(10, TimeUnit.SECONDS)) { "a tela não foi cancelada" }
+            }
+            updateScreenAfterSave(mainDispatcher = Dispatchers.Default) {
+                limpouTelaNotice = true
+            }
+            throw FeedbackNotice("Bloqueio salvo. Confira os agendamentos já marcados.")
+        }
+        gravandoNotice.await()
+        telaNotice.cancel()
+        soltarNotice.countDown()
+        telaNotice.join()
+        assertFalse(limpouTelaNotice)
+        assertEquals(
+            listOf("Bloqueio salvo. Confira os agendamentos já marcados." to FeedbackKind.WARNING),
+            shownNotice,
+        )
+        assertEquals(listOf(true, false), busyNotice)
+    }
+
+    @Test fun `cancelling before saving stays silent without running save or screen update`() = runBlocking {
+        val shown = mutableListOf<Pair<String, FeedbackKind>>()
+        val busyLog = mutableListOf<Boolean>()
+        val entrou = CompletableDeferred<Unit>()
+        val esperaAntesDeGravar = CompletableDeferred<Unit>()
+        var gravou = false
+        var limpouTela = false
+        val tela = Job()
+        val execute = operationalExecute(
+            scope = CoroutineScope(coroutineContext + tela),
+            dispatcher = Dispatchers.IO,
+            onBusyChange = { busyLog += it },
+            onFeedback = { text, kind -> shown += text to kind },
+        )
+        execute {
+            entrou.complete(Unit)
+            esperaAntesDeGravar.await()
+            withContext(NonCancellable) {
+                gravou = true
+            }
+            updateScreenAfterSave(mainDispatcher = Dispatchers.Default) {
+                limpouTela = true
+            }
+            "Agendamento salvo."
+        }
+        entrou.await()
+        tela.cancel()
+        tela.join()
+        assertFalse("cancelamento antes de gravar não pode gravar", gravou)
+        assertFalse("cancelamento antes de gravar não pode limpar a tela", limpouTela)
+        assertTrue("cancelamento antes de gravar não pode mostrar aviso; mostrou: $shown", shown.isEmpty())
+        assertEquals(listOf(true, false), busyLog)
     }
 }

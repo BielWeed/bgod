@@ -65,10 +65,11 @@ import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.saveBusinessTimezone
 import com.barberflow.app.screens.Execute
 import com.barberflow.app.ui.FeedbackNotice
+import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -287,22 +288,26 @@ internal fun FuncionamentoPanel(
                                     val nextDismissed = settings.dismissedConfirmationWarnings
                                     val (nextDiagnostic, nextDiagnosticAt) =
                                         settings.lastDiagnostic to settings.lastDiagnosticAt
-                                    withContext(Dispatchers.Main) {
-                                        dismissedWarnings = nextDismissed
-                                        lastDiagnostic = nextDiagnostic
-                                        lastDiagnosticAt = nextDiagnosticAt
-                                        healthPanelRefresh++
-                                    }
-                                    val nextHealth = try {
-                                        readInstallationHealth(context, db)
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (_: Exception) {
-                                        null
-                                    }
-                                    withContext(Dispatchers.Main) {
-                                        if (nextHealth != null) health = nextHealth
-                                        refreshTick++
+                                    if (
+                                        updateScreenAfterSave {
+                                            dismissedWarnings = nextDismissed
+                                            lastDiagnostic = nextDiagnostic
+                                            lastDiagnosticAt = nextDiagnosticAt
+                                            healthPanelRefresh++
+                                        }
+                                    ) {
+                                        val nextHealth = try {
+                                            readInstallationHealth(context, db)
+                                        } catch (_: CancellationException) {
+                                            // Tela descartada pelo giro: a recriada lê o estado sozinha, mas o aviso segue.
+                                            null
+                                        } catch (_: Exception) {
+                                            null
+                                        }
+                                        updateScreenAfterSave {
+                                            if (nextHealth != null) health = nextHealth
+                                            refreshTick++
+                                        }
                                     }
                                     when {
                                         updated > 0 && cleared > 0 ->
@@ -412,7 +417,7 @@ internal fun FuncionamentoPanel(
                         val validZone = ZoneId.of(chosenZoneId)
                         val nowEpochMs = System.currentTimeMillis()
                         // Checa e, sem impacto, grava na mesma transação para não salvar sem perguntar se chegar agendamento no meio.
-                        val (impact, adjustedBlocks) = withContext(NonCancellable) {
+                        val (impact, adjustedBlocks) = finishDespiteRotation {
                             db.withTransaction {
                                 val dao = db.dao()
                                 val current = dao.settingsValue() ?: BotSettingsEntity()
@@ -445,7 +450,7 @@ internal fun FuncionamentoPanel(
                             }
                             ""
                         } else {
-                            withContext(Dispatchers.Main) {
+                            updateScreenAfterSave {
                                 timezoneTouched = false
                                 selectedZoneId = validZone.id
                             }
@@ -538,10 +543,10 @@ internal fun FuncionamentoPanel(
                         pendingTimezoneId = null
                         execute {
                             val validZone = ZoneId.of(targetZoneId)
-                            val adjustedBlocks = withContext(NonCancellable) {
+                            val adjustedBlocks = finishDespiteRotation {
                                 saveBusinessTimezone(db, validZone)
                             }
-                            withContext(Dispatchers.Main) {
+                            updateScreenAfterSave {
                                 timezoneTouched = false
                                 selectedZoneId = validZone.id
                             }

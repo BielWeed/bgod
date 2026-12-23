@@ -98,10 +98,11 @@ import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.feedbackErrorMessage
+import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.shell.Destination
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -517,7 +518,7 @@ internal fun NovoAgendamentoScreen(
                                 } else {
                                     val saved = try {
                                         // Sobrevive ao giro enquanto grava; na tela recriada, savingAppointmentId fecha a tela quando chegar.
-                                        withContext(NonCancellable) {
+                                        finishDespiteRotation {
                                             BookingStore(db).reserve(
                                                 AppointmentEntity(
                                                     id = apptId,
@@ -546,7 +547,7 @@ internal fun NovoAgendamentoScreen(
                                         throw error
                                     }
                                     if (saved) {
-                                        withContext(Dispatchers.Main) {
+                                        updateScreenAfterSave {
                                             savingAppointmentId = null
                                             pendingAppointmentId = UUID.randomUUID().toString()
                                             reserveError = null
@@ -1024,7 +1025,7 @@ internal fun NovoAgendamentoScreen(
                 val saveFailure = try {
                     require(trimmedName.isNotBlank())
                     // Sobrevive ao giro enquanto grava; na tela recriada, savingNewClientId fecha o diálogo e seleciona o cliente.
-                    withContext(NonCancellable) {
+                    finishDespiteRotation {
                         db.dao().saveClient(ClientEntity(createdId, trimmedName, trimmedPhone))
                         executionState?.markCommitted()
                     }
@@ -1051,7 +1052,7 @@ internal fun NovoAgendamentoScreen(
                     }
                     if (showInHost) throw saveFailure else ""
                 } else {
-                    withContext(Dispatchers.Main) {
+                    updateScreenAfterSave {
                         savingNewClientId = null
                         pendingNewClientId = UUID.randomUUID().toString()
                         clientId = createdId

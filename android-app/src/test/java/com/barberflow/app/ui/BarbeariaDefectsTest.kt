@@ -52,6 +52,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 class BarbeariaDefectsFlowActivity : ComponentActivity() {
@@ -2458,6 +2459,147 @@ class BarbeariaDefectsTest : ShellHarness() {
             activity.shows("Horário removido. $warning")
         } finally {
             agendaNowEpochMs = System::currentTimeMillis
+        }
+    }
+
+    @Test
+    fun `rotating while saving time block clears draft and shows block notice once`() {
+        val zone = ZoneId.of("America/Sao_Paulo")
+        val monday = LocalDate.of(2031, 4, 7)
+        val fakeNow = LocalDateTime.of(monday, LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli()
+        val expectedNotice = "Bloqueio salvo. Confira os agendamentos já marcados."
+        val segurarBloqueio = AtomicBoolean(false)
+        val gravando = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        agendaNowEpochMs = {
+            if (Looper.myLooper() != Looper.getMainLooper() && segurarBloqueio.compareAndSet(true, false)) {
+                gravando.countDown()
+                soltar.segura()
+            }
+            fakeNow
+        }
+        try {
+            runBlocking {
+                db.dao().saveProfessional(ProfessionalEntity("p-bloq-giro", "Mário Duarte", active = true))
+            }
+
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+            activity.shows("Mário Duarte")
+            activity.click("Mário Duarte")
+            activity.click("Folgas e bloqueios")
+            activity.shows("Dia inteiro", "Salvar bloqueio")
+            activity.click("Dia inteiro")
+            activity.shows("Início", "Fim")
+
+            val rotated: ShellTestActivity
+            try {
+                segurarBloqueio.set(true)
+                activity.click("Salvar bloqueio")
+                assertTrue("esperava a gravação do bloqueio entrar em NonCancellable", gravando.await(10, TimeUnit.SECONDS))
+                rotated = recreateActivity()
+            } finally {
+                soltar.countDown()
+            }
+
+            val savedBlocks = awaitDb({ db.dao().allTimeBlocks().filter { it.professionalId == "p-bloq-giro" } }, { it.size == 1 })
+            assertEquals(1, savedBlocks.size)
+            rotated.shows("09:00 até 07/04/2031 18:00", expectedNotice)
+            assertTrue("os campos de período devem voltar para Dia inteiro após salvar", awaitCondition { texts(rotated).none { it == "Início" } })
+            val noticeCount = roots(rotated).sumOf { root ->
+                root.walk().count { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == expectedNotice }
+                }
+            }
+            assertEquals("a ressalva do bloqueio precisa aparecer uma vez só", 1, noticeCount)
+
+            // Ressalva (WARNING) não fecha sozinha após 4s, e após dispensar não reaparece ao girar de novo.
+            repeat(15) { settle() }
+            rotated.shows(expectedNotice)
+            rotated.click(expectedNotice)
+            rotated.doesNotShow(expectedNotice)
+            val rotatedAgain = recreateActivity()
+            rotatedAgain.shows("09:00 até 07/04/2031 18:00")
+            rotatedAgain.doesNotShow(expectedNotice)
+        } finally {
+            soltar.countDown()
+            agendaNowEpochMs = System::currentTimeMillis
+        }
+    }
+
+    @Test
+    fun `rotating while repricing service with future appointments closes sheet and shows price notice once`() {
+        val zone = ZoneId.of("America/Sao_Paulo")
+        val monday = LocalDate.of(2031, 4, 14)
+        val fakeNow = LocalDateTime.of(monday, LocalTime.of(10, 0)).atZone(zone).toInstant().toEpochMilli()
+        val hourMs = 3_600_000L
+        val halfHourMs = 1_800_000L
+        val expectedNotice = "Serviço salvo. Os 2 horários já marcados continuam com o preço antigo."
+        val segurarPreco = AtomicBoolean(false)
+        val gravando = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        barbeariaNowEpochMs = {
+            if (segurarPreco.compareAndSet(true, false)) {
+                gravando.countDown()
+                soltar.segura()
+            }
+            fakeNow
+        }
+        try {
+            runBlocking {
+                db.dao().saveClient(ClientEntity("c-preco-giro", "Cláudio Lima", "34995556677"))
+                db.dao().saveService(ServiceEntity("s-preco-giro", "Barba e bigode", 30, 3_500L, active = true))
+                db.dao().saveProfessional(ProfessionalEntity("p-preco-giro", "Gerson", active = true))
+                db.dao().insertAppointment(
+                    AppointmentEntity("a-pg-1", "c-preco-giro", "p-preco-giro", "s-preco-giro", fakeNow + hourMs, fakeNow + hourMs + halfHourMs, "CONFIRMED", priceCents = 3_500L),
+                )
+                db.dao().insertAppointment(
+                    AppointmentEntity("a-pg-2", "c-preco-giro", "p-preco-giro", "s-preco-giro", fakeNow + 2 * hourMs, fakeNow + 2 * hourMs + halfHourMs, "CONFIRMED", priceCents = 3_500L),
+                )
+            }
+
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+            activity.shows("Barba e bigode")
+            activity.click("Barba e bigode")
+            activity.shows("Editar serviço", "Salvar serviço")
+            activity.setText("Preço em reais", "50,00")
+
+            val rotated: ShellTestActivity
+            try {
+                segurarPreco.set(true)
+                activity.click("Salvar serviço")
+                assertTrue("esperava a gravação do serviço entrar na transação", gravando.await(10, TimeUnit.SECONDS))
+                rotated = recreateActivity()
+            } finally {
+                soltar.countDown()
+            }
+
+            assertEquals(5_000L, awaitDb({ db.dao().service("s-preco-giro")?.priceCents }, { it == 5_000L }))
+            assertEquals(3_500L, runBlocking { db.dao().appointment("a-pg-1")?.priceCents })
+            assertEquals(3_500L, runBlocking { db.dao().appointment("a-pg-2")?.priceCents })
+            rotated.shows("Barba e bigode", "R$ 50", expectedNotice)
+            assertTrue("a folha de editar serviço precisa fechar sozinha após salvar", awaitCondition { texts(rotated).none { it == "Editar serviço" } })
+            val noticeCount = roots(rotated).sumOf { root ->
+                root.walk().count { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == expectedNotice }
+                }
+            }
+            assertEquals("a ressalva de preço antigo precisa aparecer uma vez só", 1, noticeCount)
+
+            // Ressalva (WARNING) não fecha sozinha após 4s; ao dispensar e girar não reaparece, e abrir a folha depois não fecha sozinha.
+            repeat(15) { settle() }
+            rotated.shows(expectedNotice)
+            rotated.click(expectedNotice)
+            rotated.doesNotShow(expectedNotice)
+            val rotatedAgain = recreateActivity()
+            rotatedAgain.shows("Barba e bigode", "R$ 50")
+            rotatedAgain.doesNotShow(expectedNotice)
+            rotatedAgain.click("Barba e bigode")
+            rotatedAgain.shows("Editar serviço", "Salvar serviço")
+            settle()
+            rotatedAgain.shows("Editar serviço", "Salvar serviço")
+        } finally {
+            soltar.countDown()
+            barbeariaNowEpochMs = System::currentTimeMillis
         }
     }
 }
