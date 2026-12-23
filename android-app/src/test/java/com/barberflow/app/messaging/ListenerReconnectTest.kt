@@ -495,13 +495,18 @@ class ListenerReconnectTest {
                 null
             }
             val reads = AtomicInteger(0)
-            val poster = Thread { service.onNotificationPosted(new) }
+            val posting = CountDownLatch(1)
+            val poster = Thread {
+                posting.countDown()
+                service.onNotificationPosted(new)
+            }
             service.activeNotificationsProvider = {
                 if (reads.incrementAndGet() == 1) {
                     null
                 } else {
                     // A mensagem nova chega com o retrato velho já lido. Sem a ordem garantida, ela entra na fila aqui.
                     poster.start()
+                    posting.await(5, TimeUnit.SECONDS)
                     poster.join(500)
                     arrayOf(old, other)
                 }
