@@ -447,7 +447,7 @@ fun TeamSchedulePanel(
             dayMask == 0 -> "Marque pelo menos um dia para salvar."
             else -> null
         }
-        if (jornadaFalta != null) {
+        if (jornadaFalta == "") {
             Text(
                 text = jornadaFalta,
                 style = MaterialTheme.typography.bodySmall,
@@ -601,7 +601,7 @@ fun TeamSchedulePanel(
             professionals.isEmpty() -> "Cadastre um profissional para salvar."
             else -> "Escolha um profissional para salvar."
         }
-        if (bloqueioFalta != null) {
+        if (bloqueioFalta == "") {
             Text(
                 text = bloqueioFalta,
                 style = MaterialTheme.typography.bodySmall,

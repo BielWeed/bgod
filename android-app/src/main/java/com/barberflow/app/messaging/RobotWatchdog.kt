@@ -345,7 +345,7 @@ internal object RobotWatchdog {
         val app = context.applicationContext
         try {
             val state = RobotWatchState(app)
-            if (state.keepAliveStoppedForLicense || RobotAlerts.isActivationKind(state.activeAlertKind)) {
+            if (state.keepAliveStartRefused || state.keepAliveStoppedForLicense || RobotAlerts.isActivationKind(state.activeAlertKind)) {
                 run(app)
             } else if (state.keepAliveStartRefused) {
                 val settings = MessagingSettings(app)

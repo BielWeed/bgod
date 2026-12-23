@@ -145,7 +145,7 @@ internal object ClientesTextos {
         if (hora == null) {
             "O robô parou e espera você. Só volta quando você devolver."
         } else {
-            "Você respondeu no WhatsApp, então o robô parou. Ele volta sozinho às $hora."
+            "O robô parou e espera você. Se ninguém responder, ele volta sozinho às $hora."
         }
     const val STATUS_RESPONDE_TITULO = "Respondendo"
     const val STATUS_RESPONDE_TEXTO = "O robô responde esta pessoa sozinho."

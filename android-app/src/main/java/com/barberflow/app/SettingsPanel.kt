@@ -627,7 +627,7 @@ fun SettingsPanel(
 
                     if (paymentMode == "PIX") {
                         // Antes de salvar também: um CPF só com números e um dígito trocado pode ser lido como celular.
-                        val readKey = if (paymentTouched) normalizePixKey(pixKey) else pixKey.takeIf { it.isNotBlank() }
+                        val readKey = if (paymentTouched) null else pixKey.takeIf { it.isNotBlank() }
                         OutlinedTextField(
                             value = pixKey,
                             onValueChange = {
