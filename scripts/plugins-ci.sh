@@ -3,6 +3,11 @@
 # ("Plugin [id: 'com.google.devtools.ksp'...] was not found") e a rodada inteira caia por isso. Depois de achados, ficam
 # guardados na maquina. Se nao der em 4 vezes, o passo falha e mostra o motivo.
 set -u
+# Copia do Maven Central em primeiro lugar, para este passo e para os seguintes. Fora da CI nao mexe na pasta do usuario.
+if [ "${CI:-}" = true ]; then
+  mkdir -p "$HOME/.gradle/init.d"
+  cp scripts/espelho-maven.init.gradle "$HOME/.gradle/init.d/espelho-maven.init.gradle"
+fi
 PLUGINS=nao
 for volta in 1 2 3 4; do
   if ./gradlew help -q --console=plain; then echo "plugins ok (volta $volta)"; PLUGINS=sim; break; fi
