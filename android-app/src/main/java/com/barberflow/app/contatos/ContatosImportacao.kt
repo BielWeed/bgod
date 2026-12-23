@@ -66,7 +66,12 @@ internal sealed interface LinhaImportacao {
         val conversa: ConversaDoNovo,
         val conversaNoWhatsApp: String? = null,
     ) : LinhaImportacao
-    data class TelefoneCompletado(override val nome: String, val clientId: String, val telefone: String) : LinhaImportacao
+    data class TelefoneCompletado(
+        override val nome: String,
+        val clientId: String,
+        val telefone: String,
+        val nomeCliente: String? = null,
+    ) : LinhaImportacao
 
     /**
      * [jaEstava]: já estava bloqueado antes desta importação (o desfazer não o desbloqueia).
@@ -77,7 +82,7 @@ internal sealed interface LinhaImportacao {
         val jaEstava: Boolean,
         val outrosQueEscreveram: List<String> = emptyList(),
     ) : LinhaImportacao
-    data class Pulado(override val nome: String, val motivo: MotivoPulo) : LinhaImportacao
+    data class Pulado(override val nome: String, val motivo: MotivoPulo, val nomeCliente: String? = null) : LinhaImportacao
 }
 
 /**
@@ -478,9 +483,12 @@ internal class ContatosImportacao(
             }
         }
 
-        private fun pular(nome: String, motivo: MotivoPulo) {
-            linhasPulos += LinhaImportacao.Pulado(nome, motivo)
+        private fun pular(nome: String, motivo: MotivoPulo, nomeCliente: String? = null) {
+            linhasPulos += LinhaImportacao.Pulado(nome, motivo, nomeCliente)
         }
+
+        private suspend fun nomeDoClienteSeDiferente(clientId: String, nomeContato: String): String? =
+            dao.client(clientId)?.name?.trim()?.takeIf { it.isNotEmpty() && contactNameKey(it) != contactNameKey(nomeContato) }
 
         // ---- telefone completado (D7)
 
@@ -499,8 +507,11 @@ internal class ContatosImportacao(
                 var completou = false
                 var chaveNomeCompletado: String? = null
                 var numeroCompletado: NumeroContato? = null
+                val nomeCadastro = dao.client(clientId)?.name?.trim()
                 for (candidato in doCliente) {
                     val nome = candidato.contato.nome
+                    val clienteDiferente = nomeCadastro?.takeIf { it.isNotEmpty() && contactNameKey(it) != contactNameKey(nome) }
+                    val numeroParaCompletar = candidato.contato.numeros.singleOrNull() ?: candidato.numeroDoRotulo
                     when {
                         completou -> {
                             val primeiroNumero = numeroCompletado
@@ -509,25 +520,24 @@ internal class ContatosImportacao(
                                 primeiroNumero != null &&
                                 numeroAtual != null &&
                                 mesmoTelefone(numeroAtual, primeiroNumero)
-                            if (!mesmaDuplicata) pular(nome, MotivoPulo.MESMO_CLIENTE)
+                            if (!mesmaDuplicata) pular(nome, MotivoPulo.MESMO_CLIENTE, clienteDiferente)
                         }
-                        candidato.contato.numeros.size != 1 -> pular(nome, MotivoPulo.DOIS_NUMEROS)
+                        numeroParaCompletar == null -> pular(nome, MotivoPulo.DOIS_NUMEROS, clienteDiferente)
                         else -> {
-                            val numero = candidato.contato.numeros.single()
-                            val telefone = numero.numero.trim()
+                            val telefone = numeroParaCompletar.numero.trim()
                             val cliente = dao.client(clientId)
                             when {
-                                !isValidClientPhone(telefone) || telefone.isEmpty() -> pular(nome, MotivoPulo.TELEFONE_INVALIDO)
-                                jaGravado(numero) -> pular(nome, MotivoPulo.JA_E_CLIENTE)
+                                !isValidClientPhone(telefone) || telefone.isEmpty() -> pular(nome, MotivoPulo.TELEFONE_INVALIDO, clienteDiferente)
+                                jaGravado(numeroParaCompletar) -> pular(nome, MotivoPulo.JA_E_CLIENTE)
                                 cliente == null || cliente.phone.isNotBlank() -> Unit
                                 else -> {
                                     check(clientes.updateClientPhone(clientId, telefone) == 1) { "telefone não gravado" }
-                                    telefonesGravados.adicionar(numero)
+                                    telefonesGravados.adicionar(numeroParaCompletar)
                                     completados += TelefoneGravado(clientId, telefone)
-                                    linhasTelefones += LinhaImportacao.TelefoneCompletado(nome, clientId, telefone)
+                                    linhasTelefones += LinhaImportacao.TelefoneCompletado(nome, clientId, telefone, clienteDiferente)
                                     completou = true
                                     chaveNomeCompletado = contactNameKey(nome)
-                                    numeroCompletado = numero
+                                    numeroCompletado = numeroParaCompletar
                                 }
                             }
                         }
@@ -595,7 +605,7 @@ internal class ContatosImportacao(
             val dono = todosDoDono.firstOrNull() ?: return null
             val nome = dono.contato.nome
             if (todosDoDono.any { it.chave in chavesParaBloquear || it.doisNumeros || it.marcadorId != null }) return null
-            if (marcadorDoNome(nome) || conversasDoNome(nome).any { it.blocked }) return null
+            if (marcadorDoNome(nome) || conversasDoNome(nome).any { it.blocked } || clientes.bindingsOfClientAll(provisorioId).any { it.blocked }) return null
             val numerosDoDono = ArrayList<NumeroContato>(1)
             for (item in todosDoDono) item.contato.numeros.forEach { juntarNumero(numerosDoDono, it) }
             val numeroDoDono = numerosDoDono.singleOrNull() ?: return null
@@ -609,8 +619,9 @@ internal class ContatosImportacao(
             val nome = contato.nome
             // Regra: quem tem marcador de bloqueio nunca vira cliente sem desfazer o marcador antes. Aqui não se desfaz: pula.
             if (atual.marcadorId != null || marcadorDoNome(nome)) return pular(nome, MotivoPulo.TEM_MARCADOR)
-            when (atual.reconhecimento) {
-                is Reconhecimento.JaECliente, is Reconhecimento.JaEClientePeloWhatsApp -> return pular(nome, MotivoPulo.JA_E_CLIENTE)
+            when (val rec = atual.reconhecimento) {
+                is Reconhecimento.JaECliente -> return pular(nome, MotivoPulo.JA_E_CLIENTE, nomeDoClienteSeDiferente(rec.clientId, nome))
+                is Reconhecimento.JaEClientePeloWhatsApp -> return pular(nome, MotivoPulo.JA_E_CLIENTE, nomeDoClienteSeDiferente(rec.clientId, nome))
                 is Reconhecimento.JaConversou, Reconhecimento.Livre -> Unit
             }
             // O número vale pelo TEXTO: a posição que a tela guardou pode ter mudado de lugar nos contatos.
@@ -621,9 +632,10 @@ internal class ContatosImportacao(
             if (jaGravado(numero)) return pular(nome, MotivoPulo.JA_E_CLIENTE)
 
             val doNome = conversasDoNome(nome)
-            if (doNome.any { it.blocked }) return pular(nome, MotivoPulo.CONVERSA_BLOQUEADA)
+            val conversaDoContato = atual.conversaId?.let { dao.messagingBinding(it) }
+            if (doNome.any { it.blocked } || conversaDoContato?.blocked == true) return pular(nome, MotivoPulo.CONVERSA_BLOQUEADA)
             val conversaParaLigar = conversaParaLigar(atual, doNome)
-            val antesProprio = atual.provisorioId?.let { dao.client(it) }
+            val antesProprio = atual.provisorioId?.let { dao.client(it) }?.takeIf { it.ehProvisorioDoRobo() }
             val provisorioDeOutro = if (antesProprio == null && doNome.isEmpty()) provisorioDoMesmoTelefone(numero) else null
             val antes = antesProprio ?: provisorioDeOutro?.cliente
             // Quem é confirmado no provisório já tem a conversa: não há nome a esperar.
@@ -672,8 +684,9 @@ internal class ContatosImportacao(
             val nome = contato.nome
             val chaveDoNome = contactNameKey(nome)
             if (chaveDoNome in nomesBloqueados) return
-            when (atual.reconhecimento) {
-                is Reconhecimento.JaECliente, is Reconhecimento.JaEClientePeloWhatsApp -> return pular(nome, MotivoPulo.JA_E_CLIENTE)
+            when (val rec = atual.reconhecimento) {
+                is Reconhecimento.JaECliente -> return pular(nome, MotivoPulo.JA_E_CLIENTE, nomeDoClienteSeDiferente(rec.clientId, nome))
+                is Reconhecimento.JaEClientePeloWhatsApp -> return pular(nome, MotivoPulo.JA_E_CLIENTE, nomeDoClienteSeDiferente(rec.clientId, nome))
                 is Reconhecimento.JaConversou, Reconhecimento.Livre -> Unit
             }
             // Um contato que traz o telefone de um cliente que ESTA importação acabou de criar também já é cliente: o reconhecimento

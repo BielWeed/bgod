@@ -4380,7 +4380,7 @@ class ContatosImportacaoTest {
         assertEquals(1, recibo.telefonesCompletados)
         assertEquals(0, recibo.pulados)
         assertEquals(
-            listOf(LinhaImportacao.TelefoneCompletado("Lucas Vizinho", "c-lucas", "(34) 99610-3344")),
+            listOf(LinhaImportacao.TelefoneCompletado("Lucas Vizinho", "c-lucas", "(34) 99610-3344", nomeCliente = "Lucas Prado")),
             recibo.linhas.filterIsInstance<LinhaImportacao.TelefoneCompletado>(),
         )
         assertEquals("não cria segundo cadastro para Lucas", 2, runBlocking { clientes.allClients().size })
@@ -4409,7 +4409,342 @@ class ContatosImportacaoTest {
         )
         val reciboVelho = recibo(gravar(escolhaVelha, listOf(lucasAgenda)))
         assertEquals(0, reciboVelho.clientesNovos)
-        assertEquals(listOf("Lucas Vizinho" to MotivoPulo.JA_E_CLIENTE), pulados(reciboVelho).map { it.nome to it.motivo })
+        assertEquals(
+            listOf(LinhaImportacao.Pulado("Lucas Vizinho", MotivoPulo.JA_E_CLIENTE, nomeCliente = "Lucas Prado")),
+            pulados(reciboVelho),
+        )
         assertEquals(listOf(antesLucas), runBlocking { clientes.allClients() })
+    }
+
+    @Test
+    fun `phone completion and skip reasons carry the client name only when it differs by contactNameKey`() {
+        runBlocking {
+            // 1. Nome diferente (Bruno -> Ana Souza), nome igual ignorando caixa/espaço (ana  souza -> Ana Souza),
+            // e nome com acento diferente (Andre -> André).
+            dao.saveClient(cliente("c-ana", "Ana Souza", "", source = "whatsapp"))
+            dao.saveMessagingBinding(conversa("wa:ana", "+55 34 99610-1001", "c-ana"))
+            dao.saveClient(cliente("c-bia", "Bia Lima", "", source = "whatsapp"))
+            dao.saveMessagingBinding(conversa("wa:bia", "+55 34 99610-1002", "c-bia"))
+            dao.saveClient(cliente("c-andre", "André Souza", "", source = "whatsapp"))
+            dao.saveMessagingBinding(conversa("wa:andre", "+55 34 99610-1003", "c-andre"))
+
+            // 2. Pulos em completarTelefones com nome diferente: DOIS_NUMEROS, MESMO_CLIENTE e TELEFONE_INVALIDO.
+            dao.saveClient(cliente("c-carla", "Carla Dias", "", source = "whatsapp"))
+            dao.saveMessagingBinding(conversa("wa:carla-1", "+55 34 99610-2001", "c-carla"))
+            dao.saveMessagingBinding(conversa("wa:carla-2", "+55 34 3232-2002", "c-carla"))
+
+            dao.saveClient(cliente("c-duda", "Duda Rocha", "", source = "whatsapp"))
+            dao.saveMessagingBinding(conversa("wa:duda-1", "+55 34 99610-3001", "c-duda"))
+            dao.saveMessagingBinding(conversa("wa:duda-2", "+55 34 99610-3002", "c-duda"))
+
+            dao.saveClient(cliente("c-eva", "Eva Melo", "", source = "whatsapp"))
+            dao.saveMessagingBinding(conversa("wa:eva", "+55 34 99610-4001", "c-eva"))
+
+            // 3. Pulo DOIS_NUMEROS com nome igual (pelo nome): não repete o nome do cliente.
+            dao.saveClient(cliente("c-gustavo", "Gustavo Reis", "", source = "whatsapp"))
+            dao.saveMessagingBinding(conversa("wa:gustavo", "Gustavo Reis", "c-gustavo"))
+        }
+
+        val bruno = contato("k-bruno", "Bruno", "(34) 99610-1001")
+        val biaIgual = contato("k-bia", "bia  lima", "(34) 99610-1002")
+        val andreSemAcento = contato("k-andre", "Andre Souza", "(34) 99610-1003")
+        val doisDaCarla = contato("k-carla-dois", "Oficina Sul", "(34) 99610-2001", "(34) 3232-2002")
+        val dudaA = contato("k-duda-a", "Duda Casa", "(34) 99610-3001")
+        val dudaB = contato("k-duda-b", "Duda Trabalho", "(34) 99610-3002")
+        val evaInvalido = ContatoCelular(
+            contactId = 9001L,
+            chave = "k-eva",
+            nome = "Salão Eva",
+            numeros = listOf(NumeroContato("(34) 99610-4001 ramal", "+5534996104001", Phone.TYPE_MOBILE, null)),
+        )
+        val gustavoDois = contato("k-gustavo-dois", "Gustavo Reis", "(34) 99610-5001", "(34) 3232-5002")
+        val agenda = listOf(carlos, bruno, biaIgual, andreSemAcento, doisDaCarla, dudaA, dudaB, evaInvalido, gustavoDois)
+
+        val recibo = recibo(gravar(daTela(agenda, cliqueCliente(carlos)), agenda))
+
+        val completados = recibo.linhas.filterIsInstance<LinhaImportacao.TelefoneCompletado>()
+        assertEquals(
+            setOf(
+                LinhaImportacao.TelefoneCompletado("Bruno", "c-ana", "(34) 99610-1001", nomeCliente = "Ana Souza"),
+                LinhaImportacao.TelefoneCompletado("bia  lima", "c-bia", "(34) 99610-1002", nomeCliente = null),
+                LinhaImportacao.TelefoneCompletado("Andre Souza", "c-andre", "(34) 99610-1003", nomeCliente = "André Souza"),
+                LinhaImportacao.TelefoneCompletado("Duda Casa", "c-duda", "(34) 99610-3001", nomeCliente = "Duda Rocha"),
+            ),
+            completados.toSet(),
+        )
+        assertEquals(
+            setOf(
+                LinhaImportacao.Pulado("Oficina Sul", MotivoPulo.DOIS_NUMEROS, nomeCliente = "Carla Dias"),
+                LinhaImportacao.Pulado("Duda Trabalho", MotivoPulo.MESMO_CLIENTE, nomeCliente = "Duda Rocha"),
+                LinhaImportacao.Pulado("Salão Eva", MotivoPulo.TELEFONE_INVALIDO, nomeCliente = "Eva Melo"),
+                LinhaImportacao.Pulado("Gustavo Reis", MotivoPulo.DOIS_NUMEROS, nomeCliente = null),
+            ),
+            pulados(recibo).toSet(),
+        )
+
+        // Escolha de lista velha (Cliente e Bloquear) sobre quem já é cliente com outro nome também diz o nome do cadastro.
+        val listaVelha = reconhecerContatos(listOf(bruno, biaIgual), emptyList(), emptyList())
+        val escolhaVelha = ContatosEscolhas(
+            escolhas = escolhasValidas(
+                listaVelha,
+                mapOf(bruno.chave to MarcaContato(TipoEscolha.BLOQUEAR), biaIgual.chave to MarcaContato(TipoEscolha.CLIENTE)),
+            ),
+            completarTelefone = emptyList(),
+        )
+        val reciboVelho = recibo(gravar(escolhaVelha, listOf(bruno, biaIgual)))
+        assertEquals(
+            setOf(
+                LinhaImportacao.Pulado("Bruno", MotivoPulo.JA_E_CLIENTE, nomeCliente = "Ana Souza"),
+                LinhaImportacao.Pulado("bia  lima", MotivoPulo.JA_E_CLIENTE, nomeCliente = null),
+            ),
+            pulados(reciboVelho).toSet(),
+        )
+    }
+
+    @Test
+    fun `provisional client by phone-label chat is reused on Cliente, keeps same client after label changes, and undo restores provisional`() {
+        configurarRobo()
+        val chatHeitor = "wa:" + "d1".repeat(32)
+        val mensagensLocais = FakeMessagingAdapter()
+        var relogio = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
+        val proc = OperationalMessageProcessor(db, mensagensLocais, { true }, now = { relogio })
+        val imp = ContatosImportacao(db, fonte, agora = { relogio }, novoId = { "prov-tel-${++sequencia}" })
+
+        // 1. Desconhecido escreve mostrando só o número: nasce cadastro provisório esperando o nome.
+        assertEquals(
+            SendResult.Sent,
+            runBlocking {
+                proc.process(
+                    OperationalBatch(
+                        chatHeitor,
+                        OperationalIdentitySource.SHORTCUT,
+                        "+55 34 99610-3344",
+                        listOf(OperationalEvent("ev-heitor-1", "Oi", relogio, false)),
+                    ),
+                )
+            },
+        )
+        val provId = requireNotNull(runBlocking { dao.messagingBinding(chatHeitor)?.clientId })
+        val antesProv = requireNotNull(runBlocking { dao.client(provId) })
+        assertFalse(antesProv.nameConfirmed)
+        assertEquals(Step.ASK_NAME.name, runBlocking { dao.conversation(chatHeitor) }!!.step)
+
+        // 2. Dono salva na agenda e marca Cliente: entra como escolha (D3), não em completarTelefone, e aproveita o provisório.
+        val heitor = contato("k-heitor", "Heitor Vizinho", "(34) 99610-3344")
+        val agenda = listOf(heitor)
+        fonte.leitura = lidos(agenda)
+        val escolhas = daTela(agenda, cliqueCliente(heitor))
+        assertEquals(listOf("Heitor Vizinho"), escolhas.escolhas.map { it.contato.contato.nome })
+        assertTrue(escolhas.completarTelefone.isEmpty())
+
+        relogio += 5_000L
+        val recibo = recibo(runBlocking { imp.gravar(escolhas) })
+        assertEquals(1, recibo.clientesNovos)
+        assertEquals(0, recibo.pulados)
+        assertEquals(
+            listOf(LinhaImportacao.ClienteNovo("Heitor Vizinho", provId, ConversaDoNovo.LIGADA)),
+            recibo.linhas.filterIsInstance<LinhaImportacao.ClienteNovo>(),
+        )
+        assertEquals("não duplica o cadastro provisório", 1, runBlocking { clientes.allClients().size })
+        val confirmado = requireNotNull(runBlocking { dao.client(provId) })
+        assertEquals("Heitor Vizinho", confirmado.name)
+        assertEquals("(34) 99610-3344", confirmado.phone)
+        assertTrue(confirmado.nameConfirmed)
+
+        // 3. Próxima mensagem chega com o rótulo já trocado para o nome do contato: continua no mesmo cliente sem pedir nome.
+        relogio += 5_000L
+        assertEquals(
+            SendResult.Sent,
+            runBlocking {
+                proc.process(
+                    OperationalBatch(
+                        chatHeitor,
+                        OperationalIdentitySource.SHORTCUT,
+                        "Heitor Vizinho",
+                        listOf(OperationalEvent("ev-heitor-2", "Quero agendar", relogio, false)),
+                    ),
+                )
+            },
+        )
+        val bindingDepois = requireNotNull(runBlocking { dao.messagingBinding(chatHeitor) })
+        assertEquals("Heitor Vizinho", bindingDepois.displayLabel)
+        assertEquals(provId, bindingDepois.clientId)
+        assertEquals(Step.SERVICE.name, runBlocking { dao.conversation(chatHeitor) }!!.step)
+        assertEquals(1, runBlocking { clientes.allClients().size })
+
+        // 4. Desfazer devolve exatamente o cadastro provisório anterior (prévia == execução).
+        val previsao = runBlocking { imp.preverDesfazer(recibo) }
+        assertEquals(listOf("Heitor Vizinho"), previsao.deixamDeSerCliente)
+        val efeito = (runBlocking { imp.desfazer(recibo) } as ResultadoDesfazer.Desfeito).efeito
+        assertEquals(previsao, efeito)
+        assertEquals(antesProv, runBlocking { dao.client(provId) })
+        assertEquals(provId, runBlocking { dao.messagingBinding(chatHeitor) }!!.clientId)
+    }
+
+    @Test
+    fun `provisional client by phone-label chat blocks the real chat, undoes cleanly, and respects blocked, marker and doubt guards`() {
+        val prov = cliente("c-tomas", "Cliente WhatsApp", "", source = "whatsapp", confirmado = false)
+        val chatTomas = conversa("wa:tomas", "+55 34 99610-7788", "c-tomas")
+        runBlocking {
+            dao.saveClient(prov)
+            dao.saveMessagingBinding(chatTomas)
+        }
+        val tomas = contato("k-tomas", "Tomás Silva", "(34) 99610-7788")
+
+        // 1. Marcar Bloquear bloqueia a conversa real (sem criar marcador) e Desfazer volta ao estado anterior.
+        val reciboBloqueio = recibo(gravar(daTela(listOf(tomas), cliqueBloquear(tomas)), listOf(tomas)))
+        assertEquals(listOf(LinhaImportacao.Bloqueado("Tomás Silva", jaEstava = false)), reciboBloqueio.linhas)
+        assertTrue(runBlocking { dao.messagingBinding("wa:tomas") }!!.blocked)
+        assertNull(runBlocking { dao.messagingBinding(preBlockId(tomas.chave)) })
+
+        val prevBloq = runBlocking { importacao.preverDesfazer(reciboBloqueio) }
+        assertEquals(listOf("Tomás Silva"), prevBloq.desbloqueados)
+        assertEquals(prevBloq, desfazer(reciboBloqueio))
+        assertFalse(runBlocking { dao.messagingBinding("wa:tomas") }!!.blocked)
+        assertFalse(runBlocking { dao.messagingBinding("wa:tomas") }!!.paused)
+
+        // 2. Conversa provisória já bloqueada: marcar Cliente pula com CONVERSA_BLOQUEADA e não confirma nem duplica.
+        runBlocking { dao.saveMessagingBinding(chatTomas.copy(blocked = true, paused = true)) }
+        val reciboBloqueada = recibo(gravar(daTela(listOf(tomas), cliqueCliente(tomas)), listOf(tomas)))
+        assertEquals(0, reciboBloqueada.clientesNovos)
+        assertEquals(listOf(LinhaImportacao.Pulado("Tomás Silva", MotivoPulo.CONVERSA_BLOQUEADA)), pulados(reciboBloqueada))
+        assertEquals(listOf(prov), runBlocking { clientes.allClients() })
+
+        // 3. Conversa provisória com marcador no cliente: a tela não oferece seletor, e escolha velha pula com TEM_MARCADOR.
+        runBlocking {
+            dao.saveMessagingBinding(chatTomas)
+            dao.saveMessagingBinding(marcador(preBlockId("cliente:c-tomas"), "Cliente WhatsApp").copy(clientId = "c-tomas"))
+        }
+        assertTrue(daTela(listOf(tomas), cliqueCliente(tomas)).escolhas.isEmpty())
+        val listaVelha = reconhecerContatos(listOf(tomas), emptyList(), emptyList())
+        val escolhaVelha = ContatosEscolhas(
+            escolhas = escolhasValidas(listaVelha, mapOf(tomas.chave to MarcaContato(TipoEscolha.CLIENTE))),
+            completarTelefone = emptyList(),
+        )
+        val reciboMarcador = recibo(gravar(escolhaVelha, listOf(tomas)))
+        assertEquals(0, reciboMarcador.clientesNovos)
+        assertEquals(listOf(LinhaImportacao.Pulado("Tomás Silva", MotivoPulo.TEM_MARCADOR)), pulados(reciboMarcador))
+        assertEquals(listOf(prov), runBlocking { clientes.allClients() })
+
+        // 4. Dúvida (outro contato tem o mesmo número): não aproveita o provisório ao marcar Cliente.
+        runBlocking { clientes.deleteMessagingBinding(preBlockId("cliente:c-tomas")) }
+        val tomasTrabalho = contato("k-tomas-trab", "Tomás Trabalho", "(34) 99610-7788")
+        val agendaComDuvida = listOf(tomas, tomasTrabalho)
+        val reciboDuvida = recibo(gravar(daTela(agendaComDuvida, cliqueCliente(tomas)), agendaComDuvida))
+        assertEquals(1, reciboDuvida.clientesNovos)
+        assertEquals(prov, runBlocking { dao.client("c-tomas") })
+        assertEquals(2, runBlocking { clientes.allClients().size })
+    }
+
+    @Test
+    fun `two-number contact recognized by phone label completes the matching number, keeps same client after label changes, undoes, and skips ambiguous or name matches`() {
+        configurarRobo()
+        val chatAna = "wa:" + "d2".repeat(32)
+        val mensagensLocais = FakeMessagingAdapter()
+        var relogio = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
+        val proc = OperationalMessageProcessor(db, mensagensLocais, { true }, now = { relogio })
+        val imp = ContatosImportacao(db, fonte, agora = { relogio }, novoId = { "dois-num-${++sequencia}" })
+
+        // 1. Ana Souza conversa pelo número e confirma o nome no robô (fica cliente confirmada sem telefone).
+        assertEquals(
+            SendResult.Sent,
+            runBlocking {
+                proc.process(
+                    OperationalBatch(
+                        chatAna,
+                        OperationalIdentitySource.SHORTCUT,
+                        "+55 34 99610-3344",
+                        listOf(OperationalEvent("ev-ana-1", "Oi", relogio, false)),
+                    ),
+                )
+            },
+        )
+        relogio += 5_000L
+        assertEquals(
+            SendResult.Sent,
+            runBlocking {
+                proc.process(
+                    OperationalBatch(
+                        chatAna,
+                        OperationalIdentitySource.SHORTCUT,
+                        "+55 34 99610-3344",
+                        listOf(OperationalEvent("ev-ana-2", "Ana Souza", relogio, false)),
+                    ),
+                )
+            },
+        )
+        val anaId = requireNotNull(runBlocking { dao.messagingBinding(chatAna)?.clientId })
+        assertEquals("Ana Souza", runBlocking { dao.client(anaId) }!!.name)
+        assertEquals("", runBlocking { dao.client(anaId) }!!.phone)
+
+        // 2. Contato Bruno tem fixo (1º) e celular (2º) que casou com o rótulo: completa com o celular, não pula.
+        val brunoDois = ContatoCelular(
+            contactId = 777L,
+            chave = "k-bruno-dois",
+            nome = "Bruno",
+            numeros = listOf(num("(34) 3232-1100", Phone.TYPE_HOME), num("(34) 99610-3344", Phone.TYPE_MOBILE)),
+        )
+        val agenda = listOf(carlos, brunoDois)
+        fonte.leitura = lidos(agenda)
+        relogio += 5_000L
+        val recibo = recibo(runBlocking { imp.gravar(daTela(agenda, cliqueCliente(carlos))) })
+        assertEquals(1, recibo.telefonesCompletados)
+        assertEquals(0, recibo.pulados)
+        assertEquals(
+            listOf(LinhaImportacao.TelefoneCompletado("Bruno", anaId, "(34) 99610-3344", nomeCliente = "Ana Souza")),
+            recibo.linhas.filterIsInstance<LinhaImportacao.TelefoneCompletado>(),
+        )
+        assertEquals("(34) 99610-3344", runBlocking { dao.client(anaId) }!!.phone)
+
+        // 3. Mensagem seguinte chega com o rótulo já trocado para "Bruno": continua no mesmo cliente Ana Souza.
+        relogio += 5_000L
+        assertEquals(
+            SendResult.Sent,
+            runBlocking {
+                proc.process(
+                    OperationalBatch(
+                        chatAna,
+                        OperationalIdentitySource.SHORTCUT,
+                        "Bruno",
+                        listOf(OperationalEvent("ev-ana-3", "1", relogio, false)),
+                    ),
+                )
+            },
+        )
+        val bindingAna = requireNotNull(runBlocking { dao.messagingBinding(chatAna) })
+        assertEquals("Bruno", bindingAna.displayLabel)
+        assertEquals(anaId, bindingAna.clientId)
+        assertEquals(2, runBlocking { clientes.allClients().size })
+
+        // 4. Desfazer remove Carlos e limpa só o telefone completado de Ana Souza.
+        val previsao = runBlocking { imp.preverDesfazer(recibo) }
+        assertEquals(listOf("Carlos Mendes"), previsao.saem)
+        assertEquals(listOf("Ana Souza"), previsao.continuamSemTelefone)
+        val efeito = (runBlocking { imp.desfazer(recibo) } as ResultadoDesfazer.Desfeito).efeito
+        assertEquals(previsao, efeito)
+        assertEquals("", runBlocking { dao.client(anaId) }!!.phone)
+        assertEquals(listOf(anaId), runBlocking { clientes.allClients().map { it.id } })
+
+        // 5. Quando os dois números casam com rótulos do mesmo cliente (prova não é única), volta a pular com DOIS_NUMEROS.
+        runBlocking {
+            dao.saveMessagingBinding(bindingAna.copy(displayLabel = "+55 34 99610-3344"))
+            dao.saveMessagingBinding(conversa("wa:ana-fixo", "+55 34 3232-1100", anaId))
+            dao.saveClient(cliente("c-gustavo", "Gustavo Reis", "", source = "whatsapp"))
+            dao.saveMessagingBinding(conversa("wa:gustavo", "Gustavo Reis", "c-gustavo"))
+        }
+        val gustavoDois = contato("k-gustavo-2", "Gustavo Reis", "(34) 3232-9900", "(34) 99402-1177")
+        val agendaPulo = listOf(carlos, brunoDois, gustavoDois)
+        fonte.leitura = lidos(agendaPulo)
+        val reciboPulo = recibo(runBlocking { imp.gravar(daTela(agendaPulo, cliqueCliente(carlos))) })
+        assertEquals(0, reciboPulo.telefonesCompletados)
+        assertEquals(
+            setOf(
+                LinhaImportacao.Pulado("Bruno", MotivoPulo.DOIS_NUMEROS, nomeCliente = "Ana Souza"),
+                LinhaImportacao.Pulado("Gustavo Reis", MotivoPulo.DOIS_NUMEROS, nomeCliente = null),
+            ),
+            pulados(reciboPulo).toSet(),
+        )
+        assertEquals("", runBlocking { dao.client(anaId) }!!.phone)
+        assertEquals("", runBlocking { dao.client("c-gustavo") }!!.phone)
     }
 }

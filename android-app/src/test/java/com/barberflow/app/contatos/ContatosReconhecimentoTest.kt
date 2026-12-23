@@ -704,7 +704,7 @@ class ContatosReconhecimentoTest {
     }
 
     @Test
-    fun `phone-label chat stays livre for two clients, unattached chat, provisional client, or client with another phone`() {
+    fun `phone-label chat stays livre for two clients, unattached chat, or client with another phone, and marks provisional as ja conversou`() {
         val lucas = cliente("c-lucas", "Lucas Prado", "", source = "whatsapp", confirmado = true)
         val outro = cliente("c-outro", "Outro Cliente", "", source = "whatsapp", confirmado = true)
         val chatLucas = conversa("wa:lucas", "+55 34 99610-3344", "c-lucas")
@@ -742,13 +742,17 @@ class ContatosReconhecimentoTest {
         val orfa = reconhecer(contatoLucas, clientes = emptyList(), conversas = listOf(chatLucas)).single()
         assertEquals(Reconhecimento.Livre, orfa.reconhecimento)
 
-        // Cliente provisório do robô (nome não confirmado).
+        // Cliente provisório do robô (nome não confirmado): continua com escolha na lista (D3), mas já aparece como quem
+        // conversou e expõe provisorioId para aproveitar o cadastro ao marcar Cliente.
         val provisorio = reconhecer(
             contatoLucas,
             clientes = listOf(lucas.copy(nameConfirmed = false)),
             conversas = listOf(chatLucas),
         ).single()
-        assertEquals(Reconhecimento.Livre, provisorio.reconhecimento)
+        assertEquals(Reconhecimento.JaConversou("wa:lucas"), provisorio.reconhecimento)
+        assertEquals("wa:lucas", provisorio.conversaId)
+        assertEquals("c-lucas", provisorio.provisorioId)
+        assertNull(provisorio.numeroDoRotulo)
 
         // Cliente confirmado que já tem outro telefone cadastrado.
         val jaComOutroTelefone = reconhecer(
@@ -907,6 +911,10 @@ class ContatosReconhecimentoTest {
         val resultado = reconhecerContatos(todosContatos, clientesBase, conversasBase)
 
         val clientesPorId = clientesBase.associateBy { it.id }
+        val conversasReaisPorCliente = conversasBase
+            .filter { !isContactPreBlock(it) }
+            .groupingBy { it.clientId }
+            .eachCount()
         val reaisComTelefone = conversasBase
             .filter { !isContactPreBlock(it) }
             .mapNotNull { c -> telefonesComDddDaConversa(c.displayLabel).firstOrNull()?.let { c to it } }
@@ -922,31 +930,227 @@ class ContatosReconhecimentoTest {
                 conversasBase.any { !isContactPreBlock(it) && isMatchableLabel(it.displayLabel) && contactNameKey(it.displayLabel) == chaveNome }
             if (temConversaDoNome) continue
 
-            val repetido = !saoMesmaPessoa(todosContatos.filter { contactNameKey(it.nome) == chaveNome })
+            val grupo = todosContatos.filter { contactNameKey(it.nome) == chaveNome }
+            val repetido = !saoMesmaPessoa(grupo)
             val casadas = reaisComTelefone.filter { (_, numConv) ->
                 contato.numeros.any { mesmoTelefoneSemDuvidaDeDdd(it, numConv) }
             }
             val numerosCasados = contato.numeros.filter { n ->
                 reaisComTelefone.any { (_, numConv) -> mesmoTelefoneSemDuvidaDeDdd(n, numConv) }
             }
-            val dono = casadas.map { it.first.clientId }.toSet().singleOrNull()
-                ?.let { clientesPorId[it] }
-                ?.takeIf { it.nameConfirmed && it.phone.isBlank() && !it.ehProvisorioDoRobo() }
+            val donoBruto = if (casadas.isNotEmpty() && casadas.all { it.first.clientId != null }) {
+                casadas.map { it.first.clientId }.toSet().singleOrNull()?.let { clientesPorId[it] }
+            } else {
+                null
+            }
+            val donoConfirmado = donoBruto?.takeIf { it.nameConfirmed && it.phone.isBlank() && !it.ehProvisorioDoRobo() }
+            val donoProvisorio = donoBruto?.takeIf {
+                it.ehProvisorioDoRobo() &&
+                    conversasReaisPorCliente[it.id] == 1 &&
+                    (it.phone.isBlank() || grupo.all { c -> c.numeros.any { n -> mesmoTelefone(n, NumeroContato(it.phone, null, 0, null)) } })
+            }
+            val dono = donoConfirmado ?: donoProvisorio
             val outroTemNumero = numerosCasados.any { n ->
                 todosContatos.any { outro ->
                     contactNameKey(outro.nome) != chaveNome && outro.numeros.any { mesmoTelefone(n, it) }
                 }
             }
-            val esperado = if (!repetido && dono != null && !outroTemNumero) {
-                Reconhecimento.JaEClientePeloWhatsApp(dono.id)
-            } else {
-                Reconhecimento.Livre
+            val menorConversaId = casadas.minOfOrNull { it.first.conversationId }
+            val esperado = when {
+                repetido || dono == null || outroTemNumero -> Reconhecimento.Livre
+                donoProvisorio != null -> Reconhecimento.JaConversou(menorConversaId!!)
+                else -> Reconhecimento.JaEClientePeloWhatsApp(dono.id)
             }
             assertEquals("contato $i ${contato.nome} ${contato.numeros}", esperado, resultado[i].reconhecimento)
+            val esperadoConversaId = if (esperado is Reconhecimento.Livre) null else menorConversaId
+            assertEquals("conversaId contato $i", esperadoConversaId, resultado[i].conversaId)
+            val esperadoProvisorioId = if (esperado is Reconhecimento.JaConversou) donoProvisorio?.id else null
+            assertEquals("provisorioId contato $i", esperadoProvisorioId, resultado[i].provisorioId)
+            val esperadoNumeroDoRotulo = if (esperado is Reconhecimento.JaEClientePeloWhatsApp) {
+                val distintos = ArrayList<NumeroContato>()
+                for (n in numerosCasados) juntarNumero(distintos, n)
+                distintos.singleOrNull()?.takeIf { unico ->
+                    contato.numeros.none { outro ->
+                        !mesmoTelefone(outro, unico) && reaisComTelefone.any { (_, numConv) -> mesmoTelefone(outro, numConv) }
+                    }
+                }
+            } else {
+                null
+            }
+            assertEquals("numeroDoRotulo contato $i", esperadoNumeroDoRotulo, resultado[i].numeroDoRotulo)
             if (esperado is Reconhecimento.JaEClientePeloWhatsApp) achados++
             if (!repetido && dono != null && outroTemNumero) bloqueadosPorConflito++
         }
         assertTrue("achados=$achados", achados >= 10)
         assertTrue("bloqueadosPorConflito=$bloqueadosPorConflito", bloqueadosPorConflito >= 1)
+    }
+
+    @Test
+    fun `provisional client by phone-label chat appears as ja conversou with same guards and counts`() {
+        val prov = cliente("c-heitor", "Cliente WhatsApp", "", source = "whatsapp", confirmado = false)
+        val outroProv = cliente("c-outro", "Cliente WhatsApp", "", source = "whatsapp", confirmado = false)
+        val chat = conversa("wa:heitor", "+55 34 99610-3344", "c-heitor")
+        val heitor = contato("k-heitor", "Heitor Vizinho", "(34) 99610-3344")
+
+        val achado = reconhecer(heitor, clientes = listOf(prov), conversas = listOf(chat))
+        assertEquals(Reconhecimento.JaConversou("wa:heitor"), achado.single().reconhecimento)
+        assertEquals("wa:heitor", achado.single().conversaId)
+        assertEquals("c-heitor", achado.single().provisorioId)
+        assertNull(achado.single().numeroDoRotulo)
+        assertEquals(ContatosContagens(todos = 1, jaConversaram = 1, escolhidos = 0), contagensContatos(achado, "", emptySet()))
+        assertEquals(1, buscarContatos(achado, "heitor").size)
+        assertEquals(1, buscarContatos(achado, "996103344").size)
+
+        // Provisório já com o mesmo telefone continua JaConversou (D3), não JaECliente.
+        val comMesmoTelefone = reconhecer(
+            heitor,
+            clientes = listOf(prov.copy(phone = "(34) 99610-3344")),
+            conversas = listOf(chat),
+        ).single()
+        assertEquals(Reconhecimento.JaConversou("wa:heitor"), comMesmoTelefone.reconhecimento)
+        assertEquals("wa:heitor", comMesmoTelefone.conversaId)
+        assertEquals("c-heitor", comMesmoTelefone.provisorioId)
+
+        // Provisório com outro telefone, ou com duas conversas reais: fica Livre.
+        val comOutroTelefone = reconhecer(
+            heitor,
+            clientes = listOf(prov.copy(phone = "(34) 98888-7777")),
+            conversas = listOf(chat),
+        ).single()
+        assertEquals(Reconhecimento.Livre, comOutroTelefone.reconhecimento)
+        assertNull(comOutroTelefone.conversaId)
+        assertNull(comOutroTelefone.provisorioId)
+
+        val comDuasConversas = reconhecer(
+            heitor,
+            clientes = listOf(prov),
+            conversas = listOf(chat, conversa("wa:heitor-2", "Heitor Outro", "c-heitor")),
+        ).single()
+        assertEquals(Reconhecimento.Livre, comDuasConversas.reconhecimento)
+        assertNull(comDuasConversas.conversaId)
+        assertNull(comDuasConversas.provisorioId)
+
+        // Mesmas travas de dúvida do 533d15ab: sem DDD, DDD diferente, dois clientes, conversa sem cliente, outro contato, nome repetido.
+        val casosLivres = listOf(
+            reconhecer(contato("k-sem-ddd", "Heitor", "99610-3344"), clientes = listOf(prov), conversas = listOf(chat)).single(),
+            reconhecer(heitor, clientes = listOf(prov), conversas = listOf(conversa("wa:h2", "99610-3344", "c-heitor"))).single(),
+            reconhecer(contato("k-sp", "Heitor", "(11) 99610-3344"), clientes = listOf(prov), conversas = listOf(chat)).single(),
+            reconhecer(heitor, clientes = listOf(prov, outroProv), conversas = listOf(chat, conversa("wa:outro", "(34) 99610-3344", "c-outro"))).single(),
+            reconhecer(heitor, clientes = listOf(prov), conversas = listOf(chat, conversa("wa:solta", "+55 34 99610-3344", null))).single(),
+            reconhecer(heitor, contato("k-trab", "Heitor Trabalho", "(34) 99610-3344"), clientes = listOf(prov), conversas = listOf(chat))[0],
+            reconhecer(heitor, contato("k-casa", "Heitor Casa", "99610-3344"), clientes = listOf(prov), conversas = listOf(chat))[0],
+            reconhecer(contato("k-r1", "Heitor", "(34) 99610-3344"), contato("k-r2", "Heitor", "(34) 99000-1122"), clientes = listOf(prov), conversas = listOf(chat))[0],
+        )
+        for (item in casosLivres) {
+            assertEquals(Reconhecimento.Livre, item.reconhecimento)
+            assertNull(item.conversaId)
+            assertNull(item.provisorioId)
+        }
+
+        // Duplicata da mesma pessoa (mesmo nome e mesmo número único) continua casando.
+        val duplicata = reconhecer(
+            contato("k-d1", "Heitor Vizinho", "(34) 99610-3344"),
+            contato("k-d2", "Heitor Vizinho", "+55 34 99610-3344"),
+            clientes = listOf(prov),
+            conversas = listOf(chat),
+        )
+        assertTrue(duplicata.all {
+            it.reconhecimento == Reconhecimento.JaConversou("wa:heitor") &&
+                it.conversaId == "wa:heitor" &&
+                it.provisorioId == "c-heitor"
+        })
+
+        // Contato com 2 números onde um já é de outro cliente confirmado não vaza a conversa do provisório para JaECliente.
+        val confirmadoOutro = cliente("c-andre", "André Souza", "(34) 99811-2020")
+        val misto = reconhecer(
+            contato("k-misto", "Heitor Vizinho", "(34) 99811-2020", "(34) 99610-3344"),
+            clientes = listOf(confirmadoOutro, prov),
+            conversas = listOf(chat),
+        ).single()
+        assertEquals(Reconhecimento.JaECliente("c-andre"), misto.reconhecimento)
+        assertNull(misto.conversaId)
+        assertNull(misto.provisorioId)
+    }
+
+    @Test
+    fun `provisional client by phone-label chat exposes marker and ignores marker-only`() {
+        val prov = cliente("c-heitor", "Cliente WhatsApp", "", source = "whatsapp", confirmado = false)
+        val chat = conversa("wa:heitor", "+55 34 99610-3344", "c-heitor")
+        val heitor = contato("k-heitor", "Heitor Vizinho", "(34) 99610-3344")
+
+        val marcadorContato = conversa(preBlockId("k-heitor"), "Heitor Vizinho", clientId = null, visto = 0, bloqueada = true)
+        val comMarcadorContato = reconhecer(heitor, clientes = listOf(prov), conversas = listOf(chat, marcadorContato)).single()
+        assertEquals(Reconhecimento.JaConversou("wa:heitor"), comMarcadorContato.reconhecimento)
+        assertEquals("wa:heitor", comMarcadorContato.conversaId)
+        assertEquals("c-heitor", comMarcadorContato.provisorioId)
+        assertEquals(preBlockId("k-heitor"), comMarcadorContato.marcadorId)
+
+        // Marcador ligado ao cliente provisório não conta como 2ª conversa real e aparece em marcadorId.
+        val marcadorCliente = conversa(preBlockId("cliente:c-heitor"), "Cliente WhatsApp", clientId = "c-heitor", visto = 0, bloqueada = true)
+        val comMarcadorCliente = reconhecer(heitor, clientes = listOf(prov), conversas = listOf(chat, marcadorCliente)).single()
+        assertEquals(Reconhecimento.JaConversou("wa:heitor"), comMarcadorCliente.reconhecimento)
+        assertEquals("wa:heitor", comMarcadorCliente.conversaId)
+        assertEquals("c-heitor", comMarcadorCliente.provisorioId)
+        assertEquals(preBlockId("cliente:c-heitor"), comMarcadorCliente.marcadorId)
+
+        // Só o marcador (sem conversa real) continua Livre.
+        val soMarcador = reconhecer(
+            heitor,
+            clientes = listOf(prov),
+            conversas = listOf(conversa("wa:m-only", "+55 34 99610-3344", clientId = "c-heitor", visto = 0, bloqueada = true)),
+        ).single()
+        assertEquals(Reconhecimento.Livre, soMarcador.reconhecimento)
+        assertNull(soMarcador.conversaId)
+        assertNull(soMarcador.provisorioId)
+    }
+
+    @Test
+    fun `two-number contact keeps numeroDoRotulo only when phone-label match is unique`() {
+        val ana = cliente("c-ana", "Ana Souza", "", source = "whatsapp", confirmado = true)
+        val chatAna = conversa("wa:ana", "+55 34 99610-3344", "c-ana")
+
+        // Fixo primeiro, celular depois (e ordem inversa): prova única aponta o celular que casou com o rótulo.
+        val fixoPrimeiro = reconhecer(
+            contato("k-bruno", "Bruno", "(34) 3232-1100", "(34) 99610-3344"),
+            clientes = listOf(ana),
+            conversas = listOf(chatAna),
+        ).single()
+        assertEquals(Reconhecimento.JaEClientePeloWhatsApp("c-ana"), fixoPrimeiro.reconhecimento)
+        assertTrue(fixoPrimeiro.doisNumeros)
+        assertEquals("wa:ana", fixoPrimeiro.conversaId)
+        assertEquals("(34) 99610-3344", fixoPrimeiro.numeroDoRotulo?.numero)
+
+        val celularPrimeiro = reconhecer(
+            contato("k-bruno2", "Bruno", "(34) 99610-3344", "(34) 3232-1100"),
+            clientes = listOf(ana),
+            conversas = listOf(chatAna),
+        ).single()
+        assertEquals(Reconhecimento.JaEClientePeloWhatsApp("c-ana"), celularPrimeiro.reconhecimento)
+        assertEquals("(34) 99610-3344", celularPrimeiro.numeroDoRotulo?.numero)
+
+        // Dois números distintos casando com rótulos do mesmo cliente: sem prova única -> numeroDoRotulo nulo.
+        val ambosCasam = reconhecer(
+            contato("k-bruno3", "Bruno", "(34) 3232-1100", "(34) 99610-3344"),
+            clientes = listOf(ana),
+            conversas = listOf(chatAna, conversa("wa:ana-fixo", "+55 34 3232-1100", "c-ana")),
+        ).single()
+        assertEquals(Reconhecimento.JaEClientePeloWhatsApp("c-ana"), ambosCasam.reconhecimento)
+        assertNull(ambosCasam.numeroDoRotulo)
+
+        // Segundo número sem DDD também bate com uma conversa real: prova deixa de ser única.
+        val segundoSemDddBate = reconhecer(
+            contato("k-bruno4", "Bruno", "(34) 99610-3344", "3232-1100"),
+            clientes = listOf(ana),
+            conversas = listOf(chatAna, conversa("wa:outro-fixo", "+55 34 3232-1100", null)),
+        ).single()
+        assertEquals(Reconhecimento.JaEClientePeloWhatsApp("c-ana"), segundoSemDddBate.reconhecimento)
+        assertNull(segundoSemDddBate.numeroDoRotulo)
+
+        // Contato com 2 números casado PELO NOME: não tem numeroDoRotulo.
+        val peloNome = reconhecer(
+            contato("k-gustavo", "Gustavo Reis", "(34) 3232-1100", "(34) 99610-3344"),
+        ).single()
+        assertEquals(Reconhecimento.JaEClientePeloWhatsApp("c-gustavo"), peloNome.reconhecimento)
+        assertNull(peloNome.numeroDoRotulo)
     }
 }
