@@ -493,4 +493,37 @@ class NovoAgendamentoTelaCortadaTest : ShellHarness() {
             agendaNowEpochMs = System::currentTimeMillis
         }
     }
+
+    @Test
+    fun `refused manual time scrolls to the reason above the fixed footer and again on a second refusal`() {
+        agendaNowEpochMs = { fakeNow }
+        try {
+            runBlocking {
+                db.dao().saveClient(ClientEntity("c1", "Renata Lopes", "34994440001"))
+                db.dao().saveProfessional(ProfessionalEntity("p1", "Mateus"))
+                db.dao().saveService(ServiceEntity("s1", "Corte simples", 30, 3_000L))
+            }
+            val motivo = "Horário fora do expediente deste profissional."
+            val activity = launch(AppNavigationState().navigate(Destination.NovoAgendamento(date = monday.toString())))
+            activity.shows("Outro horário", "Confirmar agendamento")
+            fun recusaMostrandoOMotivo(vez: String) {
+                activity.click("Outro horário")
+                activity.shows("Selecionar")
+                activity.click("Selecionar")
+                activity.shows(motivo)
+                repeat(4) { settle() }
+                val texto = activity.findUnmergedTextNode(motivo)
+                val formulario = activity.findVerticalScrollable().boundsInRoot
+                assertTrue(
+                    "$vez: motivo escondido (visível=${texto.boundsInRoot}, altura=${texto.size.height}, formulário=$formulario)",
+                    texto.boundsInRoot.height >= texto.size.height - 1f && texto.boundsInRoot.bottom <= formulario.bottom + 1f,
+                )
+            }
+            recusaMostrandoOMotivo("primeira recusa")
+            activity.scrollToTop()
+            recusaMostrandoOMotivo("mesma recusa de novo")
+        } finally {
+            agendaNowEpochMs = System::currentTimeMillis
+        }
+    }
 }
