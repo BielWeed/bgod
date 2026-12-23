@@ -128,6 +128,18 @@ class PixKeyTest {
     }
 
     @Test
+    fun `extra digits after the hyphen are refused instead of shifting the number`() {
+        listOf(
+            "99234-56780", "+55 99234-56780", "55 3221-123456", "(55) 3221-123456", "+55 3221-123456", "99234 - 56780",
+            "98412-34567", "+5598412-34567",
+        ).forEach { assertNull(it, normalizePixKey(it)) }
+        listOf("34-99999-1234", "34-999991234", "(34) 9-9999-1234", "34 - 99999 1234", "(34) 9-99991234")
+            .forEach { assertEquals(it, "+5534999991234", normalizePixKey(it)) }
+        assertEquals("+351912345678", normalizePixKey("+351 9123-45678"))
+        assertEquals("11144477735", normalizePixKey("111444777-35"))
+    }
+
+    @Test
     fun `plus 55 without area code is refused instead of reading 55 as the area code`() {
         assertNull(normalizePixKey("+55 99999-1234"))
         assertNull(normalizePixKey("+55 3210-1234"))

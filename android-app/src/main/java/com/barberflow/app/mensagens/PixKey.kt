@@ -45,6 +45,10 @@ internal fun normalizePixKey(raw: String): String? {
     if (!PHONE_CHARS.matches(trimmed)) return null
 
     val digits = trimmed.filter { it.isDigit() }
+    // Telefone daqui termina em 4 números depois do traço: com 5 ou 6 sobrou dígito, e "99234-56780" (sem DDD) viraria um
+    // fixo do DDD 99.
+    val foreign = trimmed.startsWith('+') && !digits.startsWith("55")
+    if (!foreign && trimmed.substringAfterLast('-', "").count { it.isDigit() } in 5..6) return null
     // "+" ou parênteses só existem em telefone: uma leitura só.
     if (trimmed.startsWith('+')) {
         // +55 é Brasil: mesmas regras do celular sem "+" (DDD válido, 9 na frente com 11 dígitos).
