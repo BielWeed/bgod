@@ -101,10 +101,21 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
         preferences.edit().remove(KEY_FGS_FAILURE).remove(KEY_FGS_FAILURE_AT).apply()
     }
 
-    /** O modo "robô ligado" parou por falta de licença (permite religá-lo ao corrigir a data, mesmo sem aviso na bandeja). */
+    /** O modo "robô ligado" parou por falta de licença (só licença: permite rodar o vigia e religá-lo ao corrigir a data, mesmo sem aviso na bandeja). */
     var keepAliveStoppedForLicense: Boolean
         get() = preferences.getBoolean(KEY_STOPPED_FOR_LICENSE, false)
-        set(value) = preferences.edit().putBoolean(KEY_STOPPED_FOR_LICENSE, value).apply()
+        set(value) {
+            if (keepAliveStoppedForLicense == value) return
+            preferences.edit().putBoolean(KEY_STOPPED_FOR_LICENSE, value).apply()
+        }
+
+    /** O Android recusou ligar o modo "robô ligado" (ex.: segundo plano no reinício): o vigia e a mudança de hora tentam de novo até um início ser aceito. */
+    var keepAliveStartRefused: Boolean
+        get() = preferences.getBoolean(KEY_START_REFUSED, false)
+        set(value) {
+            if (keepAliveStartRefused == value) return
+            preferences.edit().putBoolean(KEY_START_REFUSED, value).apply()
+        }
 
     /** Último sinal de vida do ouvinte (gravado no máx. 1x/min, ou na conexão/desconexão). 0 = nunca gravado. */
     var lastAliveAt: Long
@@ -350,6 +361,7 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
         const val KEY_FGS_FAILURE = "keepalive_failure"
         const val KEY_FGS_FAILURE_AT = "keepalive_failure_at"
         const val KEY_STOPPED_FOR_LICENSE = "keepalive_stopped_for_license"
+        const val KEY_START_REFUSED = "keepalive_start_refused"
         const val KEY_LAST_ALIVE_AT = "listener_last_alive_at"
         const val KEY_BLIND_FROM = "blind_window_from"
         const val KEY_BLIND_UNTIL = "blind_window_until"
