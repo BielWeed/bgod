@@ -850,22 +850,21 @@ fun TeamSchedulePanel(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScheduleTimePair(
     first: @Composable (Modifier) -> Unit,
     second: @Composable (Modifier) -> Unit,
 ) {
     val stack = LocalDensity.current.fontScale >= 1.3f || LocalConfiguration.current.screenWidthDp < 360
-    if (stack) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            first(Modifier.fillMaxWidth())
-            second(Modifier.fillMaxWidth())
-        }
-    } else {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            first(Modifier.weight(1f))
-            second(Modifier.weight(1f))
-        }
+    // Um só contêiner para os dois formatos: com dois ramos, girar o celular fechava o seletor de hora aberto.
+    FlowRow(
+        maxItemsInEachRow = if (stack) 1 else 2,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        first(Modifier.weight(1f))
+        second(Modifier.weight(1f))
     }
 }
 
@@ -891,15 +890,17 @@ private fun ScheduleTimePair(
         }
     }
     if (open) {
+        fun minutesOf(picked: LocalTime): Int =
+            (picked.hour * 60 + picked.minute).let { if (allowEndOfDay && it == 0) 1440 else it }
         AgendaTimePickerDialog(
             initialTime = LocalTime.of((value / 60) % 24, value % 60),
             title = label,
             onDismiss = { open = false },
             onSelect = { picked ->
-                val minutes = picked.hour * 60 + picked.minute
-                change(if (allowEndOfDay && minutes == 0) 1440 else minutes)
+                change(minutesOf(picked))
                 open = false
             },
+            resultLabel = { clockLabel(minutesOf(it)) },
         )
     }
 }

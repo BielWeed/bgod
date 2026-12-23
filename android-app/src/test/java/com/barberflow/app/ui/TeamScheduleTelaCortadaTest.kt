@@ -23,6 +23,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
@@ -270,6 +271,45 @@ class TeamScheduleTelaCortadaTest : ShellHarness() {
                 bounds.bottom <= selecionar.top + 1f,
         )
         return day
+    }
+
+    @Test
+    fun `typed closing time left empty shows it becomes 24_00 and the open picker survives rotation from narrow to wide`() {
+        runBlocking {
+            db.dao().saveProfessional(ProfessionalEntity("p1", "Ricardo Gomes"))
+        }
+        var activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+        activity.shows("Equipe")
+        activity.scrollUntilClickableVisible("Ricardo Gomes")
+        activity.click("Ricardo Gomes")
+        activity.shows("Jornada semanal", "Fechamento")
+        activity.scrollUntilClickableVisible("Fechamento")
+        activity.click("Fechamento")
+        activity.shows("Selecionar", "Vai ficar 18:00")
+
+        val hora = activity.dialogTimeInputFields()[0]
+        check(hora.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(""))) { "campo hora recusou ficar vazio" }
+        settle()
+        activity.shows("Vai ficar 24:00")
+        check(activity.dialogTimeInputFields()[0].config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("20")))
+        settle()
+        activity.shows("Vai ficar 20:00")
+
+        // Deitado passa de 360 dp de largura: os botões trocam de empilhados para lado a lado com o seletor aberto.
+        ShellTestActivity.initial = null
+        RuntimeEnvironment.setQualifiers("w568dp-h320dp-land-xhdpi")
+        val ativa = requireNotNull(controller)
+        ativa.recreate()
+        settle()
+        activity = ativa.get()
+        activity.shows("Vai ficar 20:00")
+        activity.scrollUntilClickableVisible("Selecionar", useTopWindow = true)
+        activity.click("Selecionar")
+        activity.doesNotShow("Selecionar")
+        assertTrue(
+            "botão Fechamento deveria mostrar 20:00; veio ${activity.buttonTexts("Fechamento")}",
+            activity.buttonTexts("Fechamento").contains("20:00"),
+        )
     }
 
     @Test

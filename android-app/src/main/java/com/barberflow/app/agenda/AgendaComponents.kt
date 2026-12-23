@@ -631,6 +631,7 @@ internal fun AgendaTimePickerDialog(
     onDismiss: () -> Unit,
     onSelect: (LocalTime) -> Unit,
     title: String = "Outro horário",
+    resultLabel: (LocalTime) -> String = { "%02d:%02d".format(it.hour, it.minute) },
 ) {
     val state = rememberTimePickerState(
         initialHour = initialTime.hour,
@@ -660,6 +661,8 @@ internal fun AgendaTimePickerDialog(
         } else {
             baseTypography
         }
+        // A digitação aceita "-" na frente e aí a hora sai negativa; o campo vazio conta como zero.
+        val typed = LocalTime.of(state.hour.coerceIn(0, 23), state.minute.coerceIn(0, 59))
         BasicAlertDialog(
             onDismissRequest = onDismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -692,6 +695,12 @@ internal fun AgendaTimePickerDialog(
                             TimeInput(state = state)
                         }
                     }
+                    // Sem isto, apagar a hora e tocar em Selecionar viraria meia-noite sem ninguém ver.
+                    Text(
+                        text = "Vai ficar ${resultLabel(typed)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
@@ -702,7 +711,7 @@ internal fun AgendaTimePickerDialog(
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) { Text("Cancelar") }
                         TextButton(
-                            onClick = { onSelect(LocalTime.of(state.hour, state.minute)) },
+                            onClick = { onSelect(typed) },
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) { Text("Selecionar") }
                     }

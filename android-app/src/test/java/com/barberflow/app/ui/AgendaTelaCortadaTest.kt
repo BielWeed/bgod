@@ -241,6 +241,28 @@ class AgendaTelaCortadaTest : ShellHarness() {
     }
 
     @Test
+    fun `opening the agenda on a friday shows the selected day chip without scrolling the strip`() {
+        agendaNowEpochMs = { epoch(friday, 8) }
+        try {
+            seedWeek()
+            ShellTestActivity.fontScale = 2.0f
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
+            activity.shows("Agenda", "28")
+            repeat(3) { settle() }
+
+            val faixa = activity.dayStripHorizontalScrollables().last().boundsInRoot
+            val chip = activity.findDayChip("Sex, dia 28")
+            // boundsInRoot já vem recortado pela faixa: inteiro à vista = largura recortada igual à largura real.
+            assertTrue(
+                "sexta escolhida fora da vista: ${chip.boundsInRoot} em $faixa, largura ${chip.size.width}",
+                chip.boundsInRoot.width >= chip.size.width - 1f,
+            )
+        } finally {
+            agendaNowEpochMs = System::currentTimeMillis
+        }
+    }
+
+    @Test
     fun `item 8 at fontScale 1_3x on 320dp shows full day chips and cancelled client name`() {
         agendaNowEpochMs = { fakeNow }
         try {
