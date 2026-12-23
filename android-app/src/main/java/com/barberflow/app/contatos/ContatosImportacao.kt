@@ -638,7 +638,7 @@ internal class ContatosImportacao(
 
             val doNome = conversasDoNome(nome)
             val conversaDoContato = atual.conversaId?.let { dao.messagingBinding(it) }
-            // Conversa bloqueada sem cliente e com rótulo de telefone não entra em `atual.conversaId`, mas já é deste número.
+            // Conversa bloqueada com este número no rótulo nem sempre entra em `atual.conversaId`, mas é o mesmo WhatsApp, mesmo de pai e filho.
             val bloqueadaPeloTelefone = conversasPorTelefone.any { (conversa, doRotulo) ->
                 conversa.blocked && mesmoTelefoneSemDuvidaDeDdd(numero, doRotulo)
             }

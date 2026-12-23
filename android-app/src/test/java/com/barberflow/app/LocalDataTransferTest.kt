@@ -2747,7 +2747,7 @@ class LocalDataTransferTest {
         val fonte = object : ContatosFonte {
             override suspend fun ler(): LeituraContatos = LeituraContatos.Lidos(listOf(contato), truncado = false)
         }
-        val reconhecido = reconhecerContatos(listOf(contato), emptyList(), emptyList()).single()
+        val reconhecido = reconhecerContatos(listOf(contato), emptyList(), emptyList(), truncado = false).single()
         val gravacao = ContatosImportacao(db, fonte, agora = { t0 }).gravar(
             ContatosEscolhas(
                 escolhas = listOf(EscolhaContato(reconhecido, TipoEscolha.BLOQUEAR, numero = null)),
