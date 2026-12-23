@@ -34,6 +34,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -2704,6 +2705,8 @@ class RealPhoneServiceR6Test {
             service.onNotificationPosted(makeSbn(97, "chat-stuck-sentinel", sentinelPeer, "oi", now))
             withTimeout(15_000) { sentinelReached.await() }
 
+            // A sentinela é outra conversa: pode chegar antes de o cancelamento desta terminar de gravar.
+            withTimeoutOrNull(15_000) { while (dao.outboxMessage("reply:ev-stuck-confirm")?.state == "PENDING") delay(20) }
             assertEquals("CANCELLED", dao.outboxMessage("reply:ev-stuck-confirm")?.state)
             assertTrue(dao.pendingOutboxForConversation(chatId).isEmpty())
             // O aviso é gravado logo depois da transação que cancela a confirmação; a sentinela pode chegar entre os dois.
