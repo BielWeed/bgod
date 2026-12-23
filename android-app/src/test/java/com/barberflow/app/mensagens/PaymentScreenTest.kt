@@ -101,6 +101,15 @@ class PaymentScreenTest : ShellHarness() {
         activity.onBackPressedDispatcher.onBackPressed()
         settle()
 
+        // "+54" no lugar de "+55" não dá para adivinhar: a leitura diz que é telefone de outro país.
+        save("PIX", "+5434999991234")
+        activity.click("Mensagens do robô")
+        activity.shows(
+            "Vai como telefone de outro país: +5434999991234. Se o seu celular é do Brasil, digite de novo assim: (34) 99999-1234.",
+        )
+        activity.onBackPressedDispatcher.onBackPressed()
+        settle()
+
         save("PIX", "+5534999991234")
         activity.shows("Estilo, tempo de resposta e métricas")
         activity.doesNotShow(warning)

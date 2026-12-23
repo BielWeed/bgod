@@ -509,17 +509,17 @@ class FuncionamentoPresentationTest {
 
         // Fusos brasileiros fora das 5 opções escolhem a opção da lista com a mesma diferença de UTC agora.
         assertEquals("America/Cuiaba", resolveBrazilTimezoneOptionId(ZoneId.of("America/Campo_Grande"), winter))
-        assertEquals("America/Cuiaba", resolveBrazilTimezoneOptionId(ZoneId.of("America/Porto_Velho"), winter))
+        assertEquals("America/Manaus", resolveBrazilTimezoneOptionId(ZoneId.of("America/Porto_Velho"), winter))
+        assertEquals("America/Manaus", resolveBrazilTimezoneOptionId(ZoneId.of("America/Boa_Vista"), winter))
         assertEquals("America/Sao_Paulo", resolveBrazilTimezoneOptionId(ZoneId.of("America/Recife"), winter))
         assertEquals("America/Sao_Paulo", resolveBrazilTimezoneOptionId(ZoneId.of("America/Fortaleza"), winter))
         assertEquals("America/Rio_Branco", resolveBrazilTimezoneOptionId(ZoneId.of("America/Eirunepe"), winter))
         assertEquals("America/Noronha", resolveBrazilTimezoneOptionId(ZoneId.of("Brazil/DeNoronha"), winter))
 
-        // Fuso estrangeiro com horário de verão usa a diferença de UTC do instante atual.
-        assertEquals("America/Rio_Branco", resolveBrazilTimezoneOptionId(ZoneId.of("America/New_York"), winter))
-        assertEquals("America/Cuiaba", resolveBrazilTimezoneOptionId(ZoneId.of("America/New_York"), summer))
-
-        // Sem correspondência de offset na lista: não grava nada.
+        // Fuso de fora do Brasil não grava nada, mesmo com a mesma diferença de UTC de um fuso daqui.
+        assertNull(resolveBrazilTimezoneOptionId(ZoneId.of("America/New_York"), winter))
+        assertNull(resolveBrazilTimezoneOptionId(ZoneId.of("America/New_York"), summer))
+        assertNull(resolveBrazilTimezoneOptionId(ZoneId.of("America/Argentina/Buenos_Aires"), winter))
         assertNull(resolveBrazilTimezoneOptionId(ZoneId.of("UTC"), winter))
         assertNull(resolveBrazilTimezoneOptionId(ZoneId.of("Europe/Lisbon"), winter))
         assertNull(resolveBrazilTimezoneOptionId(ZoneId.of("Asia/Tokyo"), winter))

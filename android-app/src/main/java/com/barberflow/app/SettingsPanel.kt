@@ -61,6 +61,7 @@ import com.barberflow.app.mensagens.MensagensRadioCard
 import com.barberflow.app.mensagens.MensagensSecondaryButton
 import com.barberflow.app.mensagens.MensagensStatusBanner
 import com.barberflow.app.mensagens.describePixKey
+import com.barberflow.app.mensagens.isForeignPhoneKey
 import com.barberflow.app.mensagens.isLandlinePixKey
 import com.barberflow.app.mensagens.isUnpayableSavedPhone
 import com.barberflow.app.mensagens.mayBeMissing55
@@ -655,7 +656,12 @@ fun SettingsPanel(
                                     } else if (savedPhoneDoubtful) {
                                         "Confira a chave Pix: pode estar faltando o 55. Hoje ela é $untouchedKey, um telefone de outro país. Se o seu celular é do Brasil, digite de novo assim: (34) 99999-1234."
                                     } else if (readKey != null) {
-                                        "Vai como ${describePixKey(readKey)}: $readKey. Confira com cuidado: o dinheiro vai para esta chave."
+                                        "Vai como ${describePixKey(readKey)}: $readKey. " +
+                                            if (isForeignPhoneKey(readKey)) {
+                                                "Se o seu celular é do Brasil, digite de novo assim: (34) 99999-1234."
+                                            } else {
+                                                "Confira com cuidado: o dinheiro vai para esta chave."
+                                            }
                                     } else {
                                         "CPF, CNPJ, celular, e-mail ou chave aleatória. Confira com cuidado: o dinheiro vai para esta chave."
                                     },
@@ -1044,7 +1050,7 @@ fun SettingsPanel(
     if (exampleDialogOpen) {
         val previewPixKey = if (paymentMode == "PIX") {
             // Mesma regra de salvar Pagamento: aceita a chave já salva sem máscara e normaliza a digitada agora.
-            (pixKey.trim().takeIf { it.isNotEmpty() && it == preferences.pixKey }
+            (pixKey.trim().takeIf { it.isNotEmpty() && it == preferences.pixKey && !isUnpayableSavedPhone(it) }
                 ?: normalizePixKey(pixKey)).orEmpty()
         } else {
             ""
