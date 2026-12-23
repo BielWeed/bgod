@@ -97,18 +97,7 @@ private suspend fun deliverOverlayErrorOrRethrow(
     onError: (String) -> Unit,
     mainDispatcher: CoroutineDispatcher,
 ): String {
-    var delivered = false
-    val showInHost = try {
-        withContext(mainDispatcher) {
-            onError(message)
-            delivered = true
-        }
-        false
-    } catch (_: CancellationException) {
-        // Só devolve ao host se a folha foi descartada antes de receber; se já recebeu, evita duplicar.
-        !delivered
-    }
-    if (showInHost) throw failure
+    withContext(mainDispatcher) { onError(message) }
     return ""
 }
 
@@ -117,15 +106,7 @@ private suspend fun deliverOverlayErrorOrRethrow(
  * parte: o `withTransaction` do Room deixa um filho encerrando por um instante e, nesse caso, a volta para a tela já descartada
  * troca o resultado pelo cancelamento. O dado ficava salvo e o aviso sumia, só às vezes. Por isso o resultado fica guardado aqui.
  */
-internal suspend fun <T> finishDespiteRotation(block: suspend () -> T): T {
-    var outcome: Result<T>? = null
-    try {
-        withContext(NonCancellable) { outcome = runCatching { block() } }
-    } catch (cancelled: CancellationException) {
-        if (outcome == null) throw cancelled
-    }
-    return outcome!!.getOrThrow()
-}
+internal suspend fun <T> finishDespiteRotation(block: suspend () -> T): T = withContext(NonCancellable) { block() }
 
 /**
  * Atualiza a tela depois que a gravação já terminou; se o giro cancelou o escopo, ignora o cancelamento
@@ -134,11 +115,9 @@ internal suspend fun <T> finishDespiteRotation(block: suspend () -> T): T {
 internal suspend fun updateScreenAfterSave(
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
     update: () -> Unit,
-): Boolean = try {
+): Boolean {
     withContext(mainDispatcher) { update() }
-    true
-} catch (_: CancellationException) {
-    false
+    return true
 }
 
 internal const val QUESTION_LOST_NOTICE = "A tela girou antes da confirmação e nada foi salvo. Toque de novo para continuar."
