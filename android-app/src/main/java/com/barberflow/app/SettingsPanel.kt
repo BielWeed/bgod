@@ -61,6 +61,7 @@ import com.barberflow.app.mensagens.MensagensRadioCard
 import com.barberflow.app.mensagens.MensagensSecondaryButton
 import com.barberflow.app.mensagens.MensagensStatusBanner
 import com.barberflow.app.mensagens.describePixKey
+import com.barberflow.app.mensagens.isLandlinePixKey
 import com.barberflow.app.mensagens.normalizePixKey
 import com.barberflow.app.mensagens.presetSelectionFor
 import com.barberflow.app.mensagens.stylePresetOptions
@@ -639,7 +640,9 @@ fun SettingsPanel(
                             label = { Text("Sua chave Pix") },
                             supportingText = {
                                 Text(
-                                    text = if (pixKeyError) {
+                                    text = if (pixKeyError && isLandlinePixKey(pixKey)) {
+                                        "Telefone fixo não é chave Pix: o banco só aceita celular. Digite o celular com DDD, assim: (34) 99999-1234, ou use outra chave."
+                                    } else if (pixKeyError) {
                                         "Chave Pix inválida ou com dois jeitos de ler. Digite o CPF com pontos (000.000.000-00), o CNPJ com pontos e barra, ou o celular com DDD entre parênteses ((34) 99999-1234)."
                                     } else if (readKey != null) {
                                         "Vai como ${describePixKey(readKey)}: $readKey. Confira com cuidado: o dinheiro vai para esta chave."
