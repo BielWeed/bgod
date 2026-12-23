@@ -152,6 +152,6 @@ private suspend fun comecarDoZero(context: Context, db: AppDatabase): RestoreCom
         undoPauseOnFailure = pausa::undo,
         erase = { LocalDataTransfer(db).erase(context, manterGuardados = true) },
         clearPreferences = { clearLocalDataAndStopRobotExtras(context) { robo.clearLocalData() } },
-        afterErase = { initializeStoreTimezoneIfEmpty(db) },
+        afterErase = { },
     )
 }

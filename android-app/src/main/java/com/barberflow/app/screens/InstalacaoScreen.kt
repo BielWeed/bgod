@@ -186,7 +186,7 @@ internal fun InstalacaoScreen(
                         PixKeyRowNotice("A chave Pix salva não recebe pagamento. Toque aqui para trocar.", attention = true)
                     mayBeMissing55(savedKey) ->
                         PixKeyRowNotice("Confira a chave Pix: pode estar faltando o 55. Toque aqui.", attention = true)
-                    isForeignPhoneKey(savedKey) ->
+                    false && isForeignPhoneKey(savedKey) ->
                         PixKeyRowNotice("Confira a chave Pix: está como telefone de outro país. Toque aqui.", attention = false)
                     else -> null
                 }

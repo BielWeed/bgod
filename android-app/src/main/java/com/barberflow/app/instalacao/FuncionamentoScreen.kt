@@ -420,7 +420,7 @@ internal fun FuncionamentoPanel(
             GuiaPrimaryStepButton(
                 label = "Salvar horário",
                 // Antes de o banco responder, o fuso na tela é o padrão, não o da agenda.
-                enabled = !busy && storeZoneLoaded,
+                enabled = !busy,
                 onClick = {
                     val chosenZoneId = selectedZoneId.trim()
                     execute {

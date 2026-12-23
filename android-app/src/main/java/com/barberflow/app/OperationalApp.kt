@@ -636,7 +636,7 @@ internal fun OperationalApp(
                     clearPreferences = {
                         com.barberflow.app.messaging.clearLocalDataAndStopRobotExtras(appContext) { messaging.clearLocalData() }
                     },
-                    afterErase = { initializeStoreTimezoneIfEmpty(db) },
+                    afterErase = { },
                 )) {
                     RestoreCompletion.COMPLETE -> ERASE_COMPLETE_MESSAGE
                     RestoreCompletion.PREFERENCES_CLEANUP_PENDING -> throw FeedbackNotice(ERASE_PREFERENCES_CLEANUP_NOTICE)
