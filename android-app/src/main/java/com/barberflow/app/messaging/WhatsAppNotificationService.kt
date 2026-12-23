@@ -562,9 +562,13 @@ class WhatsAppNotificationService : NotificationListenerService() {
     internal var reconnectSweepRetryDelaysMs: List<Long> = RECONNECT_SWEEP_RETRY_DELAYS_MS
     private val sweepLock = Any()
     @Volatile private var reconnectSweepJob: Job? = null
+    // Bandeja que oscila: a releitura seguinte parte da próxima espera, senão o robô releria tudo a cada poucos segundos.
+    private var nextSweepStep = 0
+    private var lastGoodSweepAt = 0L
 
     private fun cancelTraySweep() {
         val job = synchronized(sweepLock) {
+            nextSweepStep = 0
             reconnectSweepJob.also { reconnectSweepJob = null }
         }
         job?.cancel()
@@ -575,14 +579,24 @@ class WhatsAppNotificationService : NotificationListenerService() {
         val delays = reconnectSweepRetryDelaysMs
         val jobToStart = synchronized(sweepLock) {
             if (serviceDestroyed || !isCurrentConnectedInstance()) return
-            if (reconnectSweepJob?.isActive == true) return
+            if (reconnectSweepJob?.isCompleted == false) return
+            val sinceGoodSweep = clock() - lastGoodSweepAt
+            val firstStep = if (sinceGoodSweep in 0..SWEEP_BACKOFF_MEMORY_MS) nextSweepStep.coerceIn(0, delays.lastIndex.coerceAtLeast(0)) else 0
             scope.launch(start = CoroutineStart.LAZY) {
                 val self = coroutineContext[Job]
                 try {
-                    for (delayMs in delays) {
-                        delay(delayMs)
+                    for (step in firstStep..delays.lastIndex) {
+                        val delayMs = delays[step]
+                        // Com a tela apagada o celular dormiria no meio da espera curta e a mensagem venceria sem resposta.
+                        if (delayMs <= SWEEP_AWAKE_LIMIT_MS) withCpuAwake(delayMs + 5_000L) { delay(delayMs) } else delay(delayMs)
                         if (serviceDestroyed || !isCurrentConnectedInstance()) return@launch
                         val retry = readActiveNotificationsOrNull() ?: continue
+                        synchronized(sweepLock) {
+                            if (reconnectSweepJob === self) {
+                                nextSweepStep = step + 1
+                                lastGoodSweepAt = clock()
+                            }
+                        }
                         retry.sortedBy { it.postTime }.forEach { handlePosted(it) }
                         return@launch
                     }
@@ -1199,6 +1213,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
         private const val WAKE_LOCK_TAG = "BarberFlow:resposta"
         private const val WAKE_LOCK_TIMEOUT_MS = 30_000L
         private const val TRAY_UNREADABLE_RETRY_MS = 1_000L
+        private const val SWEEP_AWAKE_LIMIT_MS = 30_000L
+        private const val SWEEP_BACKOFF_MEMORY_MS = 10 * 60_000L
         /** Atrasos crescentes (1 s, 3 s, 10 s, 30 s e 2 min) para reler activeNotifications na reconexão ou após esgotar tentativas. */
         internal val RECONNECT_SWEEP_RETRY_DELAYS_MS = listOf(1_000L, 3_000L, 10_000L, 30_000L, 120_000L)
         private val activeInstanceLock = Any()
