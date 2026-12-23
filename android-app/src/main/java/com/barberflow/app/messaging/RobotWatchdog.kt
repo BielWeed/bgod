@@ -31,9 +31,11 @@ import kotlinx.coroutines.runBlocking
  *   chamaria `onListenerDisconnected`. Não é "no meio da configuração": todo caminho que liga o robô (guia, Instalação,
  *   painel de Conversas) exige a permissão, e durante a configuração o robô está pausado. Pausado ou nunca ligado: nada.
  *   Não consegui LER a lista de permissões (erro do sistema): nada, nem avisa nem tenta religar.
- * - Robô nunca ligado, ou licença acabou: se desliga (cancela o alarme e para o modo "robô ligado"). Se o que acabou foi
- *   o teste grátis ([RobotAlertKind.TESTE_VENCIDO]) ou o plano pago ([RobotAlertKind.PLANO_VENCIDO]), o aviso diz isso
- *   em vez de "não está ativado".
+ * - Robô nunca ligado, ou licença acabou: para o modo "robô ligado" e cancela o alarme — exceto quando o vencimento vem
+ *   de data do celular ainda não confirmada, caso em que o alarme continua para confirmar o vencimento ou, corrigida a
+ *   data, tirar o aviso e religar o modo "robô ligado". Se o que acabou foi o teste grátis
+ *   ([RobotAlertKind.TESTE_VENCIDO]) ou o plano pago ([RobotAlertKind.PLANO_VENCIDO]), o aviso diz isso em vez de
+ *   "não está ativado".
  * - Planos com prazo (teste grátis e plano pago): a cada rodada grava o maior instante já visto (o relógio atrasado não
  *   devolve dias) e entrega o lembrete único quando entra na janela (2 dias para teste [TrialReminder]; 5 dias para
  *   plano pago [PaidReminder]).
@@ -180,6 +182,10 @@ internal object RobotWatchdog {
                         return
                     }
                 }
+            }
+            // Licença voltou a valer com aviso de ativação/plano/teste vencido: religa o modo "robô ligado" parado antes.
+            if (RobotAlerts.isActivationKind(watchState.activeAlertKind)) {
+                KeepAlive.start(app)
             }
             robotActive = true
             runRobotChecks(app)
