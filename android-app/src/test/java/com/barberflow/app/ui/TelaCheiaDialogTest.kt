@@ -105,7 +105,7 @@ class TelaCheiaDialogTest : ClientesHarness() {
 
     @Test
     @Config(sdk = [34])
-    fun `no Android 14 e antes a janela fica exatamente como o Compose a deixa`() {
+    fun `no Android 14 muda so o modo do teclado e o resto da janela fica como o Compose a deixa`() {
         // As duas janelas lado a lado: a do Dialog como antes (controle) e a da tela cheia.
         mostrar {
             androidx.compose.ui.window.Dialog(
@@ -118,8 +118,21 @@ class TelaCheiaDialogTest : ClientesHarness() {
         val janelas = ShadowDialog.getShownDialogs().filter { it.isShowing }.map { it.window!! }
         assertEquals("duas janelas abertas", 2, janelas.size)
         val (controle, tela) = janelas
-        assertEquals("o Android 14 já funcionava: nada muda", controle.attributes.fitInsetsTypes, tela.attributes.fitInsetsTypes)
+        @Suppress("DEPRECATION")
+        val ajuste = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        assertNotEquals(
+            "controle: sem o conserto, o Compose 1.7.6 não define adjustResize no Android 14",
+            ajuste,
+            controle.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST,
+        )
+        assertEquals(
+            "no Android 14 a tela cheia pede adjustResize para o teclado chegar como inset",
+            ajuste,
+            tela.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST,
+        )
+        assertEquals("no Android 14 o resto de prepararTelaCheia não mexe em fitInsetsTypes", controle.attributes.fitInsetsTypes, tela.attributes.fitInsetsTypes)
         assertEquals(controle.attributes.flags, tela.attributes.flags)
+        assertEquals(controle.attributes.layoutInDisplayCutoutMode, tela.attributes.layoutInDisplayCutoutMode)
         assertEquals(
             WindowCompat.getInsetsController(controle, controle.decorView).isAppearanceLightStatusBars,
             WindowCompat.getInsetsController(tela, tela.decorView).isAppearanceLightStatusBars,

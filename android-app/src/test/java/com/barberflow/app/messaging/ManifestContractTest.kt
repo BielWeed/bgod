@@ -237,6 +237,21 @@ class ManifestContractTest {
         assertFalse("a variante play NÃO remove READ_CONTACTS", play.contains("CONTACTS"))
     }
 
+    @Test fun `MainActivity declares adjustResize so imePadding works on Android 8 to 10`() {
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val doc = factory.newDocumentBuilder().parse(File(moduleDir, "src/main/AndroidManifest.xml"))
+        val activities = doc.getElementsByTagName("activity")
+        val main = (0 until activities.length)
+            .map { activities.item(it) as Element }
+            .firstOrNull { it.getAttributeNS(ANDROID_NS, "name") == ".MainActivity" }
+            ?: error("MainActivity não está no manifesto")
+        assertEquals(
+            "sem adjustResize no manifesto o Android 8-10 entrega WindowInsets.ime = 0 ao Compose",
+            "adjustResize",
+            main.getAttributeNS(ANDROID_NS, "windowSoftInputMode"),
+        )
+    }
+
     companion object {
         private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
         private const val TOOLS_NS = "http://schemas.android.com/tools"
