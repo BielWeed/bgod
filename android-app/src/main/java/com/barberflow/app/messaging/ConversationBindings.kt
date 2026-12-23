@@ -80,7 +80,7 @@ enum class ReturnToRobotResult {
  * Tracks WhatsApp Business conversations, operator overrides (pause/relink) and block list.
  *
  * [onLeftWaiting] é chamado (fora da transação) quando uma conversa deixa de esperar o barbeiro por uma ação do dono
- * (devolver, bloquear, separar, trocar ou desligar o cliente, ou o bloqueio pelo nome novo em [observe]): quem monta a tela usa isso para tirar o aviso do celular.
+ * (devolver, bloquear, separar, trocar ou desligar o cliente, responder depois que o robô não entendeu, ou o bloqueio pelo nome novo em [observe]): quem monta a tela usa isso para tirar o aviso do celular.
  *
  * [onLabelBlockedConfirmations] é chamado (fora da transação, só depois de gravar) quando o bloqueio pelo nome novo
  * ([observe]) ou uma ação do dono ([returnToRobot]/[resume], [relink], [separate], [block]) cancela confirmações de horário
@@ -247,20 +247,34 @@ class ConversationBindings(
      * Pauses automation for a single conversation. When [needsAttention] is true (e.g., per-conversation rate limit),
      * raises invalidStreak to LOOP_BREAKER_LIMIT so the existing UI surfaces it under "Precisa de você".
      */
-    suspend fun pause(id: String, needsAttention: Boolean = false, now: Long = System.currentTimeMillis()): Boolean = db.withTransaction {
+    suspend fun pause(id: String, needsAttention: Boolean = false, now: Long = System.currentTimeMillis()): Boolean {
+        var leftWaiting = false
+        val done = pauseInTransaction(id, needsAttention, now) { leftWaiting = true }
+        if (leftWaiting) onLeftWaiting(id)
+        return done
+    }
+    private suspend fun pauseInTransaction(id: String, needsAttention: Boolean, now: Long, leftWaiting: () -> Unit): Boolean = db.withTransaction {
         require(now >= 0)
         val current = get(id) ?: return@withTransaction false
+        val session = db.dao().conversation(id)
+        if (isLoopBreakerHumanWait(current, session)) {
+            if (needsAttention) {
+                // Limite de mensagens durante a parada da 3ª não entendida: já está calada e já tem a hora da volta.
+                db.dao().cancelPendingOutbox(id)
+                return@withTransaction true
+            }
+            // O dono respondeu: vira pausa comum dele. A sessão HUMAN sai, senão as telas diriam que o cliente pediu o barbeiro.
+            db.dao().deleteConversation(id)
+            db.menus().delete(id)
+            leftWaiting()
+        }
         val nextStreak = if (needsAttention) {
             maxOf(current.invalidStreak, OperationalMessageProcessor.LOOP_BREAKER_LIMIT)
         } else {
             0
         }
         // Limite (needsAttention) com pedido de barbeiro ainda sem resposta (vínculo não pausado + HUMAN, ou já em pausa por limite + HUMAN) nunca volta sozinho.
-        // Quando a sessão HUMAN veio da 3ª mensagem não entendida (isLoopBreakerHumanWait), a pausa por limite continua valendo 1 hora e não vira pedido sem prazo.
-        val session = if (needsAttention) db.dao().conversation(id) else null
-        val loopBreakerWait = needsAttention && isLoopBreakerHumanWait(current, session)
         val waitingUnanswered = needsAttention &&
-            !loopBreakerWait &&
             session?.step == "HUMAN" &&
             (!current.paused || isUnansweredHumanLimitPause(current, session))
         val pausedAt = when {
@@ -270,10 +284,6 @@ class ConversationBindings(
         }
         db.dao().saveMessagingBinding(current.copy(paused = true, invalidStreak = nextStreak, pausedAt = pausedAt))
         db.dao().cancelPendingOutbox(id)
-        if (loopBreakerWait) {
-            db.dao().deleteConversation(id)
-            db.menus().delete(id)
-        }
         true
     }
     private data class ResumeOutcome(

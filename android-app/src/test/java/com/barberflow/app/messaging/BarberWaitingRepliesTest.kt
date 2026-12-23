@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.clientesconversas.ClientesAcoes
 import com.barberflow.app.clientesconversas.ConversaEstado
 import com.barberflow.app.clientesconversas.estadoDaConversa
 import com.barberflow.app.conversation.HumanWaiting
@@ -877,7 +878,7 @@ class BarberWaitingRepliesTest {
         )
     }
 
-    @Test fun `zero after third unrecognized returns menu, clears notice and state Respondendo; next invalid stops again quietly within 30 min`() = runBlocking {
+    @Test fun `zero after third unrecognized returns menu, clears notice and state Respondendo, next invalid stops again quietly within 30 min`() = runBlocking {
         BarberRequestThrottle(context).clear()
         t = clock
         triggerThreeInvalidInMenu(prefix = "z")
@@ -955,9 +956,9 @@ class BarberWaitingRepliesTest {
         }
         val minuteSent = fake.sent.count { it.first == chat }
         assertTrue("cota por minuto respeitada: $minuteSent", minuteSent <= MessagingSettings.MAX_CONVERSATION_MINUTE_REPLIES)
+        assertTrue("o robô respondeu enquanto podia: $minuteSent", minuteSent > 5)
         val pausedMinute = requireNotNull(bindings.get(chat))
-        assertTrue("cota pausou a conversa", pausedMinute.paused)
-        assertTrue("pausa da cota mantém prazo de 1h (não vira pedido sem prazo)", pausedMinute.pausedAt > 0L)
+        assertTrue("parada pela cota mantém prazo de 1h (não vira pedido sem prazo)", pausedMinute.pausedAt > 0L)
         val minuteState = estadoDaConversa(pausedMinute, db.dao().conversation(chat), emptySet(), now = t, roboGeralLigado = true)
         assertTrue("estado segue NaoEntendeu com hora: $minuteState", minuteState is ConversaEstado.NaoEntendeu && minuteState.voltaEm != null)
 
@@ -972,7 +973,10 @@ class BarberWaitingRepliesTest {
         }
         val hourlySent = fake.sent.count { it.first == otherChat }
         assertTrue("cota por hora respeitada: $hourlySent", hourlySent <= MessagingSettings.MAX_CONVERSATION_HOURLY_REPLIES)
-        assertTrue("cota horária pausou a conversa", bindings.get(otherChat)!!.paused)
+        val hourState = estadoDaConversa(
+            bindings.get(otherChat), db.dao().conversation(otherChat), emptySet(), now = t, roboGeralLigado = true,
+        )
+        assertTrue("cota horária parou a conversa com hora de volta: $hourState", hourState is ConversaEstado.NaoEntendeu && hourState.voltaEm != null)
     }
 
     @Test fun `replayed or rolled back third unrecognized batch never sends confirmation or posts owner notice again`() = runBlocking {
@@ -1055,5 +1059,92 @@ class BarberWaitingRepliesTest {
         val notice = requireNotNull(posted())
         assertEquals("O robô não entendeu", notice.titleText())
         assertEquals("O robô não entendeu as últimas mensagens e parou. Ele volta sozinho às 09:00.", notice.bigText())
+    }
+
+    @Test fun `owner answering after the not understood notice becomes a plain owner pause and clears the notice`() = runBlocking {
+        BarberRequestThrottle(context).clear()
+        t = clock
+        triggerThreeInvalidInMenu(prefix = "own")
+        assertNotNull(posted())
+
+        t += 5 * 60_000L
+        val ownerAt = t
+        proc().process(batch(event("own-barber", "Oi, posso ajudar?", ownerAt, own = true)))
+
+        val b = requireNotNull(bindings.get(chat))
+        val session = db.dao().conversation(chat)
+        assertEquals(
+            "o cliente não pediu o barbeiro: a tela diz só que você respondeu",
+            ConversaEstado.ComVoceRespondeu(ownerAt + PAUSE_AUTO_RESUME_MS),
+            estadoDaConversa(b, session, emptySet(), now = t, roboGeralLigado = true),
+        )
+        assertNull(session)
+        assertNull("o aviso sai: o dono já está atendendo", posted())
+
+        t = ownerAt + 61 * 60_000L
+        proc().process(batch(event("own-back", "oi", t)))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ *Agendar horário*"))
+    }
+
+    @Test fun `owner speech of a stale batch after the not understood notice also clears it`() = runBlocking {
+        BarberRequestThrottle(context).clear()
+        t = clock
+        triggerThreeInvalidInMenu(prefix = "stale")
+        assertNotNull(posted())
+
+        t += 60_000L
+        proc(snapshotCurrent = { false }).process(batch(event("stale-barber", "Já te atendo", t, own = true)))
+        assertTrue(bindings.get(chat)!!.paused)
+        assertEquals(t, bindings.get(chat)!!.pausedAt)
+        assertNull(db.dao().conversation(chat))
+        assertNull(posted())
+    }
+
+    @Test fun `the give back button still works after the message limit is hit while waiting`() = runBlocking {
+        BarberRequestThrottle(context).clear()
+        t = clock
+        triggerThreeInvalidInMenu(prefix = "lim")
+        val stopped = requireNotNull(bindings.get(chat))
+        assertTrue(bindings.pause(chat, needsAttention = true, now = t + 1_000L))
+        assertEquals("a hora escrita no aviso continua certa", stopped.pausedAt, bindings.get(chat)!!.pausedAt)
+        assertEquals(ReturnToRobotResult.RETURNED, bindings.returnToRobot(chat, now = t + 2_000L, requireWaitingForBarber = true))
+        assertNull(posted())
+        t += 3_000L
+        proc().process(batch(event("lim-oi", "oi", t)))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ *Agendar horário*"))
+    }
+
+    @Test fun `zero in the same batch as the third unrecognized message answers with the menu and warns nobody`() = runBlocking {
+        BarberRequestThrottle(context).clear()
+        t = clock
+        proc().process(batch(event("sb-hi", "oi", t)))
+        t += 1_000L; proc().process(batch(event("sb-1", "invalido 1", t)))
+        t += 1_000L; proc().process(batch(event("sb-2", "invalido 2", t)))
+        t += 1_000L
+        proc().process(batch(event("sb-3", "invalido 3", t - 1), event("sb-0", "0", t)))
+
+        assertTrue(sent().last(), sent().last().contains("1️⃣ *Agendar horário*"))
+        assertFalse(sent().contains(confirmation))
+        assertNull(posted())
+        assertEquals(0L, bindings.get(chat)!!.pausedAt)
+        assertEquals(
+            ConversaEstado.RoboResponde,
+            estadoDaConversa(bindings.get(chat), db.dao().conversation(chat), emptySet(), now = t, roboGeralLigado = true),
+        )
+    }
+
+    @Test fun `undoing a block during the not understood wait gives the same return hour back`() = runBlocking {
+        BarberRequestThrottle(context).clear()
+        t = clock
+        triggerThreeInvalidInMenu(prefix = "undo")
+        val stopped = requireNotNull(bindings.get(chat))
+        val acoes = ClientesAcoes(db)
+        val fotos = acoes.bloquearComFotos(listOf(chat))
+        assertTrue(bindings.get(chat)!!.blocked)
+        assertTrue(acoes.desfazerBloqueios(fotos, t + 1_000L))
+        assertEquals(
+            ConversaEstado.NaoEntendeu(stopped.pausedAt + PAUSE_AUTO_RESUME_MS),
+            estadoDaConversa(bindings.get(chat), db.dao().conversation(chat), emptySet(), now = t + 2_000L, roboGeralLigado = true),
+        )
     }
 }

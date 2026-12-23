@@ -294,7 +294,7 @@ class PersistentConversationCoordinator(
             dao.saveConversation(next.toEntity(conversationId, clientId, now, bookingKey))
             if (preferences.metricsConsent) {
                 val started = current.step == Step.ASK_NAME && next.step == Step.SERVICE
-                val human = current.step != Step.HUMAN && next.step == Step.HUMAN
+                val human = current.step != Step.HUMAN && next.step == Step.HUMAN && !transition.unrecognizedInput
                 if (started || human) {
                     val source = if (operational) "operational" else "simulator"
                     val metrics = dao.conversationMetrics(source) ?: ConversationMetricsEntity(source)
@@ -425,7 +425,7 @@ class PersistentConversationCoordinator(
             val started = action == null && current.step == Step.START && next.step == Step.SERVICE && next.mode == ConversationMode.BOOK
             val completed = bookingAttempt && next.step == Step.COMPLETE
             val failed = bookingAttempt && next.step != Step.COMPLETE
-            val human = current.step != Step.HUMAN && next.step == Step.HUMAN
+            val human = current.step != Step.HUMAN && next.step == Step.HUMAN && !transition.unrecognizedInput
             if (started || completed || failed || human) {
                 val source = if (operational) "operational" else "simulator"
                 val metrics = dao.conversationMetrics(source) ?: ConversationMetricsEntity(source)

@@ -1529,14 +1529,18 @@ class ConversationBindingsTest {
         assertFalse(pauseExpired(pulled, t0 + PAUSE_AUTO_RESUME_MS - 1L, session))
         assertTrue(pauseExpired(pulled, t0 + PAUSE_AUTO_RESUME_MS, session))
 
-        // Pausa por cota (needsAttention = true) sobre espera da 3ª não entendida mantém expiração de 1h (não vira pedido sem prazo).
+        // Limite de mensagens durante a parada: nada muda, já está calada e a hora escrita no aviso continua valendo.
         assertTrue(bindings.pause(id, needsAttention = true, now = t0 + 10_000L))
-        val afterQuota = requireNotNull(bindings.get(id))
-        assertTrue(afterQuota.paused)
-        assertEquals(OperationalMessageProcessor.LOOP_BREAKER_LIMIT, afterQuota.invalidStreak)
-        assertEquals(t0 + 10_000L, afterQuota.pausedAt)
-        assertNull("sessão HUMAN da 3ª não entendida é limpa na pausa por cota", db.dao().conversation(id))
-        assertTrue(pauseExpired(afterQuota, t0 + 10_000L + PAUSE_AUTO_RESUME_MS, null))
+        assertEquals(pulled, bindings.get(id))
+        assertEquals("HUMAN", db.dao().conversation(id)?.step)
+
+        // O dono respondeu: pausa comum dele, contada da fala, sem sobrar sessão de pedido.
+        assertTrue(bindings.pause(id, now = t0 + 20_000L))
+        val afterOwner = requireNotNull(bindings.get(id))
+        assertTrue(afterOwner.paused)
+        assertEquals(0, afterOwner.invalidStreak)
+        assertEquals(t0 + 20_000L, afterOwner.pausedAt)
+        assertNull(db.dao().conversation(id))
     }
 
     @Test fun `relink during the loop breaker wait keeps the return hour while an explicit request stays without one`() = runBlocking {
