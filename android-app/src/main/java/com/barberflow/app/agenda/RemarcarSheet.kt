@@ -593,6 +593,8 @@ internal fun RemarcarSheet(
                             text = "Serviço ou profissional inativo — não é possível remarcar.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
 
