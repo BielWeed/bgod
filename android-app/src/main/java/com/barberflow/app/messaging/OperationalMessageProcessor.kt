@@ -1696,11 +1696,14 @@ class OperationalMessageProcessor(
         clientId: String?,
         warnedOutboxIds: Collection<String> = emptyList(),
     ) {
-        val clientName = clientId?.let { db.dao().client(it)?.name?.trim()?.takeIf { name -> name.isNotBlank() } } ?: "cliente"
-        val message =
-            "A resposta para $clientName já foi gravada na agenda, mas não foi enviada. Confira a conversa no WhatsApp."
-        settings?.recordDismissedConfirmationWarning(message, now(), warnedOutboxIds)
-        settings?.diagnostic(message)
+        val clientName = clientId?.let { db.dao().client(it)?.name?.trim()?.takeIf { name -> name.isNotBlank() } }
+        if (warnedOutboxIds.isNotEmpty()) {
+            settings?.recordUnsentConfirmationWarningIfNew(clientName, warnedOutboxIds, now())
+        } else {
+            val message = unsentConfirmationWarningMessage(clientName)
+            settings?.recordDismissedConfirmationWarning(message, now(), warnedOutboxIds)
+            settings?.diagnostic(message)
+        }
     }
 
     private suspend fun cancelExpiredPendingConfirmations(
