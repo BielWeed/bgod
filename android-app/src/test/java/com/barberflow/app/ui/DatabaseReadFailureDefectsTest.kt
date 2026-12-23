@@ -692,7 +692,12 @@ class DatabaseReadFailureDefectsTest {
         val gate = CompletableDeferred<BotSettingsEntity?>()
         try {
             val flows = OperationalDataFlows(
+                services = { db.dao().services() },
+                professionals = { db.dao().professionals() },
                 clients = { db.dao().clients() },
+                appointments = { db.dao().appointments() },
+                workingHours = { db.dao().workingHours() },
+                timeBlocks = { db.dao().timeBlocks() },
                 messagingBindings = { db.dao().messagingBindings() },
                 settings = { flow { emit(gate.await()) } },
                 conversations = { db.dao().conversations() },
