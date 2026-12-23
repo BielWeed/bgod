@@ -214,6 +214,7 @@ internal suspend fun ehConversaReconhecivel(db: AppDatabase, b: MessagingBinding
  *     existe (conversa reconhecível), marcador sem cliente que a [agenda] prova ser de OUTRA pessoa ([marcadoresSemOutraPessoa])
  *     é descartado sem ser gasto e fica gravado em [outraEventKey]; se todos saírem, segue para o passo 2; na dúvida, bloqueia.
  *     A conversa que o dono separou ([separadaEventKey]) nasce bloqueada sem cliente, e o marcador que é de um cliente fica.
+ *     O mesmo quando a [agenda] mostra que o nome pode ser de outra pessoa ([agendaDesmente]).
  *  2. Há UM cliente trazido dos contatos cujo nome no WhatsApp ou apelido tem a mesma chave, sem conversa nenhuma, a conversa
  *     não foi separada pelo dono ([separadaEventKey]), E a agenda do celular ([agenda], lida ANTES, fora da transação)
  *     confirma: tem um contato com esse nome cujo telefone é o do cliente (ou mais de um contato com esse nome onde todos
@@ -265,8 +266,12 @@ internal suspend fun reconhecerNaPrimeiraMensagem(
             // Mais de um marcador com o mesmo nome (homônimos): não dá para saber de quem é; nasce bloqueada SEM cliente, e só um
             // marcador é consumido. Cliente apagado enquanto o marcador esperava também não vira vínculo.
             // Conversa que o dono separou também nasce bloqueada SEM cliente: ligada ao do marcador, ela voltaria a ser dele no Desbloquear.
-            val separada = dao.inboundEventCount(separadaEventKey(id)) > 0
-            val dono = marcadores.map { it.clientId }.distinct().singleOrNull()?.takeIf { !separada && dao.client(it) != null }
+            // O mesmo quando a agenda mostra que este nome é de mais gente ou não é o do cliente: quem escreveu pode ser o homônimo, e o
+            // Desbloquear entregaria a ele o cadastro (e os horários) da outra pessoa.
+            val clienteDoMarcador = marcadores.map { it.clientId }.distinct().singleOrNull()?.let { dao.client(it) }
+            val separada = dao.inboundEventCount(separadaEventKey(id)) > 0 ||
+                (clienteDoMarcador != null && !temOTelefoneDe(atual, clienteDoMarcador) && agendaDesmente(agenda, chave, clienteDoMarcador))
+            val dono = clienteDoMarcador?.id?.takeIf { !separada }
             // Todos apontam para o mesmo cliente que existe: são o mesmo bloqueio gravado por dois caminhos (contato e cliente), saem juntos.
             // Na separada, o marcador de um cliente fica: a conversa não é a dele, e ele segue bloqueado para quando escrever.
             val consumidos = when {
@@ -528,6 +533,26 @@ private fun agendaConfirma(agenda: LeituraContatos?, chave: String, cliente: Cli
     return contatosConfirmamCliente(lidos.contatos.filter { contactNameKey(it.nome) == chave }, cliente.phone)
 }
 
+/**
+ * A agenda foi lida e mostra que o nome [chave] pode ser de outra pessoa que não o [cliente]: há contatos diferentes com ele, ou o
+ * telefone do contato não é o do cadastro. Sem leitura, sem contato com o nome ou sem telefone para comparar não prova nada: falso.
+ */
+private fun agendaDesmente(agenda: LeituraContatos?, chave: String, cliente: ClientEntity): Boolean {
+    val lidos = agenda as? LeituraContatos.Lidos ?: return false
+    val comEsteNome = lidos.contatos.filter { contactNameKey(it.nome) == chave }
+    if (comEsteNome.isEmpty()) return false
+    if (!saoMesmaPessoa(comEsteNome)) return true
+    if (cliente.phone.isBlank() || comEsteNome.any { it.numeros.isEmpty() }) return false
+    return !contatosConfirmamCliente(comEsteNome, cliente.phone)
+}
+
+/** Antes de ganhar nome, a conversa mostrava o telefone, e ele é o do [cliente]: é ele mesmo, com quantos homônimos houver. */
+private fun temOTelefoneDe(conversa: MessagingBindingEntity?, cliente: ClientEntity): Boolean {
+    val doCliente = NumeroContato(contactDisplayName(cliente.phone), null, 0, null)
+    return conversa != null && doCliente.temDdd() &&
+        telefonesComDddDaConversa(conversa.displayLabel).any { mesmoTelefoneSemDuvidaDeDdd(it, doCliente) }
+}
+
 private fun contatosConfirmamCliente(contatos: List<ContatoCelular>, telefoneCliente: String): Boolean {
     if (!saoMesmaPessoa(contatos)) return false
     return contatos.all { contatoTemOTelefone(it, telefoneCliente) }
@@ -543,7 +568,8 @@ private fun numeroConfirmaCliente(numero: NumeroContato, telefoneCliente: String
  * Lê a agenda do celular para o reconhecimento ou mudança de rótulo, ANTES e FORA da transação do Room (a leitura da
  * agenda pode demorar e ninguém segura o banco esperando). Só lê quando vai servir: há fonte, o rótulo serve, e OU a
  * conversa é nova/reconhecível sem marcador com este nome (há exatamente um cliente dos contatos para confirmar e não foi
- * separada) OU é uma conversa conhecida (inclusive reconhecível) não bloqueada cujo rótulo muda de chave para um nome com
+ * separada) OU com marcador de um cliente ([nasceriaLigadaAoCliente]) OU é uma conversa conhecida (inclusive reconhecível)
+ * não bloqueada cujo rótulo muda de chave para um nome com
  * marcador sem cliente válido e telefone conhecido com DDD. Nada de contato é anotado em registro nenhum.
  * Devolve nulo quando não leu; leitura que falha ou lança vira [LeituraContatos.Falhou].
  */
@@ -554,8 +580,13 @@ internal suspend fun lerAgendaParaReconhecer(db: AppDatabase, id: String, label:
     val atual = db.dao().messagingBinding(id)
     val chave = contactNameKey(mostrado)
     if (atual == null || ehConversaReconhecivel(db, atual)) {
-        if (db.clientesDao().contactPreBlocks().any { contactNameKey(it.displayLabel) == chave }) {
-            if (atual == null || !precisaDaAgendaAoMudarRotulo(db, atual, chave)) return null
+        val marcadores = db.clientesDao().contactPreBlocks().filter { contactNameKey(it.displayLabel) == chave }
+        if (marcadores.isNotEmpty()) {
+            if (!nasceriaLigadaAoCliente(db.dao(), id, marcadores) &&
+                (atual == null || !precisaDaAgendaAoMudarRotulo(db, atual, chave))
+            ) {
+                return null
+            }
         } else {
             candidatoDosContatos(db, chave) ?: return null
             if (db.dao().inboundEventCount(separadaEventKey(id)) > 0) return null
@@ -570,6 +601,12 @@ internal suspend fun lerAgendaParaReconhecer(db: AppDatabase, id: String, label:
     } catch (_: Exception) {
         LeituraContatos.Falhou
     }
+}
+
+/** O bloqueio de um cliente faria esta conversa nascer ligada a ele: só a agenda sabe se quem escreve não é um homônimo. */
+private suspend fun nasceriaLigadaAoCliente(dao: BarberDao, id: String, marcadores: List<MessagingBindingEntity>): Boolean {
+    if (dao.inboundEventCount(separadaEventKey(id)) > 0) return false
+    return marcadoresQueValem(dao, id, marcadores).map { it.clientId }.distinct().singleOrNull() != null
 }
 
 private suspend fun precisaDaAgendaAoMudarRotulo(

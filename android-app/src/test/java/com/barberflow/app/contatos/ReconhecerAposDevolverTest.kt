@@ -229,7 +229,7 @@ class ReconhecerAposDevolverTest {
         assertTrue(db.dao().outboxMessages().isEmpty())
         assertNull(db.dao().conversation(chat))
         assertEquals("nenhum cadastro provisório", 1, clientCount())
-        assertEquals("marcador não lê agenda", 0, fonte.chamadas)
+        assertEquals("marcador de cliente lê a agenda uma vez só", 1, fonte.chamadas)
 
         // Mensagem seguinte continua bloqueada e calada.
         val tDepois = tTexto + 5_000L
@@ -625,7 +625,7 @@ class ReconhecerAposDevolverTest {
         assertTrue(db.dao().outboxMessages().isEmpty())
         assertNull(db.dao().conversation(chat))
         assertEquals("nenhum cadastro provisório", 1, clientCount())
-        assertEquals("marcador não lê agenda", 0, fonte.chamadas)
+        assertEquals("marcador de cliente lê a agenda uma vez só", 1, fonte.chamadas)
     }
 
     // ---- 7. Conversa criada pelo observe e pausada no mesmo lote continua reconhecível ------------------------------

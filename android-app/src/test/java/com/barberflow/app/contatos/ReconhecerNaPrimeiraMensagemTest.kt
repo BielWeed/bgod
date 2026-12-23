@@ -134,7 +134,7 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertTrue(db.dao().outboxMessages().isEmpty())
         assertNull(db.dao().conversation(chat))
         assertEquals("nenhum cliente novo", 1, clientCount())
-        assertEquals("marcador não precisa da agenda", 0, fonte.chamadas)
+        assertEquals("marcador de cliente lê a agenda uma vez só", 1, fonte.chamadas)
 
         // Segunda mensagem: continua bloqueado e calado.
         processor().process(batch(chat, "Bruno Lima", "e2", "tem horário?"))
@@ -535,6 +535,65 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertTrue(fake.sent.isEmpty())
         assertTrue(bindings.get(chat)!!.blocked)
         assertEquals(0, clientCount())
+    }
+
+    @Test fun `homonym of a pre-blocked client is born blocked without her record and unblocking never hands it over`() = runBlocking {
+        contato("maria", "Maria Souza", OrigemCliente.Contatos("Maria"), phone = "34 99111-0001")
+        val m = marcador("cliente:maria", "Maria", clientId = "maria")
+        agenda(celular("Maria", "(34) 99111-0001", id = 1), celular("Maria", "(34) 99222-0002", id = 2))
+
+        bindings.observe(chat, "Maria", clock)
+
+        assertTrue("na dúvida continua bloqueada", bindings.get(chat)!!.blocked)
+        assertNull("sem o cadastro da outra pessoa", bindings.get(chat)!!.clientId)
+        assertNotNull("quem o dono bloqueou continua bloqueado", bindings.get(m))
+        assertFalse("nunca lê a agenda segurando o banco", fonte.lidaDentroDeTransacao)
+
+        assertTrue(bindings.unblock(chat, clock + 1_000L))
+        processor(clock + 2_000L).process(batch(chat, "Maria", "e2", time = clock + 2_000L))
+        val solta = bindings.get(chat)!!
+        assertFalse("a mensagem seguinte não bloqueia de novo", solta.blocked)
+        assertNotEquals("maria", solta.clientId)
+        assertEquals("ASK_NAME", db.dao().conversation(chat)?.step)
+
+        // Quem o dono bloqueou escreve depois: nasce bloqueada.
+        bindings.observe(chat2, "Maria", clock + 3_000L)
+        assertTrue(bindings.get(chat2)!!.blocked)
+        assertNull(bindings.get(chat2)!!.clientId)
+        assertNotNull(bindings.get(m))
+    }
+
+    @Test fun `only contact left with the blocked name has another phone so the record is not handed over`() = runBlocking {
+        contato("maria", "Maria Souza", OrigemCliente.Contatos("Maria"), phone = "34 99111-0001")
+        val m = marcador("cliente:maria", "Maria", clientId = "maria")
+        agenda(celular("Maria", "(34) 99222-0002"))
+
+        bindings.observe(chat, "Maria", clock)
+
+        assertTrue(bindings.get(chat)!!.blocked)
+        assertNull(bindings.get(chat)!!.clientId)
+        assertNotNull(bindings.get(m))
+    }
+
+    @Test fun `pre-blocked client keeps the link when the agenda confirms or proves nothing`() = runBlocking {
+        val leituras = listOf(
+            "mesmo telefone" to LeituraContatos.Lidos(listOf(celular("Maria", "(34) 99111-0001")), truncado = false),
+            "nome fora da agenda" to LeituraContatos.Lidos(emptyList(), truncado = false),
+            "sem permissão" to LeituraContatos.SemPermissao,
+            "leitura falhou" to LeituraContatos.Falhou,
+        )
+        for ((i, caso) in leituras.withIndex()) {
+            val conversa = "wa:" + "abcd"[i].toString().repeat(64)
+            contato("maria$i", "Maria Souza", OrigemCliente.Contatos("Maria"), phone = "34 99111-0001")
+            val m = marcador("cliente:maria$i", "Maria", clientId = "maria$i")
+            fonte.leitura = caso.second
+
+            bindings.observe(conversa, "Maria", clock)
+
+            assertTrue(caso.first, bindings.get(conversa)!!.blocked)
+            assertEquals(caso.first, "maria$i", bindings.get(conversa)!!.clientId)
+            assertNull(caso.first, bindings.get(m))
+        }
     }
 
     @Test fun `owner writes first to a pre-blocked client and the block keeps the client`() = runBlocking {
@@ -1757,7 +1816,7 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertTrue(bindings.get(c4)!!.blocked)
         assertEquals("c-sonia", bindings.get(c4)!!.clientId)
         assertNull(bindings.get(mSonia))
-        assertEquals("marcador só de cliente não lê a agenda", 0, fonte.chamadas)
+        assertEquals("marcador de cliente lê a agenda para não ligar um homônimo", 1, fonte.chamadas)
 
         // 5. Marcador com varios: provado de outra pessoa não bloqueia, não grava junto: e mantém varios:.
         val c5 = "wa:" + "e".repeat(64)
@@ -1779,7 +1838,7 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertNotNull("marcador varios: intacto", bindings.get(mElisa))
         assertEquals(1, db.dao().inboundEventCount(variosEventKey(mElisa)))
         assertEquals("não grava junto: quando marcador foi descartado", 0, db.dao().inboundEventCount(juntoEventKey(mElisa, c5)))
-        assertEquals(1, fonte.chamadas)
+        assertEquals(2, fonte.chamadas)
     }
 
     // ---- Mudança de rótulo provada de outra pessoa pela agenda grava marca solta: -----------------------------------
