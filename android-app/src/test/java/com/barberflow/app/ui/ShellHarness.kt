@@ -96,9 +96,12 @@ abstract class ShellHarness {
     protected lateinit var db: AppDatabase
     protected var controller: ActivityController<ShellTestActivity>? = null
 
+    /** Ligue nas classes que seguram o banco com [segura]. Nas outras, sem animação, o teste corre à frente da tela que ainda carrega. */
+    protected open val semAnimacao = false
+
     @Before fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        preparaTrava(context)
+        preparaTrava(context, semAnimacao)
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         // Abre o banco já, na thread do teste: o Room abre sob demanda na primeira consulta, e um teste que termina
         // antes disso (só lê a primeira composição) fechava o banco enquanto outra thread ainda o abria. Resultado:
@@ -208,9 +211,9 @@ abstract class ShellHarness {
  * Com a gravação em curso, o indicador de progresso anima sem fim e o `idleFor` do Robolectric só volta quando a trava
  * vence: o teste "girar durante a gravação" passava com a gravação já terminada. Sem animação, o controle volta na hora.
  */
-internal fun preparaTrava(context: Context) {
+internal fun preparaTrava(context: Context, semAnimacao: Boolean = true) {
     travaVenceu = false
-    Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+    if (semAnimacao) Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
 }
 
 /** Segura o banco até o teste soltar. Se vencer sozinha, [confereTrava] reprova: nada foi testado durante a gravação. */

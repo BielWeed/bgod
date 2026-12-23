@@ -41,6 +41,8 @@ import kotlin.concurrent.thread
 @RunWith(FreshSandboxRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h800dp")
 class TrocarClienteScreenTest : ShellHarness() {
+    override val semAnimacao = true
+
     private val zone = ZoneId.of("America/Sao_Paulo")
     private val dayMonthFormatter = DateTimeFormatter.ofPattern("dd/MM", Locale.forLanguageTag("pt-BR"))
 
