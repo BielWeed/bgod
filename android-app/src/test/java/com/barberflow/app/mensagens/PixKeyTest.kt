@@ -115,6 +115,19 @@ class PixKeyTest {
     }
 
     @Test
+    fun `twelve digits that read both as area code 55 with an extra digit and as a landline with country code are refused`() {
+        listOf(
+            "55 99234-56780", "559923456780", "55 98412-34567", "(55 99234-56780)", "55) 99234-56780", "(55) 99234-56780",
+            "55-99234-56780", "55 99 3521-1234", "(55 99) 3521-1234",
+        ).forEach { assertNull(it, normalizePixKey(it)) }
+        listOf("55 (99) 3521-1234", "55(99)3521-1234", "(99) 3521-1234", "99 3521-1234", "+55 99 3521-1234", "+55 (99) 3521-1234")
+            .forEach { assertEquals(it, "+559935211234", normalizePixKey(it)) }
+        assertEquals("+5555992345678", normalizePixKey("55 99234-5678"))
+        assertEquals("+5599992345678", normalizePixKey("55 99 99234-5678"))
+        assertEquals("+553432101234", normalizePixKey("55 34 3210-1234"))
+    }
+
+    @Test
     fun `plus 55 without area code is refused instead of reading 55 as the area code`() {
         assertNull(normalizePixKey("+55 99999-1234"))
         assertNull(normalizePixKey("+55 3210-1234"))
