@@ -105,7 +105,7 @@ class TelaCheiaDialogTest : ClientesHarness() {
 
     @Test
     @Config(sdk = [34])
-    fun `no Android 14 e antes a janela fica exatamente como o Compose a deixa`() {
+    fun `no Android 14 a janela continua entre as barras e so o teclado muda`() {
         // As duas janelas lado a lado: a do Dialog como antes (controle) e a da tela cheia.
         mostrar {
             androidx.compose.ui.window.Dialog(
@@ -124,6 +124,23 @@ class TelaCheiaDialogTest : ClientesHarness() {
             WindowCompat.getInsetsController(controle, controle.decorView).isAppearanceLightStatusBars,
             WindowCompat.getInsetsController(tela, tela.decorView).isAppearanceLightStatusBars,
         )
+        @Suppress("DEPRECATION")
+        val ajuste = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        assertNotEquals("controle: como antes", ajuste, controle.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
+        assertEquals("o teclado chega como inset", ajuste, tela.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
+        assertEquals(
+            "o teclado nao pode entrar aqui: a janela encolheria e ele cobriria o campo",
+            android.view.WindowInsets.Type.systemBars(), tela.attributes.fitInsetsTypes,
+        )
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun `no Android 9 a janela fica como o Compose a deixa`() {
+        val tela = mostrarTelaCheia()
+        @Suppress("DEPRECATION")
+        val ajuste = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        assertNotEquals(ajuste, tela.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
     }
 
     // ---- recorte da câmera e teclado -------------------------------------------------------------------------------------
