@@ -65,6 +65,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.font.FontWeight
@@ -385,6 +386,20 @@ internal fun NovoAgendamentoScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    val faltando = listOfNotNull(
+                        "o cliente".takeIf { selectedClient == null },
+                        "o serviço".takeIf { selectedService == null },
+                        "o profissional".takeIf { selectedProfessional == null },
+                        "o horário".takeIf { readySlot == null },
+                    )
+                    // Com o botão cinza, a tela diz o que falta em vez de deixar a pessoa procurar.
+                    val oQueFalta = when (faltando.size) {
+                        0 -> null
+                        4 -> "Escolha cliente, serviço, profissional e horário"
+                        1 -> "Falta escolher ${faltando.single()}"
+                        else -> "Falta escolher ${faltando.dropLast(1).joinToString(", ")} e ${faltando.last()}"
+                    }
+                    val temResumo = selectedService != null && readySlot != null
                     val summaryText = if (selectedService != null && readySlot != null) {
                         formatBookingSummaryLine(
                             date = selectedDate,
@@ -394,13 +409,13 @@ internal fun NovoAgendamentoScreen(
                             priceCents = selectedService.priceCents,
                         )
                     } else {
-                        "Escolha cliente, serviço, profissional e horário"
+                        oQueFalta.orEmpty()
                     }
                     Text(
                         text = summaryText,
                         style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (readySlot != null && selectedService != null) FontWeight.Medium else FontWeight.Normal,
-                        color = if (readySlot != null && selectedService != null) {
+                        fontWeight = if (temResumo) FontWeight.Medium else FontWeight.Normal,
+                        color = if (temResumo) {
                             MaterialTheme.colorScheme.onSurface
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -408,6 +423,15 @@ internal fun NovoAgendamentoScreen(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (temResumo && oQueFalta != null) {
+                        Text(
+                            text = oQueFalta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     reserveError?.takeIf { it.isNotBlank() }?.let { message ->
                         Text(
                             text = message,
@@ -520,7 +544,8 @@ internal fun NovoAgendamentoScreen(
                         enabled = canSave,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 56.dp),
+                            .heightIn(min = 56.dp)
+                            .semantics { oQueFalta?.let { stateDescription = it } },
                         shape = MaterialTheme.shapes.medium,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
