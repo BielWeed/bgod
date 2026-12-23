@@ -122,12 +122,17 @@ class NovoAgendamentoTelaCortadaTest : ShellHarness() {
 
     private fun ShellTestActivity.aplicarTeclado(alturaDp: Int) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        // A linha acima pede os insets de verdade (sem teclado); deixa chegarem antes, senão eles apagam os daqui.
+        settle()
         val density = resources.displayMetrics.density
         val insets = WindowInsetsCompat.Builder()
             .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, (alturaDp * density).toInt()))
             .build()
         window.decorView.dispatchApplyWindowInsets(insets.toWindowInsets()!!)
         settle()
+        val formulario = findVerticalScrollable().boundsInRoot
+        val topoDoTeclado = roots(this).first().boundsInRoot.bottom - alturaDp * density
+        assertTrue("o teclado simulado não chegou à tela: formulário=$formulario, teclado=$topoDoTeclado", formulario.bottom <= topoDoTeclado + 1f)
     }
 
     private fun layoutMedido(node: SemanticsNode): TextLayoutResult {

@@ -98,7 +98,8 @@ class AgendaTelaCortadaTest : ShellHarness() {
         for (i in 0 until 15) {
             val chip = findDayChip(prefix)
             val bounds = chip.boundsInRoot
-            if (bounds.width > 0f && bounds.left >= stripBounds.left - 1f && bounds.right <= stripBounds.right + 1f) {
+            // boundsInRoot já vem recortado pela faixa: só está inteiro à vista quem não perdeu largura.
+            if (bounds.width >= chip.size.width - 1f && bounds.left >= stripBounds.left - 1f && bounds.right <= stripBounds.right + 1f) {
                 return chip
             }
             val currentStrip = dayStripHorizontalScrollables().last()
