@@ -11,14 +11,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Como as telas rodam uma ação que grava: devolve o texto de resultado que o app mostra no topo.
@@ -31,8 +36,11 @@ internal typealias Execute = (suspend () -> String) -> Unit
  * calculado: `bringIntoView` para cima, dentro de uma folha, repassa a sobra da rolagem à folha, que sai da tela.
  */
 internal class RolagemDeErro(private val scroll: ScrollState) {
-    internal var area: LayoutCoordinates? = null
-    internal val campos = mutableMapOf<String, LayoutCoordinates>()
+    private var area: LayoutCoordinates? = null
+    private val campos = mutableMapOf<String, LayoutCoordinates>()
+
+    /** Topo e fim de cada campo DENTRO do conteúdo: rolar não muda, só muda quando o desenho muda. */
+    private val lugares = mutableStateMapOf<String, IntRange>()
     internal var pedido by mutableStateOf<Pair<String, Int>?>(null)
         private set
 
@@ -41,14 +49,38 @@ internal class RolagemDeErro(private val scroll: ScrollState) {
         pedido = campo to (pedido?.second ?: 0) + 1
     }
 
+    internal fun areaNoLugar(coordenadas: LayoutCoordinates) {
+        area = coordenadas
+        campos.keys.forEach(::medir)
+    }
+
+    internal fun campoNoLugar(campo: String, coordenadas: LayoutCoordinates) {
+        campos[campo] = coordenadas
+        medir(campo)
+    }
+
+    private fun medir(campo: String) {
+        val doCampo = campos[campo]?.takeIf { it.isAttached } ?: return
+        val daArea = area?.takeIf { it.isAttached } ?: return
+        val topo = (daArea.localPositionOf(doCampo, Offset.Zero).y + scroll.value).roundToInt()
+        val lugar = topo..topo + doCampo.size.height
+        if (lugares[campo] != lugar) lugares[campo] = lugar
+    }
+
     internal suspend fun rolarAte(campo: String) {
-        // A mensagem de erro aumenta o campo: mede depois que ela entrou no desenho e confere de novo ao chegar.
-        repeat(2) {
-            repeat(2) { withFrameNanos { } }
-            val coordenadas = campos[campo]?.takeIf { it.isAttached } ?: return
-            val y = area?.takeIf { it.isAttached }?.localPositionOf(coordenadas, Offset.Zero)?.y ?: return
-            if (y >= 0f && y + coordenadas.size.height <= scroll.viewportSize) return
-            scroll.animateScrollTo((scroll.value + y).toInt().coerceIn(0, scroll.maxValue))
+        var lugar = lugares[campo] ?: return
+        while (true) {
+            val altura = scroll.viewportSize
+            if (lugar.first < scroll.value || lugar.last > scroll.value + altura) {
+                // Campo mais alto que a tela: mostra o fim dele, onde fica a mensagem.
+                val alvo = if (lugar.last - lugar.first > altura) lugar.last - altura else lugar.first
+                scroll.animateScrollTo(alvo.coerceIn(0, scroll.maxValue))
+            }
+            // A mensagem de erro aumenta o campo um instante depois do toque: espera o desenho novo e confere de novo.
+            val anterior = lugar
+            lugar = withTimeoutOrNull(1_000) {
+                snapshotFlow { lugares[campo] }.filterNotNull().first { it != anterior }
+            } ?: return
         }
     }
 }
@@ -62,10 +94,10 @@ internal fun rememberRolagemDeErro(scroll: ScrollState): RolagemDeErro {
 }
 
 /** Na coluna que rola, ANTES do `verticalScroll`. */
-internal fun Modifier.areaDeErro(rolagem: RolagemDeErro): Modifier = onGloballyPositioned { rolagem.area = it }
+internal fun Modifier.areaDeErro(rolagem: RolagemDeErro): Modifier = onGloballyPositioned(rolagem::areaNoLugar)
 
 internal fun Modifier.campoDeErro(rolagem: RolagemDeErro, campo: String): Modifier =
-    onGloballyPositioned { rolagem.campos[campo] = it }
+    onGloballyPositioned { rolagem.campoNoLugar(campo, it) }
 
 @Composable internal fun Field(label: String, value: String, change: (String) -> Unit) {
     OutlinedTextField(value = value, onValueChange = change, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth())
