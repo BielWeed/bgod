@@ -43,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -100,6 +101,7 @@ import com.barberflow.app.instalacao.GuiaPrimaryStepButton
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.operationalExecute
+import com.barberflow.app.ui.rememberLugarDaLinha
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.theme.BarberColors
 import com.barberflow.app.ui.updateScreenAfterSave
@@ -287,6 +289,8 @@ internal fun OperationsHistoryPanel(
         )
     }
     val editable = !loading && !busy && !failed
+    // A janela some no primeiro toque; o segundo não pode dar por feito o lembrete de outro cliente, que ficou embaixo.
+    val janela = rememberLugarDaLinha(if (cancelId != null || chooseBooking) 1 else 0)
     val selectedBooking = remember(model.futureBookings, selectedBookingId) {
         model.futureBookings.find { it.appointmentId == selectedBookingId }
     }
@@ -360,21 +364,26 @@ internal fun OperationsHistoryPanel(
                     )
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        model.reminders.forEach { reminder ->
-                            ReminderItemCard(
-                                reminder = reminder,
-                                enabled = editable,
-                                onMarkDone = {
-                                    execute {
-                                        if (store.markDone(reminder.id)) {
-                                            "Lembrete marcado como feito." to false
-                                        } else {
-                                            "Esse lembrete já mudou de estado." to true
+                        model.reminders.forEachIndexed { index, reminder ->
+                            key(reminder.id) {
+                                val lugar = rememberLugarDaLinha(index)
+                                ReminderItemCard(
+                                    reminder = reminder,
+                                    enabled = editable,
+                                    onMarkDone = {
+                                        if (janela.podeTocar() && lugar.podeTocar()) {
+                                            execute {
+                                                if (store.markDone(reminder.id)) {
+                                                    "Lembrete marcado como feito." to false
+                                                } else {
+                                                    "Esse lembrete já mudou de estado." to true
+                                                }
+                                            }
                                         }
-                                    }
-                                },
-                                onRequestCancel = { cancelId = reminder.id },
-                            )
+                                    },
+                                    onRequestCancel = { cancelId = reminder.id },
+                                )
+                            }
                         }
                     }
                     if (model.hasMoreReminders) {
