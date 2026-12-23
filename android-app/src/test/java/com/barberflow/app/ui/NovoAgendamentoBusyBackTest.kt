@@ -273,9 +273,9 @@ class NovoAgendamentoBusyBackTest {
 
     private fun NovoAgendamentoBusyTestActivity.findSearchField(): SemanticsNode =
         roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
-            node.config.contains(SemanticsActions.SetText) &&
-                node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
-                    .contains("Buscar cliente por nome ou telefone")
+            // Sem exigir SetText: durante a gravação o campo fica desabilitado e perde essa ação.
+            node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                .contains("Buscar cliente por nome ou telefone")
         } ?: error("nenhum campo de busca na tela; tem: ${texts(this)}")
 
     private fun NovoAgendamentoBusyTestActivity.setSearchQuery(value: String) {
@@ -778,6 +778,7 @@ class NovoAgendamentoBusyBackTest {
         disabledClear.config[SemanticsActions.OnClick].action!!.invoke()
         settle()
         assertEquals("Maria", activity.findSearchField().config.getOrNull(SemanticsProperties.EditableText)?.text)
+        assertTrue("a busca precisa ficar desabilitada enquanto busy = true", activity.findSearchField().config.contains(SemanticsProperties.Disabled))
 
         // 3) "Trocar" do cliente escolhido fica desabilitado e não desmarca enquanto busy = true.
         busy = false

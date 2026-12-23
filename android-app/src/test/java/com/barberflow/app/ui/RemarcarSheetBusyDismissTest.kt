@@ -234,9 +234,9 @@ class RemarcarSheetBusyDismissTest {
 
     private fun RemarcarSheetBusyTestActivity.findSearchField(): SemanticsNode =
         roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
-            node.config.contains(SemanticsActions.SetText) &&
-                node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
-                    .contains("Buscar cliente por nome ou telefone")
+            // Sem exigir SetText: durante a gravação o campo fica desabilitado e perde essa ação.
+            node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                .contains("Buscar cliente por nome ou telefone")
         } ?: error("nenhum campo de busca na tela; tem: ${texts(this)}")
 
     private fun RemarcarSheetBusyTestActivity.setSearchQuery(value: String) {
@@ -525,6 +525,7 @@ class RemarcarSheetBusyDismissTest {
         disabledClear.config[SemanticsActions.OnClick].action!!.invoke()
         settle()
         assertEquals("Mar", activity.findSearchField().config.getOrNull(SemanticsProperties.EditableText)?.text)
+        assertTrue("a busca precisa ficar desabilitada enquanto busy = true", activity.findSearchField().config.contains(SemanticsProperties.Disabled))
 
         busy = false
         Snapshot.sendApplyNotifications()

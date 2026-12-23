@@ -174,6 +174,10 @@ class RoboGuiaScreenTest : ShellHarness() {
             runBlocking {
                 activationController.initialize()
                 assertEquals(ActivationResult.ACTIVATED, activationController.activate(keys.issuer().issue(deviceId)))
+                // Cadastro completo: sem serviço, equipe ou jornada, Hoje mostra a falta no lugar de "Robô respondendo".
+                db.dao().saveService(ServiceEntity("s1", "Corte", 30, 3_500L))
+                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+                db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", 1, 9 * 60, 18 * 60))
             }
             ActivationRuntime.setForTest(activationController)
 
