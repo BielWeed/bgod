@@ -170,6 +170,27 @@ class PixKeyTest {
     }
 
     @Test
+    fun `plus sign with 55 missing is refused instead of becoming a foreign phone`() {
+        listOf("+34 99999-1234", "+34999991234", "+(34) 99999-1234", "+534999991234", "+5 34 99999-1234", "+11 98765-4321",
+            "+595 34 99999-1234", "+515 34 99999-1234", "+155 34 99999-1234")
+            .forEach { assertNull(it, normalizePixKey(it)) }
+        // DDD que não existe: não há celular daqui para confundir.
+        assertEquals("+52999991234", normalizePixKey("+52 999 991 234"))
+        assertEquals("+34612345678", normalizePixKey("+34 612 345 678"))
+        assertEquals("+8613812345678", normalizePixKey("+86 138 1234 5678"))
+    }
+
+    @Test
+    fun `cellphone in groups of three is accepted and an extra digit is still refused`() {
+        listOf("34 999 991 234", "(34) 999-991-234", "(34) 999 991 234", "+55 34 999 991 234", "55 34 999-991-234")
+            .forEach { assertEquals(it, "+5534999991234", normalizePixKey(it)) }
+        listOf("34 999 991 2345", "34 9999 991 234", "34 999 9912 34", "+55 999 991 234", "999 991 234", "(34) 321 012 345")
+            .forEach { assertNull(it, normalizePixKey(it)) }
+        // 11 números que também fecham como CPF continuam sem leitura única.
+        assertNull(normalizePixKey("34 999 990 059"))
+    }
+
+    @Test
     fun `alphanumeric cnpj pasted without mask is accepted only with valid check digits`() {
         assertEquals("12ABC34501DE35", normalizePixKey("12ABC34501DE35"))
         assertEquals("12ABC34501DE35", normalizePixKey(" 12abc34501de35 "))

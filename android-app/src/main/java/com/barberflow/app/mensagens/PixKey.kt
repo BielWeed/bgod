@@ -18,11 +18,14 @@ private val EMAIL_REGEX = Regex(
         "([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\\.)+[A-Za-z]{2,}$",
 )
 private val PHONE_CHARS = Regex("^\\+?[\\d\\s()\\-]+$")
-// Só os jeitos em que se escreve celular daqui: [55] DDD (com ou sem parênteses) e 9 + 4 + 4 números. Contar os dígitos
+// Só os jeitos em que se escreve celular daqui: [55] DDD (com ou sem parênteses) e 9 + 4 + 4 números, ou
+// 3 + 3 + 3 separados. Contar os dígitos
 // não basta: com um a mais, "55 99234-56780" vira um telefone que existe, de outra pessoa.
 private const val COUNTRY_AND_AREA = "^(?:\\+?55[\\s-]*)?(?:\\(\\s*(\\d{2})\\s*\\)|(\\d{2}))[\\s-]*"
-private val CELLPHONE = Regex("$COUNTRY_AND_AREA(9[\\s-]*\\d{4}[\\s-]*\\d{4})$")
+private val CELLPHONE = Regex("$COUNTRY_AND_AREA(9[\\s-]*\\d{4}[\\s-]*\\d{4}|9\\d{2}[\\s-]+\\d{3}[\\s-]+\\d{3})$")
 private val LANDLINE = Regex("$COUNTRY_AND_AREA([2-5]\\d{3}[\\s-]*\\d{4})$")
+// "+34 99999-1234" ou "+5 34 99999-1234": o 55 ficou faltando. Com o "+", 34 e 53 viram Espanha e Cuba.
+private val PLUS_WITHOUT_55 = Regex("^\\+5?(\\d{2})9\\d{8}$")
 private val AREA_CODES = (
     (11..19) + listOf(21, 22, 24, 27, 28) + (31..35) + listOf(37, 38) + (41..49) + listOf(51, 53, 54, 55) + (61..69) +
         listOf(71, 73, 74, 75, 77, 79) + (81..89) + (91..99)
@@ -54,8 +57,9 @@ internal fun normalizePixKey(raw: String): String? {
     val digits = trimmed.filter { it.isDigit() }
     // "+" ou parênteses só existem em telefone: uma leitura só.
     if (trimmed.startsWith('+') && !digits.startsWith("55")) {
-        // Nenhum código de país começa com 0 (E.164: +[1-9]...).
-        return if (digits.length in 10..15 && digits[0] != '0') "+$digits" else null
+        if (PLUS_WITHOUT_55.matchEntire("+$digits")?.groupValues?.get(1) in AREA_CODES) return null
+        // Nenhum código de país começa com 0 (E.164: +[1-9]...). 14 números é o +55 com um a mais: "+595 34 99999-1234".
+        return if (digits.length in 10..13 && digits[0] != '0') "+$digits" else null
     }
     if (trimmed.startsWith('+') || '(' in trimmed || ')' in trimmed) return brazilianPhone(trimmed)
 
