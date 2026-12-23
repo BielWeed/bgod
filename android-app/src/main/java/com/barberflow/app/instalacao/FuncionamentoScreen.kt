@@ -65,6 +65,7 @@ import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.saveBusinessTimezone
 import com.barberflow.app.screens.Execute
 import com.barberflow.app.ui.FeedbackNotice
+import com.barberflow.app.ui.askOnScreen
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.theme.BarberColors
@@ -443,7 +444,7 @@ internal fun FuncionamentoPanel(
                             }
                         }
                         if (adjustedBlocks == null) {
-                            withContext(Dispatchers.Main) {
+                            askOnScreen {
                                 pendingTimezoneId = validZone.id
                                 pendingAffectedAppointments = impact.affectedAppointments
                                 pendingAffectedPartialBlocks = impact.affectedPartialBlocks

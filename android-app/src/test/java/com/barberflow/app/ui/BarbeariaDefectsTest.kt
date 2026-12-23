@@ -1,12 +1,16 @@
 package com.barberflow.app.ui
 
+import android.content.Context
 import android.os.Bundle
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.ComponentDialog
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
+import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.room.withTransaction
+import androidx.test.core.app.ApplicationProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.semantics.SemanticsActions
@@ -17,11 +21,14 @@ import androidx.compose.ui.text.AnnotatedString
 import com.barberflow.app.OperationalApp
 import com.barberflow.app.OperationalDataFlows
 import com.barberflow.app.agenda.agendaNowEpochMs
+import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
+import com.barberflow.app.data.TimeBlockEntity
 import com.barberflow.app.data.WorkingHoursEntity
+import com.barberflow.app.scheduleBlockRange
 import com.barberflow.app.screens.barbeariaNowEpochMs
 import com.barberflow.app.screens.limitCatalogName
 import com.barberflow.app.ui.shell.AppNavigationState
@@ -51,6 +58,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -91,14 +99,22 @@ class BarbeariaDefectsTest : ShellHarness() {
     private fun launchWithFlows(
         state: AppNavigationState,
         flows: OperationalDataFlows,
+        database: AppDatabase = db,
     ): BarbeariaDefectsFlowActivity {
         BarbeariaDefectsFlowActivity.contentProvider = {
-            OperationalApp(db = db, initialState = state, dataFlows = flows)
+            OperationalApp(db = database, initialState = state, dataFlows = flows)
         }
         val started = Robolectric.buildActivity(BarbeariaDefectsFlowActivity::class.java).setup()
         flowController = started
         flowSettle()
         return started.get()
+    }
+
+    private fun recreateFlowActivity(): BarbeariaDefectsFlowActivity {
+        val active = requireNotNull(flowController)
+        active.recreate()
+        flowSettle()
+        return active.get()
     }
 
     @OptIn(InternalComposeUiApi::class, ExperimentalComposeUiApi::class)
@@ -2600,6 +2616,337 @@ class BarbeariaDefectsTest : ShellHarness() {
         } finally {
             soltar.countDown()
             barbeariaNowEpochMs = System::currentTimeMillis
+        }
+    }
+
+    @Test
+    fun `rotating while saving duplicate service name shows duplicate error once`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val segurarLeitura = AtomicBoolean(false)
+        val gravando = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        val dbLocal = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .setQueryCallback(
+                RoomDatabase.QueryCallback { sql, _ ->
+                    if (Looper.myLooper() != Looper.getMainLooper() &&
+                        sql.startsWith("SELECT", ignoreCase = true) &&
+                        sql.contains("services", ignoreCase = true) &&
+                        segurarLeitura.compareAndSet(true, false)
+                    ) {
+                        gravando.countDown()
+                        soltar.segura()
+                    }
+                },
+                Executor { it.run() },
+            )
+            .build()
+        dbLocal.openHelper.writableDatabase
+        try {
+            val visivel = ServiceEntity("s-dup-giro-1", "Corte navalhado", 30, 4_000L, active = true)
+            val jaNoBanco = ServiceEntity("s-dup-giro-2", "Platinado", 45, 8_000L, active = true)
+            runBlocking {
+                dbLocal.dao().saveService(visivel)
+                dbLocal.dao().saveService(jaNoBanco)
+            }
+            val flows = OperationalDataFlows(
+                services = { MutableStateFlow(listOf(visivel)) },
+                professionals = { MutableStateFlow(emptyList()) },
+                clients = { MutableStateFlow(emptyList()) },
+                appointments = { MutableStateFlow(emptyList()) },
+                workingHours = { MutableStateFlow(emptyList()) },
+                timeBlocks = { MutableStateFlow(emptyList()) },
+                messagingBindings = { MutableStateFlow(emptyList()) },
+                settings = { MutableStateFlow(null) },
+            )
+            val activity = launchWithFlows(
+                state = AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)),
+                flows = flows,
+                database = dbLocal,
+            )
+            activity.flowShows("Corte navalhado", "+ Adicionar")
+            activity.flowClick("+ Adicionar")
+            activity.flowShows("Novo serviço", "Adicionar serviço")
+            activity.flowSetText("Nome do serviço", "Platinado")
+
+            val rotated: BarbeariaDefectsFlowActivity
+            try {
+                segurarLeitura.set(true)
+                activity.flowClick("Adicionar serviço")
+                assertTrue("esperava a gravação do serviço entrar na transação", gravando.await(10, TimeUnit.SECONDS))
+                rotated = recreateFlowActivity()
+            } finally {
+                soltar.countDown()
+            }
+
+            val expectedError = "Já existe um serviço com esse nome."
+            rotated.flowShows(expectedError)
+            assertEquals(
+                "serviço repetido não pode ter sido gravado",
+                1,
+                runBlocking { dbLocal.dao().services().first().count { it.name == "Platinado" } },
+            )
+            val errorCount = flowRoots(rotated).sumOf { root ->
+                root.walk().count { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == expectedError }
+                }
+            }
+            assertEquals("o erro de serviço repetido precisa aparecer uma vez só", 1, errorCount)
+        } finally {
+            soltar.countDown()
+            flowController?.let { runCatching { it.pause().stop().destroy() } }
+            shadowOf(Looper.getMainLooper()).idle()
+            flowController = null
+            BarbeariaDefectsFlowActivity.contentProvider = null
+            dbLocal.close()
+        }
+    }
+
+    @Test
+    fun `saving duplicate service name without rotation keeps error only inside sheet once`() {
+        val visivel = ServiceEntity("s-dup-folha-1", "Barba modelada", 25, 3_000L, active = true)
+        val jaNoBanco = ServiceEntity("s-dup-folha-2", "Selagem", 60, 9_500L, active = true)
+        runBlocking {
+            db.dao().saveService(visivel)
+            db.dao().saveService(jaNoBanco)
+        }
+        val flows = OperationalDataFlows(
+            services = { MutableStateFlow(listOf(visivel)) },
+            professionals = { MutableStateFlow(emptyList()) },
+            clients = { MutableStateFlow(emptyList()) },
+            appointments = { MutableStateFlow(emptyList()) },
+            workingHours = { MutableStateFlow(emptyList()) },
+            timeBlocks = { MutableStateFlow(emptyList()) },
+            messagingBindings = { MutableStateFlow(emptyList()) },
+            settings = { MutableStateFlow(null) },
+        )
+        val activity = launchWithFlows(
+            state = AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)),
+            flows = flows,
+        )
+        activity.flowShows("Barba modelada", "+ Adicionar")
+        activity.flowClick("+ Adicionar")
+        activity.flowShows("Novo serviço", "Adicionar serviço")
+        activity.flowSetText("Nome do serviço", "Selagem")
+        activity.flowClick("Adicionar serviço")
+
+        val expectedError = "Já existe um serviço com esse nome."
+        activity.flowAssertShownOnlyInsideOverlay(expectedError)
+        val errorCount = flowRoots(activity).sumOf { root ->
+            root.walk().count { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == expectedError }
+            }
+        }
+        assertEquals("sem giro o erro precisa aparecer uma vez só, dentro da folha", 1, errorCount)
+        assertEquals(
+            "serviço repetido não pode ter sido gravado",
+            1,
+            runBlocking { db.dao().services().first().count { it.name == "Selagem" } },
+        )
+    }
+
+    @Test
+    fun `rotating while saving duplicate professional name shows duplicate error once`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val segurarLeitura = AtomicBoolean(false)
+        val gravando = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        val dbLocal = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .setQueryCallback(
+                RoomDatabase.QueryCallback { sql, _ ->
+                    if (Looper.myLooper() != Looper.getMainLooper() &&
+                        sql.startsWith("SELECT", ignoreCase = true) &&
+                        sql.contains("professionals", ignoreCase = true) &&
+                        sql.contains("ORDER BY", ignoreCase = true) &&
+                        segurarLeitura.compareAndSet(true, false)
+                    ) {
+                        gravando.countDown()
+                        soltar.segura()
+                    }
+                },
+                Executor { it.run() },
+            )
+            .build()
+        dbLocal.openHelper.writableDatabase
+        try {
+            val proVisivel = ProfessionalEntity("p-nome-giro-1", "Davi Moura", active = true)
+            val proJaNoBanco = ProfessionalEntity("p-nome-giro-2", "Luan Teles", active = true)
+            runBlocking {
+                dbLocal.dao().saveProfessional(proVisivel)
+                dbLocal.dao().saveProfessional(proJaNoBanco)
+            }
+            val flows = OperationalDataFlows(
+                services = { MutableStateFlow(emptyList()) },
+                professionals = { MutableStateFlow(listOf(proVisivel)) },
+                clients = { MutableStateFlow(emptyList()) },
+                appointments = { MutableStateFlow(emptyList()) },
+                workingHours = { MutableStateFlow(emptyList()) },
+                timeBlocks = { MutableStateFlow(emptyList()) },
+                messagingBindings = { MutableStateFlow(emptyList()) },
+                settings = { MutableStateFlow(null) },
+            )
+            val activity = launchWithFlows(
+                state = AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)),
+                flows = flows,
+                database = dbLocal,
+            )
+            activity.flowShows("Davi Moura")
+            activity.flowClick("Davi Moura")
+            activity.flowShows("Salvar nome")
+            activity.flowSetText("Nome do profissional", "Luan Teles")
+
+            val rotated: BarbeariaDefectsFlowActivity
+            try {
+                segurarLeitura.set(true)
+                activity.flowClick("Salvar nome")
+                assertTrue("esperava a gravação do nome entrar na transação", gravando.await(10, TimeUnit.SECONDS))
+                rotated = recreateFlowActivity()
+            } finally {
+                soltar.countDown()
+            }
+
+            val expectedError = "Já existe um profissional com esse nome."
+            rotated.flowShows(expectedError)
+            assertEquals("Davi Moura", runBlocking { dbLocal.dao().professional("p-nome-giro-1")?.name })
+            val errorCount = flowRoots(rotated).sumOf { root ->
+                root.walk().count { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == expectedError }
+                }
+            }
+            assertEquals("o erro de profissional repetido precisa aparecer uma vez só", 1, errorCount)
+        } finally {
+            soltar.countDown()
+            flowController?.let { runCatching { it.pause().stop().destroy() } }
+            shadowOf(Looper.getMainLooper()).idle()
+            flowController = null
+            BarbeariaDefectsFlowActivity.contentProvider = null
+            dbLocal.close()
+        }
+    }
+
+    @Test
+    fun `rotating while saving refused overlapping time block shows error once`() {
+        val zone = ZoneId.of("America/Sao_Paulo")
+        val monday = LocalDate.of(2031, 5, 5)
+        val fakeNow = LocalDateTime.of(monday, LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli()
+        val (existingStart, existingEnd) = scheduleBlockRange(monday, zone, allDay = true, start = 0, end = 0)
+        val expectedError = "Já existe um bloqueio nesse período."
+        val segurarBloqueio = AtomicBoolean(false)
+        val gravando = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        agendaNowEpochMs = {
+            if (Looper.myLooper() != Looper.getMainLooper() && segurarBloqueio.compareAndSet(true, false)) {
+                gravando.countDown()
+                soltar.segura()
+            }
+            fakeNow
+        }
+        try {
+            runBlocking {
+                db.dao().saveProfessional(ProfessionalEntity("p-bloq-recusa", "Otávio Cunha", active = true))
+                db.dao().saveTimeBlock(TimeBlockEntity("b-bloq-recusa", "p-bloq-recusa", existingStart, existingEnd, "Folga — dia inteiro"))
+            }
+
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+            activity.shows("Otávio Cunha")
+            activity.click("Otávio Cunha")
+            activity.click("Folgas e bloqueios")
+            activity.shows("Data: 05/05/2031", "Dia inteiro", "Salvar bloqueio")
+
+            val rotated: ShellTestActivity
+            try {
+                segurarBloqueio.set(true)
+                activity.click("Salvar bloqueio")
+                assertTrue("esperava a gravação do bloqueio entrar em NonCancellable", gravando.await(10, TimeUnit.SECONDS))
+                rotated = recreateActivity()
+            } finally {
+                soltar.countDown()
+            }
+
+            rotated.shows(expectedError)
+            assertEquals(
+                "bloqueio recusado não pode ter sido gravado",
+                1,
+                runBlocking { db.dao().allTimeBlocks().count { it.professionalId == "p-bloq-recusa" } },
+            )
+            val errorCount = roots(rotated).sumOf { root ->
+                root.walk().count { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == expectedError }
+                }
+            }
+            assertEquals("o erro de bloqueio recusado precisa aparecer uma vez só", 1, errorCount)
+        } finally {
+            soltar.countDown()
+            agendaNowEpochMs = System::currentTimeMillis
+        }
+    }
+
+    @Test
+    fun `rotating while checking working hours conflict warns nothing was saved and the next tap asks again`() {
+        val zone = ZoneId.of("America/Sao_Paulo")
+        val monday = LocalDate.of(2031, 5, 12)
+        val fakeNow = LocalDateTime.of(monday, LocalTime.of(8, 0)).atZone(zone).toInstant().toEpochMilli()
+        val apptStart = LocalDateTime.of(monday, LocalTime.of(12, 15)).atZone(zone).toInstant().toEpochMilli()
+        val expectedMsg =
+            "1 cliente já marcado fora da nova jornada. Os agendamentos continuam marcados; avise os clientes ou remarque."
+        val segurarJornada = AtomicBoolean(false)
+        val gravando = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        agendaNowEpochMs = {
+            if (Looper.myLooper() != Looper.getMainLooper() && segurarJornada.compareAndSet(true, false)) {
+                gravando.countDown()
+                soltar.segura()
+            }
+            fakeNow
+        }
+        try {
+            runBlocking {
+                db.dao().saveProfessional(ProfessionalEntity("p-jorn-conf", "Henrique Bastos", active = true))
+                db.dao().saveService(ServiceEntity("s-jorn-conf", "Corte clássico", 30, 4_500L, active = true))
+                db.dao().saveClient(ClientEntity("c-jorn-conf", "Rômulo Dias", "34992223344"))
+                db.dao().saveWorkingHours(WorkingHoursEntity("w-jorn-conf", "p-jorn-conf", 1, 9 * 60, 18 * 60))
+                db.dao().insertAppointment(
+                    AppointmentEntity("a-jorn-conf", "c-jorn-conf", "p-jorn-conf", "s-jorn-conf", apptStart, apptStart + 1_800_000L, "CONFIRMED"),
+                )
+            }
+
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+            activity.shows("Henrique Bastos")
+            activity.click("Henrique Bastos")
+            activity.shows("Segunda-feira", "09:00–18:00", "Editar horário")
+            activity.click("Editar horário")
+            activity.shows("Tem intervalo?", "Salvar alteração")
+            activity.click("Tem intervalo?")
+            activity.shows("Início do intervalo", "Fim do intervalo")
+
+            val rotated: ShellTestActivity
+            try {
+                segurarJornada.set(true)
+                activity.click("Salvar alteração")
+                assertTrue("esperava a verificação da jornada entrar em NonCancellable", gravando.await(10, TimeUnit.SECONDS))
+                rotated = recreateActivity()
+            } finally {
+                soltar.countDown()
+            }
+
+            rotated.shows(QUESTION_LOST_NOTICE)
+            rotated.doesNotShow("Salvar jornada?")
+            assertEquals(
+                "jornada não pode ter sido gravada antes de confirmar",
+                listOf(9 * 60 to 18 * 60),
+                runBlocking { db.dao().allWorkingHours().filter { it.professionalId == "p-jorn-conf" }.map { it.startMinute to it.endMinute } },
+            )
+
+            rotated.click("Salvar alteração")
+            rotated.shows("Salvar jornada?", expectedMsg, "Confirmar", "Voltar")
+            rotated.click("Confirmar")
+            rotated.doesNotShow("Salvar jornada?")
+            val savedHours = awaitDb({ db.dao().allWorkingHours().filter { it.professionalId == "p-jorn-conf" } }, { it.size == 2 })
+            assertEquals(listOf(9 * 60 to 12 * 60, 13 * 60 to 18 * 60), savedHours.map { it.startMinute to it.endMinute })
+            rotated.shows("Jornada salva. Agendamentos existentes foram preservados.")
+            assertNotNull(runBlocking { db.dao().appointment("a-jorn-conf") })
+        } finally {
+            soltar.countDown()
+            agendaNowEpochMs = System::currentTimeMillis
         }
     }
 }

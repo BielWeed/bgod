@@ -32,12 +32,11 @@ import com.barberflow.app.agenda.AgendaTimePickerDialog
 import com.barberflow.app.agenda.agendaNowEpochMs
 import com.barberflow.app.data.*
 import com.barberflow.app.ui.FeedbackNotice
+import com.barberflow.app.ui.askOnScreen
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.updateScreenAfterSave
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -473,7 +472,7 @@ fun TeamSchedulePanel(
                     }
                 } catch (error: Exception) {
                     if (error !is CancellationException) {
-                        withContext(Dispatchers.Main) {
+                        updateScreenAfterSave {
                             if (savingDraftSignature == expectedDraftSignature) {
                                 savingDraftSignature = null
                             }
@@ -483,7 +482,7 @@ fun TeamSchedulePanel(
                 }
                 when (result) {
                     is ScheduleSaveResult.NeedsConfirmation -> {
-                        withContext(Dispatchers.Main) {
+                        askOnScreen {
                             savingDraftSignature = null
                             pendingAction = PendingScheduleAction.SaveDraft(
                                 professionalId = person,
@@ -535,7 +534,7 @@ fun TeamSchedulePanel(
                                                     zone = zone,
                                                     nowEpochMs = scheduleNowEpochMs(),
                                                 )
-                                                withContext(Dispatchers.Main) {
+                                                askOnScreen {
                                                     pendingAction = PendingScheduleAction.RemoveWorkingHours(
                                                         professionalId = person,
                                                         workingHoursId = rowId,
@@ -610,7 +609,7 @@ fun TeamSchedulePanel(
                     saveResult to computedRange
                 } catch (error: Exception) {
                     if (error !is CancellationException) {
-                        withContext(Dispatchers.Main) {
+                        updateScreenAfterSave {
                             if (savingBlockSignature == expectedBlockSignature) {
                                 savingBlockSignature = null
                             }
@@ -620,7 +619,7 @@ fun TeamSchedulePanel(
                 }
                 when (result) {
                     is ScheduleSaveResult.NeedsConfirmation -> {
-                        withContext(Dispatchers.Main) {
+                        askOnScreen {
                             savingBlockSignature = null
                             pendingAction = PendingScheduleAction.SaveBlock(
                                 professionalId = person,
@@ -688,7 +687,7 @@ fun TeamSchedulePanel(
                                     )
                                     when (result) {
                                         is ScheduleSaveResult.NeedsConfirmation -> {
-                                            withContext(Dispatchers.Main) {
+                                            askOnScreen {
                                                 pendingAction = activePending.copy(affectedCount = result.affectedCount)
                                             }
                                             ""
@@ -812,7 +811,7 @@ fun TeamSchedulePanel(
                                     }
                                 } catch (error: Exception) {
                                     if (error !is CancellationException) {
-                                        withContext(Dispatchers.Main) {
+                                        updateScreenAfterSave {
                                             if (savingBlockSignature == expectedBlockSignature) {
                                                 savingBlockSignature = null
                                             }

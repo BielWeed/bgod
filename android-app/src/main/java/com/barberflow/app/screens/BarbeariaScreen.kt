@@ -104,6 +104,7 @@ import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlay
+import com.barberflow.app.ui.askOnScreen
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.shell.BarbeariaSection
@@ -519,7 +520,7 @@ internal fun BarbeariaScreen(
                     )
                 ) {
                     is ActiveUpdateResult.NeedsConfirmation -> {
-                        withContext(Dispatchers.Main) {
+                        askOnScreen {
                             confirmDeactivateServiceId = targetId
                             confirmDeactivateServiceCount = result.futureCount
                         }
@@ -558,7 +559,7 @@ internal fun BarbeariaScreen(
                 )
             ) {
                 is ActiveUpdateResult.NeedsConfirmation -> {
-                    withContext(Dispatchers.Main) {
+                    askOnScreen {
                         confirmDeactivateProId = targetId
                         confirmDeactivateProCount = result.futureCount
                     }
@@ -660,7 +661,7 @@ internal fun BarbeariaScreen(
                             }
                         } catch (error: Exception) {
                             if (error !is CancellationException) {
-                                withContext(Dispatchers.Main) {
+                                updateScreenAfterSave {
                                     if (selectedProfessionalId == targetId && proNameBeingSaved == trimmed) {
                                         proNameBeingSaved = null
                                     }
