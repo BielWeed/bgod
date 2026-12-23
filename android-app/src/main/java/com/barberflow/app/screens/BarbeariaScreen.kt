@@ -99,6 +99,7 @@ import com.barberflow.app.barbearia.servicePriceErrorMessage
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
+import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
@@ -1709,33 +1710,34 @@ private fun SectionHeader(
     modifier: Modifier = Modifier,
 ) {
     // 16.dp acima + 24.dp do texto + 8.dp abaixo = 48.dp de alvo de toque, deixando exatamente 8.dp até o cartão.
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier
-                .padding(top = 16.dp, bottom = 8.dp)
-                .semantics { heading() },
-        )
-        TextButton(
-            onClick = onAction,
-            modifier = Modifier.heightIn(min = 48.dp),
-            contentPadding = PaddingValues(start = 12.dp, top = 16.dp, end = 0.dp, bottom = 8.dp),
-        ) {
+    AoLadoOuEmbaixo(
+        principal = {
             Text(
-                text = actionLabel,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .padding(top = 16.dp, bottom = 8.dp)
+                    .semantics { heading() },
             )
-        }
-    }
+        },
+        lateral = {
+            TextButton(
+                onClick = onAction,
+                modifier = Modifier.heightIn(min = 48.dp),
+                contentPadding = PaddingValues(start = 12.dp, top = 16.dp, end = 0.dp, bottom = 8.dp),
+            ) {
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        },
+        modifier = modifier.fillMaxWidth(),
+        recuoEmbaixo = (-12).dp,
+        alinhamento = Alignment.Bottom,
+    )
 }
 
 @Composable
@@ -1902,8 +1904,6 @@ private fun ProfessionalRow(
                     text = scheduleSummary,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
