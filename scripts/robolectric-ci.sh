@@ -5,7 +5,9 @@
 # o cache dos outros, e so ficava guardado o que a primeira fatia a terminar tinha usado.
 # Faltando alguma versao aqui (outro sdk num teste, Robolectric novo), o Robolectric baixa sozinho, como antes.
 set -u
-ENDERECOS="https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2"
+# Sem --retry do curl: com resposta 429 (pedidos demais) ele obedece ao Retry-After e ficou parado mais de 30 minutos (22/12).
+# O espelho do Google vem primeiro porque e o Maven Central que responde 429 as maquinas do GitHub.
+ENDERECOS="https://maven-central.storage-download.googleapis.com/maven2 https://repo1.maven.org/maven2"
 PASTA=org/robolectric/android-all-instrumented
 VERSOES="8.0.0_r4-robolectric-r1-i7 8.1.0-robolectric-4611349-i7 9-robolectric-4913185-2-i7 11-robolectric-6757853-i7
 14-robolectric-10818077-i7 15-robolectric-12650502-i7"
@@ -17,8 +19,8 @@ baixa() { # versao
     ok=nao
     for volta in 1 2 3; do
       for base in $ENDERECOS; do
-        curl -fsS --connect-timeout 15 --retry 2 -o "$d/$f.sha512" "$base/$PASTA/$v/$f.sha512" || continue
-        curl -fsS --connect-timeout 15 --retry 2 -o "$d/$f.parte" "$base/$PASTA/$v/$f" || continue
+        curl -fsS --connect-timeout 15 --max-time 120 -o "$d/$f.sha512" "$base/$PASTA/$v/$f.sha512" || continue
+        curl -fsS --connect-timeout 15 --max-time 120 -o "$d/$f.parte" "$base/$PASTA/$v/$f" || continue
         if [ "$(sha512sum "$d/$f.parte" | cut -d' ' -f1)" = "$(cut -c1-128 "$d/$f.sha512")" ]; then
           mv "$d/$f.parte" "$d/$f"; ok=sim; break 2
         fi

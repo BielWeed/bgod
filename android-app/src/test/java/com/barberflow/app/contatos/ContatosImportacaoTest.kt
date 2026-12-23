@@ -4317,16 +4317,18 @@ class ContatosImportacaoTest {
         assertEquals("homônimo casado só pelo nome não recebe junto:", 0, runBlocking { dao.inboundEventCount(juntoEventKey(mDanilo, chatDaniloHom)) })
 
         // 3. Caso que tem de continuar igual: 1 número só, marcador antigo e a única conversa com aquele nome na barbearia.
+        // A escolha é feita antes de o marcador existir: a tela não oferece Bloquear a quem já tem um.
         relogio += 5_000L
         val chatSergio = "wa:" + "c4".repeat(32)
         val sergioUm = contato("k-sergio-1", "Sérgio", "(34) 99160-1001")
         val mSergio = preBlockId(sergioUm.chave)
+        val escolhaSergio = daTela(listOf(sergioUm), cliqueBloquear(sergioUm))
         runBlocking {
             dao.saveMessagingBinding(marcador(mSergio, "Sérgio"))
             dao.saveMessagingBinding(conversa(chatSergio, "Sérgio"))
         }
         fonte.leitura = lidos(listOf(sergioUm))
-        recibo(runBlocking { imp.gravar(daTela(listOf(sergioUm), cliqueBloquear(sergioUm))) })
+        recibo(runBlocking { imp.gravar(escolhaSergio) })
         assertEquals("1 número só sem dúvida continua gravando junto:", 1, runBlocking { dao.inboundEventCount(juntoEventKey(mSergio, chatSergio)) })
         relogio += 5_000L
         assertEquals(2, runBlocking { acoes.desbloquear(listOf(chatSergio, mSergio), relogio) })
@@ -4339,13 +4341,14 @@ class ContatosImportacaoTest {
         val chatRenan2 = "wa:" + "c6".repeat(32)
         val renanUm = contato("k-renan-1", "Renan", "(34) 99170-1001")
         val mRenan = preBlockId(renanUm.chave)
+        val escolhaRenan = daTela(listOf(renanUm), cliqueBloquear(renanUm))
         runBlocking {
             dao.saveMessagingBinding(marcador(mRenan, "Renan"))
             dao.saveMessagingBinding(conversa(chatRenan1, "Renan", bloqueada = true))
             dao.saveMessagingBinding(conversa(chatRenan2, "Renan"))
         }
         fonte.leitura = lidos(listOf(renanUm))
-        recibo(runBlocking { imp.gravar(daTela(listOf(renanUm), cliqueBloquear(renanUm))) })
+        recibo(runBlocking { imp.gravar(escolhaRenan) })
         assertTrue(runBlocking { dao.messagingBinding(chatRenan2) }!!.blocked)
         assertEquals(0, runBlocking { dao.inboundEventCount(juntoEventKey(mRenan, chatRenan1)) })
         assertEquals(0, runBlocking { dao.inboundEventCount(juntoEventKey(mRenan, chatRenan2)) })
