@@ -1276,4 +1276,42 @@ class ConversationBindingsTest {
         assertTrue(bindings.get(other)!!.blocked)
         assertEquals("CANCELLED", db.dao().outboxMessage("reply:c2-pending")?.state)
     }
+
+    @Test fun `observe still blocks active conversation on pre-blocked label during small clock skew without moving lastSeenAt back`() = runBlocking {
+        val now = 1_700_000_000_000L
+        val smallAhead = now + 5 * 60_000L
+        val leftWaiting = mutableListOf<String>()
+        val withCallback = ConversationBindings(db, onLeftWaiting = { leftWaiting += it })
+
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = id,
+                displayLabel = "Renato Antigo",
+                clientId = "c1",
+                paused = false,
+                lastSeenAt = smallAhead,
+                automationSince = now - 10_000L,
+                lastProcessedAt = now - 10_000L,
+            ),
+        )
+        db.dao().saveConversation(
+            ConversationSessionEntity(id, "c1", "HUMAN", null, null, null, null, false, now - 10_000L, "bk-skew"),
+        )
+        db.dao().enqueue(OutboxEntity("pending-skew", id, "Resposta", "pending-skew"))
+        val marcadorId = salvarMarcador("k-skew-bloq", "Renato Bloqueado")
+
+        withCallback.observe(id, "Renato Bloqueado", now)
+
+        val after = requireNotNull(bindings.get(id))
+        assertTrue("bloqueio pelo nome precisa valer mesmo com pequeno recuo do relógio", after.blocked)
+        assertTrue(after.paused)
+        assertEquals(0L, after.pausedAt)
+        assertEquals("c1", after.clientId)
+        assertEquals("Renato Bloqueado", after.displayLabel)
+        assertEquals("lastSeenAt não pode recuar", smallAhead, after.lastSeenAt)
+        assertNull("marcador sem cliente é consumido", bindings.get(marcadorId))
+        assertNull(db.dao().conversation(id))
+        assertEquals("CANCELLED", db.dao().outboxMessage("pending-skew")?.state)
+        assertEquals(listOf(id), leftWaiting)
+    }
 }

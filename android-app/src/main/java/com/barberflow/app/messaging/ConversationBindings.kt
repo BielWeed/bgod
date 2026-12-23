@@ -101,14 +101,13 @@ class ConversationBindings(
         require(id.matches(Regex("wa:[0-9a-f]{64}")) && now >= 0)
         val dao = db.dao()
         val current = dao.messagingBinding(id)
-        if (current != null && current.lastSeenAt > now && current.lastSeenAt - now <= FUTURE_GENERATION_TOLERANCE_MS) {
-            return@withTransaction ObserveOutcome()
-        }
+        val relogioAtras = current != null && current.lastSeenAt > now && current.lastSeenAt - now <= FUTURE_GENERATION_TOLERANCE_MS
+        val vistoEm = if (relogioAtras) current.lastSeenAt else now
         dao.pruneUnknownBindings(now - 7 * 86_400_000L)
         // Conversa que o app ainda não conhece (ou a que só a fala do dono criou, mesmo após Devolver ao robô): reconhece quem o dono já
         // trouxe ou bloqueou pelo nome. Antes da cota, porque quem nasce ligado ou bloqueado não é um desconhecido e não ocupa vaga.
         if ((current == null || ehConversaReconhecivel(db, current)) &&
-            reconhecerNaPrimeiraMensagem(db, id, label.take(120), now, current, agenda)
+            reconhecerNaPrimeiraMensagem(db, id, label.take(120), vistoEm, current, agenda)
         ) return@withTransaction ObserveOutcome()
         if (current == null && dao.unknownBindingCount() >= 100) return@withTransaction ObserveOutcome()
         val incomingLabel = label.take(120)
@@ -125,7 +124,7 @@ class ConversationBindings(
         if (current != null && !current.blocked) {
             var blockedClientId: String? = null
             var cancelledConfirmations: List<OutboxEntity> = emptyList()
-            val blocked = bloquearAoMudarRotulo(db, current, preservedLabel, now, agenda) { clientId, confirmations ->
+            val blocked = bloquearAoMudarRotulo(db, current, preservedLabel, vistoEm, agenda) { clientId, confirmations ->
                 blockedClientId = clientId
                 cancelledConfirmations = confirmations
             }
@@ -137,6 +136,8 @@ class ConversationBindings(
                 )
             }
         }
+        // Com pequeno recuo do relógio, só reconhecimento e bloqueio pelo nome agem; fora disso a linha não muda.
+        if (relogioAtras) return@withTransaction ObserveOutcome()
         val updated = current?.copy(displayLabel = preservedLabel, lastSeenAt = now)
             ?: ConversationBinding(
                 conversationId = id,
