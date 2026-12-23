@@ -62,17 +62,18 @@ import com.barberflow.app.mensagens.MensagensSecondaryButton
 import com.barberflow.app.mensagens.MensagensStatusBanner
 import com.barberflow.app.mensagens.describePixKey
 import com.barberflow.app.mensagens.isLandlinePixKey
+import com.barberflow.app.mensagens.isUnpayableSavedPhone
+import com.barberflow.app.mensagens.mayBeMissing55
 import com.barberflow.app.mensagens.normalizePixKey
 import com.barberflow.app.mensagens.presetSelectionFor
 import com.barberflow.app.mensagens.stylePresetOptions
+import com.barberflow.app.ui.FeedbackNotice
+import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.operationalExecute
+import com.barberflow.app.ui.runInsideOverlay
+import com.barberflow.app.ui.updateScreenAfterSave
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
 private enum class SettingsFeedbackTarget {
@@ -89,6 +90,8 @@ private enum class SettingsFeedbackTarget {
 fun SettingsPanel(
     db: AppDatabase,
     onBack: (() -> Unit)? = null,
+    hostBusy: Boolean = false,
+    hostExecute: ((suspend () -> String) -> Unit)? = null,
 ) {
     val settings = remember(db) { LocalConversationSettings(db) }
     val scope = rememberCoroutineScope()
@@ -101,7 +104,8 @@ fun SettingsPanel(
     var alreadyLoaded by rememberSaveable { mutableStateOf(false) }
     var readError by remember(db) { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
-    var busy by remember { mutableStateOf(false) }
+    var localBusy by remember { mutableStateOf(false) }
+    val busy = hostBusy || localBusy
     var businessNameFeedback by rememberSaveable { mutableStateOf("") }
     var businessNameFeedbackIsError by rememberSaveable { mutableStateOf(false) }
     var feedback by rememberSaveable { mutableStateOf("") }
@@ -261,6 +265,14 @@ fun SettingsPanel(
     }
 
     val executeInFlight = remember { AtomicBoolean(false) }
+    val runner = hostExecute ?: remember(scope) {
+        operationalExecute(
+            scope = scope,
+            onBusyChange = { localBusy = it },
+            onFeedback = { _, _ -> },
+            inFlight = executeInFlight,
+        )
+    }
     fun execute(
         target: SettingsFeedbackTarget,
         success: String,
@@ -268,48 +280,34 @@ fun SettingsPanel(
         onError: () -> Unit = {},
         action: suspend () -> Unit,
     ) {
-        if (!scope.isActive || !executeInFlight.compareAndSet(false, true)) return
-        busy = true
-        val job = try {
-            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        if (busy) return
+        clearAllFeedback()
+        runner {
+            runInsideOverlay(
+                onError = { message ->
+                    onError()
+                    showFeedback(target, message, isError = true)
+                },
+            ) {
                 try {
-                    // Sobrevive ao giro e à saída da tela enquanto grava no banco.
-                    withContext(Dispatchers.IO + NonCancellable) {
-                        action()
-                    }
-                    onSuccess()
-                    showFeedback(target, success, isError = false)
+                    finishDespiteRotation { action() }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: IllegalArgumentException) {
-                    onError()
-                    showFeedback(
-                        target,
-                        "Escolha um tempo entre 1 e 120 minutos. Os valores anteriores foram mantidos.",
-                        isError = true,
-                    )
+                    throw FeedbackNotice("Escolha um tempo entre 1 e 120 minutos. Os valores anteriores foram mantidos.")
                 } catch (_: Exception) {
-                    onError()
-                    showFeedback(
-                        target,
-                        "Não foi possível salvar agora. Tente novamente.",
-                        isError = true,
-                    )
-                } finally {
-                    if (executeInFlight.compareAndSet(true, false)) {
-                        busy = false
-                    }
+                    throw FeedbackNotice("Não foi possível salvar agora. Tente novamente.")
                 }
-            }
-        } catch (failure: Throwable) {
-            if (executeInFlight.compareAndSet(true, false)) {
-                busy = false
-            }
-            throw failure
-        }
-        job.invokeOnCompletion {
-            if (executeInFlight.compareAndSet(true, false)) {
-                busy = false
+                if (
+                    updateScreenAfterSave {
+                        onSuccess()
+                        showFeedback(target, success, isError = false)
+                    }
+                ) {
+                    ""
+                } else {
+                    success
+                }
             }
         }
     }
@@ -634,9 +632,11 @@ fun SettingsPanel(
                     if (paymentMode == "PIX") {
                         // Antes de salvar também: um CPF só com números e um dígito trocado pode ser lido como celular.
                         val untouchedKey = pixKey.trim().takeIf { it.isNotEmpty() && (!paymentTouched || it == preferences.pixKey) }
-                        // Versões antigas salvavam telefone fixo: avisa ao abrir, porque o cliente não consegue pagar para ele.
-                        val landlineRefused = isLandlinePixKey(pixKey) && (pixKeyError || untouchedKey != null)
-                        val readKey = if (landlineRefused) null else untouchedKey ?: normalizePixKey(pixKey)
+                        // Versões antigas salvavam telefone que não recebe Pix: avisa ao abrir, porque o cliente não consegue pagar.
+                        val savedPhoneRefused = untouchedKey != null && isUnpayableSavedPhone(untouchedKey)
+                        val keyRefused = pixKeyError || savedPhoneRefused
+                        val savedPhoneDoubtful = untouchedKey != null && mayBeMissing55(untouchedKey)
+                        val readKey = if (savedPhoneRefused) null else untouchedKey ?: normalizePixKey(pixKey)
                         OutlinedTextField(
                             value = pixKey,
                             onValueChange = {
@@ -648,23 +648,25 @@ fun SettingsPanel(
                             label = { Text("Sua chave Pix") },
                             supportingText = {
                                 Text(
-                                    text = if (landlineRefused) {
+                                    text = if (keyRefused && isLandlinePixKey(pixKey)) {
                                         "Telefone fixo não é chave Pix: o banco só aceita celular. Digite o celular com DDD, assim: (34) 99999-1234, ou use outra chave."
-                                    } else if (pixKeyError) {
+                                    } else if (keyRefused) {
                                         "Chave Pix inválida ou com dois jeitos de ler. Digite o CPF com pontos (000.000.000-00), o CNPJ com pontos e barra, ou o celular com DDD entre parênteses ((34) 99999-1234)."
+                                    } else if (savedPhoneDoubtful) {
+                                        "Confira a chave Pix: pode estar faltando o 55. Hoje ela é $untouchedKey, um telefone de outro país. Se o seu celular é do Brasil, digite de novo assim: (34) 99999-1234."
                                     } else if (readKey != null) {
                                         "Vai como ${describePixKey(readKey)}: $readKey. Confira com cuidado: o dinheiro vai para esta chave."
                                     } else {
                                         "CPF, CNPJ, celular, e-mail ou chave aleatória. Confira com cuidado: o dinheiro vai para esta chave."
                                     },
-                                    modifier = if (pixKeyError || landlineRefused) {
+                                    modifier = if (keyRefused || savedPhoneDoubtful) {
                                         Modifier.semantics { liveRegion = LiveRegionMode.Assertive }
                                     } else {
                                         Modifier
                                     },
                                 )
                             },
-                            isError = pixKeyError || landlineRefused,
+                            isError = keyRefused || savedPhoneDoubtful,
                             enabled = canEdit,
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
@@ -681,7 +683,7 @@ fun SettingsPanel(
                         onClick = {
                             if (paymentMode == "PIX") {
                                 // A chave já salva aparece no campo sem máscara; salvar de novo não pode recusá-la.
-                                val normalized = pixKey.trim().takeIf { it.isNotEmpty() && it == preferences.pixKey && !isLandlinePixKey(it) }
+                                val normalized = pixKey.trim().takeIf { it.isNotEmpty() && it == preferences.pixKey && !isUnpayableSavedPhone(it) }
                                     ?: normalizePixKey(pixKey)
                                 if (normalized == null) {
                                     pixKeyError = true
