@@ -503,6 +503,29 @@ class SettingsPanelDefectsTest : ShellHarness() {
     }
 
     @Test
+    fun `rotating after the Pix key was saved keeps the key and the scroll position`() {
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.click("Pix")
+        activity.setText("Sua chave Pix", "(34) 99876-5432")
+        activity.clickLast("Salvar")
+        awaitCondition("a chave precisa estar salva antes do giro") {
+            activity.editableText("Sua chave Pix") == "+5534998765432" && texts(activity).none { it == "Alteração não salva" }
+        }
+        activity.scrollVerticallyBy(700f)
+        activity.assertTopIntroScrolledOutOfView()
+
+        val rotated = recreateActivity()
+        awaitCondition("a chave salva precisa continuar no campo depois do giro") {
+            rotated.editableText("Sua chave Pix") == "+5534998765432"
+        }
+        rotated.assertTopIntroScrolledOutOfView()
+        awaitCondition("os botões voltam a valer depois de reler o banco") {
+            SemanticsProperties.Disabled !in rotated.findLastButton("Salvar").config
+        }
+        assertEquals("+5534998765432", runBlocking { db.dao().conversationPreferences() }?.pixKey)
+    }
+
+    @Test
     fun `leaving message settings while saving finishes writing to database`() {
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
         activity.shows("Jeito de falar", "Mais opções")

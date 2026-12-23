@@ -97,6 +97,8 @@ fun SettingsPanel(
     var preferences by remember(db) { mutableStateOf(ConversationPreferencesEntity()) }
     var metrics by remember(db) { mutableStateOf(emptyList<ConversationMetricsEntity>()) }
     var loading by remember(db) { mutableStateOf(true) }
+    // Já mostrou os dados uma vez: ao girar, o conteúdo fica (com os botões travados até reler), senão a tela encolhe e volta ao topo.
+    var alreadyLoaded by rememberSaveable { mutableStateOf(false) }
     var readError by remember(db) { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
@@ -203,6 +205,7 @@ fun SettingsPanel(
                     timeout = configuration.timeoutMinutes.toString()
                 }
                 loading = false
+                alreadyLoaded = true
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -346,7 +349,7 @@ fun SettingsPanel(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        if (loading) {
+        if (loading && !alreadyLoaded) {
             InstalacaoCard {
                 Column(
                     modifier = Modifier
@@ -397,7 +400,7 @@ fun SettingsPanel(
             )
         }
 
-        if (!loading && !readError) {
+        if ((!loading || alreadyLoaded) && !readError) {
             // 1) Cartão "Sua barbearia": nome opcional exibido no começo das boas-vindas
             InstalacaoCard {
                 Column(
