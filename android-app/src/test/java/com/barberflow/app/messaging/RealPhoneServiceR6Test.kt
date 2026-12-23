@@ -2706,6 +2706,8 @@ class RealPhoneServiceR6Test {
 
             assertEquals("CANCELLED", dao.outboxMessage("reply:ev-stuck-confirm")?.state)
             assertTrue(dao.pendingOutboxForConversation(chatId).isEmpty())
+            // O aviso é gravado logo depois da transação que cancela a confirmação; a sentinela pode chegar entre os dois.
+            withTimeout(15_000) { while (settings.dismissedConfirmationWarnings.isEmpty()) delay(20) }
             assertEquals(1, settings.dismissedConfirmationWarnings.size)
             assertTrue(settings.isConfirmationWarningRecorded("reply:ev-stuck-confirm"))
             assertTrue(settings.dismissedConfirmationWarnings.single().message.contains("Marcos Prado"))
