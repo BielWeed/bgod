@@ -250,9 +250,15 @@ class ActivationController internal constructor(
 
     /**
      * "Agora" que os planos com prazo usam: nunca antes do maior instante já visto. Só leitura (sem E/S).
-     * Para a tela decidir a janela de destaque e para os lembretes do vigia.
+     * Para a tela decidir a janela de destaque.
      */
     fun effectiveNow(): Instant = later(clock(), seenInstant())
+
+    /**
+     * Maior instante já confirmado pelo controle anti-salto (só leitura, sem E/S). Nulo antes da primeira
+     * confirmação; usado pelos lembretes únicos para um salto temporário do relógio não os gastar cedo.
+     */
+    internal fun confirmedNow(): Instant? = seen.get().takeIf { it > 0L }?.let(Instant::ofEpochMilli)
 
     /** O plano aparece vencido só por uma data ainda não confirmada (ver [observe])? Corrigida a data, ele volta. */
     fun expiredByUnconfirmedClock(): Boolean {

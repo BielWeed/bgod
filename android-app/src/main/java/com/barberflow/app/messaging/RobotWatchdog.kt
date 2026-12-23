@@ -246,10 +246,13 @@ internal object RobotWatchdog {
             activation.initialize()
             activation.checkpointClock()
             val view = activation.view()
-            val effectiveNow = activation.effectiveNow()
-            val storeZone = { businessZone(app) }
-            TrialReminder(app, zone = storeZone).notifyIfDue(view, effectiveNow)
-            PaidReminder(app, zone = storeZone).notifyIfDue(view, effectiveNow)
+            // Usa o instante já confirmado pelo anti-salto para um salto temporário do relógio não gastar o lembrete único.
+            val confirmedNow = activation.confirmedNow()
+            if (confirmedNow != null) {
+                val storeZone = { businessZone(app) }
+                TrialReminder(app, zone = storeZone).notifyIfDue(view, confirmedNow)
+                PaidReminder(app, zone = storeZone).notifyIfDue(view, confirmedNow)
+            }
             view
         }
     } catch (error: Exception) {
@@ -377,8 +380,9 @@ internal object RobotWatchdog {
                 true
             }
             if (licensed) {
-                state.keepAliveStoppedForLicense = false
-                KeepAlive.start(app)
+                if (!KeepAlive.enabled() || KeepAlive.start(app)) {
+                    if (state.keepAliveStoppedForLicense) state.keepAliveStoppedForLicense = false
+                }
             } else {
                 state.keepAliveStoppedForLicense = true
             }
