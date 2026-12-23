@@ -240,4 +240,47 @@ class LetraGrandeTextoInteiroTest : ShellHarness() {
             abs(fecharNormal.top - usarNormal.top) < 4f && usarNormal.left >= fecharNormal.right - 1f,
         )
     }
+
+    @Test
+    fun `hoje summary dark card stacks ATENDIMENTOS and PREVISTO NO DIA without breaking words at 1_5x and 2_0x and keeps them side by side at 1_0x`() {
+        for (escala in listOf(1.5f, 2.0f)) {
+            ShellTestActivity.fontScale = escala
+            val activity = if (controller == null) {
+                launch(AppNavigationState())
+            } else {
+                relaunch(AppNavigationState())
+            }
+            activity.shows("ATENDIMENTOS", "PREVISTO NO DIA")
+            val atendimentos = activity.findUnmergedText("ATENDIMENTOS")
+            val previsto = activity.findUnmergedText("PREVISTO NO DIA")
+            confereInteiro(atendimentos, "ATENDIMENTOS ${escala}x")
+            confereInteiro(previsto, "PREVISTO NO DIA ${escala}x")
+            val layoutAtendimentos = layoutMedido(atendimentos)
+            assertEquals("ATENDIMENTOS deve ficar em 1 linha em ${escala}x", 1, layoutAtendimentos.lineCount)
+            assertEquals(
+                "letra de ATENDIMENTOS não pode diminuir em ${escala}x",
+                11f,
+                layoutAtendimentos.layoutInput.style.fontSize.value,
+                0.01f,
+            )
+            assertTrue(
+                "em ${escala}x PREVISTO NO DIA fica abaixo de ATENDIMENTOS: atendimentos=${atendimentos.boundsInRoot}, previsto=${previsto.boundsInRoot}",
+                previsto.boundsInRoot.top >= atendimentos.boundsInRoot.bottom - 1f,
+            )
+        }
+
+        ShellTestActivity.fontScale = 1.0f
+        val normal = relaunch(AppNavigationState())
+        normal.shows("ATENDIMENTOS", "PREVISTO NO DIA")
+        val atendimentosNormal = normal.findUnmergedText("ATENDIMENTOS")
+        val previstoNormal = normal.findUnmergedText("PREVISTO NO DIA")
+        confereInteiro(atendimentosNormal, "ATENDIMENTOS 1.0x")
+        confereInteiro(previstoNormal, "PREVISTO NO DIA 1.0x")
+        assertEquals("ATENDIMENTOS deve ficar em 1 linha em 1.0x", 1, layoutMedido(atendimentosNormal).lineCount)
+        assertTrue(
+            "em 1.0x ATENDIMENTOS e PREVISTO NO DIA continuam lado a lado: atendimentos=${atendimentosNormal.boundsInRoot}, previsto=${previstoNormal.boundsInRoot}",
+            previstoNormal.boundsInRoot.left >= atendimentosNormal.boundsInRoot.right - 1f &&
+                abs(previstoNormal.boundsInRoot.top - atendimentosNormal.boundsInRoot.top) < 4f,
+        )
+    }
 }
