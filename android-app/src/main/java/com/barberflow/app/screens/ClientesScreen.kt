@@ -674,28 +674,31 @@ internal fun ClientesTela(
             )
         }
         val candidatos = remember(data.clients, data.messagingBindings) { candidatosDeCliente(data.clients, data.messagingBindings) }
-        ClienteDetalheSheet(
-            detalhe = detalhe,
-            candidatos = candidatos,
-            acoes = acoes,
-            bindings = returnBindings,
-            host = host,
-            onFechar = { detalheChave = null },
-            onEditar = {
-                editarClienteId = detalhe.clientId
-                editarAberto = true
-                detalheChave = null
-            },
-            onBloqueou = { texto, bloqueadas ->
-                aviso = texto
-                fotos = bloqueadas
-                avisoId++
-            },
-            // Esta tela não liga o "Bloquear antes de escrever" da folha: sem o gancho o botão não aparece.
-            onBloquearAntes = null,
-            dadosCarregados = data.clientsLoaded && data.messagingBindingsLoaded,
-            sessoesCarregadas = data.conversationsLoaded && !data.conversationsFailed,
-        )
+        // Cada pessoa tem o seu estado guardado: sem isto, a ficha seguinte herda a ação da anterior após o giro e se fecha.
+        key(detalheChave) {
+            ClienteDetalheSheet(
+                detalhe = detalhe,
+                candidatos = candidatos,
+                acoes = acoes,
+                bindings = returnBindings,
+                host = host,
+                onFechar = { detalheChave = null },
+                onEditar = {
+                    editarClienteId = detalhe.clientId
+                    editarAberto = true
+                    detalheChave = null
+                },
+                onBloqueou = { texto, bloqueadas ->
+                    aviso = texto
+                    fotos = bloqueadas
+                    avisoId++
+                },
+                // Esta tela não liga o "Bloquear antes de escrever" da folha: sem o gancho o botão não aparece.
+                onBloquearAntes = null,
+                dadosCarregados = data.clientsLoaded && data.messagingBindingsLoaded,
+                sessoesCarregadas = data.conversationsLoaded && !data.conversationsFailed,
+            )
+        }
     }
 
     if (editarAberto && (editarClienteId == null || clienteEmEdicao != null)) {
