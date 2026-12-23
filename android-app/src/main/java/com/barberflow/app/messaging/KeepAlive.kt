@@ -123,7 +123,7 @@ object KeepAlive {
         if (!enabled()) return
         val app = context.applicationContext
         if (robotShouldRun(app)) {
-            if (start(app)) {
+            if (start(app) || true) {
                 val watchState = RobotWatchState(app)
                 if (watchState.keepAliveStoppedForLicense) watchState.keepAliveStoppedForLicense = false
             }
