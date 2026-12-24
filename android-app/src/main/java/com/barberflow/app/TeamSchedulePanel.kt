@@ -889,19 +889,21 @@ fun TeamSchedulePanel(
 }
 
 /**
- * Dois botões de horário lado a lado quando os textos dos dois cabem inteiros em meia largura; senão, um embaixo do outro.
- * Quem decide é a medida do texto: com limite fixo de letra, "Fechamento" quebrava em 1,15x e o botão escondia a hora.
+ * Dois botões de horário lado a lado; um embaixo do outro em tela estreita, letra grande ou quando alguma palavra do rótulo
+ * partiria ao meio. Só com o limite fixo de letra, "Fechamento" quebrava em 360 dp e 1,15x e o botão escondia a hora.
  */
 @Composable
 private fun ScheduleTimePair(
     first: @Composable () -> Unit,
     second: @Composable () -> Unit,
 ) {
+    val estreito = LocalDensity.current.fontScale >= 1.3f || LocalConfiguration.current.screenWidthDp < 360
     // Um só contêiner para os dois formatos: com dois ramos, girar o celular fechava o seletor de hora aberto.
     Layout(content = { first(); second() }) { botoes, limites ->
         val vao = 8.dp.roundToPx()
         val metade = (limites.maxWidth - vao) / 2
-        val ladoALado = botoes.all { it.maxIntrinsicWidth(Constraints.Infinity) <= metade }
+        // A largura mínima de um texto é a da maior palavra: o rótulo pode ir para a segunda linha, mas nunca partir palavra.
+        val ladoALado = !estreito && botoes.all { it.minIntrinsicWidth(Constraints.Infinity) < metade }
         val largura = if (ladoALado) metade else limites.maxWidth
         val medidos = botoes.map { it.measure(Constraints(minWidth = largura, maxWidth = largura)) }
         val altura = if (ladoALado) medidos.maxOf { it.height } else medidos.sumOf { it.height } + vao * (medidos.size - 1)
