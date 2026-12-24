@@ -11,6 +11,9 @@ def sh(c,t=60): return a('shell',c,t=t).strip()
 def diz(ok,m):
     global ruim
     print(('CERTO ' if ok else 'ERRADO ')+m,flush=True); ruim+=0 if ok else 1
+DEITADO=False
+def tam():
+    m=sorted(map(int,re.findall(r'\d+',sh('wm size'))[-2:])); return m[::-1] if DEITADO else m
 def nos():
     for _ in range(3):
         sh('uiautomator dump /sdcard/u.xml'); x=sh('cat /sdcard/u.xml')
@@ -54,7 +57,7 @@ def registra(caminho,N):
     nome=f'{cont:02d}-'+re.sub(r'[^A-Za-z0-9]+','_',caminho)[-60:]; vistas[k]=nome; cont+=1; foto(nome)
     print('TELA',nome,'|',' · '.join(textos(N))[:170],flush=True)
     if any(n.get('scrollable')=='true' for n in N):
-        W,H=map(int,re.findall(r'\d+',sh('wm size'))[-2:])
+        W,H=tam()
         for _ in range(4): sh(f'input swipe {W//2} {int(H*.72)} {W//2} {int(H*.25)} 250')
         time.sleep(1); foto(nome+'-fim'); vistas[chave(nos())]=nome
         for _ in range(6): sh(f'input swipe {W//2} {int(H*.3)} {W//2} {int(H*.8)} 200')
@@ -87,7 +90,7 @@ def anda(aba,trilha,prof):
         if time.time()-T0>LIM: print('TEMPO'); return
         anda(aba,trilha+[r],prof-1)
 def acha_rolando(txt,exato=True,voltas=6):
-    W,H=map(int,re.findall(r'\d+',sh('wm size'))[-2:])
+    W,H=tam()
     for i in range(voltas):
         N=nos(); q=[n for n in achar(N,txt,exato) if cx(n)[3]-cx(n)[1]>20 and cx(n)[3]<H*.93]
         if q: return q[0]
@@ -131,7 +134,7 @@ if passo('Novo agendamento',exato=False):
         if dia: passo(dia)
         h=[t for t in textos(nos()) if re.match(r'^\d\d:\d\d$',t)]
         if not h:
-            W,H=map(int,re.findall(r'\d+',sh('wm size'))[-2:]); sh(f'input swipe {W//2} {int(H*.6)} {W//2} {int(H*.3)} 300'); time.sleep(1)
+            W,H=tam(); sh(f'input swipe {W//2} {int(H*.6)} {W//2} {int(H*.3)} 300'); time.sleep(1)
             h=[t for t in textos(nos()) if re.match(r'^\d\d:\d\d$',t)]
         if h: break
     print('horarios',h[:6])
@@ -141,14 +144,14 @@ cont=10; NOMES=['Ana Souza','Bruno Lima','Carla Dias','Diego Alves','Elisa Rocha
 def linha(uri,**k): return sh('content insert --uri content://com.android.contacts/'+uri+' '+' '.join(f"--bind {a}:{b}" for a,b in k.items()))
 def rola_e_fotografa(nome,vezes=6):
     """Fotografa a tela e cada pedaco dela ate o fim."""
-    W,H=map(int,re.findall(r'\d+',sh('wm size'))[-2:]); ant=None
+    W,H=tam(); ant=None
     for i in range(vezes):
         N=nos(); t='|'.join(textos(N))
         if t==ant: break
         ant=t; foto(f'{nome}-{i}'); print('TELA',f'{nome}-{i}','|',' · '.join(textos(N))[:260],flush=True)
         sh(f'input swipe {W//2} {int(H*.66)} {W//2} {int(H*.36)} 400'); time.sleep(1.2)
 def topo():
-    W,H=map(int,re.findall(r'\d+',sh('wm size'))[-2:])
+    W,H=tam()
     for _ in range(8): sh(f'input swipe {W//2} {int(H*.35)} {W//2} {int(H*.75)} 150')
     time.sleep(1)
 if ABA=='Contatos':
@@ -165,38 +168,62 @@ if ABA=='Contatos':
         q=achar(N,t)
         if q: tap(q[0]); break
     time.sleep(4); topo(); rola_e_fotografa('12-lista',6); topo()
-    print('na lista',textos(nos())[:60])
-    for n in ('Ana Souza','Bruno Lima'): passo(n,'13-tocou-'+n.split()[0],exato=False)
-    print('depois do toque',textos(nos())[:60]); foto('14-escolhidos')
-    e=[n for n in nos() if n['class'].endswith('EditText')]
-    if e: tap(e[0]); sh('input text Fab'); time.sleep(1.5); foto('15-busca-teclado'); volta(); foto('15-busca')
-    N=nos(); print('botoes',[rot(n) for n in alvos(N)][:30])
+    def na_linha(nome,botao):
+        """Toca no botao que esta na mesma altura do nome."""
+        q=acha_rolando(nome,exato=False)
+        if q is None: diz(False,'nao achei '+nome); return
+        y=(cx(q)[1]+cx(q)[3])//2; b=[n for n in achar(nos(),botao) if abs((cx(n)[1]+cx(n)[3])//2-y)<90]
+        diz(bool(b),f'{botao} na linha de {nome}')
+        if b: tap(min(b,key=lambda n:abs((cx(n)[1]+cx(n)[3])//2-y)))
+    na_linha('Ana Souza','Cliente'); na_linha('Bruno Lima','Cliente'); foto('13-dois-clientes'); na_linha('Fornecedor','Bloquear'); na_linha('Gustavo','Cliente'); foto('14-escolhidos')
+    print('rodape',textos(nos())[-6:]); passo('Salvar escolhas'); time.sleep(3); rola_e_fotografa('16-resultado',3); print('resultado',textos(nos()))
+    N=nos(); q=achar(N,'Ver clientes')
+    if q: tap(q[0])
+    else: volta()
+    base('Clientes'); topo(); rola_e_fotografa('17-clientes',4); topo(); t=' '.join(textos(nos()))
+    for n in ('Ana Souza','Bruno Lima'): diz(n in t or acha_rolando(n,exato=False) is not None,n+' virou cliente')
+    topo(); passo('Bloqueados','18-bloqueados'); diz(any('Fornecedor' in x for x in textos(nos())),'fornecedor ficou bloqueado'); print('bloqueados',textos(nos()))
+    q=achar(nos(),'Fornecedor',False)
+    if q: tap(q[0]); foto('19-ficha-bloqueado'); print('ficha bloqueado',textos(nos()))
 elif ABA=='Ficha':
-    base('Clientes'); passo('Joao',exato=False); rola_e_fotografa('10-ficha',5); topo(); N=nos(); L=list(dict.fromkeys(rot(n) for n in alvos(N))); print('botoes',L)
-    for k,b in enumerate(L):
-        base('Clientes'); passo('Joao',exato=False); q=acha_rolando(b,exato=False,voltas=3)
-        if q is None: continue
-        tap(q); time.sleep(1); rola_e_fotografa(f'2{k}-'+re.sub(r'[^A-Za-z0-9]+','_',b)[:30],3)
+    base('Clientes'); q=acha_rolando('Joao',exato=False); tap(q); time.sleep(1); foto('10-ficha'); passo('Editar','11-editar'); print('editar',textos(nos()))
+    e=[n for n in nos() if n['class'].endswith('EditText')]
+    for k,c in enumerate(e): tap(c); time.sleep(1); foto(f'12-editar-teclado-{k}'); volta()
+    N=nos(); print('botoes',[rot(n) for n in alvos(N)]); rola_e_fotografa('13-editar',3)
+    e=[n for n in nos() if n['class'].endswith('EditText')]
+    if e: tap(e[0]); sh('input keyevent 123'); sh('input text Silva'); volta(); foto('14-nome-novo')
+    q=[n for n in alvos(nos()) if 'Salvar' in rot(n)]; diz(bool(q),'achou o botao de salvar')
+    if q: tap(q[0]); time.sleep(2); foto('15-salvo'); print('salvo',textos(nos()))
+    base('Clientes'); topo(); diz('JoaoSilva' in ' '.join(textos(nos())),'nome novo na lista'); foto('16-lista')
+    base('Agenda'); foto('17-agenda'); q=achar(nos(),'JoaoSilva',False); diz(bool(q),'nome novo na agenda')
+    if q: tap(q[0]); time.sleep(1); rola_e_fotografa('18-agendamento',3); print('botoes',[rot(n) for n in alvos(nos())])
 elif ABA=='Folgas':
-    base('Barbearia'); passo('Rafael'); passo('Folgas e bloqueios',exato=False); time.sleep(1); rola_e_fotografa('10-folgas',5)
-    N=nos(); print('botoes',[rot(n) for n in alvos(N)])
-    for k,b in enumerate(('Dia inteiro','Escolher data','Data','Início','Fim','Salvar bloqueio')):
-        q=acha_rolando(b,exato=False,voltas=2)
-        if q is None: print('sem',b); continue
-        tap(q); time.sleep(1); foto(f'2{k}-'+re.sub(r'[^A-Za-z0-9]+','_',b)); print('apos',b,textos(nos())[-16:])
-    base('Barbearia'); passo('Rafael'); passo('Tem intervalo?'); time.sleep(1); foto('30-intervalo'); rola_e_fotografa('30-intervalo',2)
+    def abre_folgas():
+        base('Barbearia'); passo('Rafael'); time.sleep(1); topo()
+        if acha_rolando('Salvar bloqueio',voltas=14) is None:
+            topo(); q=acha_rolando('Folgas e bloqueios',exato=False,voltas=14)
+            if q is None: diz(False,'secao de folgas'); return
+            tap(q)
+    abre_folgas(); rola_e_fotografa('10-folgas',3); passo('Salvar bloqueio'); time.sleep(2); foto('11-dia-salvo'); rola_e_fotografa('11-dia-salvo',3); print('dia salvo',textos(nos()))
+    abre_folgas(); q=[n for n in nos() if n.get('checkable')=='true' and n['package']==P]; print('caixas',len(q))
+    q=acha_rolando('Dia inteiro',voltas=2)
+    if q: tap(q)
+    time.sleep(1); rola_e_fotografa('12-periodo',3); print('periodo',textos(nos())); print('botoes',[rot(n) for n in alvos(nos())])
+    base('Hoje'); passo('Novo agendamento',exato=False); passo('Joao',exato=False); time.sleep(1); rola_e_fotografa('13-agendar-na-folga',3); print('agendar na folga',textos(nos()))
 else:
-    sh('settings put system accelerometer_rotation 0'); sh('settings put system user_rotation 1'); time.sleep(4)
+    sh('settings put system accelerometer_rotation 0'); sh('settings put system user_rotation 1'); time.sleep(4); DEITADO=True; print('medidas',tam())
     for aba in ABAS:
         q=achar(nos(),aba)
         if q: tap(q[-1])
-        time.sleep(1); rola_e_fotografa('10-deitado-'+aba,4)
-    for k,(aba,b) in enumerate((('Hoje','Novo agendamento'),('Barbearia','Rafael'),('Clientes','Joao'))):
+        time.sleep(1); rola_e_fotografa('10-deitado-'+aba,6); topo()
+    for k,(aba,b) in enumerate((('Hoje','Novo agendamento'),('Barbearia','Rafael'),('Clientes','Joao'),('Clientes','Novo cliente'),('Clientes','Trazer dos contatos'))):
         q=achar(nos(),aba)
         if q: tap(q[-1])
-        time.sleep(1); topo(); q=acha_rolando(b,exato=False,voltas=4)
-        if q is None: print('sem',b); continue
-        tap(q); time.sleep(1); rola_e_fotografa(f'2{k}-deitado-{b}',4); volta(); q=achar(nos(),'Sair sem salvar')
+        time.sleep(1); topo(); q=acha_rolando(b,exato=False,voltas=6)
+        if q is None: diz(False,'deitado: nao achei '+b); continue
+        tap(q); time.sleep(1); rola_e_fotografa(f'2{k}-deitado-{b}',7); print('botoes',b,[rot(n) for n in alvos(nos())]); e=[n for n in nos() if n['class'].endswith('EditText')]
+        if e: tap(e[0]); time.sleep(1); foto(f'2{k}-teclado'); volta()
+        volta(); q=achar(nos(),'Sair sem salvar')
         if q: tap(q[0])
 crash=sh('logcat -d -b crash'); q=crash.count(P); diz(q==0,f'travamentos {q}')
 if q: print(crash[-3500:])
