@@ -1,0 +1,60 @@
+name: Telas em varios celulares
+on:
+  push:
+    branches: ['ensaio-telas*']
+permissions:
+  contents: read
+concurrency:
+  group: telas-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  telas:
+    name: ${{ matrix.nome }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {nome: a26-pequeno-letra-grande, api: 26, tag: default, w: 720, h: 1280, dpi: 320, fonte: '1.3', botoes: nao}
+          - {nome: a30-pequeno-botoes, api: 30, tag: google_apis, w: 720, h: 1600, dpi: 320, fonte: '1.15', botoes: sim}
+          - {nome: a34-xiaomi-letra-grande, api: 34, tag: google_apis, w: 1080, h: 2400, dpi: 440, fonte: '1.3', botoes: sim}
+          - {nome: a36-comum, api: 36, tag: google_apis, w: 1080, h: 2340, dpi: 420, fonte: '1.0', botoes: nao}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ANDROID_AVD_HOME: /home/runner/avd
+      IMG: system-images;android-${{ matrix.api }};${{ matrix.tag }};x86_64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Aplicativo no ar e regra em dex
+        run: |
+          mkdir -p saida apk
+          gh release download v0.5.63 -R "$GITHUB_REPOSITORY" --dir apk -p '*.apk'
+          echo "85d94c5216013aeaeb7e273da8887bcede04ebfd736a8065b3255fdf46871668  apk/android-app-release.apk" | sha256sum -c
+          javac --release 8 -encoding UTF-8 -d rx Rx.java
+          "$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/d8" --min-api 26 --output rx.zip rx/Rx.class
+      - name: Celular simulado
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          mkdir -p "$ANDROID_AVD_HOME"; SM="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes 2>/dev/null | "$SM/sdkmanager" --licenses > /dev/null || true
+          "$SM/sdkmanager" emulator platform-tools "$IMG" > /dev/null
+          echo no | "$SM/avdmanager" create avd -n bf -d pixel_3a -k "$IMG" --force > /dev/null
+          C="$ANDROID_AVD_HOME/bf.avd/config.ini"
+          sed -i -E '/^(hw\.keyboard|hw\.lcd\.width|hw\.lcd\.height|hw\.lcd\.density|hw\.ramSize|hw\.mainKeys) *=/d' "$C"
+          printf 'hw.keyboard = yes\nhw.lcd.width = ${{ matrix.w }}\nhw.lcd.height = ${{ matrix.h }}\nhw.lcd.density = ${{ matrix.dpi }}\nhw.ramSize = 3072\nhw.mainKeys = no\n' >> "$C"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd bf -port 5580 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > saida/emulador.log 2>&1 &
+          sleep 20
+          pgrep -f 'qemu-system|emulator.*-avd bf' > /dev/null || { cat saida/emulador.log; exit 1; }
+      - name: Regra da reacao dentro do Android e passeio pelas telas
+        run: timeout 1700 python3 passeio.py "${{ matrix.fonte }}" "${{ matrix.botoes }}" 2>&1 | tee saida/passeio.log
+        shell: bash -eo pipefail {0}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}
+          path: saida
+          retention-days: 3
