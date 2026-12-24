@@ -14,6 +14,7 @@ jobs:
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
+      ANDROID_AVD_HOME: /home/runner/avd
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,13 +35,17 @@ jobs:
           ls -l /dev/kvm
       - name: Celular simulado
         run: |
+          mkdir -p "$ANDROID_AVD_HOME"
           SM="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$SM/sdkmanager" --licenses > /dev/null || true
           "$SM/sdkmanager" emulator platform-tools 'system-images;android-34;google_apis;x86_64' > /dev/null
           echo no | "$SM/avdmanager" create avd -n bf -d pixel_3a -k 'system-images;android-34;google_apis;x86_64' --force
-          C=$(find ~ -path '*bf.avd/config.ini' | head -1); echo "$C"
+          C="$ANDROID_AVD_HOME/bf.avd/config.ini"
+          sed -i -E '/^(hw\.keyboard|hw\.lcd\.width|hw\.lcd\.height|hw\.lcd\.density|hw\.ramSize|hw\.mainKeys) *=/d' "$C"
           printf 'hw.keyboard = yes\nhw.lcd.width = 1080\nhw.lcd.height = 2220\nhw.lcd.density = 440\nhw.ramSize = 3072\nhw.mainKeys = no\n' >> "$C"
           nohup "$ANDROID_HOME/emulator/emulator" -avd bf -port 5580 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > saida/emulador.log 2>&1 &
+          sleep 20
+          pgrep -f 'qemu-system|emulator.*-avd bf' > /dev/null || { echo "o celular simulado nao ligou"; cat saida/emulador.log; exit 1; }
       - name: Ensaio
         run: timeout 1200 bash ensaio.sh 2>&1 | tee saida/ensaio.log
         shell: bash -eo pipefail {0}

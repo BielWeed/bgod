@@ -16,8 +16,9 @@ confere() { if [ "$2" = "$3" ]; then echo "CERTO $1: $2"; else echo "ERRADO $1: 
 tem() { if textos | grep -qF "$2"; then echo "CERTO $1: aparece '$2'"; else echo "ERRADO $1: falta '$2'"; RUIM=1; textos | head -30; fi; }
 
 timeout 300 adb -s emulator-5580 wait-for-device
-for i in $(seq 1 120); do [ "$(sh getprop sys.boot_completed)" = 1 ] && break; sleep 3; done
+for i in $(seq 1 120); do [ "$(sh getprop sys.boot_completed 2>/dev/null)" = 1 ] && break; sleep 3; done
 confere "celular ligado" "$(sh getprop sys.boot_completed)" 1
+[ $RUIM = 0 ] || { echo "PARE: sem celular simulado"; exit 1; }
 sh wm size; sh wm density; sleep 15; a root > /dev/null; sleep 5; a wait-for-device
 a install apk/velho/android-app-release.apk | tail -1
 confere "versao antiga" "$(versao)" "versionName=$VELHA"
