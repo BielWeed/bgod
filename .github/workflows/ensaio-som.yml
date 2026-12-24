@@ -1,0 +1,47 @@
+name: Ensaio do som no Android 16
+on:
+  push:
+    branches: ['som-android16-ensaio*']
+permissions:
+  contents: read
+concurrency:
+  group: ensaio-som-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  unit:
+    name: unit (${{ matrix.alvo }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - alvo: controle
+            ref: bfe0a636547722d4a00a7b123cba3f1f321637af
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ensaio-src
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: app
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Testes das classes tocadas
+        working-directory: app
+        run: |
+          chmod +x gradlew scripts/*.sh
+          cp ../ensaio-src/ensaio/AlertSoundAndroid16Test.kt android-app/src/test/java/com/barberflow/app/messaging/
+          bash scripts/robolectric-ci.sh
+          bash scripts/plugins-ci.sh
+          ./gradlew --console=plain --continue :android-app:testDebugUnitTest \
+            --tests 'com.barberflow.app.messaging.AlertSoundAndroid16Test'
