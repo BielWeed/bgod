@@ -12,6 +12,7 @@ import com.barberflow.app.activation.ActivationView
 import com.barberflow.app.conversation.BookingChangeKind
 import com.barberflow.app.update.UpdateNotification
 import com.barberflow.app.update.VerifiedUpdate
+import java.io.File
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -21,6 +22,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -159,12 +161,33 @@ class AlertSoundAndroid16Test {
 
     @Test fun `on Android 16 every notice that rings leaves in its own group and alerts by itself`() {
         android(36)
-        ringing().forEach { (name, notice) ->
+        val notices = ringing()
+        notices.forEach { (name, notice) ->
             assertNotNull("$name sem grupo", notice.group)
             assertNotEquals("$name no grupo mudo", "silent", notice.group)
             assertEquals("$name precisa tocar no filho", Notification.GROUP_ALERT_CHILDREN, notice.groupAlertBehavior)
             assertEquals("$name não é resumo", false, notice.isSummary())
         }
+        assertEquals("um grupo só para todos os que tocam", 1, notices.values.map { it.group }.toSet().size)
+    }
+
+    /** Vale para o aviso que ainda não existe: um que toque e fique fora do grupo volta a chegar mudo no Android 16. */
+    @Test fun `every notification the app builds either joins the ringing group or is listed as quiet`() {
+        val moduleDir = listOf(File("."), File("android-app")).first { File(it, "src/main/AndroidManifest.xml").isFile }
+        // Só estes dois não tocam (canal MIN e canal LOW). Aviso novo que toca chama keepSoundOnAndroid16().
+        val quiet = setOf("RoboLigadoService.kt", "BatteryReminder.kt")
+        val builder = Regex("""Notification(Compat)?\.Builder\(""")
+        var found = 0
+        File(moduleDir, "src/main/java").walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+            val lines = file.readLines()
+            // A versão pública (a da tela bloqueada) só é desenhada, nunca postada.
+            val posted = lines.count { builder.containsMatchIn(it) && !it.contains("val generic =") }
+            if (posted == 0) return@forEach
+            found += posted
+            val grouped = lines.count { it.trim().endsWith(".keepSoundOnAndroid16()") }
+            assertEquals("${file.name}: avisos no grupo", if (file.name in quiet) 0 else posted, grouped)
+        }
+        assertTrue("a busca não achou os avisos do app: $found", found >= 10)
     }
 
     @Test fun `below Android 16 the notices that ring keep no group at all`() {
