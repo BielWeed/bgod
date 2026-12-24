@@ -132,7 +132,7 @@ if passo('Cadastrar à mão'):
         tap(e[0]); sh('input text Joao'); time.sleep(1); foto('05-cliente-teclado'); volta(); e=[n for n in nos() if n['class'].endswith('EditText')]
         tap(e[1]); sh('input text 34999990000'); time.sleep(1); volta(); passo('Adicionar cliente'); time.sleep(2); diz('Joao' in ' '.join(textos(nos())),'cadastrou Joao')
 base('Hoje')
-if passo('Novo agendamento',exato=False):
+if passo('Novo agendamento'):
     passo('Joao',exato=False); foto('06-agendar')
     for dia in ('','Amanhã'):
         if dia: passo(dia)
@@ -215,7 +215,7 @@ elif ABA=='FolgaFim':
         time.sleep(1)
     def livres(nome):
         # soma os horarios livres de cada pedaco da tela de agendar, dia de hoje
-        base('Hoje'); passo('Novo agendamento',exato=False); passo('Joao',exato=False); time.sleep(1); achou=set(); W,H=tam()
+        base('Hoje'); passo('Novo agendamento'); passo('Joao',exato=False); time.sleep(1); achou=set(); W,H=tam()
         for i in range(4):
             foto(f'{nome}-{i}'); T=textos(nos()); achou|={t for t in T if HM.match(t)}; print('TELA',f'{nome}-{i}','|',' · '.join(T)[:420])
             sh(f'input swipe {W//2} {int(H*.66)} {W//2} {int(H*.4)} 400'); time.sleep(1.2)
@@ -226,7 +226,7 @@ elif ABA=='FolgaFim':
         if q: tap(q[-1])
         time.sleep(1); foto(nome+'-salvo'); print(nome,'salvo',textos(nos())); time.sleep(5); fim(); foto(nome+'-lista'); T=textos(nos()); print(nome,'lista',T); diz('Nenhuma folga ou bloqueio cadastrado.' not in T,nome+': apareceu na lista')
     def tira(nome):
-        abre_folgas(); fim(); y=max([cx(n)[3] for n in achar(nos(),'Salvar bloqueio')]+[0]); q=[n for n in achar(nos(),'Remover') if cx(n)[1]>y]
+        abre_folgas(); fim(); q=achar(nos(),'Remover bloqueio')
         diz(bool(q),nome+': botao de remover')
         if not q: return
         tap(q[-1]); foto(nome+'-pergunta'); print(nome,textos(nos())); q=achar(nos(),'Remover')
@@ -240,8 +240,11 @@ elif ABA=='FolgaFim':
     abre_folgas(); q=acha_rolando('Dia inteiro',voltas=2)
     if q: tap(q)
     fim(); passo('Fim'); time.sleep(1); foto('16-relogio'); N=nos(); print('relogio',[(n['text'],n.get('content-desc')) for n in N if n['package']==P][:60])
-    q=[n for n in N if re.match(r'^12\b',n.get('content-desc') or '') or n['text']=='12']; diz(bool(q),'doze no relogio')
+    # o mostrador aceita toque: 12 fica no alto do anel de dentro ou de fora; tenta pela etiqueta e confere no texto
+    q=[n for n in N if re.match(r'^12\b',n.get('content-desc') or '') or n['text']=='12']; print('doze',[(n['text'],n.get('content-desc'),n['bounds']) for n in N if n['text'].isdigit()])
+    if not q: sh('input text 12'); time.sleep(1); foto('17-digitado'); print('digitado',textos(nos()))
     if q: tap(q[-1]); foto('17-doze')
+    T=textos(nos()); diz(any('12:00' in t for t in T) or '12' in T,f'relogio em 12:00 {T[-8:]}')
     passo('Selecionar'); foto('18-periodo'); print('periodo',textos(nos())); salva('19-manha')
     l=livres('20-na-manha'); diz(bool(l) and all(t>='12:00' for t in l) and l==[t for t in antes if t>='12:00'],f'so sobra a tarde {l}')
     base('Agenda'); topo(); rola_e_fotografa('21-agenda',4)
@@ -257,7 +260,7 @@ elif ABA=='Folgas':
     q=acha_rolando('Dia inteiro',voltas=2)
     if q: tap(q)
     time.sleep(1); rola_e_fotografa('12-periodo',3); print('periodo',textos(nos())); print('botoes',[rot(n) for n in alvos(nos())])
-    base('Hoje'); passo('Novo agendamento',exato=False); passo('Joao',exato=False); time.sleep(1); rola_e_fotografa('13-agendar-na-folga',3); print('agendar na folga',textos(nos()))
+    base('Hoje'); passo('Novo agendamento'); passo('Joao',exato=False); time.sleep(1); rola_e_fotografa('13-agendar-na-folga',3); print('agendar na folga',textos(nos()))
 else:
     sh('settings put system accelerometer_rotation 0'); sh('settings put system user_rotation 1'); time.sleep(4); DEITADO=True; print('medidas',tam())
     for aba in ABAS:
