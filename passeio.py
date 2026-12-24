@@ -43,7 +43,7 @@ r=sh('CLASSPATH=/data/local/tmp/rx.zip app_process /data/local/tmp Rx /data/loca
 sh(f'settings put system font_scale {FONTE}')
 if BOTOES=='sim': print(sh('cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton')); time.sleep(4); print(sh('cmd overlay list | grep -i navbar'))
 for k in ('window_animation_scale','transition_animation_scale','animator_duration_scale'): sh(f'settings put global {k} 0')
-if ABA=='FolgaFim':
+if ABA in ('FolgaFim','Digita'):
     a('root'); time.sleep(4); subprocess.run(ADB+['wait-for-device'],timeout=60)
     for c in ('settings put global auto_time 0','settings put global auto_time_zone 0','cmd alarm set-timezone America/Sao_Paulo','setprop persist.sys.timezone America/Sao_Paulo','date 122808102026.00'): print(c,'|',sh(c))
     d=sh('date'); diz('Mon Dec 28 08:1' in d,'relogio '+d)
@@ -201,6 +201,31 @@ elif ABA=='Ficha':
     base('Clientes'); topo(); diz('JoaoSilva' in ' '.join(textos(nos())),'nome novo na lista'); foto('16-lista')
     base('Agenda'); foto('17-agenda'); q=achar(nos(),'JoaoSilva',False); diz(bool(q),'nome novo na agenda')
     if q: tap(q[0]); time.sleep(1); rola_e_fotografa('18-agendamento',3); print('botoes',[rot(n) for n in alvos(nos())])
+elif ABA=='Digita':
+    base('Barbearia'); passo('Rafael'); time.sleep(1); topo(); q=acha_rolando('Folgas e bloqueios',exato=False,voltas=14); tap(q); q=acha_rolando('Dia inteiro',voltas=8); tap(q)
+    K={'1':(140,1770),'2':(405,1770),'4':(140,1910),'0':(405,2205)}; from collections import Counter; R={}
+    def abre_fim():
+        for _ in range(4):
+            q=acha_rolando('Fim',voltas=3)
+            if q: tap(q)
+            for _ in range(6):
+                N=nos()
+                if achar(N,'Selecionar') and 'mInputShown=true' in sh('dumpsys input_method | grep -m1 mInputShown'): time.sleep(.6); return True
+                time.sleep(1)
+        return False
+    MODOS={'comando-unico':lambda h:f'input text {h}','teclas-juntas':lambda h:'input keyevent '+' '.join(str(7+int(c)) for c in h)}
+    for ms in (0,60,120,250,500): MODOS[f'dedo-{ms}ms']=lambda h,ms=ms:'; '.join(['a=$(date +%s%N)',f'input tap {K[h[0]][0]} {K[h[0]][1]}','b=$(date +%s%N)']+([f'sleep {ms/1000}'] if ms else [])+[f'input tap {K[h[1]][0]} {K[h[1]][1]}','c=$(date +%s%N)','echo intervalo $(( (c-b)/1000000 ))'])
+    for m,f in MODOS.items():
+        for h in ('12','10','14','20','21')*2:
+            if time.time()-T0>LIM: print('TEMPO'); break
+            if not abre_fim(): R.setdefault(m,[]).append('nao abriu'); foto('nao-abriu'); volta(); continue
+            o=sh(f(h)); time.sleep(1.2); T=textos(nos()); v=next((t for t in T if t.startswith('Vai ficar')),'?'); ok=v==f'Vai ficar {h}:00'
+            R.setdefault(m,[]).append('certo' if ok else f'{h}>{v[10:]}'); print(m,h,v,o.split('\n')[-1],flush=True)
+            if not ok: foto(f'erro-{m}-{h}')
+            q=achar(nos(),'Cancelar')
+            if q: tap(q[-1])
+    for m,v in R.items(): print('RESUMO',m,dict(Counter(v)))
+    for ms in (120,250,500): diz(set(R.get(f'dedo-{ms}ms',['x']))=={'certo'},f'dedo a {ms} ms')
 elif ABA=='FolgaFim':
     HM=re.compile(r'^\d\d:\d\d$')
     def abre_folgas():

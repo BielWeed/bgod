@@ -16,10 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         cel:
-          - {nome: a30-pequeno-115, api: 30, tag: google_apis, w: 720, h: 1600, dpi: 320, fonte: '1.15'}
           - {nome: a34-letra-13, api: 34, tag: google_apis, w: 1080, h: 2400, dpi: 440, fonte: '1.3'}
-          - {nome: a35-comum, api: 35, tag: google_apis, w: 1080, h: 2400, dpi: 440, fonte: '1.0'}
-        aba: [FolgaFim]
+        aba: [Digita]
     env:
       GH_TOKEN: ${{ github.token }}
       ANDROID_AVD_HOME: /home/runner/avd
