@@ -16,10 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {nome: a26-pequeno-letra-grande, api: 26, tag: default, w: 720, h: 1280, dpi: 320, fonte: '1.3', botoes: nao}
-          - {nome: a30-pequeno-botoes, api: 30, tag: google_apis, w: 720, h: 1600, dpi: 320, fonte: '1.15', botoes: sim}
+          - {nome: a33-pequeno-botoes-115, api: 33, tag: google_apis, w: 720, h: 1600, dpi: 320, fonte: '1.15', botoes: sim}
           - {nome: a34-xiaomi-letra-grande, api: 34, tag: google_apis, w: 1080, h: 2400, dpi: 440, fonte: '1.3', botoes: sim}
-          - {nome: a36-comum, api: 36, tag: google_apis, w: 1080, h: 2340, dpi: 420, fonte: '1.0', botoes: nao}
+          - {nome: a35-botoes-letra-115, api: 35, tag: google_apis, w: 1080, h: 2400, dpi: 440, fonte: '1.15', botoes: sim}
     env:
       GH_TOKEN: ${{ github.token }}
       ANDROID_AVD_HOME: /home/runner/avd

@@ -38,11 +38,11 @@ diz(sh('getprop sys.boot_completed')=='1','celular ligado, Android '+sh('getprop
 a('push','rx.zip','/data/local/tmp/rx.zip'); a('push','casos.txt','/data/local/tmp/casos.txt')
 r=sh('CLASSPATH=/data/local/tmp/rx.zip app_process /data/local/tmp Rx /data/local/tmp/casos.txt'); print(r); diz('erros 0' in r,'regra da reacao no motor do Android')
 sh(f'settings put system font_scale {FONTE}')
-if BOTOES=='sim': print(sh('cmd overlay enable com.android.internal.systemui.navbar.threebutton'))
+if BOTOES=='sim': print(sh('cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton')); time.sleep(4); print(sh('cmd overlay list | grep -i navbar'))
 for k in ('window_animation_scale','transition_animation_scale','animator_duration_scale'): sh(f'settings put global {k} 0')
 time.sleep(12); diz('Success' in a('install','apk/android-app-release.apk',t=300),'instalado')
 sh('logcat -c'); sh('logcat -b crash -c'); abre(); time.sleep(12)
-N=nos(); print('abertura',textos(N)[:12]); foto('00-abertura')
+print(sh('dumpsys window | grep -iE "navigationBars|type=nav" | head -4')); N=nos(); print('abertura',textos(N)[:12]); foto('00-abertura')
 ABAS=['Hoje','Agenda','Clientes','Barbearia']; vistas={}; cont=1
 EVITA=re.compile(r'^(Hoje|Agenda|Clientes|Barbearia|Voltar|Fechar|Cancelar)$')
 def chave(N): return hashlib.md5('|'.join(sorted(set(re.sub(r'\d','#',t) for t in textos(N)))).encode()).hexdigest()
@@ -67,7 +67,7 @@ def base(aba):
         for s in ('Sair sem salvar','Descartar','Agora não'):
             q=achar(N,s)
             if q: tap(q[0]); N=nos()
-        q=[n for n in achar(N,aba) if cx(n)[1]>400]
+        q=[n for n in achar(N,aba) if cx(n)[1]>max(cx(m)[3] for m in N)*0.8]
         if q: tap(q[-1]); return nos()
         volta()
     sh(f'am force-stop {P}'); abre(); N=nos(); q=achar(N,aba)
