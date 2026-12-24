@@ -2,7 +2,7 @@
 import os, re, subprocess, sys, time, hashlib
 import xml.etree.ElementTree as ET
 ADB=[os.environ['ANDROID_HOME']+'/platform-tools/adb','-s','emulator-5580']; P='com.barberflow.app'
-FONTE,BOTOES=sys.argv[1],sys.argv[2]; ABA=sys.argv[3]; T0=time.time(); LIM=1100; ruim=0
+FONTE,BOTOES=sys.argv[1],sys.argv[2]; ABA=sys.argv[3]; T0=time.time(); LIM=1500; ruim=0
 def a(*x,t=120,b=False):
     try: r=subprocess.run(ADB+list(x),capture_output=True,timeout=t)
     except subprocess.TimeoutExpired: return b'' if b else ''
@@ -43,6 +43,10 @@ r=sh('CLASSPATH=/data/local/tmp/rx.zip app_process /data/local/tmp Rx /data/loca
 sh(f'settings put system font_scale {FONTE}')
 if BOTOES=='sim': print(sh('cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton')); time.sleep(4); print(sh('cmd overlay list | grep -i navbar'))
 for k in ('window_animation_scale','transition_animation_scale','animator_duration_scale'): sh(f'settings put global {k} 0')
+if ABA=='FolgaFim':
+    a('root'); time.sleep(4); subprocess.run(ADB+['wait-for-device'],timeout=60)
+    for c in ('settings put global auto_time 0','settings put global auto_time_zone 0','cmd alarm set-timezone America/Sao_Paulo','setprop persist.sys.timezone America/Sao_Paulo','date 122808102026.00'): print(c,'|',sh(c))
+    d=sh('date'); diz('Mon Dec 28 08:1' in d,'relogio '+d)
 time.sleep(12); diz('Success' in a('install','apk/android-app-release.apk',t=300),'instalado')
 sh('logcat -c'); sh('logcat -b crash -c'); abre(); time.sleep(12)
 print(sh('dumpsys window | grep -iE "navigationBars|type=nav" | head -4')); N=nos(); print('abertura',textos(N)[:12]); foto('00-abertura')
@@ -197,6 +201,50 @@ elif ABA=='Ficha':
     base('Clientes'); topo(); diz('JoaoSilva' in ' '.join(textos(nos())),'nome novo na lista'); foto('16-lista')
     base('Agenda'); foto('17-agenda'); q=achar(nos(),'JoaoSilva',False); diz(bool(q),'nome novo na agenda')
     if q: tap(q[0]); time.sleep(1); rola_e_fotografa('18-agendamento',3); print('botoes',[rot(n) for n in alvos(nos())])
+elif ABA=='FolgaFim':
+    HM=re.compile(r'^\d\d:\d\d$')
+    def abre_folgas():
+        base('Barbearia'); passo('Rafael'); time.sleep(1); topo()
+        if acha_rolando('Salvar bloqueio',voltas=14) is None:
+            topo(); q=acha_rolando('Folgas e bloqueios',exato=False,voltas=14)
+            if q is None: diz(False,'secao de folgas'); return
+            tap(q); acha_rolando('Salvar bloqueio',voltas=8)
+    def fim():
+        W,H=tam()
+        for _ in range(3): sh(f'input swipe {W//2} {int(H*.66)} {W//2} {int(H*.3)} 300')
+        time.sleep(1)
+    def livres(nome):
+        # soma os horarios livres de cada pedaco da tela de agendar, dia de hoje
+        base('Hoje'); passo('Novo agendamento',exato=False); passo('Joao',exato=False); time.sleep(1); achou=set(); W,H=tam()
+        for i in range(4):
+            foto(f'{nome}-{i}'); T=textos(nos()); achou|={t for t in T if HM.match(t)}; print('TELA',f'{nome}-{i}','|',' · '.join(T)[:420])
+            sh(f'input swipe {W//2} {int(H*.66)} {W//2} {int(H*.4)} 400'); time.sleep(1.2)
+        return sorted(achou)
+    def salva(nome):
+        passo('Salvar bloqueio'); time.sleep(2); foto(nome+'-pergunta'); T=textos(nos()); print(nome,T); diz('Salvar bloqueio?' in T and any('1 cliente' in t for t in T),nome+': avisou do cliente marcado')
+        q=achar(nos(),'Confirmar')
+        if q: tap(q[-1])
+        time.sleep(1); foto(nome+'-salvo'); print(nome,'salvo',textos(nos())); time.sleep(5); fim(); foto(nome+'-lista'); T=textos(nos()); print(nome,'lista',T); diz('Nenhuma folga ou bloqueio cadastrado.' not in T,nome+': apareceu na lista')
+    def tira(nome):
+        abre_folgas(); fim(); y=max([cx(n)[3] for n in achar(nos(),'Salvar bloqueio')]+[0]); q=[n for n in achar(nos(),'Remover') if cx(n)[1]>y]
+        diz(bool(q),nome+': botao de remover')
+        if not q: return
+        tap(q[-1]); foto(nome+'-pergunta'); print(nome,textos(nos())); q=achar(nos(),'Remover')
+        if q: tap(q[-1])
+        time.sleep(6); fim(); foto(nome+'-depois'); diz('Nenhuma folga ou bloqueio cadastrado.' in textos(nos()),nome+': lista vazia de novo')
+    antes=livres('10-antes'); print('livres antes',antes); diz(len(antes)>5,'ha horarios antes da folga')
+    abre_folgas(); salva('11-dia')
+    for aba in ('Hoje','Agenda'): base(aba); topo(); rola_e_fotografa('12-'+aba,4)
+    l=livres('13-na-folga'); diz(not l,f'nenhum horario no dia da folga {l}')
+    tira('14-tira'); l=livres('15-voltou'); diz(l==antes,f'horarios voltaram {l}')
+    abre_folgas(); q=acha_rolando('Dia inteiro',voltas=2)
+    if q: tap(q)
+    fim(); passo('Fim'); time.sleep(1); foto('16-relogio'); N=nos(); print('relogio',[(n['text'],n.get('content-desc')) for n in N if n['package']==P][:60])
+    q=[n for n in N if re.match(r'^12\b',n.get('content-desc') or '') or n['text']=='12']; diz(bool(q),'doze no relogio')
+    if q: tap(q[-1]); foto('17-doze')
+    passo('Selecionar'); foto('18-periodo'); print('periodo',textos(nos())); salva('19-manha')
+    l=livres('20-na-manha'); diz(bool(l) and all(t>='12:00' for t in l) and l==[t for t in antes if t>='12:00'],f'so sobra a tarde {l}')
+    base('Agenda'); topo(); rola_e_fotografa('21-agenda',4)
 elif ABA=='Folgas':
     def abre_folgas():
         base('Barbearia'); passo('Rafael'); time.sleep(1); topo()
