@@ -2,7 +2,7 @@
 import os, re, subprocess, sys, time, hashlib
 import xml.etree.ElementTree as ET
 ADB=[os.environ['ANDROID_HOME']+'/platform-tools/adb','-s','emulator-5580']; P='com.barberflow.app'
-FONTE,BOTOES=sys.argv[1],sys.argv[2]; T0=time.time(); LIM=1300; ruim=0
+FONTE,BOTOES=sys.argv[1],sys.argv[2]; ABA=sys.argv[3]; T0=time.time(); LIM=1100; ruim=0
 def a(*x,t=120,b=False):
     try: r=subprocess.run(ADB+list(x),capture_output=True,timeout=t)
     except subprocess.TimeoutExpired: return b'' if b else ''
@@ -86,8 +86,23 @@ def anda(aba,trilha,prof):
     for r in list(dict.fromkeys(rot(n) for n in alvos(N))):
         if time.time()-T0>LIM: print('TEMPO'); return
         anda(aba,trilha+[r],prof-1)
+def acha_rolando(txt,exato=True,voltas=6):
+    W,H=map(int,re.findall(r'\d+',sh('wm size'))[-2:])
+    for i in range(voltas):
+        N=nos(); q=[n for n in achar(N,txt,exato) if cx(n)[3]-cx(n)[1]>20 and cx(n)[3]<H*.93]
+        if q: return q[0]
+        sh(f'input swipe {W//2} {int(H*.62)} {W//2} {int(H*.38)} 300'); time.sleep(1)
+def passo(txt,nome=None,exato=True):
+    n=acha_rolando(txt,exato)
+    if n is None: diz(False,f'nao achei {txt}'); foto('falta-'+re.sub(r'[^A-Za-z0-9]+','_',txt)); return False
+    tap(n)
+    if nome: foto(nome)
+    return True
 # dados inventados: um servico e um profissional
-N=base('Barbearia')
+time.sleep(5); N=base('Barbearia')
+for _ in range(8):
+    if len([n for n in nos() if 'Adicionar' in n['text']])>=2: break
+    time.sleep(3)
 for lugar,campo,botao in ((0,'Corte','Adicionar serviço'),(1,'Rafael','Adicionar profissional')):
     q=achar(nos(),'Adicionar',False); q=[n for n in q if 'Adicionar' in n['text']]
     if len(q)<=lugar: diz(False,'botao Adicionar '+campo); continue
@@ -97,7 +112,32 @@ for lugar,campo,botao in ((0,'Corte','Adicionar serviço'),(1,'Rafael','Adiciona
     q=achar(nos(),botao)
     if not q: diz(False,'botao '+botao+' nao aparece com o teclado fechado'); continue
     tap(q[-1]); time.sleep(2); diz(campo in textos(nos()),'cadastrou '+campo)
-cont=10
+# jornada, cliente e um horario marcado
+base('Barbearia')
+if passo('Rafael','03-jornada'):
+    for d in ('Seg','Ter','Qua','Qui','Sex','Sáb','Dom'): passo(d)
+    passo('Salvar jornada','04-jornada-salva'); time.sleep(2); print('jornada',textos(nos())[-8:]); foto('04-jornada-depois')
+base('Clientes')
+if passo('Cadastrar à mão'):
+    e=[n for n in nos() if n['class'].endswith('EditText')]
+    if len(e)<2: diz(False,'campos do cliente')
+    else:
+        tap(e[0]); sh('input text Joao'); time.sleep(1); foto('05-cliente-teclado'); volta(); e=[n for n in nos() if n['class'].endswith('EditText')]
+        tap(e[1]); sh('input text 34999990000'); time.sleep(1); volta(); passo('Adicionar cliente'); time.sleep(2); diz('Joao' in ' '.join(textos(nos())),'cadastrou Joao')
+base('Hoje')
+if passo('Novo agendamento',exato=False):
+    passo('Joao',exato=False); foto('06-agendar')
+    for dia in ('','Amanhã'):
+        if dia: passo(dia)
+        h=[t for t in textos(nos()) if re.match(r'^\d\d:\d\d$',t)]
+        if not h:
+            W,H=map(int,re.findall(r'\d+',sh('wm size'))[-2:]); sh(f'input swipe {W//2} {int(H*.6)} {W//2} {int(H*.3)} 300'); time.sleep(1)
+            h=[t for t in textos(nos()) if re.match(r'^\d\d:\d\d$',t)]
+        if h: break
+    print('horarios',h[:6])
+    if h: passo(h[0],'07-horario-escolhido'); passo('Confirmar agendamento','08-confirmado'); time.sleep(2); foto('08-depois'); print('marcado',textos(nos())[:14])
+    diz(bool(h),'marcou um horario')
+cont=10; ABAS=[ABA]
 for prof in (0,1,2):
     vistas_antes=len(vistas)
     if prof: vistas={k:v for k,v in vistas.items()}
@@ -108,7 +148,7 @@ for prof in (0,1,2):
             N=base(aba)
             for r in list(dict.fromkeys(rot(n) for n in alvos(N))):
                 if time.time()-T0>LIM: break
-                anda(aba,[r],1)
+                anda(aba,[r],2)
     if prof==1: break
 crash=sh('logcat -d -b crash'); q=crash.count(P); diz(q==0,f'travamentos {q}')
 if q: print(crash[-3500:])
