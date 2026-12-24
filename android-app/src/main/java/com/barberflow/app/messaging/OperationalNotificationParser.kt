@@ -89,6 +89,12 @@ object OperationalNotificationParser {
         "^(?:reagiu\\s+com\\s+\\S+\\s+[aà]|reacted\\s+\\S+\\s+to|reaccion[oó]\\s+con\\s+\\S+\\s+a)(?::|\\s+[\"\u201C\u00AB])",
     )
 
+    /** Reação a foto, vídeo ou áudio vem sem aspas ("Reagiu com 👍 a uma foto"). Só vale com emoji no meio, nunca com palavra. */
+    private val MEDIA_REACTION_PREFIX = Regex(
+        "^(?:reagiu\\s+com\\s+[^\\p{L}\\p{N}\\s]+\\s+(?:a|à|ao|às|aos)|reacted\\s+[^\\p{L}\\p{N}\\s]+\\s+to|" +
+            "reaccion[oó]\\s+con\\s+[^\\p{L}\\p{N}\\s]+\\s+(?:a|al))\\s+\\S",
+    )
+
     /** Metadata identifies an app conversation, not an authenticated customer. A local binding is still required. */
     fun parse(packageName: String, profileSerial: Long, notification: Notification): OperationalBatch? {
         if (packageName != PACKAGE || profileSerial < 0 || notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
@@ -189,7 +195,8 @@ object OperationalNotificationParser {
         if (trimmed.isEmpty()) return false
         if (NON_TEXT_PREFIXES.any { trimmed.startsWith(it) }) return true
         val normalized = trimmed.replace("\uFE0F", "").trimEnd('.').lowercase(Locale.ROOT)
-        return normalized in WHATSAPP_NON_TEXT_EXACT_BODIES || REACTION_PREFIX.containsMatchIn(normalized)
+        return normalized in WHATSAPP_NON_TEXT_EXACT_BODIES || REACTION_PREFIX.containsMatchIn(normalized) ||
+            MEDIA_REACTION_PREFIX.containsMatchIn(normalized)
     }
 
     private fun personIdentity(person: Person): Pair<OperationalIdentitySource, String>? {
