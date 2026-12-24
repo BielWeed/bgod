@@ -137,20 +137,68 @@ if passo('Novo agendamento',exato=False):
     print('horarios',h[:6])
     if h: passo(h[0],'07-horario-escolhido'); passo('Confirmar agendamento','08-confirmado'); time.sleep(2); foto('08-depois'); print('marcado',textos(nos())[:14])
     diz(bool(h),'marcou um horario')
-cont=10; ABAS=[ABA]
-for prof in (0,1,2):
-    vistas_antes=len(vistas)
-    if prof: vistas={k:v for k,v in vistas.items()}
+cont=10; NOMES=['Ana Souza','Bruno Lima','Carla Dias','Diego Alves','Elisa Rocha','Fabio Nunes','Gustavo de Oliveira Santos Pereira','Helena Prado','Igor Matos','Julia Reis','Fornecedor de produtos para barbearia Central','Mae','Pai','Zeca']
+def linha(uri,**k): return sh('content insert --uri content://com.android.contacts/'+uri+' '+' '.join(f"--bind {a}:{b}" for a,b in k.items()))
+def rola_e_fotografa(nome,vezes=6):
+    """Fotografa a tela e cada pedaco dela ate o fim."""
+    W,H=map(int,re.findall(r'\d+',sh('wm size'))[-2:]); ant=None
+    for i in range(vezes):
+        N=nos(); t='|'.join(textos(N))
+        if t==ant: break
+        ant=t; foto(f'{nome}-{i}'); print('TELA',f'{nome}-{i}','|',' · '.join(textos(N))[:260],flush=True)
+        sh(f'input swipe {W//2} {int(H*.66)} {W//2} {int(H*.36)} 400'); time.sleep(1.2)
+def topo():
+    W,H=map(int,re.findall(r'\d+',sh('wm size'))[-2:])
+    for _ in range(8): sh(f'input swipe {W//2} {int(H*.35)} {W//2} {int(H*.75)} 150')
+    time.sleep(1)
+if ABA=='Contatos':
+    a('root'); time.sleep(4); subprocess.run(ADB+['wait-for-device'],timeout=60)
+    for k,n in enumerate(NOMES,1):
+        linha('raw_contacts',account_type='n:',account_name='n:')
+        q=re.findall(r'_id=(\d+)',sh('content query --uri content://com.android.contacts/raw_contacts --projection _id')); d=q[-1] if q else str(k)
+        linha('data',raw_contact_id='i:'+d,mimetype='s:vnd.android.cursor.item/name',data1="s:'"+n+"'")
+        linha('data',raw_contact_id='i:'+d,mimetype='s:vnd.android.cursor.item/phone_v2',data1=f's:349888800{k:02d}',data2='i:2')
+    print('contatos no celular',sh('content query --uri content://com.android.contacts/contacts --projection display_name').count('Row:'))
+    base('Clientes'); passo('Trazer dos contatos','10-trazer'); rola_e_fotografa('10-trazer',3)
+    passo('Continuar'); time.sleep(3); foto('11-permissao'); N=nos()
+    for t in ('Permitir','Allow','PERMITIR','ALLOW'):
+        q=achar(N,t)
+        if q: tap(q[0]); break
+    time.sleep(4); topo(); rola_e_fotografa('12-lista',6); topo()
+    print('na lista',textos(nos())[:60])
+    for n in ('Ana Souza','Bruno Lima'): passo(n,'13-tocou-'+n.split()[0],exato=False)
+    print('depois do toque',textos(nos())[:60]); foto('14-escolhidos')
+    e=[n for n in nos() if n['class'].endswith('EditText')]
+    if e: tap(e[0]); sh('input text Fab'); time.sleep(1.5); foto('15-busca-teclado'); volta(); foto('15-busca')
+    N=nos(); print('botoes',[rot(n) for n in alvos(N)][:30])
+elif ABA=='Ficha':
+    base('Clientes'); passo('Joao',exato=False); rola_e_fotografa('10-ficha',5); topo(); N=nos(); L=list(dict.fromkeys(rot(n) for n in alvos(N))); print('botoes',L)
+    for k,b in enumerate(L):
+        base('Clientes'); passo('Joao',exato=False); q=acha_rolando(b,exato=False,voltas=3)
+        if q is None: continue
+        tap(q); time.sleep(1); rola_e_fotografa(f'2{k}-'+re.sub(r'[^A-Za-z0-9]+','_',b)[:30],3)
+elif ABA=='Folgas':
+    base('Barbearia'); passo('Rafael'); passo('Folgas e bloqueios',exato=False); time.sleep(1); rola_e_fotografa('10-folgas',5)
+    N=nos(); print('botoes',[rot(n) for n in alvos(N)])
+    for k,b in enumerate(('Dia inteiro','Escolher data','Data','Início','Fim','Salvar bloqueio')):
+        q=acha_rolando(b,exato=False,voltas=2)
+        if q is None: print('sem',b); continue
+        tap(q); time.sleep(1); foto(f'2{k}-'+re.sub(r'[^A-Za-z0-9]+','_',b)); print('apos',b,textos(nos())[-16:])
+    base('Barbearia'); passo('Rafael'); passo('Tem intervalo?'); time.sleep(1); foto('30-intervalo'); rola_e_fotografa('30-intervalo',2)
+else:
+    sh('settings put system accelerometer_rotation 0'); sh('settings put system user_rotation 1'); time.sleep(4)
     for aba in ABAS:
-        if time.time()-T0>LIM: break
-        if prof==0: registra(aba,base(aba))
-        elif prof==1:
-            N=base(aba)
-            for r in list(dict.fromkeys(rot(n) for n in alvos(N))):
-                if time.time()-T0>LIM: break
-                anda(aba,[r],2)
-    if prof==1: break
+        q=achar(nos(),aba)
+        if q: tap(q[-1])
+        time.sleep(1); rola_e_fotografa('10-deitado-'+aba,4)
+    for k,(aba,b) in enumerate((('Hoje','Novo agendamento'),('Barbearia','Rafael'),('Clientes','Joao'))):
+        q=achar(nos(),aba)
+        if q: tap(q[-1])
+        time.sleep(1); topo(); q=acha_rolando(b,exato=False,voltas=4)
+        if q is None: print('sem',b); continue
+        tap(q); time.sleep(1); rola_e_fotografa(f'2{k}-deitado-{b}',4); volta(); q=achar(nos(),'Sair sem salvar')
+        if q: tap(q[0])
 crash=sh('logcat -d -b crash'); q=crash.count(P); diz(q==0,f'travamentos {q}')
 if q: print(crash[-3500:])
 q=sh('logcat -d').count('ANR in '+P); diz(q==0,f'congelamentos {q}')
-print('telas',len(vistas),'segundos',int(time.time()-T0)); sys.exit(1 if ruim else 0)
+print('fotos',len(os.listdir('saida')),'segundos',int(time.time()-T0)); sys.exit(1 if ruim else 0)
