@@ -183,8 +183,8 @@ android {
         applicationId = "com.barberflow.app"
         minSdk = 26
         targetSdk = if (playBuild) 36 else 35
-        versionCode = 67
-        versionName = "0.5.62"
+        versionCode = 68
+        versionName = "0.5.63"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "LICENSE_KEYS_JSON", javaLiteral(publicLicenseKeys))
         // Modo "robô ligado" (serviço em primeiro plano, ADR-0011): reforço removível. A versão da Play Store
