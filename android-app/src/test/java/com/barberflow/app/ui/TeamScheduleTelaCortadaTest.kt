@@ -608,9 +608,8 @@ class TeamScheduleTelaCortadaTest : ShellHarness() {
         )
     }
 
-    @Config(sdk = [34], qualifiers = "w640dp-h360dp-land-xhdpi")
     /** O horário de cada botão aparece inteiro DENTRO do botão: não basta o texto caber na própria caixa, o botão pode cortá-lo. */
-    private fun confereBotoesDeHorario(fontScale: Float) {
+    private fun confereBotoesDeHorario(fontScale: Float, ladoALado: Boolean = false) {
         runBlocking {
             db.dao().saveProfessional(ProfessionalEntity("p1", "Ricardo Gomes"))
         }
@@ -640,10 +639,17 @@ class TeamScheduleTelaCortadaTest : ShellHarness() {
                 texto.boundsInRoot.height >= texto.size.height - 1f && texto.boundsInRoot.width >= texto.size.width - 1f,
             )
         }
+        if (ladoALado) {
+            for ((esquerda, direita) in listOf("Abertura" to "Fechamento", "Início do intervalo" to "Fim do intervalo")) {
+                val a = activity.scrollUntilClickableVisible(esquerda).boundsInRoot
+                val b = activity.findClickable(direita).boundsInRoot
+                assertTrue("com letra normal $esquerda e $direita seguem lado a lado ($a, $b)", b.left >= a.right && abs(a.top - b.top) <= 1f)
+            }
+        }
     }
 
     @Test
-    fun `at normal letter on 360dp every schedule button shows its whole time`() = confereBotoesDeHorario(1.0f)
+    fun `at normal letter on 360dp every schedule button shows its whole time`() = confereBotoesDeHorario(1.0f, ladoALado = true)
 
     @Test
     fun `at letter 1_15x on 360dp every schedule button shows its whole time`() = confereBotoesDeHorario(1.15f)
@@ -651,6 +657,7 @@ class TeamScheduleTelaCortadaTest : ShellHarness() {
     @Test
     fun `at letter 1_29x on 360dp every schedule button shows its whole time`() = confereBotoesDeHorario(1.29f)
 
+    @Config(sdk = [34], qualifiers = "w640dp-h360dp-land-xhdpi")
     @Test
     fun `landscape typed hour dialog fits whole above the keyboard`() {
         runBlocking { db.dao().saveProfessional(ProfessionalEntity("p1", "Bruno Tavares")) }
