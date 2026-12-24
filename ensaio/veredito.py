@@ -56,14 +56,15 @@ for caso, nomes in PASSOS.items():
             erros.append(f'caso {caso} passo {passo} ({nome}): FALTA a linha notification_alert')
             continue
         campos = re.search(r'\[(.*)\]', alertas[0])[1].split(',')
-        buzz, beep, _blink, _polidez, motivo = (int(x) for x in campos[-5:])
+        buzz, beep, _blink, polidez, motivo = (int(x) for x in campos[-5:])
+        estado = {0: 'normal', 1: 'abaixado', 2: 'mudo'}.get(polidez, polidez)
         quer = esperado(caso, passo, nome)
         tocou = beep == 1
         if quer is not None and tocou != quer:
             erros.append(f'caso {caso} passo {passo} ({nome}): tocou={tocou}, esperado {quer} (motivo {motivo})')
         if len(alertas) > 1:
             print(f'  atencao: {nome} tem {len(alertas)} linhas notification_alert; vale a primeira')
-        tabela.append((caso, passo, nome, 'sim' if tocou else 'nao', buzz, f'{motivo} {MOTIVOS.get(motivo, "?")}',
+        tabela.append((caso, passo, nome, 'sim' if tocou else 'nao', estado, f'{motivo} {MOTIVOS.get(motivo, "?")}',
                        {True: 'tocar', False: 'mudo', None: 'medir'}[quer], alertas[0].split('notification_alert:', 1)[1].strip()))
         # Na bandeja 5 s depois deste aviso: ele e todos os anteriores do caso.
         foto = [m for m in marcas if re.search(rf'BANDEJA passo={passo} ', m)]
@@ -86,7 +87,7 @@ for caso, nomes in PASSOS.items():
         print(f'  aviso fixo: {len(fixos)} fotos na bandeja, {len(barulho)} linhas com som ou vibracao')
 
 print(f'\n======== RESUMO {alvo}')
-print('caso | passo | aviso | tocou | vibrou | motivo | esperado')
+print('caso | passo | aviso | tocou | estado | motivo | esperado')
 for t in tabela:
     print(' | '.join(str(x) for x in t[:7]))
 for t in tabela:

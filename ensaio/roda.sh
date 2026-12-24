@@ -19,6 +19,8 @@ echo "nao perturbe (zen_mode) = $($A shell settings get global zen_mode | tr -d 
 sleep 90
 
 for c in 1 2 3 4 5; do
+  # Os 70 s entre avisos valem tambem na virada de um caso para o outro (fora do "descanso" de 60 s).
+  [ $c = 1 ] || sleep 70
   echo; echo "######## caso $c"
   $A uninstall $P.test > /dev/null 2>&1; $A uninstall $P > /dev/null 2>&1
   $A install apk/app.apk | tail -1
