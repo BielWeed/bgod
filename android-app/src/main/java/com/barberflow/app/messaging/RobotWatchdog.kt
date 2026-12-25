@@ -69,7 +69,10 @@ internal object RobotWatchdog {
             flags or PendingIntent.FLAG_IMMUTABLE,
         )
 
-    /** Alarme e carimbo mudam juntos: sem isto, [ensureArmed] poderia repor uma hora velha por cima da que a rodada acabou de marcar. */
+    /**
+     * Alarme e carimbo mudam juntos: sem isto, [ensureArmed] poderia repor uma hora velha por cima da que a rodada acabou de
+     * marcar, ou deixar um alarme para trás de um [cancel] simultâneo. Ninguém pega outra trava com esta na mão.
+     */
     private val alarmLock = Any()
 
     /** Marca o próximo alarme para daqui a ~10 minutos, substituindo qualquer um que já existisse (nunca ficam dois). */
@@ -77,10 +80,11 @@ internal object RobotWatchdog {
         val app = context.applicationContext
         try {
             val alarms = app.getSystemService(AlarmManager::class.java) ?: return
-            val pending = pendingIntent(app, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
             synchronized(alarmLock) {
-                alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + INTERVAL_MS, pending)
-                RobotWatchState(app).nextTickAt = System.currentTimeMillis() + INTERVAL_MS
+                val pending = pendingIntent(app, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
+                val elapsed = SystemClock.elapsedRealtime() + INTERVAL_MS
+                alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, elapsed, pending)
+                RobotWatchState(app).recordNextTick(at = System.currentTimeMillis() + INTERVAL_MS, elapsed = elapsed)
             }
         } catch (error: Exception) {
             Log.w(TAG, "não consegui armar o vigia: ${error.javaClass.simpleName}")
@@ -96,20 +100,26 @@ internal object RobotWatchdog {
     fun ensureArmed(context: Context) {
         val app = context.applicationContext
         try {
-            if (!MessagingSettings(app).operationalEnabled) return
             synchronized(alarmLock) {
+                if (!MessagingSettings(app).operationalEnabled) return
                 val now = System.currentTimeMillis()
-                val next = RobotWatchState(app).nextTickAt
+                val elapsedNow = SystemClock.elapsedRealtime()
+                val state = RobotWatchState(app)
+                val next = state.nextTickAt
+                val planned = state.nextTickElapsed
                 // Carimbo zerado (alarme já disparou ou nunca foi gravado), atrasado há muito (alarme perdido) OU marcado
                 // para muito longe no futuro (relógio andou para trás): esperar o relógio alcançar deixaria o robô sem vigia.
-                if (next <= 0L || now > next + INTERVAL_MS || next - now > MAX_AHEAD_MS) {
+                // Sem a contagem desde que o celular ligou, ou com a de antes de ele reiniciar, também.
+                if (next <= 0L || now > next + INTERVAL_MS || next - now > MAX_AHEAD_MS ||
+                    planned <= 0L || planned > elapsedNow + INTERVAL_MS
+                ) {
                     arm(app)
                     return
                 }
                 val alarms = app.getSystemService(AlarmManager::class.java) ?: return
                 val pending = pendingIntent(app, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
-                val delay = if (next > now) (next - now).coerceAtMost(INTERVAL_MS) else LATE_TICK_DELAY_MS
-                alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delay, pending)
+                val trigger = if (planned > elapsedNow) planned else elapsedNow + LATE_TICK_DELAY_MS
+                alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, trigger, pending)
             }
         } catch (error: Exception) {
             Log.w(TAG, "não consegui conferir o vigia: ${error.javaClass.simpleName}")
@@ -119,12 +129,14 @@ internal object RobotWatchdog {
     fun cancel(context: Context) {
         val app = context.applicationContext
         try {
-            val pending = pendingIntent(app, PendingIntent.FLAG_NO_CREATE)
-            if (pending != null) {
-                app.getSystemService(AlarmManager::class.java)?.cancel(pending)
-                pending.cancel()
+            synchronized(alarmLock) {
+                val pending = pendingIntent(app, PendingIntent.FLAG_NO_CREATE)
+                if (pending != null) {
+                    app.getSystemService(AlarmManager::class.java)?.cancel(pending)
+                    pending.cancel()
+                }
+                RobotWatchState(app).nextTickAt = 0L
             }
-            RobotWatchState(app).nextTickAt = 0L
         } catch (error: Exception) {
             Log.w(TAG, "não consegui cancelar o vigia: ${error.javaClass.simpleName}")
         }
