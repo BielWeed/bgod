@@ -88,6 +88,16 @@ class UpdateAlarmRefusedTest {
         )
     }
 
+    @Test fun `alarm erased by a force stop is armed again when the app is opened in the new process`() {
+        UpdateBackgroundCheck.armAlarm(context)
+        // "Forçar parada" até o Android 14: o alarme some e o PendingIntent continua vivo. O app aberto depois é outro processo.
+        shadowOf(alarmManager).scheduledAlarms.clear()
+        UpdateBackgroundCheck.resetForTest()
+
+        UpdateBackgroundCheck.ensureAlarmArmed(context)
+        assertEquals("a checagem de versão nova volta", 1, shadowOf(alarmManager).scheduledAlarms.size)
+    }
+
     @Test fun `ensureAlarmArmed still does not duplicate an alarm that is really armed`() {
         UpdateBackgroundCheck.armAlarm(context)
         UpdateBackgroundCheck.ensureAlarmArmed(context)
