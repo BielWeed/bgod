@@ -37,16 +37,16 @@ def prepara():
 for v in range(1,VEZES+1):
     prepara(); antes=alarmes(f'vez {v} antes')
     if antes!={'vigia':1,'atualizacao':1}: diz(f'NAO VALE vez {v}: preparo sem os dois alarmes'); continue
-    if v%3==0: sh('input keyevent 3'); time.sleep(3); sh(f'am kill {P}'); modo='morte comum'
+    if v%3==0: sh('input keyevent 3'); time.sleep(3); sh(f'kill -9 $(pidof {P})'); modo='morte comum'
     else: sh(f'am force-stop {P}'); modo='fechado a forca'
-    time.sleep(1); alarmes(f'vez {v} logo depois ({modo})'); time.sleep(12)
+    time.sleep(1); alarmes(f'vez {v} logo depois ({modo})'); time.sleep(12); sem=alarmes(f'vez {v} 13 s depois, SEM abrir ({modo})')
     abre(); time.sleep(20); dep=alarmes(f'vez {v} depois de abrir ({modo})')
-    placar.append((modo,dep['vigia'],dep['atualizacao']))
+    placar.append((modo,dep['vigia'],dep['atualizacao'],sem['vigia']))
     if v==VEZES and modo!='morte comum':
         sh('settings put global auto_time 0'); agora=int(sh('date +%s'))+25*60
         sh(f'date @{agora}'); sh('input keyevent 3'); time.sleep(3); abre(); time.sleep(15); alarmes('25 min depois, voltando ao aplicativo')
 for modo in ('fechado a forca','morte comum'):
     x=[p for p in placar if p[0]==modo]
-    print(f'PLACAR {modo}: {len(x)} vezes; vigia de volta {sum(p[1]>0 for p in x)}; atualizacao de volta {sum(p[2]>0 for p in x)}',flush=True)
+    print(f'PLACAR {modo}: {len(x)} vezes; vigia de volta {sum(p[1]>0 for p in x)}; atualizacao de volta {sum(p[2]>0 for p in x)}; vigia de volta SEM abrir {sum(p[3]>0 for p in x)}',flush=True)
 print('QUEDAS',sh('logcat -b crash -d | grep -c "Process: '+P+'"'))
 if not prep or not placar: print('ERRADO: preparo'); sys.exit(1)

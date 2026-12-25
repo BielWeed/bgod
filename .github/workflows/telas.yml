@@ -4,11 +4,32 @@ on:
     branches: ['ensaio-telas-alarme*']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: telas-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  monta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: alarme-conserto
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - name: Aplicativo de teste com o conserto
+        run: |
+          # chave inventada na hora: so liga a checagem de versao no aplicativo de teste
+          export BARBER_FLOW_UPDATE_PUBLIC_KEY="$(openssl ecparam -name prime256v1 -genkey -noout | openssl ec -pubout -outform DER 2>/dev/null | base64 -w0)"
+          git rev-parse HEAD
+          cd android-app; chmod +x gradlew; ./gradlew --no-daemon assembleDebug -q
+          find . -name '*debug*.apk'; mkdir -p ../sai; cp "$(find . -name '*debug*.apk' | grep -v -i test | head -1)" ../sai/conserto.apk
+      - uses: actions/upload-artifact@v4
+        with: {name: conserto, path: sai, retention-days: 3}
   telas:
+    needs: monta
     name: ${{ matrix.cel.nome }}-${{ matrix.aba }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -32,8 +53,7 @@ jobs:
       - name: Aplicativo no ar e regra em dex
         run: |
           mkdir -p saida apk
-          gh release download v0.5.65 -R "$GITHUB_REPOSITORY" --dir apk -p '*.apk'
-          echo "07186b81937b6963266289223edb359a3baeafa74071e7bbd41327cc070ff225  apk/android-app-release.apk" | sha256sum -c
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n conserto -D apk
       - name: Celular simulado
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
@@ -49,7 +69,7 @@ jobs:
           sleep 20
           pgrep -f 'qemu-system|emulator.*-avd bf' > /dev/null || { cat saida/emulador.log; exit 1; }
       - name: Alarmes antes e depois de fechar a forca
-        run: timeout 1800 python3 alarme.py apk/android-app-release.apk 7 2>&1 | tee saida/passeio.log
+        run: timeout 1800 python3 alarme.py apk/conserto.apk 7 2>&1 | tee saida/passeio.log
         shell: bash -eo pipefail {0}
       - if: always()
         uses: actions/upload-artifact@v4
