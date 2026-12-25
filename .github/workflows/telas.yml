@@ -24,8 +24,9 @@ jobs:
           # chave inventada na hora: so liga a checagem de versao no aplicativo de teste
           export BARBER_FLOW_UPDATE_PUBLIC_KEY="$(openssl ecparam -name prime256v1 -genkey -noout | openssl ec -pubout -outform DER 2>/dev/null | base64 -w0)"
           git rev-parse HEAD
-          cd android-app; chmod +x gradlew; ./gradlew --no-daemon assembleDebug -q
-          find . -name '*debug*.apk'; mkdir -p ../sai; cp "$(find . -name '*debug*.apk' | grep -v -i test | head -1)" ../sai/conserto.apk
+          chmod +x gradlew scripts/*.sh; bash scripts/plugins-ci.sh
+          ./gradlew --no-daemon :android-app:assembleDebug -q --console=plain
+          mkdir -p sai; cp android-app/build/outputs/apk/debug/*.apk sai/; ls -l sai; test "$(ls sai/*.apk | wc -l)" = 1; mv sai/*.apk sai/conserto.apk
       - uses: actions/upload-artifact@v4
         with: {name: conserto, path: sai, retention-days: 3}
   telas:
