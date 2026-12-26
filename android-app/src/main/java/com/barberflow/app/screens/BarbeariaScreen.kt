@@ -343,6 +343,7 @@ internal fun BarbeariaScreen(
     var lastSavedProName by rememberSaveable { mutableStateOf<String?>(null) }
     // O nome que ESTA tela mandou gravar: sobrevive ao giro para que, quando chegar do banco, o que a pessoa continuou digitando não se perca.
     var proNameBeingSaved by rememberSaveable { mutableStateOf<String?>(null) }
+    var proNameSaveFailureSeq by rememberSaveable { mutableIntStateOf(0) }
     var editProNameError by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDeactivateProId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDeactivateProCount by rememberSaveable { mutableIntStateOf(0) }
@@ -364,7 +365,10 @@ internal fun BarbeariaScreen(
 
     val rawSelectedProfessional = selectedProfessionalId?.let { id -> professionals.find { it.id == id } }
     // Um nome que esta tela está gravando não conta como alteração não salva. Só enquanto grava: se falhar com giro no meio, a marca sobra.
-    val effectiveSavedProName = proNameBeingSaved?.takeIf { host.busy } ?: lastSavedProName ?: rawSelectedProfessional?.name.orEmpty()
+    val effectiveSavedProName =
+        proNameBeingSaved?.takeIf { host.busy && executionFailureSeq == proNameSaveFailureSeq }
+            ?: lastSavedProName
+            ?: rawSelectedProfessional?.name.orEmpty()
     val hasUnsavedProName = rawSelectedProfessional != null && editProName.trim() != effectiveSavedProName.trim()
     val hasUnsavedProDetail = rawSelectedProfessional != null && (hasUnsavedProName || hasUnsavedProSchedule)
 
@@ -594,6 +598,12 @@ internal fun BarbeariaScreen(
             }
         }
     }
+    LaunchedEffect(host.busy, proNameBeingSaved, proNameSaveFailureSeq, executionFailureSeq) {
+        if (proNameBeingSaved == null || host.busy) return@LaunchedEffect
+        if (executionFailureSeq != proNameSaveFailureSeq) {
+            proNameBeingSaved = null
+        }
+    }
     LaunchedEffect(host.busy, savingNewProId, savingNewProFailureSeq, executionFailureSeq) {
         if (savingNewProId == null || host.busy) return@LaunchedEffect
         if (executionFailureSeq < savingNewProFailureSeq) {
@@ -735,7 +745,7 @@ internal fun BarbeariaScreen(
     fun requestCloseProfessionalDetail() {
         // Permite sair/perguntar descarte durante gravação do nome (proNameBeingSaved),
         // mas bloqueia durante outras ações busy para não engolir confirmações NeedsConfirmation.
-        if (host.busy && proNameBeingSaved == null) return
+        if (host.busy && (proNameBeingSaved == null || executionFailureSeq != proNameSaveFailureSeq)) return
         if (hasUnsavedProDetail) {
             confirmDiscardProDetail = true
         } else {
@@ -798,6 +808,7 @@ internal fun BarbeariaScreen(
                 if (error == null) {
                     val targetId = selectedProfessional.id
                     proNameBeingSaved = trimmed
+                    proNameSaveFailureSeq = executionState?.failureSeq ?: 0
                     host.execute {
                         try {
                             // Sobrevive ao giro enquanto grava; na tela recriada, proNameBeingSaved preserva o que foi digitado depois.
