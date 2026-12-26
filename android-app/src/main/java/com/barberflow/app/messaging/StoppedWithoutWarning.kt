@@ -3,6 +3,7 @@ package com.barberflow.app.messaging
 import android.content.Context
 import android.provider.Settings
 import android.util.Log
+import com.barberflow.app.BuildConfig
 import com.barberflow.app.update.UpdateNotification
 
 /**
@@ -22,6 +23,9 @@ internal object StoppedWithoutWarning {
             -1
         }
     }
+
+    // Só em memória: reinstalar a mesma versão mata o processo e limpa a marca, evitando falso negativo em packageReplaced.
+    @Volatile private var handledUpdateVersionCode: Int? = null
 
     /**
      * Chamado uma vez por processo, em `Application.onCreate`. Nunca lança.
@@ -45,7 +49,11 @@ internal object StoppedWithoutWarning {
             state.lastBootCount = bootCount
             // Celular reiniciado (mesmo que o aviso de boot nunca tenha chegado, como em alguns MIUI e Samsung) ou app
             // atualizado (idem): a bandeja foi esvaziada pelo Android, então o "já avisei" gravado antes não vale mais.
-            if (rebooted || updated) RobotAlerts(app).forgetAfterReboot()
+            if (rebooted || updated) {
+                RobotAlerts(app).forgetAfterReboot()
+                if (rebooted) state.lastBootAlertCleared = bootCount
+                if (updated) handledUpdateVersionCode = versionCode
+            }
             // Na troca de versão o Android apaga as notificações do pacote; em simples reinício não repetimos aviso já dispensado.
             if (updated) UpdateNotification.forgetPendingAfterPackageReplaced(app, versionCode)
             if (!wasConnected) return
@@ -56,6 +64,37 @@ internal object StoppedWithoutWarning {
             if (settings.operationalEnabled && !settings.paused) state.recordStoppedWithoutWarning(now, keepAliveOn)
         } catch (error: Exception) {
             Log.w("StoppedWithoutWarning", "contador falhou: ${error.javaClass.simpleName}")
+        }
+    }
+
+    // Informa se este boot ou esta troca de versão já esqueceu o alerta anterior da bandeja.
+    internal fun hasHandledTrayClear(
+        context: Context,
+        packageReplaced: Boolean,
+        versionCode: Int = BuildConfig.VERSION_CODE,
+    ): Boolean {
+        val app = context.applicationContext
+        val state = RobotWatchState(app)
+        return if (packageReplaced) {
+            handledUpdateVersionCode == versionCode && state.lastVersionCode == versionCode
+        } else {
+            val bootCount = bootCountProvider(app)
+            bootCount >= 0 && state.lastBootCount == bootCount && state.lastBootAlertCleared == bootCount
+        }
+    }
+
+    internal fun markTrayCleared(
+        context: Context,
+        packageReplaced: Boolean,
+        versionCode: Int = BuildConfig.VERSION_CODE,
+    ) {
+        val app = context.applicationContext
+        val state = RobotWatchState(app)
+        if (packageReplaced) {
+            handledUpdateVersionCode = versionCode
+        } else {
+            val bootCount = bootCountProvider(app)
+            if (bootCount >= 0) state.lastBootAlertCleared = bootCount
         }
     }
 

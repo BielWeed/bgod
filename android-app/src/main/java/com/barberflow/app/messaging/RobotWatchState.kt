@@ -71,6 +71,11 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
         get() = preferences.getInt(KEY_BOOT_COUNT, -1)
         set(value) = preferences.edit().putInt(KEY_BOOT_COUNT, value).apply()
 
+    // Último BOOT_COUNT em que o alerta anterior da bandeja já foi esquecido (evita apagar alerta novo no broadcast atrasado).
+    var lastBootAlertCleared: Int
+        get() = preferences.getInt(KEY_BOOT_ALERT_CLEARED, -1)
+        set(value) = preferences.edit().putInt(KEY_BOOT_ALERT_CLEARED, value).apply()
+
     val stoppedWithoutWarning: StoppedWithoutWarningCounts
         get() = StoppedWithoutWarningCounts(
             total = preferences.getInt(KEY_STOPPED_TOTAL, 0),
@@ -376,6 +381,7 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
         const val KEY_LAST_SOUND_AT = "alert_last_sound_at"
         const val KEY_VERSION_CODE = "last_version_code"
         const val KEY_BOOT_COUNT = "last_boot_count"
+        const val KEY_BOOT_ALERT_CLEARED = "last_boot_alert_cleared"
         const val KEY_STOPPED_TOTAL = "parada_sem_aviso"
         const val KEY_STOPPED_WITH_FGS = "parada_sem_aviso_com_modo_ligado"
         const val KEY_STOPPED_WITHOUT_FGS = "parada_sem_aviso_sem_modo_ligado"

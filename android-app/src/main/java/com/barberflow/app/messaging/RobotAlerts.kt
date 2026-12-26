@@ -125,7 +125,7 @@ internal class RobotAlerts(
     fun clear() = synchronized(LOCK) { clearLocked() }
 
     /** Tira só a pausa da hora. O sinal de "a pausa da hora acabou" nunca pode apagar um aviso de OUTRO tipo (Gemini 1 e 2). */
-    private fun clearHourlyPauseOnly() = synchronized(LOCK) {
+    internal fun clearHourlyPauseOnly() = synchronized(LOCK) {
         if (state.activeAlertKind == RobotAlertKind.PAUSA_HORA.name) clearLocked()
     }
 

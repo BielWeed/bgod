@@ -371,11 +371,31 @@ class OperationalMessageProcessor(
                     effectiveOwnClockMark(loadedBinding.automationSince, currentTime),
                     outboxOwnCutoff,
                 )
-                val hasNewOwnerSpeech = eventsAndCarried.any { event ->
+                val newOwnerSpeech = eventsAndCarried.filter { event ->
                     event.own &&
                         event.timestamp > ownerSpeechCutoff &&
                         !isEventSeen(event.eventKey) &&
                         isHumanOwnSpeech(batch.identityHash, event)
+                }.distinctBy { it.eventKey }
+                // Só impede a retomada automática se houver fala humana própria cuja pausa ainda esteja vigente.
+                val hasNewOwnerSpeech = newOwnerSpeech.any { event ->
+                    currentTime - event.timestamp < PAUSE_AUTO_RESUME_MS
+                }
+                val bindingForResume = if (!hasNewOwnerSpeech && newOwnerSpeech.isNotEmpty()) {
+                    for (event in newOwnerSpeech) {
+                        dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
+                    }
+                    val maxOwnerSpeechAt = newOwnerSpeech.maxOf { it.timestamp }
+                    if (maxOwnerSpeechAt > loadedBinding.pausedAt &&
+                        maxOwnerSpeechAt <= currentTime &&
+                        currentTime - maxOwnerSpeechAt >= PAUSE_AUTO_RESUME_MS
+                    ) {
+                        loadedBinding.copy(pausedAt = maxOwnerSpeechAt).also { dao.saveMessagingBinding(it) }
+                    } else {
+                        loadedBinding
+                    }
+                } else {
+                    loadedBinding
                 }
                 // A volta cancela a fila: confirmação de horário que sobrou nela avisa o dono antes de sumir.
                 if (!hasNewOwnerSpeech) cancelAllPending()
@@ -383,7 +403,7 @@ class OperationalMessageProcessor(
                     ownerNotices += OwnerNotice.LeftWaiting(batch.identityHash, resetThrottle = true)
                     bindings.get(batch.identityHash)
                 } else {
-                    loadedBinding
+                    bindingForResume
                 }
             } else {
                 loadedBinding
@@ -1801,7 +1821,7 @@ class OperationalMessageProcessor(
         body
             .replace("\r\n", "\n")
             .replace("\r", "\n")
-            .filterNot { it == '*' || it == '_' || it == '~' || it == '`' || it == '\uFE0F' }
+            .filterNot { it == '*' || it == '_' || it == '~' || it == '`' || (isInvisibleChar(it) && it != '\u200D') }
             .split('\n')
             .joinToString("\n") { line -> line.replace(HORIZONTAL_SPACES, " ").trim() }
             .replace(REPEATED_BLANK_LINES, "\n\n")
