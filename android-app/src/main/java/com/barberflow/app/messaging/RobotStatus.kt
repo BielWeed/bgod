@@ -53,6 +53,17 @@ internal fun isWhatsAppBusinessInstalled(context: Context): Boolean = try {
 }
 
 /**
+ * Consulta se o acesso às notificações está liberado para este app.
+ * `true`/`false` = o sistema respondeu; `null` = falha do sistema/OEM (ex.: `SecurityException` ou `RuntimeException`),
+ * nunca tratar `null` como permissão concedida.
+ */
+internal fun hasNotificationListenerAccess(context: Context): Boolean? = try {
+    NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+} catch (_: RuntimeException) {
+    null
+}
+
+/**
  * O robô do WhatsApp está respondendo ou não? UMA resposta só, lida por Hoje e por Instalação, para as duas
  * telas nunca discordarem. O robô só está ativo quando TODOS os sinais estão a favor; basta um falhar para
  * a tela dizer "desligado".
@@ -235,7 +246,7 @@ suspend fun readRobotStatus(
     val alertsState = RobotAlerts.alertsState(context)
     RobotStatus(
         licensed = licensed,
-        notificationPermission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName),
+        notificationPermission = hasNotificationListenerAccess(context) == true,
         listenerConnected = settings.listenerConnected,
         operationalConsent = settings.operationalEnabled,
         paused = settings.paused,

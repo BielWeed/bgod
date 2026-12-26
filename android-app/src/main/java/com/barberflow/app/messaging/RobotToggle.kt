@@ -1,7 +1,6 @@
 package com.barberflow.app.messaging
 
 import android.content.Context
-import androidx.core.app.NotificationManagerCompat
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.instalacao.MotivoNaoPodeLigarRobo
 import com.barberflow.app.instalacao.motivoNaoPodeLigarRobo
@@ -36,7 +35,7 @@ internal fun desligarRobo(context: Context): ResultadoRobo {
 internal suspend fun ligarRobo(context: Context): ResultadoRobo {
     val settings = MessagingSettings(context)
     val activation = ActivationRuntime.get(context).also { it.initialize() }
-    val permission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+    val permission = hasNotificationListenerAccess(context) == true
     val licencaAtiva = activation.view().automationAllowed
     val whatsappBusinessInstalado = isWhatsAppBusinessInstalled(context)
     val androidSuportado = isAndroidSupportedForRobot()

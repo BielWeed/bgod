@@ -40,7 +40,7 @@ internal class BatteryReminder(
             ensureChannel()
             if (RobotAlerts.isChannelBlocked(context, CHANNEL_ID)) return@synchronized
             deliver(build())
-            prefs.edit().putLong(KEY_LAST_REMINDED_AT, current).apply()
+            prefs.edit().putLong(KEY_LAST_REMINDED_AT, current).commit()
         } catch (error: Exception) {
             Log.w(TAG, "lembrete de bateria não saiu: ${error.javaClass.simpleName}")
         }

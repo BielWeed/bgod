@@ -32,7 +32,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -48,6 +47,7 @@ import com.barberflow.app.instalacao.GuiaStepCard
 import com.barberflow.app.instalacao.visualStateOf
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.UNSUPPORTED_ANDROID_ROBOT_MESSAGE
+import com.barberflow.app.messaging.hasNotificationListenerAccess
 import com.barberflow.app.messaging.isAndroidSupportedForRobot
 import com.barberflow.app.messaging.isWhatsAppBusinessInstalled
 import com.barberflow.app.messaging.robotSdkIntProvider
@@ -403,7 +403,7 @@ internal suspend fun readOnboardingRuntimeStatus(
         val settings = MessagingSettings(context)
         OnboardingRuntimeStatus(
             activation = activation.view(),
-            permission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName),
+            permission = hasNotificationListenerAccess(context) == true,
             connected = settings.listenerConnected,
             operationalConsent = settings.operationalEnabled,
             paused = settings.paused,
