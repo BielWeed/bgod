@@ -1018,6 +1018,8 @@ object UpdateRuntime {
         val appContext = context.applicationContext ?: context
         lastAppContext = appContext
         var confirmToLaunch: Intent? = null
+        var confirmUpdate: VerifiedUpdate? = null
+        var confirmSessionId = -1
         var expiredAwaiting = false
         // Ordem das travas sempre scopeLock -> confirmLock (igual a abandonActiveSession e onSecondaryAction).
         synchronized(scopeLock) {
@@ -1027,6 +1029,8 @@ object UpdateRuntime {
                 isPanelResumed = true
                 if (awaiting != null && !awaitingExpired && pendingConfirmForResume && pendingConfirmIntent != null) {
                     confirmToLaunch = pendingConfirmIntent
+                    confirmUpdate = awaiting.update
+                    confirmSessionId = activeSessionId
                     pendingConfirmIntent = null
                     pendingConfirmForResume = false
                 }
@@ -1037,8 +1041,8 @@ object UpdateRuntime {
             }
         }
         if (expiredAwaiting) return
-        if (confirmToLaunch != null) {
-            launchStoredConfirmation(context, confirmToLaunch!!)
+        if (confirmToLaunch != null && confirmUpdate != null) {
+            launchStoredConfirmation(context, confirmToLaunch!!, confirmUpdate!!, confirmSessionId)
             return
         }
         // Processo recriado após mudar a permissão: o ON_RESUME pode chegar antes do startup hidratar o cache.
@@ -1129,7 +1133,7 @@ object UpdateRuntime {
                     intent
                 }
                 if (confirmToLaunch != null) {
-                    launchStoredConfirmation(context, confirmToLaunch)
+                    launchStoredConfirmation(context, confirmToLaunch, current.update, activeSessionId)
                 } else {
                     startUpdate(context, current.update)
                 }
@@ -1150,13 +1154,21 @@ object UpdateRuntime {
         }
     }
 
-    private fun launchStoredConfirmation(context: Context, confirmIntent: Intent) {
+    private fun launchStoredConfirmation(
+        context: Context,
+        confirmIntent: Intent,
+        expectedUpdate: VerifiedUpdate,
+        expectedSessionId: Int,
+    ) {
         val failure = UpdateInstaller.launchConfirmationIntent(context, confirmIntent)
         if (failure != null) {
-            val update = activeInstallUpdate
-                ?: (_state.value as? UpdateCheckState.AwaitingConfirmation)?.update
-            abandonActiveSession(context)
-            if (update != null) {
+            // Ordem scopeLock -> confirmLock preservada: abandonActiveSession adquire confirmLock dentro de scopeLock.
+            synchronized(scopeLock) {
+                if (isOperationRunningLocked()) return
+                val currentAwaiting = (_state.value as? UpdateCheckState.AwaitingConfirmation)?.update
+                if (currentAwaiting != expectedUpdate || activeSessionId != expectedSessionId) return
+                val update = activeInstallUpdate ?: currentAwaiting
+                abandonActiveSession(context)
                 enterInstallFailed(context, failure, update)
             }
         }

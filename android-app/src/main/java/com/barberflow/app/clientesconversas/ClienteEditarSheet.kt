@@ -80,6 +80,7 @@ import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.rememberFechamentoDaFolha
+import com.barberflow.app.ui.rememberOverlayMounted
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.updateScreenAfterSave
 import java.time.Instant
@@ -140,6 +141,7 @@ internal fun ClienteEditarSheet(
 ) {
     val ocupadoAgora by rememberUpdatedState(host.busy)
     val executionState = LocalOperationalExecutionState.current
+    val isOverlayActive = rememberOverlayMounted()
     val pendingNotificationNavigationNow by rememberUpdatedState(LocalPendingNotificationNavigation.current)
     val executionFailureSeq = executionState?.failureSeq ?: 0
     // O nome de quando a folha abriu: se o robô renomear o cliente enquanto a folha está aberta, salvar só o telefone não pode
@@ -234,11 +236,14 @@ internal fun ClienteEditarSheet(
         salvandoTelefone = telefoneLimpo
         salvandoSemMudanca = cliente != null && cliente.name == nomeLimpo && cliente.phone == telefoneLimpo
         host.execute {
-            runInsideOverlay(onError = {
-                salvandoAcao = null
-                salvandoAlvoId = null
-                erro = it
-            }) {
+            runInsideOverlay(
+                onError = {
+                    salvandoAcao = null
+                    salvandoAlvoId = null
+                    erro = it
+                },
+                isActive = isOverlayActive,
+            ) {
                 finishDespiteRotation {
                     db.withTransaction {
                         val existente = existenteId?.let { db.dao().client(it) }
@@ -254,7 +259,7 @@ internal fun ClienteEditarSheet(
                         )
                     }
                 }
-                updateScreenAfterSave {
+                updateScreenAfterSave(isActive = isOverlayActive) {
                     salvandoAcao = null
                     salvandoAlvoId = null
                     onFechar()
@@ -484,15 +489,18 @@ internal fun ClienteEditarSheet(
                 salvandoAcao = "remover"
                 salvandoAlvoId = cliente.id
                 host.execute {
-                    runInsideOverlay(onError = {
-                        salvandoAcao = null
-                        salvandoAlvoId = null
-                        erro = it
-                    }) {
+                    runInsideOverlay(
+                        onError = {
+                            salvandoAcao = null
+                            salvandoAlvoId = null
+                            erro = it
+                        },
+                        isActive = isOverlayActive,
+                    ) {
                         val agora = clientesNowEpochMs()
                         when (val r = finishDespiteRotation { acoes.removerCliente(cliente.id, agora) }) {
                             ResultadoRemocao.Removido -> {
-                                updateScreenAfterSave {
+                                updateScreenAfterSave(isActive = isOverlayActive) {
                                     salvandoAcao = null
                                     salvandoAlvoId = null
                                     onFechar()
@@ -501,7 +509,7 @@ internal fun ClienteEditarSheet(
                             }
                             is ResultadoRemocao.Recusado -> {
                                 val texto = textoRemocaoRecusada(r.motivo, zone, agora)
-                                val atualizou = updateScreenAfterSave {
+                                val atualizou = updateScreenAfterSave(isActive = isOverlayActive) {
                                     salvandoAcao = null
                                     salvandoAlvoId = null
                                     recusaAgora = texto

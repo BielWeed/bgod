@@ -92,7 +92,7 @@ private fun cleanConversationName(value: String): String =
 
 private fun isTechnicalConversationId(value: String): Boolean {
     if (!hasVisibleContent(value)) return true
-    return cleanConversationName(value).startsWith("wa:", ignoreCase = true)
+    return stripInvisibleChars(value, keepZwj = false).trim().startsWith("wa:", ignoreCase = true)
 }
 
 /** Nome do contato observado no WhatsApp (com fallback seguro caso o rótulo esteja vazio ou técnico). */
