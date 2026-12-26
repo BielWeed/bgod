@@ -305,6 +305,7 @@ internal fun OperationalApp(
     // Em texto (e não Uri) para sobreviver à rotação enquanto o diálogo de restaurar está aberto.
     var restoreUriText by rememberSaveable { mutableStateOf<String?>(null) }
     var appointmentActionsId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pickerInFlight by remember { mutableStateOf(false) }
     val executeInFlight = executionState.inFlight
     val compositionToken = remember { Any() }
     val currentShowFeedback by rememberUpdatedState(showFeedback)
@@ -327,6 +328,9 @@ internal fun OperationalApp(
                 Lifecycle.Event.ON_START -> {
                     hostStarted = true
                     attach()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    pickerInFlight = false
                 }
                 Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> {
                     hostStarted = false
@@ -380,8 +384,12 @@ internal fun OperationalApp(
     LaunchedEffect(executionState.claimedFailure) {
         if (feedback.isNotEmpty() && feedback == executionState.claimedFailure) clearFeedback()
     }
-    val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> restoreUriText = uri?.toString() }
+    val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        pickerInFlight = false
+        restoreUriText = uri?.toString()
+    }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        pickerInFlight = false
         if (uri != null) {
             val appContext = context.applicationContext ?: context
             if (!executeInFlight.compareAndSet(false, true)) {
@@ -700,21 +708,37 @@ internal fun OperationalApp(
     val copia = CopiaActions(
         restoreUri = restoreUriText?.let { android.net.Uri.parse(it) },
         onExport = {
-            try {
-                export.launch("barber-flow-dados.json")
-            } catch (_: ActivityNotFoundException) {
-                showFeedback(EXPORT_ERROR_MESSAGE, FeedbackKind.ERROR)
-            } catch (_: SecurityException) {
-                showFeedback(EXPORT_ERROR_MESSAGE, FeedbackKind.ERROR)
+            if (!pickerInFlight && !executeInFlight.get()) {
+                pickerInFlight = true
+                try {
+                    export.launch("barber-flow-dados.json")
+                } catch (_: ActivityNotFoundException) {
+                    pickerInFlight = false
+                    showFeedback(EXPORT_ERROR_MESSAGE, FeedbackKind.ERROR)
+                } catch (_: SecurityException) {
+                    pickerInFlight = false
+                    showFeedback(EXPORT_ERROR_MESSAGE, FeedbackKind.ERROR)
+                } catch (error: Throwable) {
+                    pickerInFlight = false
+                    throw error
+                }
             }
         },
         onPickBackup = {
-            try {
-                pickBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
-            } catch (_: ActivityNotFoundException) {
-                showFeedback(BackupValidationError.READ_FAILED.userMessage, FeedbackKind.ERROR)
-            } catch (_: SecurityException) {
-                showFeedback(BackupValidationError.READ_FAILED.userMessage, FeedbackKind.ERROR)
+            if (!pickerInFlight && !executeInFlight.get()) {
+                pickerInFlight = true
+                try {
+                    pickBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                } catch (_: ActivityNotFoundException) {
+                    pickerInFlight = false
+                    showFeedback(BackupValidationError.READ_FAILED.userMessage, FeedbackKind.ERROR)
+                } catch (_: SecurityException) {
+                    pickerInFlight = false
+                    showFeedback(BackupValidationError.READ_FAILED.userMessage, FeedbackKind.ERROR)
+                } catch (error: Throwable) {
+                    pickerInFlight = false
+                    throw error
+                }
             }
         },
         onRestoreDismiss = { restoreUriText = null },
@@ -988,39 +1012,41 @@ internal suspend fun exportBackupToUri(
 ): Boolean {
     val appContext = context.applicationContext ?: context
     val resolver = appContext.contentResolver
-    return withContext(Dispatchers.IO + NonCancellable) {
-        // Export to a temporary file in cacheDir first (streaming, without buffering the full backup in RAM)
-        // so a database read failure never truncates or deletes an existing backup chosen for replacement.
-        // Only after staging completes do we open the destination with "wt" and copy the file; only a
-        // destination already truncated is deleted if copying fails.
-        val cacheDir = appContext.cacheDir
-        if (!cacheDir.exists()) {
-            cacheDir.mkdirs()
-        }
-        purgeStaleExportTempFiles(cacheDir, nowMs = now())
-        val tempFile = File.createTempFile(EXPORT_TEMP_PREFIX, EXPORT_TEMP_SUFFIX, cacheDir)
-        var opened = false
-        try {
-            val summary = FileOutputStream(tempFile).use { stagedOutput ->
-                exportToStream(stagedOutput)
+    return finishDespiteRotation {
+        withContext(Dispatchers.IO + NonCancellable) {
+            // Export to a temporary file in cacheDir first (streaming, without buffering the full backup in RAM)
+            // so a database read failure never truncates or deletes an existing backup chosen for replacement.
+            // Only after staging completes do we open the destination with "wt" and copy the file; only a
+            // destination already truncated is deleted if copying fails.
+            val cacheDir = appContext.cacheDir
+            if (!cacheDir.exists()) {
+                cacheDir.mkdirs()
             }
-            val stream = openOutputStream(resolver, uri) ?: error("Destination unavailable")
-            opened = true
-            stream.use { destination ->
-                FileInputStream(tempFile).use { stagedInput ->
-                    stagedInput.copyTo(destination, bufferSize = EXPORT_COPY_BUFFER_BYTES)
+            purgeStaleExportTempFiles(cacheDir, nowMs = now())
+            val tempFile = File.createTempFile(EXPORT_TEMP_PREFIX, EXPORT_TEMP_SUFFIX, cacheDir)
+            var opened = false
+            try {
+                val summary = FileOutputStream(tempFile).use { stagedOutput ->
+                    exportToStream(stagedOutput)
                 }
-                destination.flush()
+                val stream = openOutputStream(resolver, uri) ?: error("Destination unavailable")
+                opened = true
+                stream.use { destination ->
+                    FileInputStream(tempFile).use { stagedInput ->
+                        stagedInput.copyTo(destination, bufferSize = EXPORT_COPY_BUFFER_BYTES)
+                    }
+                    destination.flush()
+                }
+                summary.supportsRestore
+            } catch (error: OutOfMemoryError) {
+                if (opened) runCatching { deleteDocument(resolver, uri) }
+                throw error
+            } catch (error: Exception) {
+                if (opened) runCatching { deleteDocument(resolver, uri) }
+                throw error
+            } finally {
+                runCatching { tempFile.delete() }
             }
-            summary.supportsRestore
-        } catch (error: OutOfMemoryError) {
-            if (opened) runCatching { deleteDocument(resolver, uri) }
-            throw error
-        } catch (error: Exception) {
-            if (opened) runCatching { deleteDocument(resolver, uri) }
-            throw error
-        } finally {
-            runCatching { tempFile.delete() }
         }
     }
 }

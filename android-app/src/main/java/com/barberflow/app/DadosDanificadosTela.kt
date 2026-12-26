@@ -22,6 +22,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BancoDanificado
 import com.barberflow.app.data.DanoNoBanco
@@ -56,6 +59,17 @@ internal fun DadosDanificadosTela(
     val ocupado = SaidaDoDano.emCurso
     val aviso = SaidaDoDano.falha?.takeIf { it.first == dano }?.second.orEmpty()
     var confirmar by rememberSaveable { mutableStateOf(false) }
+    var seletorAberto by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                seletorAberto = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     // A marca sai para ambos COMPLETE e PREFERENCES_CLEANUP_PENDING, mas só se ainda for a vista na escolha.
     fun sair(
         trabalho: suspend () -> RestoreCompletion,
@@ -72,10 +86,13 @@ internal fun DadosDanificadosTela(
                 try {
                     withContext(Dispatchers.IO) {
                         val resultado = trabalho()
-                        BancoDanificado.tirar(context, vista) {
+                        val retirada = BancoDanificado.tirar(context, vista) {
                             if (resultado == RestoreCompletion.PREFERENCES_CLEANUP_PENDING) {
                                 savePendingCleanupNotice(context, avisoPendente)
                             }
+                        }
+                        if (retirada == BancoDanificado.ResultadoAoTirar.FALHOU_AO_GRAVAR) {
+                            novaFalha = vista to falha(null)
                         }
                     }
                 } catch (cancelled: CancellationException) {
@@ -92,6 +109,7 @@ internal fun DadosDanificadosTela(
         }
     }
     val escolherCopia = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        seletorAberto = false
         if (uri != null) {
             sair(
                 trabalho = { restaurar(context, uri) },
@@ -133,12 +151,20 @@ internal fun DadosDanificadosTela(
             GuiaPrimaryStepButton(
                 label = "Restaurar uma cópia",
                 onClick = {
-                    try {
-                        escolherCopia.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
-                    } catch (_: ActivityNotFoundException) {
-                        SaidaDoDano.falha = dano to falhaAoRestaurar(null)
-                    } catch (_: SecurityException) {
-                        SaidaDoDano.falha = dano to falhaAoRestaurar(null)
+                    if (!seletorAberto && !SaidaDoDano.emCurso) {
+                        seletorAberto = true
+                        try {
+                            escolherCopia.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                        } catch (_: ActivityNotFoundException) {
+                            seletorAberto = false
+                            SaidaDoDano.falha = dano to falhaAoRestaurar(null)
+                        } catch (_: SecurityException) {
+                            seletorAberto = false
+                            SaidaDoDano.falha = dano to falhaAoRestaurar(null)
+                        } catch (erro: Throwable) {
+                            seletorAberto = false
+                            throw erro
+                        }
                     }
                 },
                 enabled = !ocupado,
@@ -156,14 +182,17 @@ internal fun DadosDanificadosTela(
             title = { Text("Começar do zero?") },
             text = { Text("A agenda, os clientes e os serviços começam vazios. O arquivo danificado continua guardado.") },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmar = false
-                    sair(
-                        trabalho = { zerar(context) },
-                        avisoPendente = ERASE_PREFERENCES_CLEANUP_NOTICE,
-                        falha = { "Não deu para começar do zero. Tente de novo." },
-                    )
-                }) { Text("Sim, começar do zero") }
+                TextButton(
+                    enabled = !ocupado,
+                    onClick = {
+                        confirmar = false
+                        sair(
+                            trabalho = { zerar(context) },
+                            avisoPendente = ERASE_PREFERENCES_CLEANUP_NOTICE,
+                            falha = { "Não deu para começar do zero. Tente de novo." },
+                        )
+                    },
+                ) { Text("Sim, começar do zero") }
             },
             dismissButton = { TextButton(onClick = { confirmar = false }) { Text("Voltar") } },
         )

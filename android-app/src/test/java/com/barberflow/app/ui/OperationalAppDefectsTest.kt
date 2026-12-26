@@ -1,11 +1,18 @@
 package com.barberflow.app.ui
 
 import android.content.ActivityNotFoundException
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.content.res.AssetFileDescriptor
+import android.database.Cursor
+import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -29,13 +36,21 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.BackupValidationError
 import com.barberflow.app.EXPORT_ERROR_MESSAGE
+import com.barberflow.app.LocalDataTransfer
 import com.barberflow.app.OperationalApp
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.exportBackupToUri
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.theme.BarberTheme
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch as launchCoroutine
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -46,10 +61,47 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import java.io.File
+import java.io.FileOutputStream
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+class BlockingExportProvider : ContentProvider() {
+    override fun onCreate(): Boolean = true
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? = null
+    override fun getType(uri: Uri): String? = "application/json"
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int =
+        if (targetFile?.delete() == true) 1 else 0
+
+    override fun openAssetFile(uri: Uri, mode: String): AssetFileDescriptor? {
+        openStarted?.countDown()
+        allowFinish?.await(10, TimeUnit.SECONDS)
+        val file = targetFile ?: return null
+        val pfd = ParcelFileDescriptor.open(
+            file,
+            ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE or ParcelFileDescriptor.MODE_WRITE_ONLY,
+        )
+        return AssetFileDescriptor(pfd, 0L, AssetFileDescriptor.UNKNOWN_LENGTH)
+    }
+
+    companion object {
+        const val AUTHORITY = "com.barberflow.app.test.export"
+        @Volatile var targetFile: File? = null
+        @Volatile var openStarted: CountDownLatch? = null
+        @Volatile var allowFinish: CountDownLatch? = null
+
+        fun reset() {
+            targetFile = null
+            openStarted = null
+            allowFinish = null
+        }
+    }
+}
 
 class OperationalAppDefectsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -598,5 +650,146 @@ class OperationalAppDefectsTest {
         } finally {
             allowCommit.countDown()
         }
+    }
+
+    @Test(timeout = 30_000)
+    fun `exportBackupToUri returns supportsRestore value including false even when caller coroutine is cancelled`() = runBlocking {
+        withTimeout(15_000) {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            for (expectedSupportsRestore in listOf(true, false)) {
+                val outFile = File(context.cacheDir, "export-limit-$expectedSupportsRestore-${System.nanoTime()}.json")
+                val uri = Uri.fromFile(outFile)
+                val exportStarted = CompletableDeferred<Unit>()
+                val allowFinish = CompletableDeferred<Unit>()
+                var received: Boolean? = null
+                try {
+                    val job = launchCoroutine(Dispatchers.Default) {
+                        received = exportBackupToUri(
+                            context = context,
+                            db = db,
+                            uri = uri,
+                            exportToStream = { output ->
+                                output.write("{}".toByteArray(Charsets.UTF_8))
+                                exportStarted.complete(Unit)
+                                allowFinish.await()
+                                LocalDataTransfer.ExportSummary(
+                                    byteCount = 2L,
+                                    restorableRecordCount = if (expectedSupportsRestore) 1L else 60_001L,
+                                    supportsRestore = expectedSupportsRestore,
+                                )
+                            },
+                            openOutputStream = { _, _ -> FileOutputStream(outFile) },
+                        )
+                    }
+                    exportStarted.await()
+                    job.cancel()
+                    allowFinish.complete(Unit)
+                    job.join()
+                    assertEquals(expectedSupportsRestore, received)
+                } finally {
+                    outFile.delete()
+                }
+            }
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `rotating while exportBackupToUri runs preserves export success feedback on recreated screen`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        val outFile = File(context.cacheDir, "export-rotate-${System.nanoTime()}.json")
+        val targetUri = Uri.parse("content://${BlockingExportProvider.AUTHORITY}/backup.json")
+        val openStarted = CountDownLatch(1)
+        val allowFinish = CountDownLatch(1)
+        BlockingExportProvider.targetFile = outFile
+        BlockingExportProvider.openStarted = openStarted
+        BlockingExportProvider.allowFinish = allowFinish
+        Robolectric.setupContentProvider(BlockingExportProvider::class.java, BlockingExportProvider.AUTHORITY)
+        val registryOwner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry: ActivityResultRegistry = object : ActivityResultRegistry() {
+                @Suppress("UNCHECKED_CAST")
+                override fun <I, O> onLaunch(
+                    requestCode: Int,
+                    contract: ActivityResultContract<I, O>,
+                    input: I,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    dispatchResult(requestCode, targetUri as O)
+                }
+            }
+        }
+        try {
+            val activity = launch {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+                    OperationalApp(
+                        db = db,
+                        initialState = AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.COPIA)),
+                    )
+                }
+            }
+            activity.shows("Fazer cópia agora", "Restaurar cópia")
+            activity.click("Fazer cópia agora")
+            assertTrue("esperava abertura do destino em IO", openStarted.await(10, TimeUnit.SECONDS))
+
+            val recreated = requireNotNull(controller).also { it.recreate() }
+            settle()
+            allowFinish.countDown()
+
+            recreated.get().shows("Dados exportados no arquivo escolhido.")
+            assertTrue(outFile.length() > 0L)
+        } finally {
+            allowFinish.countDown()
+            BlockingExportProvider.reset()
+            outFile.delete()
+        }
+    }
+
+    @Test
+    fun `document pickers ignore rapid double taps and release guard on resume and launcher result`() {
+        val launchCount = AtomicInteger(0)
+        var lastRequestCode = -1
+        val registry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: ActivityResultContract<I, O>,
+                input: I,
+                options: ActivityOptionsCompat?,
+            ) {
+                lastRequestCode = requestCode
+                launchCount.incrementAndGet()
+            }
+
+            fun finishWithNull() {
+                dispatchResult(lastRequestCode, null as Any?)
+            }
+        }
+        val registryOwner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry: ActivityResultRegistry = registry
+        }
+        val activity = launch {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+                OperationalApp(
+                    db = db,
+                    initialState = AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.COPIA)),
+                )
+            }
+        }
+        activity.shows("Fazer cópia agora", "Restaurar cópia")
+
+        activity.click("Fazer cópia agora")
+        activity.click("Fazer cópia agora")
+        activity.click("Restaurar cópia")
+        assertEquals("enquanto o seletor estiver aberto, novos toques nao podem abrir outro", 1, launchCount.get())
+
+        requireNotNull(controller).pause()
+        requireNotNull(controller).resume()
+        settle()
+        activity.click("Restaurar cópia")
+        assertEquals("ON_RESUME precisa destravar caso nenhum resultado chegue", 2, launchCount.get())
+
+        registry.finishWithNull()
+        settle()
+        activity.click("Fazer cópia agora")
+        assertEquals("resposta do seletor tambem precisa destravar", 3, launchCount.get())
     }
 }

@@ -165,13 +165,25 @@ class DanoNoBancoBordasTest {
         val disco = BrokenDisk(marca)
         disco.breakIt()
 
-        BancoDanificado.tirar(context, vista)
+        assertEquals(BancoDanificado.ResultadoAoTirar.FALHOU_AO_GRAVAR, BancoDanificado.tirar(context, vista))
         assertEquals("sem gravar, a tela continua", vista, BancoDanificado.observar(context).value)
 
         disco.heal()
-        BancoDanificado.tirar(context, vista)
+        assertEquals(BancoDanificado.ResultadoAoTirar.TIROU, BancoDanificado.tirar(context, vista))
         assertNull("a segunda tentativa tem de valer", BancoDanificado.observar(context).value)
         assertNull(marca.getString("arquivo", null))
+    }
+
+    @Test fun `tirar com marca diferente devolve NAO_ERA_VISTA e preserva o dano novo`() {
+        semear()
+        estragarCabecalho()
+        assertTrue(consultar(abrir()).getOrThrow().isEmpty())
+        val atual = requireNotNull(BancoDanificado.observar(context).value)
+        val antiga = DanoNoBanco(atual.hora - 10_000L, "barber-flow.db.danificado-antigo")
+
+        assertEquals(BancoDanificado.ResultadoAoTirar.NAO_ERA_VISTA, BancoDanificado.tirar(context, antiga))
+        assertEquals(atual, BancoDanificado.observar(context).value)
+        assertEquals(atual.arquivo, marca.getString("arquivo", null))
     }
 
     @Test fun `terceira corrupcao mantem so os dois conjuntos mais novos`() {

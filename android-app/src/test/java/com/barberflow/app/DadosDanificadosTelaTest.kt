@@ -10,11 +10,17 @@ import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.setContent
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.core.app.ActivityOptionsCompat
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.node.RootForTest
@@ -29,6 +35,7 @@ import com.barberflow.app.data.BancoDanificado
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.initializeStoreTimezoneIfEmpty
+import com.barberflow.app.messaging.BrokenDisk
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.theme.BarberTheme
@@ -57,6 +64,7 @@ import java.io.File
 import java.time.Duration
 import java.time.ZoneId
 import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 class DadosDanificadosTestActivity : ComponentActivity() {
@@ -561,5 +569,158 @@ class DadosDanificadosTelaTest {
         montar { OperationalApp(db) }.mostra("Hoje")
         assentar()
         assertFalse("não deve avisar quando o dano novo impediu a saída", textos().any { it.contains(ERASE_PREFERENCES_CLEANUP_NOTICE) })
+    }
+
+    @Test fun `duplo toque em restaurar abre um seletor so e destrava em ON_RESUME e no retorno`() {
+        semear()
+        estragarCabecalho()
+        val db = abrir()
+        clientes(db)
+        val aberturas = AtomicInteger(0)
+        var ultimoPedido = -1
+        val registry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: ActivityResultContract<I, O>,
+                input: I,
+                options: ActivityOptionsCompat?,
+            ) {
+                ultimoPedido = requestCode
+                aberturas.incrementAndGet()
+            }
+
+            fun responderNulo() {
+                dispatchResult(ultimoPedido, null as Any?)
+            }
+        }
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry: ActivityResultRegistry = registry
+        }
+        val tela = montar {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                val dano by remember { BancoDanificado.observar(context) }.collectAsState()
+                dano?.let { DadosDanificadosTela(db, it) }
+            }
+        }
+
+        tela.tocar("Restaurar uma cópia")
+        tela.tocar("Restaurar uma cópia")
+        assertEquals("segundo toque rapido nao pode abrir outro seletor", 1, aberturas.get())
+
+        requireNotNull(controller).pause()
+        requireNotNull(controller).resume()
+        assentar()
+        tela.tocar("Restaurar uma cópia")
+        assertEquals("ON_RESUME destrava caso o Android nao devolva resultado", 2, aberturas.get())
+
+        registry.responderNulo()
+        assentar()
+        tela.tocar("Restaurar uma cópia")
+        assertEquals("resposta do seletor destrava para nova tentativa", 3, aberturas.get())
+    }
+
+    @Test fun `botao de confirmar comecar do zero fica desabilitado quando uma restauracao entra em curso`() {
+        semear()
+        estragarCabecalho()
+        val db = abrir()
+        clientes(db)
+        val solta = CompletableDeferred<Unit>()
+        var ultimoPedido = -1
+        val registry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: ActivityResultContract<I, O>,
+                input: I,
+                options: ActivityOptionsCompat?,
+            ) {
+                ultimoPedido = requestCode
+            }
+
+            fun responderUri(uri: Uri) {
+                dispatchResult(ultimoPedido, uri)
+            }
+        }
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry: ActivityResultRegistry = registry
+        }
+        val tela = montar {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                val dano by remember { BancoDanificado.observar(context) }.collectAsState()
+                dano?.let {
+                    DadosDanificadosTela(
+                        db,
+                        it,
+                        restaurar = { _, _ -> solta.await(); RestoreCompletion.COMPLETE },
+                    )
+                }
+            }
+        }
+
+        tela.tocar("Restaurar uma cópia")
+        requireNotNull(controller).pause()
+        requireNotNull(controller).resume()
+        assentar()
+
+        tela.tocar("Começar do zero")
+        tela.mostra("Começar do zero?")
+        registry.responderUri(Uri.parse("content://teste/atrasado.json"))
+        assentar()
+
+        try {
+            esperar({ "Sim, começar do zero precisa ficar desabilitado enquanto ocupado" }) {
+                desligado("Sim, começar do zero")
+            }
+        } finally {
+            solta.complete(Unit)
+        }
+        esperar({ "a marca não saiu" }) { !marca.contains("arquivo") }
+    }
+
+    @Test fun `falha ao limpar marca no disco ao comecar do zero mostra erro e permite tentar de novo`() {
+        semear()
+        estragarCabecalho()
+        val db = abrir()
+        clientes(db)
+        val disco = BrokenDisk(marca)
+        val tela = telaComSaidas(db, zerar = { RestoreCompletion.COMPLETE })
+
+        disco.breakIt()
+        try {
+            tela.tocar("Começar do zero")
+            tela.tocar("Sim, começar do zero")
+            tela.mostra("Não deu para começar do zero. Tente de novo.")
+            assertTrue("marca continua no disco", marca.contains("arquivo"))
+            assertFalse(desligado("Começar do zero"))
+            assertFalse(desligado("Restaurar uma cópia"))
+        } finally {
+            disco.heal()
+        }
+
+        tela.tocar("Começar do zero")
+        tela.tocar("Sim, começar do zero")
+        esperar({ "segunda tentativa precisa tirar a marca" }) { !marca.contains("arquivo") }
+    }
+
+    @Test fun `falha ao limpar marca no disco ao restaurar mostra erro e permite tentar de novo`() {
+        semear()
+        estragarCabecalho()
+        val db = abrir()
+        clientes(db)
+        val disco = BrokenDisk(marca)
+        val tela = telaComSaidas(db, restaurar = { RestoreCompletion.COMPLETE })
+
+        disco.breakIt()
+        try {
+            tela.escolherArquivo(ByteArray(1))
+            tela.mostra("Não deu para restaurar essa cópia. Tente de novo ou escolha outra.")
+            assertTrue("marca continua no disco", marca.contains("arquivo"))
+            assertFalse(desligado("Restaurar uma cópia"))
+            assertFalse(desligado("Começar do zero"))
+        } finally {
+            disco.heal()
+        }
+
+        tela.escolherArquivo(ByteArray(1))
+        esperar({ "segunda tentativa precisa tirar a marca" }) { !marca.contains("arquivo") }
     }
 }
