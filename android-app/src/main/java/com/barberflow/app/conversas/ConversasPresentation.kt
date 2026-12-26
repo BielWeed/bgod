@@ -3,6 +3,8 @@ package com.barberflow.app.conversas
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.messaging.UNSUPPORTED_ANDROID_ROBOT_MESSAGE
+import com.barberflow.app.messaging.hasVisibleContent
+import com.barberflow.app.messaging.stripInvisibleChars
 
 internal const val BLOCK_CONFIRMATION_MESSAGE =
     "O robô não vai mais responder essa pessoa. Você pode desbloquear depois."
@@ -79,24 +81,24 @@ internal fun robotHeaderStatus(
 
 /** Nome legível exibido no cartão, garantindo que nenhum código técnico (`wa:...`) vaze para a tela. */
 internal fun safeConversationName(conversation: MessagingBindingEntity, client: ClientEntity?): String = when {
-    client != null && client.nameConfirmed && !isTechnicalConversationId(client.name) -> client.name.trim()
-    conversation.displayLabel.isNotBlank() && !isTechnicalConversationId(conversation.displayLabel) ->
-        conversation.displayLabel.trim()
-    client != null && client.name.isNotBlank() && !isTechnicalConversationId(client.name) -> client.name.trim()
+    client != null && client.nameConfirmed && !isTechnicalConversationId(client.name) -> cleanConversationName(client.name)
+    !isTechnicalConversationId(conversation.displayLabel) -> cleanConversationName(conversation.displayLabel)
+    client != null && !isTechnicalConversationId(client.name) -> cleanConversationName(client.name)
     else -> "Contato"
 }
 
+private fun cleanConversationName(value: String): String =
+    stripInvisibleChars(value, keepZwj = true).trim { it.isWhitespace() || it == '\u200D' }
+
 private fun isTechnicalConversationId(value: String): Boolean {
-    val trimmed = value.trim()
-    return trimmed.isEmpty() || trimmed.startsWith("wa:", ignoreCase = true)
+    if (!hasVisibleContent(value)) return true
+    return cleanConversationName(value).startsWith("wa:", ignoreCase = true)
 }
 
 /** Nome do contato observado no WhatsApp (com fallback seguro caso o rótulo esteja vazio ou técnico). */
 internal fun safeContactName(conversation: MessagingBindingEntity, client: ClientEntity?): String = when {
-    conversation.displayLabel.isNotBlank() && !isTechnicalConversationId(conversation.displayLabel) ->
-        conversation.displayLabel.trim()
-    client != null && client.name.isNotBlank() && !isTechnicalConversationId(client.name) ->
-        client.name.trim()
+    !isTechnicalConversationId(conversation.displayLabel) -> cleanConversationName(conversation.displayLabel)
+    client != null && !isTechnicalConversationId(client.name) -> cleanConversationName(client.name)
     else -> "Contato"
 }
 

@@ -25,7 +25,7 @@ private val PT_BR_LOCALE: Locale = Locale.forLanguageTag("pt-BR")
 internal fun extractFirstName(raw: String): String? {
     if (raw.any { it == '\n' || it == '\r' || it.code < 32 }) return null
     val cleaned = stripInvisibleChars(
-        normalizeUnicodeSpaces(Normalizer.normalize(raw, Normalizer.Form.NFC)),
+        normalizeUnicodeSpaces(Normalizer.normalize(raw, Normalizer.Form.NFC)).replace(CURLY_APOSTROPHES, "'"),
     )
         .trim()
         .replace(Regex("\\s+"), " ")

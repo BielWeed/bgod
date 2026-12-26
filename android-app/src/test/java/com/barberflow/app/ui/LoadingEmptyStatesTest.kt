@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -23,6 +24,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.LocalStoreZoneLoaded
+import com.barberflow.app.TeamSchedulePanel
 import com.barberflow.app.agenda.NovoAgendamentoScreen
 import com.barberflow.app.agenda.agendaNowEpochMs
 import com.barberflow.app.data.AppDatabase
@@ -366,6 +368,80 @@ class LoadingEmptyStatesTest {
         }
         assertTrue("sem escolha explícita, deve acompanhar Sáb, dia 26 em America/Manaus", isDayChipSelected("Sáb, dia 26"))
         activity.doesNotShow("Ir para hoje")
+    }
+
+    private fun LoadingEmptyStatesTestActivity.awaitDatePickerDay(dayOfMonth: Int, year: Int): SemanticsNode {
+        val dayRegex = Regex("(?<!\\d)$dayOfMonth(?!\\d)")
+        val yearText = year.toString()
+        fun find(): SemanticsNode? {
+            val dialogRoot = roots(this).lastOrNull() ?: return null
+            return dialogRoot.walk().firstOrNull { node ->
+                if (!node.config.contains(SemanticsProperties.Selected) || !node.config.contains(SemanticsActions.OnClick)) {
+                    return@firstOrNull false
+                }
+                val labels = node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } +
+                    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                labels.any { label -> yearText in label && dayRegex.containsMatchIn(label) }
+            }
+        }
+        var found = find()
+        var tries = 0
+        while (found == null && tries++ < 40) {
+            Thread.sleep(25)
+            settle()
+            found = find()
+        }
+        return found ?: error("dia $dayOfMonth/$year nao encontrado no DatePicker; textos: ${texts(this)}")
+    }
+
+    @Test
+    fun `team schedule preserves chosen next day across fallback Sao Paulo zone while storeZoneLoaded is false`() {
+        val rioBranco = ZoneId.of("America/Rio_Branco")
+        val saoPaulo = ZoneId.of("America/Sao_Paulo")
+        // 2026-12-27T03:30:00Z = 2026-12-26 22:30 em Rio Branco (UTC-5) e 2026-12-27 00:30 em Sao Paulo (UTC-3).
+        agendaNowEpochMs = { Instant.parse("2026-12-27T03:30:00Z").toEpochMilli() }
+        var currentZone by mutableStateOf(rioBranco)
+        var storeZoneLoaded by mutableStateOf(true)
+        val professional = ProfessionalEntity("p1", "Rafael", active = true)
+        val activity = launch {
+            CompositionLocalProvider(LocalStoreZoneLoaded provides storeZoneLoaded) {
+                Column {
+                    TeamSchedulePanel(
+                        db = db,
+                        professionals = listOf(professional),
+                        zone = currentZone,
+                        busy = false,
+                        execute = {},
+                        initialProfessionalId = professional.id,
+                    )
+                }
+            }
+        }
+
+        activity.shows("Horários de atendimento", "Folgas e bloqueios")
+        activity.click("Folgas e bloqueios")
+        activity.shows("Data: 26/12/2026")
+
+        activity.click("Data: 26/12/2026")
+        activity.shows("Selecione a data", "Selecionar")
+        val day27 = activity.awaitDatePickerDay(27, 2026)
+        assertTrue("dia 27 recusou o toque", day27.config[SemanticsActions.OnClick].action!!.invoke())
+        settle()
+        activity.click("Selecionar")
+        activity.shows("Data: 27/12/2026")
+
+        // Simula primeiro quadro apos giro: fallback Sao Paulo antes de bot_settings emitir.
+        updateState {
+            currentZone = saoPaulo
+            storeZoneLoaded = false
+        }
+        // Em seguida bot_settings emite America/Rio_Branco: "2026-12-27" escolhida pelo usuario deve ser preservada.
+        updateState {
+            currentZone = rioBranco
+            storeZoneLoaded = true
+        }
+        activity.shows("Data: 27/12/2026")
+        activity.doesNotShow("Data: 26/12/2026")
     }
 
     @Test

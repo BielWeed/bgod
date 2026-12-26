@@ -255,12 +255,15 @@ fun TeamSchedulePanel(
             }
         }
     }
+    val storeZoneLoaded = LocalStoreZoneLoaded.current
     val today = scheduleToday(zone, nowEpochMs)
     var dateValue by rememberSaveable { mutableStateOf(today.toString()) }
     // Enquanto o barbeiro não escolheu outra data, acompanha o "hoje" do fuso salvo
     // (inclusive na chegada do fuso do banco e na virada da meia-noite).
     var datePicked by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(zone, today) {
+    LaunchedEffect(zone, today, storeZoneLoaded) {
+        // Sem fuso salvo ainda, o fallback de São Paulo não pode apagar o dia escolhido perto da meia-noite.
+        if (!storeZoneLoaded) return@LaunchedEffect
         // A data escolhida chegou ou já passou: volta a acompanhar hoje.
         if (!LocalDate.parse(dateValue).isAfter(today)) datePicked = false
         if (!datePicked) {

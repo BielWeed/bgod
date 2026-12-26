@@ -76,6 +76,35 @@ class ConversasPresentationTest {
     }
 
     @Test
+    fun `invisible-only labels fall back to Contato and visible names are cleaned preserving internal ZWJ`() {
+        listOf("\u200B", "\uFEFF", "\u200D", "\u200Ewa:123", "wa:\u200B123").forEach { raw ->
+            val binding = MessagingBindingEntity("wa:abc", raw, "c1", paused = false, lastSeenAt = 100)
+            val invisibleClient = ClientEntity("c1", raw, "", nameConfirmed = true)
+            assertEquals("safeConversationName($raw)", "Contato", safeConversationName(binding, invisibleClient))
+            assertEquals("safeContactName($raw)", "Contato", safeContactName(binding, invisibleClient))
+        }
+
+        val fallbackClient = ClientEntity("c2", "Carlos", "", nameConfirmed = true)
+        val invisibleBinding = MessagingBindingEntity("wa:abc", "\u200B", "c2", paused = false, lastSeenAt = 100)
+        assertEquals("Carlos", safeContactName(invisibleBinding, fallbackClient))
+        assertEquals("Carlos", safeConversationName(invisibleBinding, fallbackClient))
+
+        val invisibleConfirmedClient = ClientEntity("c3", "\uFEFF", "", nameConfirmed = true)
+        val validLabelBinding = MessagingBindingEntity("wa:abc", "\u200EJoão Silva\u200F", "c3", paused = false, lastSeenAt = 100)
+        assertEquals("João Silva", safeConversationName(validLabelBinding, invisibleConfirmedClient))
+        assertEquals("João Silva", safeContactName(validLabelBinding, invisibleConfirmedClient))
+
+        val zwjEdgesBinding = MessagingBindingEntity("wa:abc", "\u200DBianca\u200D", null, paused = false, lastSeenAt = 100)
+        assertEquals("Bianca", safeConversationName(zwjEdgesBinding, null))
+        assertEquals("Bianca", safeContactName(zwjEdgesBinding, null))
+
+        val zwjEmoji = "\uD83D\uDC68\u200D\uD83D\uDD27"
+        val emojiBinding = MessagingBindingEntity("wa:abc", "\u200EJoão $zwjEmoji", null, paused = false, lastSeenAt = 100)
+        assertEquals("João $zwjEmoji", safeConversationName(emojiBinding, null))
+        assertEquals("João $zwjEmoji", safeContactName(emojiBinding, null))
+    }
+
+    @Test
     fun `checking state stays neutral before first status read`() {
         val header = robotHeaderStatus(
             consent = true,

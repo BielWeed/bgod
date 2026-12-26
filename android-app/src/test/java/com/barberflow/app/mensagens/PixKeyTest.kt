@@ -212,4 +212,36 @@ class PixKeyTest {
         listOf("+5534999991234", "+553432101234", "+351912345678", "+12025550123", "52998224725", "loja@barbearia.com", "")
             .forEach { assertFalse(it, mayBeMissing55(it)) }
     }
+
+    @Test
+    fun `invisible chars and unicode spaces are normalized while control chars remain refused`() {
+        assertEquals("+5534999991234", normalizePixKey("\u200E(34) 99999-1234"))
+        assertEquals("+5534999991234", normalizePixKey("(34)\u00A099999-1234"))
+        assertEquals("+5534999991234", normalizePixKey("(34)\u202F99999-1234"))
+        assertEquals("52998224725", normalizePixKey("529.982.247-25\u200B"))
+        assertEquals("loja@barbearia.com", normalizePixKey("loja@barbearia.com\u00A0"))
+
+        assertTrue(isLandlinePixKey("(34)\u00A03214-5678"))
+        assertNull(normalizePixKey("(34)\u00A03214-5678"))
+
+        assertFalse(isUnpayableSavedPhone("\u200E+55\u00A034\u00A099999-1234"))
+        assertTrue(isUnpayableSavedPhone("\u200E+55\u00A034\u00A03210-1234"))
+        assertTrue(isUnpayableSavedPhone("\u200E+55\u00A034\u00A09999-1234"))
+        assertTrue(isUnpayableSavedPhone("+5534999991234\t"))
+
+        assertTrue(mayBeMissing55("\u200E+34\u00A099999-1234"))
+        assertFalse(mayBeMissing55("\u200E+351\u00A0912345678"))
+        assertFalse(mayBeMissing55("\u200E+55\u00A034\u00A099999-1234"))
+
+        listOf(
+            "(34)\n99999-1234",
+            "(34)\r99999-1234",
+            "(34)\t99999-1234",
+            "\t(34) 99999-1234",
+            "loja@barbearia.com\r\n",
+        ).forEach { assertNull(it, normalizePixKey(it)) }
+
+        listOf("(34)\n3214-5678", "(34)\r3214-5678", "(34)\t3214-5678")
+            .forEach { assertFalse(it, isLandlinePixKey(it)) }
+    }
 }

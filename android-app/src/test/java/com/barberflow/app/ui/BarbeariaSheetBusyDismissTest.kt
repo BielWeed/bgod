@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.LocalOperationalExecutionState
@@ -35,6 +36,7 @@ import com.barberflow.app.screens.BarbeariaScreen
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.screens.barbeariaNowEpochMs
 import com.barberflow.app.screens.canDismissBarbeariaSheet
+import com.barberflow.app.ui.shell.BarbeariaSection
 import com.barberflow.app.ui.theme.BarberTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -700,5 +702,169 @@ class BarbeariaSheetBusyDismissTest {
         settle()
         assertEquals("com inFlight=true não deve chamar host.execute", 0, executed)
         activity.shows("Editar serviço", "Salvar serviço")
+    }
+
+    private fun BarbeariaSheetBusyTestActivity.setText(label: String, value: String) {
+        val node = roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { candidate ->
+            candidate.config.contains(SemanticsActions.SetText) &&
+                candidate.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label } }
+        } ?: error("nenhum campo '$label' na tela; textos: ${texts(this)}")
+        assertTrue("campo '$label' recusou o texto '$value'", node.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(value)))
+        settle()
+    }
+
+    private fun BarbeariaSheetBusyTestActivity.mainVerticalScrollValue(): Float =
+        roots(this).first().walk()
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)?.value?.invoke() }
+            .firstOrNull() ?: 0f
+
+    @Test
+    fun `BarbeariaScreen sectionRequest waits for host busy while saving service and scrolls after idle`() {
+        val services = (1..20).map { i ->
+            ServiceEntity("s$i", if (i == 1) "Corte" else "Serviço $i", 30, 3_500L, active = true)
+        }
+        runBlocking { services.forEach { db.dao().saveService(it) } }
+        var currentServices by mutableStateOf(services)
+        var busy by mutableStateOf(false)
+        var section by mutableStateOf(BarbeariaSection.SERVICOS)
+        var sectionRequest by mutableStateOf(0)
+        val startedSave = CompletableDeferred<Unit>()
+        val releaseSave = CompletableDeferred<Unit>()
+        val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val runExecute = operationalExecute(
+            scope = testScope,
+            onBusyChange = { busy = it },
+            onFeedback = { _, _ -> },
+        )
+        try {
+            val activity = launch {
+                BarbeariaScreen(
+                    db = db,
+                    data = sampleData().copy(services = currentServices),
+                    host = ScreenHost(
+                        busy = busy,
+                        execute = { block ->
+                            runExecute {
+                                startedSave.complete(Unit)
+                                releaseSave.await()
+                                val msg = block()
+                                Snapshot.withMutableSnapshot {
+                                    currentServices = currentServices.map {
+                                        if (it.id == "s1") it.copy(name = "Corte Tesoura") else it
+                                    }
+                                }
+                                msg
+                            }
+                        },
+                        navigate = {},
+                        onOpenAppointment = {},
+                    ),
+                    section = section,
+                    sectionRequest = sectionRequest,
+                )
+            }
+            activity.shows("Serviços", "Corte")
+            activity.click("Corte")
+            activity.shows("Editar serviço", "Salvar serviço")
+            activity.setText("Nome do serviço", "Corte Tesoura")
+            activity.click("Salvar serviço")
+            awaitCondition("gravação do serviço precisa iniciar") { startedSave.isCompleted && busy }
+
+            Snapshot.withMutableSnapshot {
+                section = BarbeariaSection.EQUIPE
+                sectionRequest = 1
+            }
+            settle()
+            val sheetDialog = ShadowDialog.getShownDialogs().lastOrNull { it.isShowing } as? ComponentDialog
+            assertNotNull("esperava folha de serviço aberta durante busy = true", sheetDialog)
+            repeat(5) { settle() }
+            assertTrue("folha de serviço não pode fechar enquanto busy = true", sheetDialog!!.isShowing)
+            activity.shows("Editar serviço", "Salvar serviço")
+            activity.doesNotShow("Sair sem salvar?")
+            assertEquals("rolagem para Equipe não pode ocorrer enquanto busy = true", 0f, activity.mainVerticalScrollValue(), 0.01f)
+
+            releaseSave.complete(Unit)
+            awaitCondition("gravação do serviço precisa terminar") { !busy }
+            awaitCondition("folha deve fechar após busy voltar a false") {
+                texts(activity).none { it == "Editar serviço" }
+            }
+            awaitCondition("rolagem para Equipe deve ocorrer após busy voltar a false") {
+                activity.mainVerticalScrollValue() > 0f
+            }
+            activity.doesNotShow("Editar serviço", "Salvar serviço", "Sair sem salvar?")
+        } finally {
+            releaseSave.complete(Unit)
+            testScope.cancel()
+        }
+    }
+
+    @Test
+    fun `BarbeariaScreen sectionRequest waits for host busy while saving professional name and closes after idle`() {
+        val professional = ProfessionalEntity("p1", "Rafael", active = true)
+        runBlocking { db.dao().saveProfessional(professional) }
+        var currentProfessionals by mutableStateOf(listOf(professional))
+        var busy by mutableStateOf(false)
+        var section by mutableStateOf(BarbeariaSection.SERVICOS)
+        var sectionRequest by mutableStateOf(0)
+        val startedSave = CompletableDeferred<Unit>()
+        val releaseSave = CompletableDeferred<Unit>()
+        val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val runExecute = operationalExecute(
+            scope = testScope,
+            onBusyChange = { busy = it },
+            onFeedback = { _, _ -> },
+        )
+        try {
+            val activity = launch {
+                BarbeariaScreen(
+                    db = db,
+                    data = sampleData().copy(professionals = currentProfessionals),
+                    host = ScreenHost(
+                        busy = busy,
+                        execute = { block ->
+                            runExecute {
+                                startedSave.complete(Unit)
+                                releaseSave.await()
+                                val msg = block()
+                                Snapshot.withMutableSnapshot {
+                                    currentProfessionals = listOf(professional.copy(name = "Rafael Silva"))
+                                }
+                                msg
+                            }
+                        },
+                        navigate = {},
+                        onOpenAppointment = {},
+                    ),
+                    section = section,
+                    sectionRequest = sectionRequest,
+                )
+            }
+            activity.shows("Serviços", "Equipe", "Rafael")
+            activity.click("Rafael")
+            activity.shows("Salvar nome")
+            activity.setText("Nome do profissional", "Rafael Silva")
+            activity.click("Salvar nome")
+            awaitCondition("gravação do nome precisa iniciar") { startedSave.isCompleted && busy }
+
+            Snapshot.withMutableSnapshot {
+                section = BarbeariaSection.EQUIPE
+                sectionRequest = 1
+            }
+            settle()
+            repeat(5) { settle() }
+            activity.shows("Salvar nome")
+            activity.doesNotShow("Serviços", "Sair sem salvar?")
+
+            releaseSave.complete(Unit)
+            awaitCondition("gravação do nome precisa terminar") { !busy }
+            awaitCondition("detalhe deve fechar após busy voltar a false") {
+                texts(activity).any { it == "Serviços" } && texts(activity).none { it == "Salvar nome" }
+            }
+            activity.shows("Serviços", "Equipe", "Rafael Silva")
+            activity.doesNotShow("Salvar nome", "Sair sem salvar?")
+        } finally {
+            releaseSave.complete(Unit)
+            testScope.cancel()
+        }
     }
 }

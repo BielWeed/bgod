@@ -150,6 +150,18 @@ class BotCommunicationPolishTest {
     }
 
     @Test
+    fun `extractFirstName normalizes curly apostrophes and keeps invalid apostrophe inputs null`() {
+        assertEquals("D'ávila", extractFirstName("D\u2019Ávila Silva"))
+        assertEquals("O'connor", extractFirstName("O\u2019Connor"))
+        assertEquals("D'avila", extractFirstName("D\u00B4Avila"))
+        assertEquals("D'avila", extractFirstName("D`Avila"))
+        assertEquals("Ana", extractFirstName("\u2018Ana\u2019 Paula"))
+
+        listOf("\u2019", "\u2018\u2019", "\u2019a\u2019", "\u00B4\u00B4", "`", "O\u2019Connor 9999", "wa:\u2019abc")
+            .forEach { assertNull(it, extractFirstName(it)) }
+    }
+
+    @Test
     fun `returning client is greeted and confirmed by first name in each style voice and not in middle menus`() = runBlocking {
         val expectedGreetingPrefix = mapOf(
             ConversationStyles.PADRAO to "*Olá, Carlos!*",

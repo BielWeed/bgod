@@ -1,5 +1,7 @@
 package com.barberflow.app.mensagens
 
+import com.barberflow.app.conversation.normalizeUnicodeSpaces
+import com.barberflow.app.messaging.stripInvisibleChars
 import java.util.Locale
 
 /*
@@ -31,10 +33,13 @@ private val AREA_CODES = (
         listOf(71, 73, 74, 75, 77, 79) + (81..89) + (91..99)
     ).map { it.toString() }.toSet()
 
+private fun cleanPixKeyInput(raw: String): String =
+    stripInvisibleChars(normalizeUnicodeSpaces(raw)).trim()
+
 /** Devolve a chave pronta para salvar, ou `null` quando inválida ou com mais de uma leitura possível. */
 internal fun normalizePixKey(raw: String): String? {
-    if (raw.any { it == '\n' || it == '\r' }) return null
-    val trimmed = raw.trim()
+    if (raw.any { it == '\n' || it == '\r' || it.code < 32 }) return null
+    val trimmed = cleanPixKeyInput(raw)
     if (trimmed.isEmpty() || trimmed.length > 77) return null
 
     if ('@' in trimmed) return if (EMAIL_REGEX.matches(trimmed)) trimmed.lowercase(Locale.ROOT) else null
@@ -86,7 +91,8 @@ private fun brazilianPhone(raw: String): String? {
 
 /** Telefone fixo: o Pix só aceita chave de CELULAR, então o cliente nunca conseguiria pagar para ele. Só serve para explicar a recusa. */
 internal fun isLandlinePixKey(raw: String): Boolean {
-    val (areaInParens, bareArea) = LANDLINE.matchEntire(raw.trim())?.destructured ?: return false
+    if (raw.any { it == '\n' || it == '\r' || it.code < 32 }) return false
+    val (areaInParens, bareArea) = LANDLINE.matchEntire(cleanPixKeyInput(raw))?.destructured ?: return false
     return areaInParens + bareArea in AREA_CODES
 }
 
@@ -94,15 +100,19 @@ internal fun isLandlinePixKey(raw: String): Boolean {
  * Chave de telefone daqui salva por versão antiga que hoje seria recusada: fixo, 8 números sem o 9, DDD que não existe.
  * Só olha o +55: um CPF antigo salvo com pontos continua valendo.
  */
-internal fun isUnpayableSavedPhone(key: String): Boolean =
-    isLandlinePixKey(key) || (key.trim().startsWith("+55") && normalizePixKey(key) == null)
+internal fun isUnpayableSavedPhone(key: String): Boolean {
+    val cleaned = cleanPixKeyInput(key)
+    return isLandlinePixKey(key) || (cleaned.startsWith("+55") && normalizePixKey(key) == null)
+}
 
 /**
  * "+34 99999-1234" salvo por versão antiga: quase sempre faltou o 55, e o dinheiro iria para um telefone da Espanha.
  * Pode ser mesmo de fora (Peru e Paraguai têm celular com a mesma cara), então só pede para conferir.
  */
-internal fun mayBeMissing55(key: String): Boolean =
-    key.trim().let { it.startsWith("+") && !it.startsWith("+55") && normalizePixKey(it) == null }
+internal fun mayBeMissing55(key: String): Boolean {
+    val cleaned = cleanPixKeyInput(key)
+    return cleaned.startsWith("+") && !cleaned.startsWith("+55") && normalizePixKey(key) == null
+}
 
 /** Pode ser certo (dono de fora), mas quase sempre é erro de digitação: a tela precisa dizer isso ANTES de salvar. */
 internal fun isForeignPhoneKey(key: String): Boolean = key.startsWith("+") && !key.startsWith("+55")

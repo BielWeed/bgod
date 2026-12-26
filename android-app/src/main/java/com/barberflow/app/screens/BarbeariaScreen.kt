@@ -391,10 +391,11 @@ internal fun BarbeariaScreen(
     val hasUnsavedForSectionRequest = hasUnsavedProDetail || hasUnsavedServiceChanges || hasUnsavedNewProChanges
     val clearForSectionRequest = sectionRequest > handledSectionRequest &&
         !waitingLoadedForSectionRequest &&
+        !host.busy &&
         !hasUnsavedForSectionRequest
 
-    LaunchedEffect(sectionRequest, data.professionalsLoaded, data.servicesLoaded, waitingLoadedForSectionRequest) {
-        if (sectionRequest > handledSectionRequest && !waitingLoadedForSectionRequest) {
+    LaunchedEffect(sectionRequest, data.professionalsLoaded, data.servicesLoaded, waitingLoadedForSectionRequest, host.busy) {
+        if (sectionRequest > handledSectionRequest && !waitingLoadedForSectionRequest && !host.busy) {
             when {
                 hasUnsavedProDetail -> {
                     handledSectionRequest = sectionRequest
