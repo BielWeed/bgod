@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -161,6 +162,7 @@ internal fun OperationsHistoryPanel(
 ) {
     val scope = rememberCoroutineScope()
     val isOverlayActive = rememberOverlayMounted()
+    val pendingNotificationNavigationNow by rememberUpdatedState(LocalPendingNotificationNavigation.current)
     val lifecycleOwner = LocalLifecycleOwner.current
     val store = remember(db) { ReminderStore(db) }
 
@@ -254,6 +256,7 @@ internal fun OperationsHistoryPanel(
                     now = System.currentTimeMillis()
                 },
                 isActive = isOverlayActive,
+                shouldShowInHost = { hostExecute != null && pendingNotificationNavigationNow },
             ) {
                 val (message, isError) = try {
                     finishDespiteRotation { action() }

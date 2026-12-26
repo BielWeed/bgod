@@ -4,13 +4,16 @@ import android.os.Looper
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import com.barberflow.app.agenda.agendaNowEpochMs
 import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
+import com.barberflow.app.data.TimeBlockEntity
 import com.barberflow.app.data.WorkingHoursEntity
+import com.barberflow.app.scheduleBlockRange
 import com.barberflow.app.screens.barbeariaNowEpochMs
 import com.barberflow.app.screens.limitCatalogName
 import com.barberflow.app.screens.sanitizeCatalogName
@@ -284,6 +287,139 @@ class BarbeariaAbasEInvisiveisTest : ShellHarness() {
         } finally {
             soltar.countDown()
             barbeariaNowEpochMs = System::currentTimeMillis
+        }
+    }
+
+    @Test
+    fun `switching tab when saving new schedule draft fails preserves draft even after matching hours arrive`() {
+        val zone = ZoneId.of("America/Sao_Paulo")
+        val monday = LocalDate.of(2031, 5, 19)
+        val fakeNow = LocalDateTime.of(monday, LocalTime.of(8, 0)).atZone(zone).toInstant().toEpochMilli()
+        val segurarJornada = AtomicBoolean(false)
+        val iniciando = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        agendaNowEpochMs = {
+            if (Looper.myLooper() != Looper.getMainLooper() && segurarJornada.compareAndSet(true, false)) {
+                iniciando.countDown()
+                soltar.segura()
+            }
+            fakeNow
+        }
+        try {
+            runBlocking {
+                db.dao().saveProfessional(ProfessionalEntity("p-jorn-abort", "Otávio Nunes", active = true))
+            }
+
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+            activity.shows("Otávio Nunes")
+            activity.click("Otávio Nunes")
+            activity.shows("Jornada semanal", "Salvar jornada")
+            activity.click("Seg")
+            activity.click("Tem intervalo?")
+            activity.shows("Início do intervalo", "Fim do intervalo")
+
+            try {
+                segurarJornada.set(true)
+                activity.click("Salvar jornada")
+                assertTrue("esperava a gravação da jornada iniciar em IO", iniciando.await(10, TimeUnit.SECONDS))
+                activity.click("Agenda")
+                activity.shows("Dia", "Semana")
+                // Insere exatamente as duas janelas propostas para provocar erro de sobreposição e depois coincidir no Flow.
+                runBlocking {
+                    db.dao().saveWorkingHours(WorkingHoursEntity("w-jorn-abort-1", "p-jorn-abort", 1, 9 * 60, 12 * 60))
+                    db.dao().saveWorkingHours(WorkingHoursEntity("w-jorn-abort-2", "p-jorn-abort", 1, 13 * 60, 18 * 60))
+                }
+            } finally {
+                soltar.countDown()
+            }
+
+            activity.shows("Já existe expediente nesse horário. Edite ou remova a janela existente antes de salvar.")
+            activity.click("Barbearia")
+            activity.shows("09:00–12:00", "13:00–18:00")
+            activity.shows("Início do intervalo", "Fim do intervalo", "Salvar jornada")
+            val segChip = roots(activity).asReversed().flatMap { it.walk().toList() }.first { candidate ->
+                candidate.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("Segunda-feira")
+            }
+            assertEquals("rascunho do dia não pode ter sido apagado ao voltar", true, segChip.config.getOrNull(SemanticsProperties.Selected))
+            val salvarBtn = roots(activity).asReversed().flatMap { it.walk().toList() }.first { candidate ->
+                candidate.config.contains(SemanticsActions.OnClick) &&
+                    candidate.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Salvar jornada" } }
+            }
+            assertTrue("botão Salvar jornada deve continuar habilitado com o rascunho preservado", !salvarBtn.config.contains(SemanticsProperties.Disabled))
+        } finally {
+            soltar.countDown()
+            agendaNowEpochMs = System::currentTimeMillis
+        }
+    }
+
+    @Test
+    fun `switching tab with QUESTION_LOST_NOTICE while saving new time block keeps draft even after matching block arrives`() {
+        val zone = ZoneId.of("America/Sao_Paulo")
+        val monday = LocalDate.of(2031, 5, 19)
+        val fakeNow = LocalDateTime.of(monday, LocalTime.of(8, 0)).atZone(zone).toInstant().toEpochMilli()
+        val apptStart = LocalDateTime.of(monday, LocalTime.of(10, 0)).atZone(zone).toInstant().toEpochMilli()
+        val (blockStartMs, blockEndMs) = scheduleBlockRange(monday, zone, allDay = false, start = 540, end = 1080)
+        val segurarBloqueio = AtomicBoolean(false)
+        val iniciando = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        agendaNowEpochMs = {
+            if (Looper.myLooper() != Looper.getMainLooper() && segurarBloqueio.compareAndSet(true, false)) {
+                iniciando.countDown()
+                soltar.segura()
+            }
+            fakeNow
+        }
+        try {
+            runBlocking {
+                db.dao().saveProfessional(ProfessionalEntity("p-bloq-tab", "Rafael Moreira", active = true))
+                db.dao().saveService(ServiceEntity("s-bloq-tab", "Corte", 30, 4_000L, active = true))
+                db.dao().saveClient(ClientEntity("c-bloq-tab", "Caio Rocha", "34993334455"))
+                db.dao().insertAppointment(
+                    AppointmentEntity("a-bloq-tab", "c-bloq-tab", "p-bloq-tab", "s-bloq-tab", apptStart, apptStart + 1_800_000L, "CONFIRMED"),
+                )
+            }
+
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+            activity.shows("Rafael Moreira")
+            activity.click("Rafael Moreira")
+            activity.shows("Folgas e bloqueios")
+            activity.click("Folgas e bloqueios")
+            activity.shows("Dia inteiro", "Salvar bloqueio")
+            activity.click("Dia inteiro")
+            activity.shows("Início", "Fim")
+
+            try {
+                segurarBloqueio.set(true)
+                activity.click("Salvar bloqueio")
+                assertTrue("esperava verificação do bloqueio entrar em IO", iniciando.await(10, TimeUnit.SECONDS))
+                activity.click("Agenda")
+                activity.shows("Dia", "Semana")
+            } finally {
+                soltar.countDown()
+            }
+
+            activity.shows(QUESTION_LOST_NOTICE)
+            runBlocking {
+                db.dao().saveTimeBlock(
+                    TimeBlockEntity("tb-bloq-tab", "p-bloq-tab", blockStartMs, blockEndMs, "Bloqueio manual"),
+                )
+            }
+            activity.click("Barbearia")
+            activity.shows("09:00 até 19/05/2031 18:00")
+            activity.shows("Início", "Fim")
+            activity.doesNotShow("Salvar bloqueio?")
+            val diaInteiroRow = roots(activity).asReversed().flatMap { it.walk().toList() }.first { candidate ->
+                candidate.config.contains(SemanticsProperties.ToggleableState) &&
+                    candidate.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Dia inteiro" } }
+            }
+            assertEquals(
+                "rascunho de bloqueio (Dia inteiro desmarcado) não pode ter sido apagado ao voltar",
+                ToggleableState.Off,
+                diaInteiroRow.config.getOrNull(SemanticsProperties.ToggleableState),
+            )
+        } finally {
+            soltar.countDown()
+            agendaNowEpochMs = System::currentTimeMillis
         }
     }
 

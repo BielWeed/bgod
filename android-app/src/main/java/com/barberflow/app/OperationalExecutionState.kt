@@ -53,6 +53,7 @@ internal class OperationalExecutionState {
     private var lastUndeliveredFailure: String? = null
     private var currentRunCommitted = false
     private var currentRunFailed = false
+    private val abortedOverlaySaves = LinkedHashSet<String>()
     private val lock = Any()
     private var activeToken: Any? = null
     private var activeFeedbackSink: ((String, FeedbackKind) -> Unit)? = null
@@ -89,6 +90,26 @@ internal class OperationalExecutionState {
                 busy = false
             }
         }
+    }
+
+    /**
+     * Marca uma tentativa de gravação de painel/overlay como abortada sem commit,
+     * para sobreviver ao snapshot do `SaveableStateProvider` quando o usuário troca de aba.
+     */
+    fun markOverlaySaveAborted(attemptId: String) {
+        synchronized(lock) {
+            abortedOverlaySaves.remove(attemptId)
+            abortedOverlaySaves.add(attemptId)
+            while (abortedOverlaySaves.size > MAX_ABORTED_OVERLAY_SAVES) {
+                val oldest = abortedOverlaySaves.firstOrNull() ?: break
+                abortedOverlaySaves.remove(oldest)
+            }
+        }
+    }
+
+    /** Consome o marcador de tentativa abortada uma única vez; devolve `true` se estava registrado. */
+    fun consumeOverlaySaveAborted(attemptId: String): Boolean = synchronized(lock) {
+        abortedOverlaySaves.remove(attemptId)
     }
 
     /** Marca que a gravação já concluiu no banco, para o giro não soltar o marcador antes de o Flow chegar, e sobe [successSeq] uma vez. */
@@ -170,6 +191,8 @@ internal class OperationalExecutionState {
         current
     }
 }
+
+private const val MAX_ABORTED_OVERLAY_SAVES = 32
 
 internal class OperationalExecutionViewModel : ViewModel() {
     val state: OperationalExecutionState = OperationalExecutionState()

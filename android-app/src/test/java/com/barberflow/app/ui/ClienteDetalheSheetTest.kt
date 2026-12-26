@@ -1,5 +1,6 @@
 package com.barberflow.app.ui
 
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.activity.ComponentDialog
 import com.barberflow.app.clientesconversas.ClienteDetalheSheet
+import com.barberflow.app.clientesconversas.ClientesAcoes
 import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.clientesconversas.FotoBloqueio
 import com.barberflow.app.clientesconversas.candidatosDeCliente
@@ -21,7 +23,19 @@ import com.barberflow.app.contatos.variosEventKey
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.screens.ScreenHost
+import com.barberflow.app.screens.clientesNowEpochMs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -641,5 +655,159 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
         Snapshot.sendApplyNotifications()
         settle()
         assertFalse(desligado("Devolver ao robô"))
+    }
+
+    @Test
+    fun `unmounting sheet while desbloquear fails rethrows notice to host without dead error callback`() {
+        val conversaBruno = conversa("b1", "Bruno Lima", bruno, blocked = true)
+        semear(listOf(bruno), listOf(conversaBruno))
+        val segurar = AtomicBoolean(false)
+        val entrou = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        val outcomes = CopyOnWriteArrayList<Pair<String, FeedbackKind>>()
+        val fechou = AtomicInteger(0)
+        val localScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val hostLocal = ScreenHost(
+            busy = false,
+            execute = { bloco ->
+                localScope.launch {
+                    try {
+                        outcomes += bloco() to FeedbackKind.SUCCESS
+                    } catch (notice: FeedbackNotice) {
+                        outcomes += notice.message.orEmpty() to FeedbackKind.WARNING
+                    } catch (error: Exception) {
+                        outcomes += feedbackErrorMessage(error) to FeedbackKind.ERROR
+                    }
+                }
+            },
+            navigate = {},
+            onOpenAppointment = {},
+        )
+        clientesNowEpochMs = {
+            if (Looper.myLooper() != Looper.getMainLooper() && segurar.compareAndSet(true, false)) {
+                entrou.countDown()
+                check(soltar.await(10, TimeUnit.SECONDS)) { "espera do desbloqueio não foi liberada" }
+            }
+            agora
+        }
+        try {
+            aberta = true
+            val detalhe = detalheDe("Bruno Lima")
+            val candidatos = candidatosDeCliente(clientesNoBanco, conversasNoBanco)
+            mostrar {
+                if (aberta) {
+                    ClienteDetalheSheet(
+                        detalhe = detalhe,
+                        candidatos = candidatos,
+                        acoes = acoes,
+                        bindings = bindings,
+                        host = hostLocal,
+                        onFechar = {
+                            fechou.incrementAndGet()
+                            aberta = false
+                        },
+                        onEditar = { abriuEditar++ },
+                        onBloqueou = { aviso, fotos ->
+                            avisos += aviso
+                            fotosRecebidas += fotos
+                        },
+                    )
+                }
+            }
+            segurar.set(true)
+            clicar("Desbloquear")
+            assertTrue("esperava o desbloqueio entrar em background", entrou.await(10, TimeUnit.SECONDS))
+            aberta = false
+            Snapshot.sendApplyNotifications()
+            settle()
+            runBlocking { db.dao().saveMessagingBinding(conversaBruno.copy(blocked = false)) }
+            soltar.countDown()
+            esperar("falha deve ser relançada ao host") { outcomes.isNotEmpty() }
+            assertEquals(listOf(ClientesTextos.CONVERSA_NAO_ENCONTRADA to FeedbackKind.WARNING), outcomes.toList())
+            assertEquals("folha desmontada não pode acionar onFechar", 0, fechou.get())
+        } finally {
+            soltar.countDown()
+            clientesNowEpochMs = { agora }
+            localScope.cancel()
+        }
+    }
+
+    @Test
+    fun `unmounting sheet while bloquear saves returns avisoSemDesfazer to host without dead callbacks`() {
+        val conversaBruno = conversa("b1", "Bruno Lima", bruno, paused = true, pausedAt = at("08:58"))
+        semear(listOf(bruno), listOf(conversaBruno))
+        val segurou = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        val outcomes = CopyOnWriteArrayList<Pair<String, FeedbackKind>>()
+        val fechou = AtomicInteger(0)
+        val localScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val acoesLocal = ClientesAcoes(
+            db = db,
+            onLeftWaiting = {
+                segurou.countDown()
+                check(soltar.await(10, TimeUnit.SECONDS)) { "espera do bloqueio não foi liberada" }
+            },
+        )
+        val hostLocal = ScreenHost(
+            busy = false,
+            execute = { bloco ->
+                localScope.launch {
+                    try {
+                        outcomes += bloco() to FeedbackKind.SUCCESS
+                    } catch (notice: FeedbackNotice) {
+                        outcomes += notice.message.orEmpty() to FeedbackKind.WARNING
+                    } catch (error: Exception) {
+                        outcomes += feedbackErrorMessage(error) to FeedbackKind.ERROR
+                    }
+                }
+            },
+            navigate = {},
+            onOpenAppointment = {},
+        )
+        try {
+            aberta = true
+            val detalhe = detalheDe("Bruno Lima")
+            val candidatos = candidatosDeCliente(clientesNoBanco, conversasNoBanco)
+            mostrar {
+                if (aberta) {
+                    ClienteDetalheSheet(
+                        detalhe = detalhe,
+                        candidatos = candidatos,
+                        acoes = acoesLocal,
+                        bindings = bindings,
+                        host = hostLocal,
+                        onFechar = {
+                            fechou.incrementAndGet()
+                            aberta = false
+                        },
+                        onEditar = { abriuEditar++ },
+                        onBloqueou = { aviso, fotos ->
+                            avisos += aviso
+                            fotosRecebidas += fotos
+                        },
+                    )
+                }
+            }
+            clicar("Bloquear")
+            mostra("Bloquear Bruno Lima?")
+            clicar("Bloquear")
+            assertTrue("esperava o bloqueio gravar e parar antes de atualizar a tela", segurou.await(10, TimeUnit.SECONDS))
+            aberta = false
+            Snapshot.sendApplyNotifications()
+            settle()
+            soltar.countDown()
+            esperar("aviso sem desfazer deve chegar ao host") { outcomes.isNotEmpty() }
+            assertEquals(
+                listOf(ClientesTextos.bloqueadoSemDesfazerAviso(bruno.name) to FeedbackKind.SUCCESS),
+                outcomes.toList(),
+            )
+            assertTrue("folha desmontada não pode chamar onBloqueou", avisos.isEmpty())
+            assertTrue("folha desmontada não pode entregar fotos mortas", fotosRecebidas.isEmpty())
+            assertEquals("folha desmontada não pode acionar onFechar", 0, fechou.get())
+            assertTrue("bloqueio precisa estar gravado no banco", binding(conversaBruno.conversationId)?.blocked == true)
+        } finally {
+            soltar.countDown()
+            localScope.cancel()
+        }
     }
 }

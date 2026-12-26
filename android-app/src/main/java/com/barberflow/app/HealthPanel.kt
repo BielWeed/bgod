@@ -57,6 +57,7 @@ fun HealthPanel(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isOverlayActive = rememberOverlayMounted()
+    val pendingNotificationNavigationNow by rememberUpdatedState(LocalPendingNotificationNavigation.current)
     var snapshot by remember { mutableStateOf<DiagnosticSnapshot?>(null) }
     var dismissedWarnings by remember { mutableStateOf<List<DismissedConfirmationWarning>>(emptyList()) }
     var diagnosticNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -206,6 +207,7 @@ fun HealthPanel(
                                             feedbackIsError = true
                                         },
                                         isActive = isOverlayActive,
+                                        shouldShowInHost = { hostExecute != null && pendingNotificationNavigationNow },
                                     ) {
                                         val (updated, clearedDismissed) = try {
                                             finishDespiteRotation {

@@ -243,6 +243,7 @@ internal fun ClienteEditarSheet(
                     erro = it
                 },
                 isActive = isOverlayActive,
+                shouldShowInHost = { pendingNotificationNavigationNow },
             ) {
                 finishDespiteRotation {
                     db.withTransaction {
@@ -496,6 +497,7 @@ internal fun ClienteEditarSheet(
                             erro = it
                         },
                         isActive = isOverlayActive,
+                        shouldShowInHost = { pendingNotificationNavigationNow },
                     ) {
                         val agora = clientesNowEpochMs()
                         when (val r = finishDespiteRotation { acoes.removerCliente(cliente.id, agora) }) {

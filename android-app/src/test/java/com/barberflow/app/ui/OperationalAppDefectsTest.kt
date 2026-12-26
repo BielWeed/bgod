@@ -42,8 +42,12 @@ import com.barberflow.app.BackupValidationError
 import com.barberflow.app.EXPORT_ERROR_MESSAGE
 import com.barberflow.app.LocalDataTransfer
 import com.barberflow.app.OperationalApp
+import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.exportBackupToUri
+import com.barberflow.app.screens.clientesNowEpochMs
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
@@ -910,6 +914,73 @@ class OperationalAppDefectsTest {
             assertTrue("onboarding deve ficar marcado como concluído na segunda tentativa", realPrefs.getBoolean("completed", false))
         } finally {
             allowCommit.countDown()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `notification arriving during client unblock routes failure to host banner instead of swallowed sheet error`() {
+        val now = System.currentTimeMillis()
+        val client = ClientEntity("c-bruno-notif", "Bruno Lima", "34997023344")
+        val blockedBinding = MessagingBindingEntity(
+            conversationId = "wa:" + "b1".padEnd(64, '0'),
+            displayLabel = "Bruno Lima",
+            clientId = client.id,
+            paused = false,
+            lastSeenAt = now - 60_000L,
+            automationSince = now - 3_600_000L,
+            blocked = true,
+        )
+        runBlocking {
+            db.dao().saveClient(client)
+            db.dao().saveMessagingBinding(blockedBinding)
+        }
+        var openTabRequest by mutableStateOf(0)
+        var openTab by mutableStateOf<MainTab?>(null)
+        val holdUnblock = AtomicBoolean(false)
+        val unblockStarted = CountDownLatch(1)
+        val releaseUnblock = CountDownLatch(1)
+        clientesNowEpochMs = {
+            if (Looper.myLooper() != Looper.getMainLooper() && holdUnblock.compareAndSet(true, false)) {
+                unblockStarted.countDown()
+                check(releaseUnblock.await(10, TimeUnit.SECONDS)) { "desbloqueio não foi liberado" }
+            }
+            now
+        }
+        try {
+            val activity = launch {
+                OperationalApp(
+                    db = db,
+                    initialState = AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)),
+                    openTabRequest = openTabRequest,
+                    openTab = openTab,
+                )
+            }
+            activity.shows("Bruno Lima")
+            activity.click("Bruno Lima")
+            activity.shows("Desbloquear")
+
+            holdUnblock.set(true)
+            activity.click("Desbloquear")
+            assertTrue("esperava desbloqueio entrar em IO", unblockStarted.await(10, TimeUnit.SECONDS))
+
+            openTab = MainTab.HOJE
+            openTabRequest = 1
+            Snapshot.sendApplyNotifications()
+            settle()
+            // Força a ação a falhar sem giro de tela enquanto a notificação aguarda o término da gravação.
+            runBlocking { db.dao().saveMessagingBinding(blockedBinding.copy(blocked = false)) }
+            releaseUnblock.countDown()
+
+            var tries = 0
+            while ((!activity.isTabSelected("Hoje") || texts(activity).none { it.contains(ClientesTextos.CONVERSA_NAO_ENCONTRADA) }) && tries++ < 120) {
+                Thread.sleep(25)
+                settle()
+            }
+            assertTrue("app deveria navegar para Hoje após terminar a gravação", activity.isTabSelected("Hoje"))
+            activity.shows(ClientesTextos.CONVERSA_NAO_ENCONTRADA)
+        } finally {
+            releaseUnblock.countDown()
+            clientesNowEpochMs = System::currentTimeMillis
         }
     }
 }

@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -98,6 +99,7 @@ fun SettingsPanel(
     val settings = remember(db) { LocalConversationSettings(db) }
     val scope = rememberCoroutineScope()
     val isOverlayActive = rememberOverlayMounted()
+    val pendingNotificationNavigationNow by rememberUpdatedState(LocalPendingNotificationNavigation.current)
     val styleOptions = remember { stylePresetOptions() }
     val executionState = LocalOperationalExecutionState.current.takeIf { hostExecute != null }
     val executionFailureSeq = executionState?.failureSeq ?: 0
@@ -493,6 +495,7 @@ fun SettingsPanel(
                     showFeedback(target, message, isError = true)
                 },
                 isActive = isOverlayActive,
+                shouldShowInHost = { hostExecute != null && pendingNotificationNavigationNow },
             ) {
                 try {
                     finishDespiteRotation { action() }
