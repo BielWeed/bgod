@@ -196,6 +196,8 @@ class ShellInteractionTest : ShellHarness() {
             "A resposta para João já foi gravada na agenda, mas não foi enviada. Confira a conversa no WhatsApp."
         try {
             settings.clearLocalData()
+            settings.operationalEnabled = true
+            settings.paused = false
             settings.recordDismissedConfirmationWarning(warning, System.currentTimeMillis() - 60_000L)
             settings.recordOperationalResult(com.barberflow.app.messaging.SendResult.Sent)
 
@@ -1229,6 +1231,12 @@ class ShellInteractionTest : ShellHarness() {
         activity.shows("Vamos preparar sua barbearia", "Ir para a agenda")
         activity.click("Ir para a agenda")
         activity.shows(*barLabels.toTypedArray())
+        // finishOnboarding grava em Dispatchers.IO antes de navegar; a barra inferior já existe sob a orientação.
+        var tries = 0
+        while (texts(activity).any { it == "Vamos preparar sua barbearia" } && tries++ < 200) {
+            Thread.sleep(25)
+            settle()
+        }
         activity.doesNotShow("Vamos preparar sua barbearia")
         // Depois deste toque o Robolectric não refaz o layout, e a lista de Hoje (LazyColumn) só compõe o que cabe;
         // por isso "estar em Hoje" se prova pela aba selecionada da barra, não pelo texto da tela.

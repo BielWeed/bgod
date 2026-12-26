@@ -212,8 +212,8 @@ fun RoboGuiaScreen(
         ),
     )
 
-    LaunchedEffect(whatsappBusinessInstalado) {
-        if (whatsappBusinessInstalado) erroLoja = null
+    LaunchedEffect(estadosLidos, whatsappBusinessInstalado) {
+        if (estadosLidos && whatsappBusinessInstalado) erroLoja = null
     }
 
     LaunchedEffect(progresso.passoAtual, androidSuportado) {

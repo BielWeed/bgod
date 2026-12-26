@@ -733,7 +733,6 @@ internal fun BarbeariaScreen(
     }
 
     fun requestCloseProfessionalDetail() {
-        if (host.busy) return
         if (hasUnsavedProDetail) {
             confirmDiscardProDetail = true
         } else {

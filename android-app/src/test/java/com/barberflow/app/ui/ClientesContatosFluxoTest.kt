@@ -400,6 +400,7 @@ class ClientesContatosFluxoTest : ClientesTelaHarness() {
         mostra("1 cliente")
 
         agenda.leitura = LeituraContatos.SemPermissao
+        shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(Manifest.permission.READ_CONTACTS)
         clicar("Salvar escolhas")
         esperar("voltou para a tela de permissão") { texts().contains(ContatosTextos.TRAZER_TITULO) }
 
@@ -408,6 +409,7 @@ class ClientesContatosFluxoTest : ClientesTelaHarness() {
         mostra(ContatosTextos.TRAZER_TITULO)
 
         agenda.leitura = LeituraContatos.Lidos(listOf(carlos, diego, contatoThiago), truncado = false)
+        darPermissao()
         fluxoDaTela().permissaoLiberada()
         settle()
         esperar("a lista voltou") { texts().contains("Contatos do celular") && texts().contains("Carlos Mendes") }
