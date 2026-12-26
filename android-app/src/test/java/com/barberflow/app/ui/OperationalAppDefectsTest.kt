@@ -530,4 +530,73 @@ class OperationalAppDefectsTest {
 
         recreated.get().shows("Vamos preparar sua barbearia", "Ir para a agenda")
     }
+
+    @Test
+    fun `finishing onboarding from Instalacao Ajuda when not completed saves and lands on Hoje`() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val realPrefs = appContext.getSharedPreferences("onboarding", Context.MODE_PRIVATE)
+        realPrefs.edit().putBoolean("completed", false).commit()
+
+        val activity = launch {
+            OperationalApp(
+                db = db,
+                initialState = AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.AJUDA)),
+            )
+        }
+        activity.shows("Vamos preparar sua barbearia", "Ir para a agenda")
+        activity.click("Ir para a agenda")
+
+        activity.awaitNotShowing("Vamos preparar sua barbearia")
+        assertTrue("Hoje precisa estar selecionado após concluir via Ajuda", activity.isTabSelected("Hoje"))
+        assertTrue("onboarding deve ficar marcado como concluído", realPrefs.getBoolean("completed", false))
+    }
+
+    @Test
+    fun `finishing onboarding from Instalacao Ajuda when commit fails shows error and stays on Ajuda`() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val realPrefs = appContext.getSharedPreferences("onboarding", Context.MODE_PRIVATE)
+        realPrefs.edit().putBoolean("completed", false).commit()
+        val blockOnce = AtomicBoolean(true)
+        val commitStarted = CountDownLatch(1)
+        val allowCommit = CountDownLatch(1)
+        val commitDone = CountDownLatch(1)
+
+        try {
+            val activity = launch { baseActivity ->
+                val wrappedContext = object : ContextWrapper(baseActivity) {
+                    override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences =
+                        if (name == "onboarding") {
+                            BlockingCommitPreferences(
+                                super.getSharedPreferences(name, mode),
+                                blockOnce,
+                                commitStarted,
+                                allowCommit,
+                                commitDone,
+                                commitResult = false,
+                            )
+                        } else {
+                            super.getSharedPreferences(name, mode)
+                        }
+                }
+                CompositionLocalProvider(LocalContext provides wrappedContext) {
+                    OperationalApp(
+                        db = db,
+                        initialState = AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.AJUDA)),
+                    )
+                }
+            }
+            activity.shows("Vamos preparar sua barbearia", "Ir para a agenda")
+            activity.click("Ir para a agenda")
+            assertTrue("esperava commit de finishOnboarding iniciar em IO", commitStarted.await(5, TimeUnit.SECONDS))
+
+            allowCommit.countDown()
+            assertTrue("esperava commit falho de finishOnboarding concluir", commitDone.await(5, TimeUnit.SECONDS))
+            assertFalse(realPrefs.getBoolean("completed", false))
+
+            activity.shows("Não foi possível salvar a conclusão. Você pode continuar usando as abas.")
+            activity.shows("Vamos preparar sua barbearia", "Ir para a agenda")
+        } finally {
+            allowCommit.countDown()
+        }
+    }
 }
