@@ -733,6 +733,9 @@ internal fun BarbeariaScreen(
     }
 
     fun requestCloseProfessionalDetail() {
+        // Permite sair/perguntar descarte durante gravação do nome (proNameBeingSaved),
+        // mas bloqueia durante outras ações busy para não engolir confirmações NeedsConfirmation.
+        if (host.busy && proNameBeingSaved == null) return
         if (hasUnsavedProDetail) {
             confirmDiscardProDetail = true
         } else {
