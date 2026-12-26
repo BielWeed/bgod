@@ -26,7 +26,8 @@ sealed interface Command {
  */
 class ConversationEngine(private val greeting: String = "Olá!", private val invalidInput: String = "Não entendi.",
     private val menuQuestion: String = MessageTemplates.defaultBody("menu_question"), private val menusOnly: Boolean = false,
-    private val referenceYear: Int = java.time.LocalDate.now().year) {
+    private val referenceYear: Int = java.time.LocalDate.now().year,
+    private val referenceDate: java.time.LocalDate? = null) {
     init { require(greeting.isNotBlank() && greeting.length <= 240 && invalidInput.isNotBlank() && invalidInput.length <= 240) }
     fun handle(current: Session, raw: String): Transition {
         val input = raw.trim().lowercase().replace(Regex("\\s+"), " ")
@@ -59,13 +60,8 @@ class ConversationEngine(private val greeting: String = "Olá!", private val inv
             Step.HUMAN -> Transition(current, "Atendimento humano ativo.")
         }
     }
-    private fun validDate(input: String): Boolean {
-        if (!DATE_INPUT_REGEX.matches(input)) return false
-        val complete = if (input.length == 5) "$input/$referenceYear" else input
-        return try {
-            java.time.LocalDate.parse(complete, STRICT_DATE_FORMATTER).year >= 1
-        } catch (_: java.time.DateTimeException) { false }
-    }
+    private fun validDate(input: String): Boolean =
+        parseStrictDate(input, referenceYear, referenceDate) != null
     private fun menu(session: Session) = Transition(session.copy(step=Step.SERVICE), "$greeting $menuQuestion", messageKey = "greeting")
     private fun selected(session: Session, reply: String) = Transition(session, reply)
     fun invalid(
@@ -101,11 +97,38 @@ class ConversationEngine(private val greeting: String = "Olá!", private val inv
         }
         return Transition(next, "Voltamos uma etapa. Continue por favor.")
     }
+}
 
-    private companion object {
-        val DATE_INPUT_REGEX = Regex("\\d{2}/\\d{2}(/\\d{4})?")
-        val STRICT_DATE_FORMATTER: java.time.format.DateTimeFormatter =
-            java.time.format.DateTimeFormatter.ofPattern("dd/MM/uuuu")
-                .withResolverStyle(java.time.format.ResolverStyle.STRICT)
+private val DATE_INPUT_REGEX = Regex("\\d{2}/\\d{2}(/\\d{4})?")
+private val STRICT_DATE_FORMATTER: java.time.format.DateTimeFormatter =
+    java.time.format.DateTimeFormatter.ofPattern("dd/MM/uuuu")
+        .withResolverStyle(java.time.format.ResolverStyle.STRICT)
+
+/**
+ * Valida `DD/MM` ou `DD/MM/AAAA` em modo estrito; sem ano, usa [referenceYear] e avança para
+ * `referenceYear + 1` quando [today] é informado e a data resolvida já passou.
+ */
+internal fun parseStrictDate(
+    input: String,
+    referenceYear: Int,
+    today: java.time.LocalDate? = null,
+): java.time.LocalDate? {
+    if (!DATE_INPUT_REGEX.matches(input)) return null
+    val hasYear = input.length != 5
+    val complete = if (hasYear) input else "$input/$referenceYear"
+    val parsed = try {
+        java.time.LocalDate.parse(complete, STRICT_DATE_FORMATTER)
+    } catch (_: java.time.DateTimeException) {
+        return null
     }
+    if (parsed.year < 1) return null
+    if (!hasYear && today != null && parsed < today) {
+        val nextYear = try {
+            java.time.LocalDate.parse("$input/${referenceYear + 1}", STRICT_DATE_FORMATTER)
+        } catch (_: java.time.DateTimeException) {
+            return null
+        }
+        return nextYear.takeIf { it.year >= 1 }
+    }
+    return parsed
 }

@@ -12,6 +12,7 @@ import java.util.Locale
 import java.util.UUID
 import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.conversation.ConversationMenuDao
+import com.barberflow.app.messaging.safeGraphemeEnd
 
 @Entity(tableName = "appointments", indices = [Index("professionalId"), Index("clientId")])
 data class AppointmentEntity(
@@ -424,8 +425,7 @@ fun normalizeBusinessName(raw: String): String = raw
     .filterNot { it == '*' || it == '_' || it == '~' || it == '`' || it == BUSINESS_NAME_MARK }
     .replace(BUSINESS_NAME_WHITESPACE, " ")
     .trim()
-    .take(BUSINESS_NAME_MAX_LENGTH)
-    .let { if (it.isNotEmpty() && it.last().isHighSurrogate()) it.dropLast(1) else it } // não cortar emoji ao meio
+    .let { cleaned -> cleaned.substring(0, safeGraphemeEnd(cleaned, BUSINESS_NAME_MAX_LENGTH)) }
     .trimEnd()
 
 /** Nome da barbearia guardado em frameTitle; vazio quando a coluna traz título de moldura antigo (sem a marca). */

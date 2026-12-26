@@ -9,20 +9,98 @@ import kotlinx.coroutines.CancellationException
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import java.security.MessageDigest
+import java.text.BreakIterator
+import java.util.Locale
 
 internal const val MAX_OUTBOUND_BODY_LENGTH = 4000
 
+private fun isGraphemeExtender(cp: Int): Boolean =
+    cp == 0x200D ||
+        cp == 0x20E3 ||
+        cp in 0xFE00..0xFE0F ||
+        cp in 0xE0100..0xE01EF ||
+        cp in 0x1F3FB..0x1F3FF ||
+        cp in 0xE0020..0xE007F ||
+        when (Character.getType(cp)) {
+            Character.NON_SPACING_MARK.toInt(),
+            Character.COMBINING_SPACING_MARK.toInt(),
+            Character.ENCLOSING_MARK.toInt(),
+            -> true
+            else -> false
+        }
+
+private fun isRegionalIndicator(cp: Int): Boolean = cp in 0x1F1E6..0x1F1FF
+
+private fun trailingRegionalIndicatorCount(text: String, end: Int): Int {
+    var count = 0
+    var idx = end
+    while (idx > 0) {
+        val cp = Character.codePointBefore(text, idx)
+        if (!isRegionalIndicator(cp)) break
+        count += 1
+        idx -= Character.charCount(cp)
+    }
+    return count
+}
+
+/**
+ * Maior índice UTF-16 `<= maxChars` sem partir grafemas visíveis no JDK 17 nem no Android
+ * (pares substitutos, bandeiras, ZWJ, tom de pele, `\uFE0F`, keycap, tags e marcas combinantes).
+ */
+internal fun safeGraphemeEnd(text: String, maxChars: Int): Int {
+    if (maxChars <= 0) return 0
+    if (text.length <= maxChars) return text.length
+    val iterator = BreakIterator.getCharacterInstance(Locale.forLanguageTag("pt-BR"))
+    iterator.setText(text)
+    var cut = iterator.preceding(maxChars + 1)
+    if (cut == BreakIterator.DONE) cut = 0
+    while (cut > 0 && cut < text.length) {
+        val prevCut = cut
+        if (Character.isLowSurrogate(text[cut]) && Character.isHighSurrogate(text[cut - 1])) {
+            cut -= 1
+        }
+        if (cut > 0 && cut < text.length) {
+            val prevCp = Character.codePointBefore(text, cut)
+            val nextCp = Character.codePointAt(text, cut)
+            if (prevCp == 0x200D || isGraphemeExtender(nextCp)) {
+                cut -= Character.charCount(prevCp)
+            } else if (isRegionalIndicator(nextCp) && trailingRegionalIndicatorCount(text, cut) % 2 == 1) {
+                cut -= Character.charCount(prevCp)
+            }
+        }
+        if (cut == prevCut) break
+    }
+    return cut.coerceIn(0, text.length)
+}
+
 /**
  * Corta [text] para no máximo [maxChars] unidades UTF-16 terminando com "…" quando excede o limite,
- * sem nunca partir um par substituto (emoji/caractere fora do BMP) ao meio.
+ * sem partir grafemas ao meio. Com [preferWordBoundary], recua até um espaço mantendo >= 60% do limite.
  */
-internal fun truncateWithEllipsis(text: String, maxChars: Int): String {
+internal fun truncateWithEllipsis(
+    text: String,
+    maxChars: Int,
+    preferWordBoundary: Boolean = false,
+): String {
     if (maxChars <= 0) return ""
     if (text.length <= maxChars) return text
     if (maxChars == 1) return "…"
-    var cut = maxChars - 1
-    while (cut > 0 && text[cut - 1].isHighSurrogate()) {
-        cut -= 1
+    var cut = safeGraphemeEnd(text, maxChars - 1)
+    if (cut == 0) return "…"
+    if (preferWordBoundary && cut < text.length) {
+        if (text[cut].isWhitespace()) {
+            var trimmed = cut
+            while (trimmed > 0 && text[trimmed - 1].isWhitespace()) trimmed -= 1
+            if (trimmed > 0) cut = trimmed
+        } else {
+            val minCut = (cut * 6 + 9) / 10
+            var spaceIndex = cut - 1
+            while (spaceIndex >= minCut && !text[spaceIndex].isWhitespace()) spaceIndex -= 1
+            if (spaceIndex >= minCut) {
+                while (spaceIndex > 0 && text[spaceIndex - 1].isWhitespace()) spaceIndex -= 1
+                if (spaceIndex >= minCut) cut = spaceIndex
+            }
+        }
     }
     return text.substring(0, cut) + "…"
 }

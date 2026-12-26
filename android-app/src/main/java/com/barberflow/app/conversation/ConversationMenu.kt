@@ -5,6 +5,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Upsert
+import com.barberflow.app.messaging.stripInvisibleChars
 import com.barberflow.app.messaging.truncateWithEllipsis
 import com.barberflow.app.today.formatBrl
 import java.text.Normalizer
@@ -35,9 +36,8 @@ internal fun normalizeUnicodeSpaces(text: String): String = buildString(text.len
  * Recusa "00", sinal ("+1", "-1") e textos com conteúdo extra ("1 hora", "1.5", "1?").
  */
 internal fun menuOptionNumber(text: String): Int? {
-    val cleaned = Normalizer.normalize(normalizeUnicodeSpaces(text), Normalizer.Form.NFC)
+    val cleaned = stripInvisibleChars(Normalizer.normalize(normalizeUnicodeSpaces(text), Normalizer.Form.NFC))
         .trim()
-        .replace("\uFE0F", "")
         .replace("\u20E3", "")
         .replace(MENU_OPTION_WORD, "")
         .trimEnd('.', ',', ')', '!', ' ')
@@ -108,13 +108,13 @@ internal data class MenuChoice(
     fun displayLabel(maxLength: Int = MAX_MENU_LINE_LENGTH): String {
         val cleanLabel = MENU_LINE_BREAKS.replace(label, " ")
         val cleanDetail = MENU_LINE_BREAKS.replace(detail, " ")
-        if (cleanDetail.isBlank()) return truncateWithEllipsis(cleanLabel, maxLength)
+        if (cleanDetail.isBlank()) return truncateWithEllipsis(cleanLabel, maxLength, preferWordBoundary = true)
         val suffix = " $cleanDetail"
         val labelBudget = maxLength - suffix.length
         return if (labelBudget >= 2) {
-            "${truncateWithEllipsis(cleanLabel, labelBudget)}$suffix"
+            "${truncateWithEllipsis(cleanLabel, labelBudget, preferWordBoundary = true)}$suffix"
         } else {
-            truncateWithEllipsis("$cleanLabel$suffix", maxLength)
+            truncateWithEllipsis("$cleanLabel$suffix", maxLength, preferWordBoundary = true)
         }
     }
     fun json(): JSONObject = JSONObject()

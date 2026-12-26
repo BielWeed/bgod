@@ -5,6 +5,7 @@ import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.data.effectivePriceCents
 import com.barberflow.app.data.businessNameOf
 import com.barberflow.app.data.normalizeBusinessName
+import com.barberflow.app.messaging.stripInvisibleChars
 import com.barberflow.app.messaging.truncateWithEllipsis
 import java.text.Normalizer
 import java.time.Instant
@@ -14,6 +15,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val PHONE_DIGIT_RUN = Regex("\\d{4,}")
+private val TEMPLATE_WHITESPACE = Regex("\\s+")
 private val PT_BR_LOCALE: Locale = Locale.forLanguageTag("pt-BR")
 
 /**
@@ -22,7 +24,9 @@ private val PT_BR_LOCALE: Locale = Locale.forLanguageTag("pt-BR")
  */
 internal fun extractFirstName(raw: String): String? {
     if (raw.any { it == '\n' || it == '\r' || it.code < 32 }) return null
-    val cleaned = normalizeUnicodeSpaces(Normalizer.normalize(raw, Normalizer.Form.NFC))
+    val cleaned = stripInvisibleChars(
+        normalizeUnicodeSpaces(Normalizer.normalize(raw, Normalizer.Form.NFC)),
+    )
         .trim()
         .replace(Regex("\\s+"), " ")
     if (cleaned.isEmpty()) return null
@@ -38,10 +42,13 @@ internal fun extractFirstName(raw: String): String? {
     }
 }
 
-/** Neutraliza `*` em nomes dinâmicos antes de envolver em `*...*` no WhatsApp. */
+/** Neutraliza `*` e quebras de linha em valores dinâmicos inseridos em templates do WhatsApp. */
+internal fun sanitizeTemplateValue(raw: String): String =
+    raw.replace("*", "").replace(TEMPLATE_WHITESPACE, " ").trim()
+
+/** Neutraliza `*` e quebras de linha em nomes dinâmicos antes de envolver em `*...*` no WhatsApp. */
 internal fun whatsappBold(raw: String, fallback: String = ""): String {
-    val clean = raw.replace("*", "").replace(Regex("\\s+"), " ").trim()
-        .ifEmpty { fallback.replace("*", "").replace(Regex("\\s+"), " ").trim() }
+    val clean = sanitizeTemplateValue(raw).ifEmpty { sanitizeTemplateValue(fallback) }
     return if (clean.isEmpty()) "" else "*$clean*"
 }
 
@@ -69,15 +76,29 @@ class ConversationReplyFormatter(private val db: AppDatabase) {
         val confirmedClient = db.dao().client(clientId)?.takeIf { it.nameConfirmed }?.name
         val firstName = confirmedClient?.let(::extractFirstName)
         val values = buildMap {
-            confirmedClient?.let { put("client", it) }
-            firstName?.let { put("name", it) }
+            confirmedClient?.let(::sanitizeTemplateValue)?.takeIf { it.isNotEmpty() }?.let { put("client", it) }
+            firstName?.let(::sanitizeTemplateValue)?.takeIf { it.isNotEmpty() }?.let { put("name", it) }
             val service = db.dao().service(session.service ?: target?.serviceId.orEmpty())
-            service?.name?.let { put("service", truncateWithEllipsis(it, PersistentConversationCoordinator.MAX_CATALOG_NAME_DISPLAY_LENGTH)) }
+            service?.name?.let { name ->
+                put(
+                    "service",
+                    truncateWithEllipsis(
+                        sanitizeTemplateValue(name).ifEmpty { "Serviço" },
+                        PersistentConversationCoordinator.MAX_CATALOG_NAME_DISPLAY_LENGTH,
+                    ),
+                )
+            }
             val effectivePrice = if (target != null) effectivePriceCents(target, service) else service?.priceCents ?: 0L
             formatServicePrice(effectivePrice)?.let { put("price", it) }
             if (session.professional == "qualquer") put("professional", "qualquer profissional disponível")
-            else db.dao().professional(session.professional ?: target?.professionalId.orEmpty())?.name?.let {
-                put("professional", truncateWithEllipsis(it, PersistentConversationCoordinator.MAX_CATALOG_NAME_DISPLAY_LENGTH))
+            else db.dao().professional(session.professional ?: target?.professionalId.orEmpty())?.name?.let { name ->
+                put(
+                    "professional",
+                    truncateWithEllipsis(
+                        sanitizeTemplateValue(name).ifEmpty { "Profissional" },
+                        PersistentConversationCoordinator.MAX_CATALOG_NAME_DISPLAY_LENGTH,
+                    ),
+                )
             }
             date?.let { put("date", it) }
             val time = session.time ?: targetTime?.format(DateTimeFormatter.ofPattern("HH:mm"))

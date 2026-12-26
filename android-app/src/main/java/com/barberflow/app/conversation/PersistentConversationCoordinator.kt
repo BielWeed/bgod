@@ -3,6 +3,8 @@ package com.barberflow.app.conversation
 import androidx.room.withTransaction
 import com.barberflow.app.agenda.FreeSlotsIndex
 import com.barberflow.app.data.*
+import com.barberflow.app.messaging.isInvisibleChar
+import com.barberflow.app.messaging.stripInvisibleChars
 import com.barberflow.app.messaging.truncateWithEllipsis
 import java.text.Normalizer
 import java.time.Instant
@@ -10,7 +12,6 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.ResolverStyle
 import java.util.Collections
 import java.util.Locale
 import java.util.UUID
@@ -48,10 +49,13 @@ private val REJECTED_NAME_PREFIXES = listOf(
     "menu", "voltar", "sair", "cancelar", "agendar", "marcar", "remarcar", "reagendar", "horario",
     "atendente", "falar", "reiniciar", "agendamentos", "meus agendamentos", "consultar", "confirmar", "inicio",
     "quero", "queria", "gostaria", "preciso",
-    "oi", "ola", "opa", "eai", "e ai",
-    "bom dia", "boa tarde", "boa noite", "tudo bem",
-    "obrigado", "obrigada", "valeu",
+    "oi", "ola", "opa", "eai", "eae", "e ai",
+    "bom dia", "boa tarde", "boa noite", "tudo bem", "td certo",
+    "obrigado", "obrigada", "valeu", "flw", "obg", "obgd", "tchau",
     "brigado", "brigada", "grato", "grata", "suave", "aceitam", "seguinte", "precisava",
+    "desculpa", "desculpe", "perdao", "combinado", "fechado", "fechou",
+    "por favor", "tanto faz", "outro dia", "semana que vem", "boa semana", "bom trabalho",
+    "qualquer", "quais",
     "sim", "nao", "ok",
 )
 
@@ -76,8 +80,26 @@ private val NOT_A_NAME_START = Regex(
 )
 
 private val EXTRA_NOT_A_NAME_START = Regex(
-    "^(?:td\\s+(?:bem|bom)|de\\s+boa|boa\\s+(?:chefe|amigo)|novo\\s+aqui|(?:vou|vim)\\s+(?:(?:pelo|pela|pra|pro|para|de)\\s+)?(?:(?:[ao]|um|uma)\\s+)?(?:$SERVICE_WORDS|agendar|marcar|remarcar|reagendar|fazer))\\b",
+    "^(?:td\\s+(?:bem|bom)|de\\s+boa|boa\\s+(?:chefe|amigo)|novo\\s+aqui|" +
+        "so\\s+(?:quero|queria|gostaria|preciso|precisava|vou|vim|olhando|vendo|perguntando)|" +
+        "(?:vou|vim)\\s+(?:(?:pelo|pela|pra|pro|para|de)\\s+)?(?:(?:[ao]|um|uma)\\s+)?(?:$SERVICE_WORDS|agendar|marcar|remarcar|reagendar|fazer))\\b",
 )
+
+private val GREETING_PREFIXES: List<List<String>> = listOf(
+    listOf("bom", "dia"),
+    listOf("boa", "tarde"),
+    listOf("boa", "noite"),
+    listOf("e", "ai"),
+    listOf("fala", "ai"),
+    listOf("oi"),
+    listOf("ola"),
+    listOf("opa"),
+    listOf("eai"),
+    listOf("eae"),
+    listOf("salve"),
+)
+
+private val ALLOWED_NAME_ABBREVIATIONS = setOf("dr", "dra", "sr", "sra", "prof", "profa", "jr")
 
 private val INTRO_NAME_PHRASES: List<List<String>> = listOf(
     listOf("pode", "me", "chamar", "de"),
@@ -107,7 +129,8 @@ private fun isEdgeNoiseCodePoint(cp: Int): Boolean {
         cp == ':'.code || cp == '~'.code || cp == '*'.code || cp == '_'.code ||
         cp == '-'.code || cp == '\''.code
     ) return true
-    if (cp == 0x200D || cp == 0x20E3 || cp in 0xFE00..0xFE0F || cp in 0xE0020..0xE007F) return true
+    if (cp <= Char.MAX_VALUE.code && isInvisibleChar(cp.toChar())) return true
+    if (cp == 0x20E3 || cp in 0xE0020..0xE007F) return true
     return when (Character.getType(cp)) {
         Character.OTHER_SYMBOL.toInt(),
         Character.MODIFIER_SYMBOL.toInt(),
@@ -138,35 +161,64 @@ private fun stripAccentsLower(text: String): String =
     Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD)
         .replace(Regex("\\p{M}+"), "")
 
+private fun matchPhrasePrefix(
+    tokens: List<String>,
+    startIndex: Int,
+    phrase: List<String>,
+    trailingPunct: String,
+): Int? {
+    if (tokens.size - startIndex < phrase.size) return null
+    for (i in phrase.indices) {
+        val rawToken = if (i == phrase.lastIndex) {
+            tokens[startIndex + i].trimEnd { it in trailingPunct }
+        } else {
+            tokens[startIndex + i]
+        }
+        if (stripAccentsLower(rawToken) != phrase[i]) return null
+    }
+    return phrase.size
+}
+
 private fun stripIntroPhrase(text: String): String {
     val tokens = text.split(" ")
     for (phrase in INTRO_NAME_PHRASES) {
-        if (tokens.size < phrase.size) continue
-        var matches = true
-        for (i in phrase.indices) {
-            val rawToken = if (i == phrase.lastIndex) {
-                tokens[i].trimEnd { it in ":,-;." }
-            } else {
-                tokens[i]
-            }
-            if (stripAccentsLower(rawToken) != phrase[i]) {
-                matches = false
-                break
-            }
-        }
-        if (matches) {
-            return trimEdgeNoise(tokens.drop(phrase.size).joinToString(" "))
+        val len = matchPhrasePrefix(tokens, 0, phrase, ":,-;.")
+        if (len != null) {
+            return trimEdgeNoise(tokens.drop(len).joinToString(" "))
                 .replace(Regex("\\s+"), " ")
         }
     }
+    for (greeting in GREETING_PREFIXES) {
+        val greetingLen = matchPhrasePrefix(tokens, 0, greeting, ":,-;.!") ?: continue
+        var introStart = greetingLen
+        while (introStart < tokens.size && tokens[introStart].all { it in ":,-;.!" }) {
+            introStart += 1
+        }
+        for (phrase in INTRO_NAME_PHRASES) {
+            val introLen = matchPhrasePrefix(tokens, introStart, phrase, ":,-;.")
+            if (introLen != null) {
+                return trimEdgeNoise(tokens.drop(introStart + introLen).joinToString(" "))
+                    .replace(Regex("\\s+"), " ")
+            }
+        }
+    }
     return text
+}
+
+private fun isAllowedDottedWord(word: String, isLastWord: Boolean): Boolean {
+    if (isLastWord || !word.endsWith('.')) return false
+    val base = word.dropLast(1)
+    if (base.isEmpty() || !base.all { it.isLetter() }) return false
+    return base.length == 1 || stripAccentsLower(base) in ALLOWED_NAME_ABBREVIATIONS
 }
 
 /** Validates and formats a customer name replied on first WhatsApp contact (2..40 chars, <= 4 words, no digits, >= 1 letter). */
 internal fun parseClientName(raw: String): String? {
     if (raw.any { it == '\n' || it == '\r' || it.code < 32 }) return null
     // O teclado do iPhone troca o apóstrofo reto pelo curvo ("D’Ávila"); outros mandam o acento solto ("D´Ávila").
-    val nfc = normalizeUnicodeSpaces(Normalizer.normalize(raw, Normalizer.Form.NFC)).replace(CURLY_APOSTROPHES, "'")
+    val nfc = stripInvisibleChars(
+        normalizeUnicodeSpaces(Normalizer.normalize(raw, Normalizer.Form.NFC)).replace(CURLY_APOSTROPHES, "'"),
+    )
     val trimmed = trimEdgeNoise(nfc)
     if ('?' in trimmed) return null
     val collapsed = trimmed.replace(Regex("\\s+"), " ")
@@ -176,10 +228,21 @@ internal fun parseClientName(raw: String): String? {
     if (cleaned.none { it.isLetter() } || cleaned.any { it.isDigit() }) return null
     val rawWords = cleaned.split(" ")
     if (rawWords.size > 4) return null
-    val words = rawWords.map { word -> word.trim { it == '-' || it == '\'' } }
-    if (words.any { word -> word.none { it.isLetter() } || !word.all { it.isLetter() || it == '-' || it == '\'' } }) {
-        return null
+    val words = rawWords.mapIndexed { idx, rawWord ->
+        if (isAllowedDottedWord(rawWord, idx == rawWords.lastIndex)) {
+            rawWord
+        } else {
+            rawWord.trim { it == '-' || it == '\'' }
+        }
     }
+    val hasInvalidWord = words.withIndex().any { (idx, word) ->
+        if (isAllowedDottedWord(rawWords[idx], idx == rawWords.lastIndex) && word == rawWords[idx]) {
+            false
+        } else {
+            word.none { it.isLetter() } || !word.all { it.isLetter() || it == '-' || it == '\'' }
+        }
+    }
+    if (hasInvalidWord) return null
     val joined = words.joinToString(" ")
     if (joined.length !in 2..40) return null
     val normalized = stripAccentsLower(joined).trimStart { !it.isLetter() }
@@ -253,7 +316,13 @@ class PersistentConversationCoordinator(
         val withEmojis = ConversationStyles.usesDecorativeEmojis(preferences.stylePresetId)
         // WhatsApp automation always operates through numbered menus (menusOnly column retained in Room).
         val menusOnly = true
-        val engine = ConversationEngine(menuQuestion = text("menu_question"), menusOnly = menusOnly)
+        val storeToday = businessZone()?.let { Instant.ofEpochMilli(now).atZone(it).toLocalDate() }
+        val engine = ConversationEngine(
+            menuQuestion = text("menu_question"),
+            menusOnly = menusOnly,
+            referenceYear = storeToday?.year ?: LocalDate.now().year,
+            referenceDate = storeToday,
+        )
         val timedOut = stored != null && now - stored.updatedAt > preferences.timeoutMinutes * 60_000L
         val expired = timedOut && current.step != Step.COMPLETE
         val pendingPrompt = if (preservePendingPrompt && stored != null && !timedOut) {
@@ -779,8 +848,9 @@ class PersistentConversationCoordinator(
                     val expectedPages = if (displayedStillValid) paginateMenuItems(services) else emptyList()
                     val paginationStillValid = serviceSnapshot != null &&
                         displayedStillValid &&
-                        (!serviceSnapshot.hasMore || serviceSnapshot.page < expectedPages.lastIndex) &&
-                        (!serviceSnapshot.hasPrevious || (serviceSnapshot.page > 0 && serviceSnapshot.page <= expectedPages.lastIndex))
+                        serviceSnapshot.page <= expectedPages.lastIndex &&
+                        serviceSnapshot.hasMore == (serviceSnapshot.page < expectedPages.lastIndex) &&
+                        serviceSnapshot.hasPrevious == (serviceSnapshot.page > 0)
                     var rebuiltChanged = false
                     val effectiveMenu = if (paginationStillValid && serviceSnapshot != null) {
                         serviceSnapshot
@@ -850,8 +920,9 @@ class PersistentConversationCoordinator(
                         }
                         val paginationStillValid = professionalSnapshot != null &&
                             displayedStillValid &&
-                            (!professionalSnapshot.hasMore || professionalSnapshot.page < expectedPages.lastIndex) &&
-                            (!professionalSnapshot.hasPrevious || (professionalSnapshot.page > 0 && professionalSnapshot.page <= expectedPages.lastIndex))
+                            professionalSnapshot.page <= expectedPages.lastIndex &&
+                            professionalSnapshot.hasMore == (professionalSnapshot.page < expectedPages.lastIndex) &&
+                            professionalSnapshot.hasPrevious == (professionalSnapshot.page > 0)
                         var rebuiltChanged = false
                         val effectiveMenu = if (paginationStillValid && professionalSnapshot != null) {
                             professionalSnapshot
@@ -924,7 +995,7 @@ class PersistentConversationCoordinator(
                         Transition(current.copy(step = Step.TIME, date = chosen.id, time = null), "")
                     }
                 } else {
-                    val date = if (menusOnly) null else parseDate(text.trim(), today.year)
+                    val date = if (menusOnly) null else parseDate(text.trim(), today)
                     if (date == null || date < today) {
                         if (menusOnly || !canSelectFromMenu) {
                             val retry = dateMenu(conversationId, now, current, prefix = null, menusOnly = menusOnly)
@@ -1204,8 +1275,9 @@ class PersistentConversationCoordinator(
                 }
                 val expectedPages = if (displayedStillValid) paginateMenuItems(bookings.take(20)) else emptyList()
                 val paginationStillValid = displayedStillValid &&
-                    (!snapshot.hasMore || snapshot.page < expectedPages.lastIndex) &&
-                    (!snapshot.hasPrevious || (snapshot.page > 0 && snapshot.page <= expectedPages.lastIndex))
+                    snapshot.page <= expectedPages.lastIndex &&
+                    snapshot.hasMore == (snapshot.page < expectedPages.lastIndex) &&
+                    snapshot.hasPrevious == (snapshot.page > 0)
                 var rebuiltChanged = false
                 val effectiveMenu = if (paginationStillValid) {
                     snapshot
@@ -1470,8 +1542,8 @@ class PersistentConversationCoordinator(
             if (BookingStore(db).cancel(target.id)) {
                 val values = buildMap {
                     confirmedClientName(clientId)?.let { fullName ->
-                        put("client", fullName)
-                        extractFirstName(fullName)?.let { put("name", it) }
+                        sanitizeTemplateValue(fullName).takeIf { it.isNotEmpty() }?.let { put("client", it) }
+                        extractFirstName(fullName)?.let(::sanitizeTemplateValue)?.takeIf { it.isNotEmpty() }?.let { put("name", it) }
                     }
                 }
                 return Transition(session.copy(step = Step.COMPLETE), styledText(if (menusOnly) "cancelled_details_menus" else "cancelled_details", preferences, values), messageKey = "cancelled")
@@ -1511,12 +1583,18 @@ class PersistentConversationCoordinator(
             )
         }
         val service = db.dao().service(target.serviceId)
-        val serviceName = truncateWithEllipsis(service?.name ?: "Serviço", MAX_CATALOG_NAME_DISPLAY_LENGTH)
-        val profName = truncateWithEllipsis(db.dao().professional(target.professionalId)?.name ?: "Profissional", MAX_CATALOG_NAME_DISPLAY_LENGTH)
+        val serviceName = truncateWithEllipsis(
+            sanitizeTemplateValue(service?.name.orEmpty()).ifEmpty { "Serviço" },
+            MAX_CATALOG_NAME_DISPLAY_LENGTH,
+        )
+        val profName = truncateWithEllipsis(
+            sanitizeTemplateValue(db.dao().professional(target.professionalId)?.name.orEmpty()).ifEmpty { "Profissional" },
+            MAX_CATALOG_NAME_DISPLAY_LENGTH,
+        )
         val detailsValues = buildMap {
             confirmedClientName(clientId)?.let { fullName ->
-                put("client", fullName)
-                extractFirstName(fullName)?.let { put("name", it) }
+                sanitizeTemplateValue(fullName).takeIf { it.isNotEmpty() }?.let { put("client", it) }
+                extractFirstName(fullName)?.let(::sanitizeTemplateValue)?.takeIf { it.isNotEmpty() }?.let { put("name", it) }
             }
             put("service", serviceName)
             formatServicePrice(effectivePriceCents(target, service))?.let { put("price", it) }
@@ -1651,12 +1729,24 @@ class PersistentConversationCoordinator(
             if (BookingStore(db).reserve(booking)) {
                 val detailsValues = buildMap {
                     confirmedClientName(clientId)?.let { fullName ->
-                        put("client", fullName)
-                        extractFirstName(fullName)?.let { put("name", it) }
+                        sanitizeTemplateValue(fullName).takeIf { it.isNotEmpty() }?.let { put("client", it) }
+                        extractFirstName(fullName)?.let(::sanitizeTemplateValue)?.takeIf { it.isNotEmpty() }?.let { put("name", it) }
                     }
-                    put("service", truncateWithEllipsis(service.name, MAX_CATALOG_NAME_DISPLAY_LENGTH))
+                    put(
+                        "service",
+                        truncateWithEllipsis(
+                            sanitizeTemplateValue(service.name).ifEmpty { "Serviço" },
+                            MAX_CATALOG_NAME_DISPLAY_LENGTH,
+                        ),
+                    )
                     formatServicePrice(service.priceCents)?.let { put("price", it) }
-                    put("professional", truncateWithEllipsis(professional.name, MAX_CATALOG_NAME_DISPLAY_LENGTH))
+                    put(
+                        "professional",
+                        truncateWithEllipsis(
+                            sanitizeTemplateValue(professional.name).ifEmpty { "Profissional" },
+                            MAX_CATALOG_NAME_DISPLAY_LENGTH,
+                        ),
+                    )
                     put("date", displayDate(session.date))
                     put("time", session.time.orEmpty())
                     formatServiceDuration(service.durationMinutes, session.time)?.let { put("duration", it) }
@@ -2138,9 +2228,15 @@ class PersistentConversationCoordinator(
         engine.handle(current, time).let { result ->
             if (result.session.step != Step.REVIEW) result
             else {
-                val serviceName = truncateWithEllipsis(db.dao().service(current.service.orEmpty())?.name ?: "Serviço", MAX_CATALOG_NAME_DISPLAY_LENGTH)
+                val serviceName = truncateWithEllipsis(
+                    sanitizeTemplateValue(db.dao().service(current.service.orEmpty())?.name.orEmpty()).ifEmpty { "Serviço" },
+                    MAX_CATALOG_NAME_DISPLAY_LENGTH,
+                )
                 val profName = if (current.professional == "qualquer") "Qualquer disponível"
-                else truncateWithEllipsis(db.dao().professional(current.professional.orEmpty())?.name ?: "Profissional", MAX_CATALOG_NAME_DISPLAY_LENGTH)
+                else truncateWithEllipsis(
+                    sanitizeTemplateValue(db.dao().professional(current.professional.orEmpty())?.name.orEmpty()).ifEmpty { "Profissional" },
+                    MAX_CATALOG_NAME_DISPLAY_LENGTH,
+                )
                 val header = if (current.mode == ConversationMode.RESCHEDULE) "*Novo horário:*" else ""
                 val summary = listOfNotNull(
                     header.takeIf { it.isNotBlank() },
@@ -2220,10 +2316,8 @@ class PersistentConversationCoordinator(
     private fun displayDate(date: String?): String = try {
         LocalDate.parse(date).format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
     } catch (_: java.time.DateTimeException) { "data a conferir" }
-    private fun parseDate(input: String, year: Int): LocalDate? = try {
-        val complete = if (Regex("\\d{2}/\\d{2}").matches(input)) "$input/$year" else input
-        LocalDate.parse(complete, DateTimeFormatter.ofPattern("dd/MM/uuuu").withResolverStyle(ResolverStyle.STRICT))
-    } catch (_: java.time.DateTimeException) { null }
+    private fun parseDate(input: String, today: LocalDate): LocalDate? =
+        parseStrictDate(input, today.year, today)
     private suspend fun businessZone(): ZoneId? = try { ZoneId.of(db.dao().settingsValue()?.timezone ?: "America/Sao_Paulo") } catch (_: java.time.DateTimeException) { null }
     private suspend fun slot(date: String?, time: String?): Long? {
         if (date == null || time == null || !Regex("([01]\\d|2[0-3]):[0-5]\\d").matches(time)) return null
