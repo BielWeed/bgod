@@ -1378,4 +1378,64 @@ class AgendaLogicTest {
             ).filterIsInstance<AgendaTimelineRow.FreeSlot>(),
         )
     }
+
+    @Test
+    fun `buildDayTimeline discards off-grid gap too short after next whole minute and bumps bookingTime to next whole minute`() {
+        val twentyMin = 20 * 60_000L
+        val thirtyMin = 30 * 60_000L
+        val wh = listOf(hours("wh", startHour = 9, endHour = 12))
+        val exactNowMs = epochMs(wednesday, LocalTime.of(9, 40))
+
+        // Caso 1: 09:40..10:00 tem exatamente 20 min a partir de now (09:40:00), mas o primeiro encaixe futuro é 09:41 (19 min < 20 min).
+        val bookingAt1000 = appointment("a-1000", start = LocalTime.of(10, 0), durationMinutes = 30)
+        val shortGapTimeline = buildDayTimeline(
+            dayAppointments = listOf(bookingAt1000),
+            date = wednesday,
+            focusedProfessionalId = rafael.id,
+            activeServiceDurationsMs = listOf(twentyMin),
+            nowEpochMs = exactNowMs,
+            zone = zone,
+            workingHours = wh,
+            blocks = emptyList(),
+            allAppointments = listOf(bookingAt1000),
+            permitirEncaixe = true,
+        ).filterIsInstance<AgendaTimelineRow.FreeSlot>()
+
+        assertTrue(
+            "vão 09:40..10:00 deve sumir porque sobram só 19 min a partir de 09:41: $shortGapTimeline",
+            shortGapTimeline.none { it.time == LocalTime.of(9, 40) && it.endTime == LocalTime.of(10, 0) },
+        )
+
+        // Caso 2: 09:40..10:15 (35 min) não tem slot na grade de 30 min (10:00..10:30 não cabe); fallback vai para 09:41.
+        val bookingAt1015 = appointment("a-1015", start = LocalTime.of(10, 15), durationMinutes = 45)
+        val validGapSlot = buildDayTimeline(
+            dayAppointments = listOf(bookingAt1015),
+            date = wednesday,
+            focusedProfessionalId = rafael.id,
+            activeServiceDurationsMs = listOf(thirtyMin),
+            nowEpochMs = exactNowMs,
+            zone = zone,
+            workingHours = wh,
+            blocks = emptyList(),
+            allAppointments = listOf(bookingAt1015),
+            permitirEncaixe = true,
+        ).filterIsInstance<AgendaTimelineRow.FreeSlot>().single { it.time == LocalTime.of(9, 40) }
+
+        assertEquals(LocalTime.of(10, 15), validGapSlot.endTime)
+        assertEquals(LocalTime.of(9, 41), validGapSlot.bookingTime)
+        assertEquals(
+            EncaixeResultado.Ok,
+            encaixeValido(
+                date = wednesday,
+                start = validGapSlot.bookingTime,
+                durationMs = thirtyMin,
+                nowEpochMs = exactNowMs,
+                zone = zone,
+                workingHours = wh,
+                blocks = emptyList(),
+                appointments = listOf(bookingAt1015),
+                professionalId = rafael.id,
+            ),
+        )
+    }
 }

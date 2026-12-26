@@ -1,11 +1,13 @@
 package com.barberflow.app.ui
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import com.barberflow.app.contatos.ContatoCelular
 import com.barberflow.app.contatos.ContatosListaTela
+import com.barberflow.app.contatos.ContatosTextos
 import com.barberflow.app.contatos.LeituraContatos
 import com.barberflow.app.contatos.NumeroContato
 import com.barberflow.app.contatos.rememberContatosListaEstado
@@ -71,6 +73,38 @@ class ContatosListaRolagemTest : ClientesHarness() {
         val antes = texts().filter { it.startsWith("Zap Teste") }
         assertTrue("a lista rolou: $antes", "Zap Teste 01" !in antes)
         recriar()
+        assertEquals(antes, texts().filter { it.startsWith("Zap Teste") })
+    }
+
+    @Test
+    fun `rotation keeps scroll position even while reading contacts shows skeleton`() {
+        val contatos = nomes.mapIndexed { i, nome -> ContatoCelular(i.toLong(), "k$i", nome, listOf(NumeroContato("(34) 98800-10${i + 10}", null, 2, null))) }
+        val conversas = nomes.mapIndexed { i, nome ->
+            MessagingBindingEntity(conversationId = "wa:$i", displayLabel = nome, clientId = null, paused = false, lastSeenAt = 1_000, blocked = false)
+        }
+        val leituraAtual = mutableStateOf<LeituraContatos?>(LeituraContatos.Lidos(contatos, false))
+        mostrar {
+            ContatosListaTela(
+                estado = rememberContatosListaEstado(),
+                leitura = leituraAtual.value,
+                clientes = emptyList(),
+                conversas = conversas,
+                onSalvar = {},
+                onFechar = {},
+            )
+        }
+        rolarLista(400f * density)
+        val antes = texts().filter { it.startsWith("Zap Teste") }
+        assertTrue("a lista rolou: $antes", "Zap Teste 01" !in antes)
+
+        // Igual ao ContatosListaDialogo: ao girar, a releitura passa por leitura == null (esqueleto).
+        leituraAtual.value = null
+        settle()
+        mostra(ContatosTextos.LISTA_LENDO)
+        recriar()
+        mostra(ContatosTextos.LISTA_LENDO)
+        leituraAtual.value = LeituraContatos.Lidos(contatos, false)
+        settle()
         assertEquals(antes, texts().filter { it.startsWith("Zap Teste") })
     }
 }

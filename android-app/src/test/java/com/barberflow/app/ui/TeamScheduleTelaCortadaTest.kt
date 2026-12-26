@@ -915,4 +915,55 @@ class TeamScheduleTelaCortadaTest : ShellHarness() {
             runCatching { localController.pause().stop().destroy() }
         }
     }
+
+    @Test
+    fun `ScheduleDate disables past dates and day chips plus ScheduleTime buttons have at least 48dp touch height`() {
+        agendaNowEpochMs = { fakeNow }
+        try {
+            runBlocking {
+                db.dao().saveProfessional(ProfessionalEntity("p1", "Ricardo Gomes"))
+                db.dao().saveService(ServiceEntity("s1", "Corte", 30, 4_500L))
+                db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", marchMonday.dayOfWeek.value, 9 * 60, 18 * 60))
+            }
+
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+            val density = activity.resources.displayMetrics.density
+            activity.shows("Equipe")
+            activity.scrollUntilClickableVisible("Ricardo Gomes")
+            activity.click("Ricardo Gomes")
+            activity.shows("Jornada semanal")
+
+            val dayNames = listOf("Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado", "Domingo")
+            for (dayName in dayNames) {
+                val chip = roots(activity).first().walk().firstOrNull { node ->
+                    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it == dayName }
+                } ?: error("chip '$dayName' não encontrado")
+                assertTrue(
+                    "chip '$dayName' precisa ter altura >= 48dp; veio ${chip.size.height / density}dp",
+                    chip.size.height / density >= 47.5f,
+                )
+            }
+            for (label in listOf("Abertura", "Fechamento")) {
+                val button = activity.findClickable(label)
+                assertTrue(
+                    "botão '$label' precisa ter altura >= 48dp; veio ${button.size.height / density}dp",
+                    button.size.height / density >= 47.5f,
+                )
+            }
+
+            activity.scrollUntilClickableVisible("Folgas e bloqueios")
+            activity.click("Folgas e bloqueios")
+            activity.scrollUntilClickableVisible("Data: 03/03/2031")
+            activity.click("Data: 03/03/2031")
+            activity.shows("Selecione a data", "Selecionar", "Cancelar")
+
+            val yesterday = activity.awaitDatePickerDay(2, 2031)
+            assertTrue(
+                "dia passado 02/03/2031 precisa ficar desabilitado em ScheduleDate",
+                yesterday.config.contains(SemanticsProperties.Disabled),
+            )
+        } finally {
+            agendaNowEpochMs = System::currentTimeMillis
+        }
+    }
 }

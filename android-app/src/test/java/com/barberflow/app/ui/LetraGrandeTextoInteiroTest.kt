@@ -18,6 +18,7 @@ import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.activation.MemoryActivationStore
 import com.barberflow.app.activation.TestKeys
 import com.barberflow.app.agenda.agendaNowEpochMs
+import com.barberflow.app.barbearia.formatPriceReais
 import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ProfessionalEntity
@@ -982,5 +983,27 @@ class LetraGrandeTextoInteiroTest : ShellHarness() {
             settings.setListenerConnected(false)
             pastaDeChaves?.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `ServiceRow does not clip very large price text silently at fontScale 1_3x`() {
+        val hugePriceCents = 9_999_999_999_999L
+        val priceText = formatPriceReais(hugePriceCents)
+        runBlocking {
+            db.dao().saveService(ServiceEntity("s-caro", "Corte", 30, hugePriceCents, active = true))
+        }
+
+        ShellTestActivity.fontScale = 1.3f
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+        activity.shows("Serviços", "Corte", priceText)
+
+        val priceNode = activity.findUnmergedText(priceText)
+        val layout = layoutMedido(priceNode)
+        assertFalse(
+            "preço grande em ServiceRow não pode ser cortado em silêncio: lines=${layout.lineCount}, overflow=${layout.didOverflowHeight}, end=${layout.getLineEnd(layout.lineCount - 1)}, len=${priceText.length}",
+            layout.didOverflowHeight ||
+                layout.isLineEllipsized(layout.lineCount - 1) ||
+                layout.getLineEnd(layout.lineCount - 1) < priceText.length,
+        )
     }
 }

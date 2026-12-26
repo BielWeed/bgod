@@ -34,6 +34,11 @@ import com.barberflow.app.screens.barbeariaNowEpochMs
 import com.barberflow.app.screens.canDismissBarbeariaSheet
 import com.barberflow.app.ui.theme.BarberTheme
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -563,5 +568,105 @@ class BarbeariaSheetBusyDismissTest {
     fun `canDismissBarbeariaSheet blocks closing while busy and allows when idle`() {
         assertFalse(canDismissBarbeariaSheet(busy = true))
         assertTrue(canDismissBarbeariaSheet(busy = false))
+    }
+
+    @Test
+    fun `BarbeariaScreen closes editing service sheet after rotation when saving unchanged fields succeeds`() {
+        val data = sampleData()
+        runBlocking { db.dao().saveService(data.services.single()) }
+        var busy by mutableStateOf(false)
+        val startedSave = CompletableDeferred<Unit>()
+        val releaseSave = CompletableDeferred<Unit>()
+        val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val runExecute = operationalExecute(
+            scope = testScope,
+            onBusyChange = { busy = it },
+            onFeedback = { _, _ -> },
+        )
+        try {
+            val activity = launch {
+                BarbeariaScreen(
+                    db = db,
+                    data = data,
+                    host = ScreenHost(
+                        busy = busy,
+                        execute = { block ->
+                            runExecute {
+                                startedSave.complete(Unit)
+                                releaseSave.await()
+                                block()
+                            }
+                        },
+                        navigate = {},
+                        onOpenAppointment = {},
+                    ),
+                )
+            }
+            activity.shows("Serviços", "Corte")
+            activity.click("Corte")
+            activity.shows("Editar serviço", "Salvar serviço")
+
+            // Salva sem mudar nenhum campo e gira enquanto a gravação está em voo.
+            activity.click("Salvar serviço")
+            awaitCondition("gravação precisa iniciar") { startedSave.isCompleted && busy }
+
+            controller!!.recreate()
+            val rotated = controller!!.get()
+            settle()
+            rotated.shows("Editar serviço", "Salvar serviço")
+
+            releaseSave.complete(Unit)
+            awaitCondition("gravação precisa terminar") { !busy }
+            awaitCondition("folha deve fechar após rotação mesmo sem mudanças nos campos") {
+                texts(rotated).none { it == "Editar serviço" }
+            }
+            rotated.doesNotShow("Editar serviço", "Salvar serviço")
+        } finally {
+            releaseSave.complete(Unit)
+            testScope.cancel()
+        }
+    }
+
+    @Test
+    fun `BarbeariaScreen blocks closing professional detail and disables rows and add buttons while busy`() {
+        val data = sampleData()
+        var busy by mutableStateOf(true)
+        val activity = launch {
+            BarbeariaScreen(
+                db = db,
+                data = data,
+                host = ScreenHost(
+                    busy = busy,
+                    execute = {},
+                    navigate = {},
+                    onOpenAppointment = {},
+                ),
+            )
+        }
+        activity.shows("Serviços", "Equipe", "Corte", "Rafael")
+
+        val addButtons = roots(activity).first().walk().filter { node ->
+            node.config.contains(SemanticsActions.OnClick) &&
+                node.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "+ Adicionar" } }
+        }.toList()
+        assertEquals("esperava dois botões + Adicionar (Serviços e Equipe)", 2, addButtons.size)
+        for ((index, button) in addButtons.withIndex()) {
+            assertTrue("+ Adicionar #$index precisa ficar desabilitado enquanto busy", button.config.contains(SemanticsProperties.Disabled))
+        }
+        assertTrue("ServiceRow precisa ficar desabilitada enquanto busy", activity.isDisabled("Corte"))
+        assertTrue("ProfessionalRow precisa ficar desabilitada enquanto busy", activity.isDisabled("Rafael"))
+
+        // Abre o detalhe enquanto ocioso, fica busy, e verifica que Voltar não fecha nem pergunta descarte.
+        busy = false
+        settle()
+        activity.click("Rafael")
+        activity.shows("Salvar nome")
+        busy = true
+        settle()
+
+        activity.onBackPressedDispatcher.onBackPressed()
+        settle()
+        activity.shows("Salvar nome")
+        activity.doesNotShow("Sair sem salvar?", "Serviços")
     }
 }

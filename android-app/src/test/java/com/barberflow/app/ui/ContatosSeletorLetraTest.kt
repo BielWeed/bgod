@@ -1,5 +1,9 @@
 package com.barberflow.app.ui
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
+import androidx.core.graphics.ColorUtils
 import com.barberflow.app.contatos.ContatoCelular
 import com.barberflow.app.contatos.ContatosListaTela
 import com.barberflow.app.contatos.LeituraContatos
@@ -11,6 +15,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.max
+import kotlin.math.min
 
 /** Item 2: o par Cliente|Bloquear inteiro em qualquer letra; quando não cabe ao lado do nome, desce. */
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -78,5 +84,69 @@ class ContatosSeletorLetraTest : ClientesHarness() {
             val largura = nodeWithDescription("Bloquear, Carlos Mendes").widthDp()
             assertTrue("em letra normal cada metade segue com 68dp: $largura", kotlin.math.abs(largura - 68f) < 1f)
         }
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h640dp-xhdpi")
+    fun `long phone number in 320dp at 1_0x drops selector below instead of squeezing`() {
+        val contatos = listOf(
+            ContatoCelular(1L, "k-carlos", "Carlos Mendes", listOf(NumeroContato("+55 (34) 99321-4455", null, 2, null))),
+        )
+        mostrar(fontScale = 1.0f) {
+            ContatosListaTela(
+                estado = rememberContatosListaEstado(),
+                leitura = LeituraContatos.Lidos(contatos, false),
+                clientes = emptyList(),
+                conversas = emptyList(),
+                onSalvar = {},
+                onFechar = {},
+            )
+        }
+        val telefone = textoSolto("+55 (34) 99321-4455")
+        val seletor = nodeWithDescription("Cliente, Carlos Mendes").boundsInRoot
+        assertTrue(
+            "com telefone longo em 320dp/1.0x o seletor deve descer: telefone=${telefone.boundsInRoot}, seletor=$seletor",
+            seletor.top >= telefone.boundsInRoot.bottom - 1f,
+        )
+        confereInteiro(telefone, "telefone longo 320dp 1.0x")
+    }
+
+    @Test
+    fun `disabled Bloquear segment has WCAG AA contrast on disabled background`() {
+        val repetidos = listOf(
+            ContatoCelular(1L, "k-p1", "Pedro Alves", listOf(NumeroContato("(34) 99111-1111", null, 2, null))),
+            ContatoCelular(2L, "k-p2", "Pedro Alves", listOf(NumeroContato("(34) 99222-2222", null, 2, null))),
+        )
+        mostrar(fontScale = 1.0f) {
+            ContatosListaTela(
+                estado = rememberContatosListaEstado(),
+                leitura = LeituraContatos.Lidos(repetidos, false),
+                clientes = emptyList(),
+                conversas = emptyList(),
+                onSalvar = {},
+                onFechar = {},
+            )
+        }
+        val bloquear = textoSolto("Bloquear").boundsInRoot
+        val decor = activity.window.decorView
+        val bitmap = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
+        decor.draw(Canvas(bitmap))
+        val left = max(0, bloquear.left.toInt())
+        val top = max(0, bloquear.top.toInt())
+        val right = min(bitmap.width, bloquear.right.toInt())
+        val bottom = min(bitmap.height, bloquear.bottom.toInt())
+        var darkestLum = 1.0
+        for (y in top until bottom) {
+            for (x in left until right) {
+                val lum = ColorUtils.calculateLuminance(bitmap.getPixel(x, y))
+                if (lum < darkestLum) darkestLum = lum
+            }
+        }
+        val bgLum = ColorUtils.calculateLuminance(AndroidColor.rgb(0xF1, 0xED, 0xE6))
+        val contrast = (max(bgLum, darkestLum) + 0.05) / (min(bgLum, darkestLum) + 0.05)
+        assertTrue(
+            "contraste do texto 'Bloquear' desabilitado sobre #F1EDE6 deve ser >= 4.5:1; medido=$contrast (darkestLum=$darkestLum, bgLum=$bgLum)",
+            contrast >= 4.5,
+        )
     }
 }

@@ -594,4 +594,35 @@ class ContatosResultadoTelaTest : ClientesHarness() {
             nodeWithText(textoPulo).config.getOrNull(SemanticsProperties.Text)?.map { it.text },
         )
     }
+
+    @Test
+    fun `failing preview after rotation clears perguntaAberta so a second rotation does not retry automatically`() {
+        var falharPrevisao = false
+        mostrar {
+            ContatosResultadoTela(
+                recibo = elenco,
+                previsao = {
+                    previsoes++
+                    if (falharPrevisao) throw IllegalStateException("falha de previsão")
+                    previsaoDoDesenho
+                },
+                desfazer = { resposta },
+                onVerClientes = { verClientes++ },
+                onFechar = { fechou++ },
+            )
+        }
+        clicar("Desfazer esta importação")
+        mostra(textoDoDesfazer)
+        assertEquals(1, previsoes)
+
+        falharPrevisao = true
+        girar()
+        assertEquals("giro relê a previsão uma vez", 2, previsoes)
+        mostra(ContatosTextos.DESFAZER_FALHOU)
+        assertFalse("falha na previsão precisa limpar perguntaAberta", elenco.perguntaAberta)
+
+        girar()
+        assertEquals("segundo giro não pode tentar abrir a pergunta de novo", 2, previsoes)
+        naoMostra(textoDoDesfazer)
+    }
 }
