@@ -250,6 +250,7 @@ internal fun OperationalApp(
     }
     // Sobrevive à recriação (e a erro temporário de leitura) para atender cada aviso uma vez só.
     var handledOpenUpdatesRequest by rememberSaveable { mutableIntStateOf(0) }
+    var closeTabOverlaysSeq by rememberSaveable { mutableIntStateOf(0) }
     var handledOpenActivationRequest by rememberSaveable { mutableIntStateOf(0) }
     var handledOpenRoboGuiaRequest by rememberSaveable { mutableIntStateOf(0) }
     var handledOpenBateriaRequest by rememberSaveable { mutableIntStateOf(0) }
@@ -439,6 +440,7 @@ internal fun OperationalApp(
     val go: (AppNavigationState) -> Unit = { nav = it; clearFeedback() }
     fun applyNotificationNavigation(target: AppNavigationState) {
         appointmentActionsId = null
+        closeTabOverlaysSeq += 1
         val keepErrorFeedback = deferredNotificationFeedbackSeq >= 0 &&
             feedbackSeq > deferredNotificationFeedbackSeq &&
             feedback.isNotEmpty() &&
@@ -726,6 +728,7 @@ internal fun OperationalApp(
                             abrirComVoce = nav.clientesComVoce,
                             // Direto em `nav` (não por `go`): atender o pedido não é navegar e não pode apagar o aviso na tela.
                             onComVoceAtendido = { nav = nav.consumeClientesComVoce() },
+                            closeOverlaysSeq = closeTabOverlaysSeq,
                             // 02d: relê tudo; a falha das conversas só sai depois da primeira leitura boa da nova tentativa.
                             onTentarDeNovo = {
                                 if (!isRetryingConversations()) {

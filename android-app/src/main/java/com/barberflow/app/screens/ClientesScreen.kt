@@ -230,13 +230,16 @@ internal fun ClientesScreen(
     // A Hoje (cartão "Conversas esperando você" e banner do robô) pede a lista já em "Com você"; o app apaga o pedido assim que a tela o atende.
     abrirComVoce: Boolean = false,
     onComVoceAtendido: () -> Unit = {},
+    // Sinal enviado quando uma notificação navega para a aba para fechar folhas/diálogos locais antigos.
+    closeOverlaysSeq: Int = 0,
     // O "Tentar de novo" da 02d: o app relê tudo (o mesmo `dbRetry` da tela de erro de leitura).
     onTentarDeNovo: () -> Unit = {},
 ) {
     val robot by rememberRobotStatus(db)
     ClientesTela(
         db = db, data = data, host = host, robot = robot,
-        abrirComVoce = abrirComVoce, onComVoceAtendido = onComVoceAtendido, onTentarDeNovo = onTentarDeNovo,
+        abrirComVoce = abrirComVoce, onComVoceAtendido = onComVoceAtendido,
+        closeOverlaysSeq = closeOverlaysSeq, onTentarDeNovo = onTentarDeNovo,
     )
 }
 
@@ -261,6 +264,7 @@ internal fun ClientesTela(
     fonteDeContatos: ContatosFonte? = null,
     // O "Tentar de novo" da 02d (leitura das conversas falhou): o app relê tudo.
     onTentarDeNovo: () -> Unit = {},
+    closeOverlaysSeq: Int = 0,
 ) {
     var filtro by rememberSaveable { mutableStateOf(FiltroClientes.TODOS) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -443,6 +447,19 @@ internal fun ClientesTela(
 
     // Folha ou pergunta que fecha no primeiro toque: o segundo não pode devolver ao robô a pessoa que ficou embaixo.
     var confirmandoDesligar by remember { mutableStateOf(false) }
+    var handledCloseOverlaysSeq by rememberSaveable { mutableIntStateOf(closeOverlaysSeq) }
+    LaunchedEffect(closeOverlaysSeq) {
+        if (closeOverlaysSeq > handledCloseOverlaysSeq) {
+            handledCloseOverlaysSeq = closeOverlaysSeq
+            if (!host.busy) {
+                detalheChave = null
+                editarAberto = false
+                editarClienteId = null
+                confirmandoDesligar = false
+                if (!fluxoContatos.salvando) fluxoContatos.aoSairDaTela()
+            }
+        }
+    }
     val janela = rememberLugarDaLinha(
         if (detalheChave != null || editarAberto || confirmandoDesligar || fluxoContatos.etapa != EtapaContatos.FECHADO) 1 else 0,
     )

@@ -1,5 +1,6 @@
 package com.barberflow.app
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -120,7 +121,7 @@ fun HealthPanel(
                 feedbackIsError = false
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
-                feedback = "Arquivo não concluído. Escolha outro destino e tente novamente."
+                feedback = HEALTH_EXPORT_ERROR_MESSAGE
                 feedbackIsError = true
             }
             finally { loading = false }
@@ -274,9 +275,21 @@ fun HealthPanel(
             }
         }) { Text("Conferir configurações de bateria") }
         Text("O arquivo de suporte contém versões, permissões e contagens. Não contém nomes, telefones, mensagens, identificadores ou tokens. Ele é diferente da exportação completa de dados, em Instalação › Cópia de segurança.")
-        Button(enabled = !loading, onClick = { export.launch("barber-flow-diagnostico.json") }) { Text("Salvar diagnóstico sem dados pessoais") }
+        Button(enabled = !loading, onClick = {
+            try {
+                export.launch("barber-flow-diagnostico.json")
+            } catch (_: ActivityNotFoundException) {
+                feedback = HEALTH_EXPORT_ERROR_MESSAGE
+                feedbackIsError = true
+            } catch (_: SecurityException) {
+                feedback = HEALTH_EXPORT_ERROR_MESSAGE
+                feedbackIsError = true
+            }
+        }) { Text("Salvar diagnóstico sem dados pessoais") }
     }
 }
+
+private const val HEALTH_EXPORT_ERROR_MESSAGE = "Arquivo não concluído. Escolha outro destino e tente novamente."
 
 internal fun openBatterySettingsFromHealth(
     context: Context,

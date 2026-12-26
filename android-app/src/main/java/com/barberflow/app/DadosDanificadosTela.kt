@@ -1,5 +1,6 @@
 package com.barberflow.app
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.net.Uri
 import android.util.Log
@@ -131,7 +132,15 @@ internal fun DadosDanificadosTela(
             }
             GuiaPrimaryStepButton(
                 label = "Restaurar uma cópia",
-                onClick = { escolherCopia.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+                onClick = {
+                    try {
+                        escolherCopia.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                    } catch (_: ActivityNotFoundException) {
+                        SaidaDoDano.falha = dano to falhaAoRestaurar(null)
+                    } catch (_: SecurityException) {
+                        SaidaDoDano.falha = dano to falhaAoRestaurar(null)
+                    }
+                },
                 enabled = !ocupado,
             )
             OutlinedButton(
