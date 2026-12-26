@@ -521,7 +521,7 @@ class ActivationController internal constructor(
         timedFor(token, id, declared.issuedAt)?.let { return it }
         if (acceptReviewCode && declared.deviceId == DeviceCode.REVIEW_DEVICE_ID) {
             val review = timedFor(token, DeviceCode.REVIEW_DEVICE_ID, declared.issuedAt) as? Classified.Paid
-            if (review != null && isWithinReviewLimit(review)) return review
+            return if (review != null && isWithinReviewLimit(review)) review else Classified.Invalid
         }
         // Assinatura e chave certas, mas de outro aparelho? A conferência continua sendo do LicenseVerifier:
         // só lemos o deviceId declarado para perguntar a ele com esse id.

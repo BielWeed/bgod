@@ -32,7 +32,9 @@ import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -991,5 +993,280 @@ class UpdateRuntimeTest {
 
         UpdateRuntime.openPermissionSettings(app)
         assertEquals("após ON_RESUME o botão precisa voltar a abrir os Ajustes", 2, settingsCalls.get())
+    }
+
+    @Test(timeout = 30_000)
+    fun `startup cleanup running does not block startUpdate and delays part creation until cleanup finishes`() {
+        val apkBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 21, 22, 23)
+        val apkSha = MessageDigest.getInstance("SHA-256").digest(apkBytes).toLowerHex()
+        val update = sampleUpdate(versionCode = BuildConfig.VERSION_CODE + 1, versionName = "0.9.13", sha256 = apkSha)
+        val updatesDir = UpdateCleanup.updatesDir(app).apply { mkdirs() }
+        val stalePart = File(updatesDir, "1.apk.part").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+
+        val cleanupEntered = CountDownLatch(1)
+        val releaseCleanup = CountDownLatch(1)
+        val partCreated = CountDownLatch(1)
+        val partExistedBeforeMove = AtomicBoolean(false)
+        val cleanupCalls = AtomicInteger(0)
+        val downloadCalls = AtomicInteger(0)
+        val installCalls = AtomicInteger(0)
+
+        UpdateRuntime.cleanupRunner = { dir, installed ->
+            cleanupCalls.incrementAndGet()
+            cleanupEntered.countDown()
+            assertTrue(releaseCleanup.await(5, TimeUnit.SECONDS))
+            UpdateCleanup.cleanOldUpdates(dir, installed)
+        }
+        UpdateRuntime.apkDownloader = { dir, target, _, _ ->
+            downloadCalls.incrementAndGet()
+            dir.mkdirs()
+            val partFile = File(dir, "${target.versionCode}.apk.part").apply { writeBytes(apkBytes) }
+            partCreated.countDown()
+            partExistedBeforeMove.set(partFile.exists())
+            if (!partFile.exists()) {
+                throw UpdateDownloadException(UpdateDownloadFailure.STORAGE_ERROR, "part deleted during download")
+            }
+            val finalFile = File(dir, "${target.versionCode}.apk")
+            if (!partFile.renameTo(finalFile)) {
+                throw UpdateDownloadException(UpdateDownloadFailure.STORAGE_ERROR, "rename failed")
+            }
+            finalFile
+        }
+        UpdateRuntime.apkValidator = { _, _, _ -> ApkValidationResult.Valid }
+        UpdateRuntime.apkInstaller = { _, _, _, _, onCreated ->
+            installCalls.incrementAndGet()
+            onCreated(131)
+            131
+        }
+
+        val cleanupThread = Thread { UpdateRuntime.ensureStartupCleanup(app) }.apply { start() }
+        try {
+            assertTrue(cleanupEntered.await(5, TimeUnit.SECONDS))
+
+            // Não pode bloquear a main thread esperando o IO da faxina.
+            UpdateRuntime.startUpdate(app, update)
+            assertEquals(UpdateCheckState.Preparing(update), UpdateRuntime.state.value)
+            assertFalse(
+                "download não pode criar .part enquanto a faxina inicial está rodando",
+                partCreated.await(200, TimeUnit.MILLISECONDS),
+            )
+            assertEquals(0, downloadCalls.get())
+        } finally {
+            releaseCleanup.countDown()
+            cleanupThread.join(5_000)
+        }
+
+        assertFalse("faxina deve apagar .part antigo antes do download", stalePart.exists())
+        assertTrue(partCreated.await(5, TimeUnit.SECONDS))
+        assertTrue(partExistedBeforeMove.get())
+        assertEquals(
+            UpdateCheckState.AwaitingConfirmation(update),
+            awaitState { it is UpdateCheckState.AwaitingConfirmation },
+        )
+        assertEquals(1, cleanupCalls.get())
+        assertEquals(1, downloadCalls.get())
+        assertEquals(1, installCalls.get())
+    }
+
+    @Test(timeout = 30_000)
+    fun `startup cleanup skips while download is active preserving part file and retries once idle`() {
+        val apkBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 31, 32, 33)
+        val apkSha = MessageDigest.getInstance("SHA-256").digest(apkBytes).toLowerHex()
+        val update = sampleUpdate(versionCode = BuildConfig.VERSION_CODE + 1, versionName = "0.9.14", sha256 = apkSha)
+
+        val partCreated = CountDownLatch(1)
+        val releaseDownload = CountDownLatch(1)
+        val cleanupCalls = AtomicInteger(0)
+        val activePartRef = AtomicReference<File?>()
+
+        UpdateRuntime.cleanupRunner = { dir, installed ->
+            cleanupCalls.incrementAndGet()
+            UpdateCleanup.cleanOldUpdates(dir, installed)
+        }
+        UpdateRuntime.apkDownloader = { dir, target, _, _ ->
+            dir.mkdirs()
+            val partFile = File(dir, "${target.versionCode}.apk.part").apply { writeBytes(apkBytes) }
+            activePartRef.set(partFile)
+            partCreated.countDown()
+            assertTrue(releaseDownload.await(5, TimeUnit.SECONDS))
+            if (!partFile.exists()) {
+                throw UpdateDownloadException(UpdateDownloadFailure.STORAGE_ERROR, "part deleted during download")
+            }
+            val finalFile = File(dir, "${target.versionCode}.apk")
+            if (!partFile.renameTo(finalFile)) {
+                throw UpdateDownloadException(UpdateDownloadFailure.STORAGE_ERROR, "rename failed")
+            }
+            finalFile
+        }
+        UpdateRuntime.apkValidator = { _, _, _ -> ApkValidationResult.Valid }
+        UpdateRuntime.apkInstaller = { _, _, _, _, onCreated ->
+            onCreated(132)
+            132
+        }
+
+        try {
+            UpdateRuntime.startUpdate(app, update)
+            assertTrue(partCreated.await(5, TimeUnit.SECONDS))
+            val partFile = checkNotNull(activePartRef.get())
+
+            UpdateRuntime.ensureStartupCleanup(app)
+            assertEquals("faxina não deve rodar durante download ativo", 0, cleanupCalls.get())
+            assertTrue(".part ativo não pode ser apagado", partFile.exists())
+        } finally {
+            releaseDownload.countDown()
+        }
+
+        assertEquals(
+            UpdateCheckState.AwaitingConfirmation(update),
+            awaitState { it is UpdateCheckState.AwaitingConfirmation },
+        )
+        runBlocking { UpdateRuntime.awaitIdleForTest() }
+
+        // Como a faxina foi pulada durante o download, startupCleanupDone continua false e a próxima limpa.
+        val orphanPart = File(UpdateCleanup.updatesDir(app), "2.apk.part").apply { writeBytes(byteArrayOf(4, 5)) }
+        UpdateRuntime.ensureStartupCleanup(app)
+        assertEquals(1, cleanupCalls.get())
+        assertFalse(orphanPart.exists())
+    }
+
+    @Test(timeout = 30_000)
+    fun `startup cleanup failure releases waiting download without marking cleanup done and concurrent cleanups run once`() {
+        val apkBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 41, 42, 43)
+        val apkSha = MessageDigest.getInstance("SHA-256").digest(apkBytes).toLowerHex()
+        val update = sampleUpdate(versionCode = BuildConfig.VERSION_CODE + 1, versionName = "0.9.15", sha256 = apkSha)
+
+        val cleanupEntered = CountDownLatch(1)
+        val releaseCleanup = CountDownLatch(1)
+        val cleanupCalls = AtomicInteger(0)
+        val firstFailure = AtomicReference<Throwable?>()
+
+        UpdateRuntime.cleanupRunner = { dir, installed ->
+            if (cleanupCalls.incrementAndGet() == 1) {
+                cleanupEntered.countDown()
+                assertTrue(releaseCleanup.await(5, TimeUnit.SECONDS))
+                throw SecurityException("simulated cleanup failure")
+            }
+            UpdateCleanup.cleanOldUpdates(dir, installed)
+        }
+        UpdateRuntime.apkDownloader = { dir, target, _, _ ->
+            dir.mkdirs()
+            val partFile = File(dir, "${target.versionCode}.apk.part").apply { writeBytes(apkBytes) }
+            val finalFile = File(dir, "${target.versionCode}.apk")
+            if (!partFile.renameTo(finalFile)) {
+                throw UpdateDownloadException(UpdateDownloadFailure.STORAGE_ERROR, "rename failed")
+            }
+            finalFile
+        }
+        UpdateRuntime.apkValidator = { _, _, _ -> ApkValidationResult.Valid }
+        UpdateRuntime.apkInstaller = { _, _, _, _, onCreated ->
+            onCreated(133)
+            133
+        }
+
+        val firstCleanup = Thread {
+            try {
+                UpdateRuntime.ensureStartupCleanup(app)
+            } catch (error: Throwable) {
+                firstFailure.set(error)
+            }
+        }.apply { start() }
+        var secondCleanup: Thread? = null
+        try {
+            assertTrue(cleanupEntered.await(5, TimeUnit.SECONDS))
+            secondCleanup = Thread { UpdateRuntime.ensureStartupCleanup(app) }.apply { start() }
+            secondCleanup.join(5_000)
+            assertEquals("segunda faxina concorrente deve ser ignorada", 1, cleanupCalls.get())
+
+            UpdateRuntime.startUpdate(app, update)
+            assertEquals(UpdateCheckState.Preparing(update), UpdateRuntime.state.value)
+        } finally {
+            releaseCleanup.countDown()
+            firstCleanup.join(5_000)
+            secondCleanup?.join(5_000)
+        }
+
+        assertNull("falha na faxina não pode escapar de ensureStartupCleanup", firstFailure.get())
+        assertEquals(
+            UpdateCheckState.AwaitingConfirmation(update),
+            awaitState { it is UpdateCheckState.AwaitingConfirmation },
+        )
+        runBlocking { UpdateRuntime.awaitIdleForTest() }
+
+        val orphanPart = File(UpdateCleanup.updatesDir(app), "3.apk.part").apply { writeBytes(byteArrayOf(6, 7)) }
+        UpdateRuntime.ensureStartupCleanup(app)
+        assertEquals("falha não deve travar startupCleanupDone em true", 2, cleanupCalls.get())
+        assertFalse(orphanPart.exists())
+    }
+
+    @Test(timeout = 30_000)
+    fun `onResumeInUpdatePanel after permission return during startup cleanup queues download without losing return marker or part file`() {
+        val apkBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 51, 52, 53)
+        val apkSha = MessageDigest.getInstance("SHA-256").digest(apkBytes).toLowerHex()
+        val update = sampleUpdate(versionCode = BuildConfig.VERSION_CODE + 1, versionName = "0.9.16", sha256 = apkSha)
+        val updatesDir = UpdateCleanup.updatesDir(app).apply { mkdirs() }
+        val stalePart = File(updatesDir, "4.apk.part").apply { writeBytes(byteArrayOf(8, 9)) }
+
+        val store = SharedPrefsUpdateCheckStore(app)
+        store.writeCachedUpdate(update, 1_000L)
+        store.writePendingPermissionReturn(update.versionCode, nowMs)
+        UpdateRuntime.canInstallChecker = { true }
+
+        val cleanupEntered = CountDownLatch(1)
+        val releaseCleanup = CountDownLatch(1)
+        val partCreated = CountDownLatch(1)
+        val downloadCalls = AtomicInteger(0)
+        val installCalls = AtomicInteger(0)
+
+        UpdateRuntime.cleanupRunner = { dir, installed ->
+            cleanupEntered.countDown()
+            assertTrue(releaseCleanup.await(5, TimeUnit.SECONDS))
+            UpdateCleanup.cleanOldUpdates(dir, installed)
+        }
+        UpdateRuntime.apkDownloader = { dir, target, _, _ ->
+            downloadCalls.incrementAndGet()
+            dir.mkdirs()
+            val partFile = File(dir, "${target.versionCode}.apk.part").apply { writeBytes(apkBytes) }
+            partCreated.countDown()
+            if (!partFile.exists()) {
+                throw UpdateDownloadException(UpdateDownloadFailure.STORAGE_ERROR, "part deleted during download")
+            }
+            val finalFile = File(dir, "${target.versionCode}.apk")
+            if (!partFile.renameTo(finalFile)) {
+                throw UpdateDownloadException(UpdateDownloadFailure.STORAGE_ERROR, "rename failed")
+            }
+            finalFile
+        }
+        UpdateRuntime.apkValidator = { _, _, _ -> ApkValidationResult.Valid }
+        UpdateRuntime.apkInstaller = { _, _, _, _, onCreated ->
+            installCalls.incrementAndGet()
+            onCreated(134)
+            134
+        }
+
+        val cleanupThread = Thread { UpdateRuntime.ensureStartupCleanup(app) }.apply { start() }
+        try {
+            assertTrue(cleanupEntered.await(5, TimeUnit.SECONDS))
+
+            UpdateRuntime.onResumeInUpdatePanel(app)
+            assertEquals(UpdateCheckState.Preparing(update), UpdateRuntime.state.value)
+            assertFalse(
+                "onResumeInUpdatePanel não pode criar .part antes da faxina terminar",
+                partCreated.await(200, TimeUnit.MILLISECONDS),
+            )
+            assertEquals(0, downloadCalls.get())
+        } finally {
+            releaseCleanup.countDown()
+            cleanupThread.join(5_000)
+        }
+
+        assertFalse(stalePart.exists())
+        assertTrue(partCreated.await(5, TimeUnit.SECONDS))
+        assertEquals(
+            UpdateCheckState.AwaitingConfirmation(update),
+            awaitState { it is UpdateCheckState.AwaitingConfirmation },
+        )
+        assertNull(store.readPendingPermissionReturn())
+        assertEquals(1, downloadCalls.get())
+        assertEquals(1, installCalls.get())
     }
 }

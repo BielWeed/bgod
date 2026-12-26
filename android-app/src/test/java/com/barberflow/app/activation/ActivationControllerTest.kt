@@ -587,17 +587,17 @@ class ActivationControllerTest {
     @Test fun play_reviewCodeRejectsTrialLifetimeAndOverMaxDays_andAcceptsExactMaxDays() = runBlocking {
         val t0 = Instant.parse("2026-12-19T15:00:00Z")
         val maxDays = DeviceCode.REVIEW_MAX_DAYS.toLong()
-        val rejectedAsWrongDevice = mapOf(
+        val rejectedAsInvalid = mapOf(
             "trial" to keys.trialToken(DeviceCode.REVIEW_DEVICE_ID, t0, t0.plus(Duration.ofDays(7))),
             "lifetime" to keys.issuer(issuedAt = t0).issue(DeviceCode.REVIEW_DEVICE_ID),
             "400d+1s" to keys.paidToken(DeviceCode.REVIEW_DEVICE_ID, t0, t0.plus(Duration.ofDays(maxDays)).plusSeconds(1)),
             "401d" to keys.paidToken(DeviceCode.REVIEW_DEVICE_ID, t0, t0.plus(Duration.ofDays(maxDays + 1))),
         )
-        for ((name, token) in rejectedAsWrongDevice) {
+        for ((name, token) in rejectedAsInvalid) {
             val store = FakeStore()
             val c = reviewController(store, acceptReviewCode = true) { t0 }
             c.initialize()
-            assertEquals(name, ActivationResult.WRONG_DEVICE, c.activate(token))
+            assertEquals(name, ActivationResult.INVALID_CODE, c.activate(token))
             assertNull(name, store.value)
             assertEquals(name, 0, store.writes)
             assertFalse(name, c.view().automationAllowed)
@@ -605,7 +605,7 @@ class ActivationControllerTest {
             val stored = reviewController(FakeStore(token), acceptReviewCode = true) { t0 }
             stored.initialize()
             assertFalse(name, stored.view().automationAllowed)
-            assertEquals(name, ActivationProblem.WRONG_DEVICE, stored.view().problem)
+            assertEquals(name, ActivationProblem.INVALID_CODE, stored.view().problem)
         }
 
         // Status forjado no código do revisor continua inválido.

@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import com.barberflow.app.BuildConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -38,7 +39,9 @@ object UpdateRuntime {
     private var activeJob: Job? = null
     private var startupJob: Job? = null
 
-    private val startupCleanupDone = AtomicBoolean(false)
+    private var startupCleanupDone: Boolean = false
+    private var startupCleanupRunning: Boolean = false
+    private var startupCleanupSignal: CompletableDeferred<Unit>? = null
     private val downloadActive = AtomicBoolean(false)
 
     /**
@@ -128,6 +131,9 @@ object UpdateRuntime {
 
     @Volatile
     internal var installedVersionCodeProvider: () -> Int = { BuildConfig.VERSION_CODE }
+
+    @Volatile
+    internal var cleanupRunner: (File, Int) -> Int = UpdateCleanup::cleanOldUpdates
 
     init {
         UpdateInstaller.setEventListener(::handleInstallEvent)
@@ -782,12 +788,41 @@ object UpdateRuntime {
         runCatching { storeFor(appContext)?.let { admitReading(appContext, it.readMaxManifestIssuedAt()) } }
         UpdateNotification.clearIfInstalled(appContext, installedVersionCodeProvider())
         hydrateCachedUpdate(appContext)
-        if (!downloadActive.get() && startupCleanupDone.compareAndSet(false, true)) {
-            runCatching {
-                UpdateCleanup.cleanOldUpdates(
-                    updatesDir = UpdateCleanup.updatesDir(appContext),
-                    installedVersionCode = installedVersionCodeProvider(),
-                )
+        val mySignal: CompletableDeferred<Unit>? = synchronized(scopeLock) {
+            if (startupCleanupDone || startupCleanupRunning || isOperationRunningLocked()) {
+                null
+            } else {
+                CompletableDeferred<Unit>().also { signal ->
+                    startupCleanupRunning = true
+                    startupCleanupSignal = signal
+                }
+            }
+        }
+        if (mySignal != null) {
+            var completed = false
+            try {
+                try {
+                    cleanupRunner(
+                        UpdateCleanup.updatesDir(appContext),
+                        installedVersionCodeProvider(),
+                    )
+                    completed = true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Faxina é melhor esforço na abertura; falha não impede checagem nem download.
+                }
+            } finally {
+                synchronized(scopeLock) {
+                    if (startupCleanupSignal === mySignal) {
+                        if (completed) {
+                            startupCleanupDone = true
+                        }
+                        startupCleanupRunning = false
+                        startupCleanupSignal = null
+                    }
+                }
+                mySignal.complete(Unit)
             }
         }
     }
@@ -1169,9 +1204,14 @@ object UpdateRuntime {
     /** Deve ser chamado com [scopeLock] adquirido e nenhuma outra operação ativa. */
     private fun beginDownloadVerifyAndInstallLocked(appContext: Context, update: VerifiedUpdate) {
         if (!downloadActive.compareAndSet(false, true)) return
+        val pendingCleanup = startupCleanupSignal
         _state.value = UpdateCheckState.Preparing(update)
         val job = workScope.launch(start = CoroutineStart.LAZY) {
             try {
+                // Espera fora de `scopeLock` e fora da main thread para não apagar `.part` em escrita.
+                // `isOperationRunningLocked()` já é true, então nenhuma nova faxina pode iniciar depois desta.
+                pendingCleanup?.await()
+                coroutineContext.ensureActive()
                 val previousSessionId = abandonActiveSession(appContext)
                 coroutineContext.ensureActive()
                 val updatesDir = UpdateCleanup.updatesDir(appContext)
@@ -1371,6 +1411,10 @@ object UpdateRuntime {
             startupJob?.cancel()
             startupJob = null
             awaitingPermissionSettingsReturn = false
+            startupCleanupDone = false
+            startupCleanupRunning = false
+            startupCleanupSignal?.complete(Unit)
+            startupCleanupSignal = null
             offerStamps.clear()
             workScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         }
@@ -1379,7 +1423,6 @@ object UpdateRuntime {
             pendingConfirmIntent = null
             pendingConfirmForResume = false
         }
-        startupCleanupDone.set(false)
         downloadActive.set(false)
         lastAppContext = null
         activeSessionId = -1
@@ -1396,6 +1439,7 @@ object UpdateRuntime {
         apkInstaller = ::defaultInstallApk
         clockMillis = System::currentTimeMillis
         installedVersionCodeProvider = { BuildConfig.VERSION_CODE }
+        cleanupRunner = UpdateCleanup::cleanOldUpdates
         _availableBannerUpdate.value = null
         _state.value = initialStateFromBuildConfig()
         UpdateBackgroundCheck.resetForTest()
