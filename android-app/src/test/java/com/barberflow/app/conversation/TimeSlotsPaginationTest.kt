@@ -564,4 +564,37 @@ class TimeSlotsPaginationTest {
         assertEquals(Step.REVIEW, review.session.step)
         assertTrue(requireNotNull(review.reply).contains("*Hora:* 13:30"))
     }
+
+    @Test fun `menuOptionNumber normalizes unicode spaces and accepts accented uppercase option words`() {
+        listOf(
+            "\u00A01\u00A0",
+            "1\u00A0",
+            "\u00A01",
+            "1.\u00A0",
+            "1\u00A0.",
+            "opção\u00A01",
+            "OPÇÃO 1",
+            "OPÇÃO\u00A01",
+            "OPC\u0327A\u0303O 1",
+            "opção 1\u00A0",
+        ).forEach {
+            assertEquals(it, 1, menuOptionNumber(it))
+        }
+        listOf(
+            "\u202F2\u202F",
+            "NÚMERO 2",
+            "NÚMERO\u00A02",
+            "NU\u0301MERO 2",
+        ).forEach {
+            assertEquals(it, 2, menuOptionNumber(it))
+        }
+        assertEquals(3, menuOptionNumber("\u20073\u2007"))
+        assertEquals(4, menuOptionNumber("\u30004\u3000"))
+        assertEquals(0, menuOptionNumber("\u00A00\u00A0"))
+        assertEquals(10, menuOptionNumber("\u00A0\uD83D\uDD1F\u00A0"))
+
+        listOf("\u00A0", "\u2007\u202F", "1\u00A0hora", "00\u00A0", "opção\u00A0").forEach {
+            assertNull(it, menuOptionNumber(it))
+        }
+    }
 }

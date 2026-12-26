@@ -91,4 +91,23 @@ class ConversationEngineTest {
         assertEquals(ConversationMode.RESCHEDULE, rescheduleDate.mode)
         assertEquals("bk-1", rescheduleDate.targetAppointmentId)
     }
+    @Test fun `date step accepts DD_MM and DD_MM_AAAA and strictly rejects invalid leap days`() {
+        val currentYear = java.time.LocalDate.now().year
+        val expectedLeapDayStep = if (java.time.Year.isLeap(currentYear.toLong())) Step.TIME else Step.DATE
+
+        assertEquals(Step.TIME, engine.handle(Session(Step.DATE), "20/09").session.step)
+        assertEquals(Step.TIME, engine.handle(Session(Step.DATE), "20/09/2026").session.step)
+        assertEquals("20/09/2026", engine.handle(Session(Step.DATE), "20/09/2026").session.date)
+        assertEquals(Step.TIME, engine.handle(Session(Step.DATE), "29/02/2024").session.step)
+        assertEquals(Step.TIME, engine.handle(Session(Step.DATE), "29/02/2000").session.step)
+
+        assertEquals(expectedLeapDayStep, engine.handle(Session(Step.DATE), "29/02").session.step)
+        assertEquals(Step.DATE, engine.handle(Session(Step.DATE), "29/02/2026").session.step)
+        assertEquals(Step.DATE, engine.handle(Session(Step.DATE), "29/02/2100").session.step)
+        assertEquals(Step.DATE, engine.handle(Session(Step.DATE), "29/02/0000").session.step)
+        assertEquals(Step.DATE, engine.handle(Session(Step.DATE), "31/04/2026").session.step)
+        assertEquals(Step.DATE, engine.handle(Session(Step.DATE), "31/04").session.step)
+        assertEquals(Step.DATE, engine.handle(Session(Step.DATE), "20/09/26").session.step)
+        assertEquals(Step.DATE, engine.handle(Session(Step.DATE), "1/9/2026").session.step)
+    }
 }

@@ -1796,4 +1796,66 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         assertEquals("HUMAN", db.dao().conversation(chatD)?.step)
         assertNotNull(posted(chatD))
     }
+
+    @Test fun `delivered date and time menus keep outboxId when identical reprint fails so next 1 still advances`() = runBlocking {
+        // Parte A e B: DATE e TIME ja entregues com lista identica -> falha na reimpressao invalida nao desfaz a entrega.
+        val chatDate = "wa:" + "1".repeat(64)
+        linkedChat(chatDate, "client-dt-a", "Lucas Dias")
+        clientSays("dta0", "oi", 0, chatId = chatDate)
+        clientSays("dta1", "1", 1, chatId = chatDate)
+        clientSays("dta2", "1", 2, chatId = chatDate)
+        clientSays("dta3", "1", 3, chatId = chatDate)
+        assertEquals("DATE", db.dao().conversation(chatDate)?.step)
+        val dateOutboxId = requireNotNull(MenuSnapshot.read(db.menus().get(chatDate))?.outboxId)
+        assertEquals("SENT", db.dao().outboxMessage(dateOutboxId)?.state)
+
+        t = clock + 4 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("dta4", "abc", t), chatId = chatDate)) is SendResult.Failed)
+        val dateAfterFailed = requireNotNull(MenuSnapshot.read(db.menus().get(chatDate)))
+        assertEquals(dateOutboxId, dateAfterFailed.outboxId)
+        assertNull(dateAfterFailed.rebuiltOutboxId)
+
+        clientSays("dta5", "1", 5, chatId = chatDate)
+        assertEquals("TIME", db.dao().conversation(chatDate)?.step)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 09:30"))
+
+        val timeOutboxId = requireNotNull(MenuSnapshot.read(db.menus().get(chatDate))?.outboxId)
+        assertEquals("SENT", db.dao().outboxMessage(timeOutboxId)?.state)
+
+        t = clock + 6 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("dta6", "abc", t), chatId = chatDate)) is SendResult.Failed)
+        val timeAfterFailed = requireNotNull(MenuSnapshot.read(db.menus().get(chatDate)))
+        assertEquals(timeOutboxId, timeAfterFailed.outboxId)
+        assertNull(timeAfterFailed.rebuiltOutboxId)
+
+        clientSays("dta7", "1", 7, chatId = chatDate)
+        assertEquals("REVIEW", db.dao().conversation(chatDate)?.step)
+        assertEquals("09:30", db.dao().conversation(chatDate)?.time)
+
+        // Parte C (controle): quando a lista de TIME mudou antes da falha, o outboxId deve apontar para a nova resposta.
+        val chatChanged = "wa:" + "2".repeat(64)
+        linkedChat(chatChanged, "client-dt-b", "Rafael Souza")
+        clientSays("dtb0", "oi", 8, chatId = chatChanged)
+        clientSays("dtb1", "1", 9, chatId = chatChanged)
+        clientSays("dtb2", "1", 10, chatId = chatChanged)
+        clientSays("dtb3", "1", 11, chatId = chatChanged)
+        clientSays("dtb4", "1", 12, chatId = chatChanged)
+        assertEquals("TIME", db.dao().conversation(chatChanged)?.step)
+
+        db.dao().saveClient(ClientEntity("other-dt", "Outro Cliente", ""))
+        db.dao().insertAppointment(
+            AppointmentEntity("taken-dt-0930", "other-dt", "barber", "cut", clock + 30 * 60_000L, clock + 60 * 60_000L, "CONFIRMED"),
+        )
+        t = clock + 13 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("dtb5", "abc", t), chatId = chatChanged)) is SendResult.Failed)
+        val changedAfterFailed = requireNotNull(MenuSnapshot.read(db.menus().get(chatChanged)))
+        assertEquals("reply:dtb5", changedAfterFailed.outboxId)
+        assertEquals("reply:dtb5", changedAfterFailed.rebuiltOutboxId)
+
+        clientSays("dtb6", "1", 14, chatId = chatChanged)
+        assertEquals("TIME", db.dao().conversation(chatChanged)?.step)
+        assertNull("1 nao pode escolher 10:00 antes de o cliente ver a lista atualizada", db.dao().conversation(chatChanged)?.time)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 10:00"))
+        assertFalse(sent().last(), sent().last().contains("09:30"))
+    }
 }
