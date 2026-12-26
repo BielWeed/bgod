@@ -241,19 +241,35 @@ fun SettingsPanel(
         timeoutSaveFailureSeq,
     ) {
         if (busy) return@LaunchedEffect
-        if (businessNameBeingSaved != null && executionFailureSeq != businessNameSaveFailureSeq) {
-            businessNameBeingSaved = null
+        if (businessNameBeingSaved != null) {
+            if (executionFailureSeq < businessNameSaveFailureSeq) {
+                businessNameSaveFailureSeq = executionFailureSeq
+            } else if (executionFailureSeq != businessNameSaveFailureSeq) {
+                businessNameBeingSaved = null
+            }
         }
-        if (presetBeingSaved != null && executionFailureSeq != presetSaveFailureSeq) {
-            presetBeingSaved = null
+        if (presetBeingSaved != null) {
+            if (executionFailureSeq < presetSaveFailureSeq) {
+                presetSaveFailureSeq = executionFailureSeq
+            } else if (executionFailureSeq != presetSaveFailureSeq) {
+                presetBeingSaved = null
+            }
         }
-        if ((paymentModeBeingSaved != null || pixKeyBeingSaved != null) && executionFailureSeq != paymentSaveFailureSeq) {
-            paymentModeBeingSaved = null
-            pixKeyBeingSaved = null
+        if (paymentModeBeingSaved != null || pixKeyBeingSaved != null) {
+            if (executionFailureSeq < paymentSaveFailureSeq) {
+                paymentSaveFailureSeq = executionFailureSeq
+            } else if (executionFailureSeq != paymentSaveFailureSeq) {
+                paymentModeBeingSaved = null
+                pixKeyBeingSaved = null
+            }
         }
-        if ((timeoutBeingSaved != null || timeoutResetFromInput != null) && executionFailureSeq != timeoutSaveFailureSeq) {
-            timeoutBeingSaved = null
-            timeoutResetFromInput = null
+        if (timeoutBeingSaved != null || timeoutResetFromInput != null) {
+            if (executionFailureSeq < timeoutSaveFailureSeq) {
+                timeoutSaveFailureSeq = executionFailureSeq
+            } else if (executionFailureSeq != timeoutSaveFailureSeq) {
+                timeoutBeingSaved = null
+                timeoutResetFromInput = null
+            }
         }
     }
 

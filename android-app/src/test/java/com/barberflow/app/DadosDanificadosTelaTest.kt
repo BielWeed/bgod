@@ -636,9 +636,8 @@ class DadosDanificadosTelaTest {
                 ultimoPedido = requestCode
             }
 
-            @Suppress("UNCHECKED_CAST")
             fun responderUri(uri: Uri) {
-                dispatchResult(ultimoPedido, uri as O)
+                dispatchResult(ultimoPedido, uri)
             }
         }
         val owner = object : ActivityResultRegistryOwner {

@@ -394,20 +394,15 @@ internal fun OperationalApp(
                 executionState.onBusyChange(true)
                 val job = try {
                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                        var finished: Pair<String, FeedbackKind>? = null
                         try {
                             val supportsRestore = exportBackupToUri(appContext, db, uri)
-                            val outcome = (
+                            executionState.deliverFeedback(
+                                compositionToken,
                                 if (supportsRestore) "Dados exportados no arquivo escolhido."
-                                else EXPORT_LIMIT_WARNING_MESSAGE
-                                ) to (if (supportsRestore) FeedbackKind.SUCCESS else FeedbackKind.WARNING)
-                            finished = outcome
-                            executionState.deliverFeedback(compositionToken, outcome.first, outcome.second)
-                            finished = null
+                                else EXPORT_LIMIT_WARNING_MESSAGE,
+                                if (supportsRestore) FeedbackKind.SUCCESS else FeedbackKind.WARNING,
+                            )
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                            finished?.let { (message, kind) ->
-                                executionState.deliverFeedback(compositionToken, message, kind)
-                            }
                             throw cancelled
                         } catch (oom: OutOfMemoryError) {
                             executionState.deliverFeedback(compositionToken, exportBackupFailureMessage(oom), FeedbackKind.ERROR)

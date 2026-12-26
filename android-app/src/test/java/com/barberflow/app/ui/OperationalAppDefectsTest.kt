@@ -46,7 +46,7 @@ import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.theme.BarberTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
+import kotlinx.coroutines.launch as launchCoroutine
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -661,9 +661,10 @@ class OperationalAppDefectsTest {
                 val uri = Uri.fromFile(outFile)
                 val exportStarted = CompletableDeferred<Unit>()
                 val allowFinish = CompletableDeferred<Unit>()
+                var received: Boolean? = null
                 try {
-                    val result = async(Dispatchers.Default) {
-                        exportBackupToUri(
+                    val job = launchCoroutine(Dispatchers.Default) {
+                        received = exportBackupToUri(
                             context = context,
                             db = db,
                             uri = uri,
@@ -681,9 +682,10 @@ class OperationalAppDefectsTest {
                         )
                     }
                     exportStarted.await()
-                    result.cancel()
+                    job.cancel()
                     allowFinish.complete(Unit)
-                    assertEquals(expectedSupportsRestore, result.await())
+                    job.join()
+                    assertEquals(expectedSupportsRestore, received)
                 } finally {
                     outFile.delete()
                 }
