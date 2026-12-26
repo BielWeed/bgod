@@ -571,7 +571,7 @@ class UpdateRuntimeTest {
         // 4) Ao liberar a permissão depois, não baixa newerUpdate sozinho; ao tocar em atualizar, baixa e instala a versão nova (nunca a antiga nem EXPIRED).
         UpdateRuntime.canInstallChecker = { true }
         UpdateRuntime.onResumeInUpdatePanel(app)
-        Thread.sleep(150)
+        UpdateRuntime.awaitIdleForTest()
         assertEquals(UpdateCheckState.Available(newerUpdate), UpdateRuntime.state.value)
         assertEquals(-1, downloadedVersion.get())
         assertEquals(-1, installedVersion.get())
@@ -870,7 +870,7 @@ class UpdateRuntimeTest {
 
         UpdateRuntime.canInstallChecker = { true }
         UpdateRuntime.onResumeInUpdatePanel(app)
-        Thread.sleep(200)
+        runBlocking { UpdateRuntime.awaitIdleForTest() }
         assertEquals(UpdateCheckState.Available(v3), UpdateRuntime.state.value)
         assertEquals("volta dos Ajustes não pode baixar V3 sozinho", 0, downloadCalls.get())
         assertEquals("volta dos Ajustes não pode instalar V3 sozinho", 0, installCalls.get())
@@ -890,7 +890,7 @@ class UpdateRuntimeTest {
 
         UpdateRuntime.canInstallChecker = { true }
         UpdateRuntime.onResumeInUpdatePanel(app)
-        Thread.sleep(200)
+        runBlocking { UpdateRuntime.awaitIdleForTest() }
         assertEquals(UpdateCheckState.Available(v3), UpdateRuntime.state.value)
         assertEquals(0, downloadCalls.get())
         assertEquals(0, installCalls.get())

@@ -21,6 +21,7 @@ import com.barberflow.app.messaging.RobotWatchdog
 import com.barberflow.app.messaging.RobotWatchdogReceiver
 import com.barberflow.app.messaging.StoppedWithoutWarning
 import com.barberflow.app.messaging.robotLicenseProvider
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -517,7 +518,7 @@ class UpdateAndLaunchDefectsTest : CacaK4UpdateBase() {
             sessionId = 92,
         )
         UpdateRuntime.onResumeInUpdatePanel(app)
-        Thread.sleep(200)
+        runBlocking { UpdateRuntime.awaitIdleForTest() }
         assertEquals("nao retoma uma segunda vez", 1, installCalls.get())
         assertEquals(1, downloadCalls.get())
     }
@@ -532,7 +533,7 @@ class UpdateAndLaunchDefectsTest : CacaK4UpdateBase() {
         simulateProcessDeath(clock, canInstall = true, installCalls = installCalls, downloadCalls = downloadCalls)
         UpdateRuntime.ensureStartupCleanup(app)
         UpdateRuntime.onResumeInUpdatePanel(app)
-        Thread.sleep(200)
+        runBlocking { UpdateRuntime.awaitIdleForTest() }
         assertEquals(UpdateCheckState.Available(v52), UpdateRuntime.state.value)
         assertEquals(0, installCalls.get())
         assertEquals(0, downloadCalls.get())
@@ -554,7 +555,7 @@ class UpdateAndLaunchDefectsTest : CacaK4UpdateBase() {
         assertNull("permissao negada consome/apaga a marca", store.readPendingPermissionReturn())
         UpdateRuntime.canInstallChecker = { true }
         UpdateRuntime.onResumeInUpdatePanel(app)
-        Thread.sleep(200)
+        runBlocking { UpdateRuntime.awaitIdleForTest() }
         assertEquals(0, installCalls.get())
 
         // 3) Oferta trocada para v53 antes da volta: nao comeca nada e apaga a marca.
@@ -563,7 +564,7 @@ class UpdateAndLaunchDefectsTest : CacaK4UpdateBase() {
         store.writeCachedUpdate(v53, 3_000L)
         simulateProcessDeath(clock + 2 * 60_000L, canInstall = true, installCalls = installCalls, downloadCalls = downloadCalls)
         UpdateRuntime.onResumeInUpdatePanel(app)
-        Thread.sleep(200)
+        runBlocking { UpdateRuntime.awaitIdleForTest() }
         assertEquals(UpdateCheckState.Available(v53), UpdateRuntime.state.value)
         assertNull("oferta trocada apaga a marca", store.readPendingPermissionReturn())
         assertEquals(0, installCalls.get())
@@ -578,7 +579,7 @@ class UpdateAndLaunchDefectsTest : CacaK4UpdateBase() {
             downloadCalls = downloadCalls,
         )
         UpdateRuntime.onResumeInUpdatePanel(app)
-        Thread.sleep(200)
+        runBlocking { UpdateRuntime.awaitIdleForTest() }
         assertEquals(UpdateCheckState.Available(v52), UpdateRuntime.state.value)
         assertNull("marca velha e apagada", store.readPendingPermissionReturn())
         assertEquals(0, installCalls.get())
@@ -589,7 +590,7 @@ class UpdateAndLaunchDefectsTest : CacaK4UpdateBase() {
         requestPermissionFor(expiring)
         simulateProcessDeath(clock + 2 * 60_000L, canInstall = true, installCalls = installCalls, downloadCalls = downloadCalls)
         UpdateRuntime.onResumeInUpdatePanel(app)
-        Thread.sleep(200)
+        runBlocking { UpdateRuntime.awaitIdleForTest() }
         assertNull("oferta vencida apaga a marca", store.readPendingPermissionReturn())
         assertNull("cache vencido tambem e apagado", store.readCachedUpdate())
         assertEquals(0, installCalls.get())
