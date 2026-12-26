@@ -9,6 +9,7 @@ import android.os.Process
 import android.service.notification.StatusBarNotification
 import org.junit.After
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -263,6 +264,58 @@ class WhatsAppNotificationServiceFailureTest {
             service.onNotificationPosted(sbn(15, "oi", System.currentTimeMillis()))
 
             assertFalse(WhatsAppNotificationService.isLiveListenerConnected())
+        } finally {
+            FailingSafetyPrefsApp.resetFlags()
+            controller.destroy()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `unparseable notification with expired hourly pause does not commit or disconnect listener on main thread`() {
+        val safetyPrefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        safetyPrefs.edit()
+            .putBoolean("operational", true)
+            .putBoolean("paused", true)
+            .putBoolean("op_hourly_limit_paused", true)
+            .putLong("op_hourly_limit_resume_at", now - 60_000L)
+            .commit()
+        val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        try {
+            val service = controller.get()
+            service.profileSerialProvider = { 7L }
+            val unsafeChat = Notification.Builder(context, "test")
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setStyle(
+                    Notification.MessagingStyle(Person.Builder().setName("Loja").build())
+                        .addMessage(
+                            Notification.MessagingStyle.Message(
+                                "Oi sem atalho",
+                                now,
+                                Person.Builder().setName("Anônimo").build(),
+                            ),
+                        ),
+                )
+                .build()
+            val unsafeSbn = StatusBarNotification(
+                "com.whatsapp.w4b",
+                "com.whatsapp.w4b",
+                16,
+                null,
+                0,
+                0,
+                0,
+                unsafeChat,
+                Process.myUserHandle(),
+                now,
+            )
+            FailingSafetyPrefsApp.failCommits = true
+
+            service.onNotificationPosted(unsafeSbn)
+
+            assertTrue("handlePosted não deve derrubar ouvinte tentando liberar pausa vencida na main thread", settings.listenerConnected)
+            assertTrue(safetyPrefs.getBoolean("paused", false))
+            assertTrue(safetyPrefs.getBoolean("op_hourly_limit_paused", false))
         } finally {
             FailingSafetyPrefsApp.resetFlags()
             controller.destroy()

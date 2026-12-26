@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.messaging.BrokenDisk
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.theme.BarberTheme
 import org.junit.After
@@ -201,5 +202,37 @@ class EncaixePrefsTest {
         click(activity, "ENCAIXE_LIGADO")
         assertTrue("Após commit() bem-sucedido, tela deve mostrar desligado; tem ${texts(activity)}", "ENCAIXE_DESLIGADO" in texts(activity))
         assertFalse(permitirEncaixe(appContext))
+    }
+
+    @Test(timeout = 30_000)
+    fun `salvarPermitirEncaixe and limparPermitirEncaixe roll back in-memory state when real disk commit fails`() {
+        val realPrefs = appContext.getSharedPreferences("barber_flow_agenda", Context.MODE_PRIVATE)
+        realPrefs.edit().clear().commit()
+        val broken = BrokenDisk(realPrefs)
+        try {
+            // 1) Chave ausente (padrão true): salvar false falha e memória volta ao estado ausente (true).
+            broken.breakIt()
+            assertFalse(salvarPermitirEncaixe(appContext, false))
+            assertTrue("sem chave gravada, memória precisa voltar para true", permitirEncaixe(appContext))
+            assertFalse(realPrefs.contains("permitir_encaixe"))
+
+            // 2) Chave gravada como true: salvar false falha e memória volta para true.
+            broken.heal()
+            assertTrue(salvarPermitirEncaixe(appContext, true))
+            broken.breakIt()
+            assertFalse(salvarPermitirEncaixe(appContext, false))
+            assertTrue("memória precisa voltar para true salvo no disco", permitirEncaixe(appContext))
+
+            // 3) Chave gravada como false: salvar true e limpar falham e memória volta para false.
+            broken.heal()
+            assertTrue(salvarPermitirEncaixe(appContext, false))
+            broken.breakIt()
+            assertFalse(salvarPermitirEncaixe(appContext, true))
+            assertFalse("memória precisa voltar para false salvo no disco", permitirEncaixe(appContext))
+            assertFalse(limparPermitirEncaixe(appContext))
+            assertFalse("limpar falhando precisa manter false na memória", permitirEncaixe(appContext))
+        } finally {
+            broken.heal()
+        }
     }
 }

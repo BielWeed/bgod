@@ -10,8 +10,10 @@ import android.app.Person
 import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.os.Looper
 import android.os.Process
 import android.service.notification.StatusBarNotification
@@ -1434,5 +1436,86 @@ class BlindWindowTest {
         } finally {
             controller.destroy()
         }
+    }
+
+    @Test
+    fun `cleanup clears blind window notice throttle and watch blind window with commit synchronously`() {
+        class CountingPrefs(private val delegate: SharedPreferences) : SharedPreferences by delegate {
+            var commitCalls = 0
+            var applyCalls = 0
+
+            override fun edit(): SharedPreferences.Editor {
+                val real = delegate.edit()
+                return object : SharedPreferences.Editor {
+                    override fun putString(key: String?, value: String?): SharedPreferences.Editor = apply { real.putString(key, value) }
+                    override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = apply { real.putStringSet(key, values) }
+                    override fun putInt(key: String?, value: Int): SharedPreferences.Editor = apply { real.putInt(key, value) }
+                    override fun putLong(key: String?, value: Long): SharedPreferences.Editor = apply { real.putLong(key, value) }
+                    override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = apply { real.putFloat(key, value) }
+                    override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = apply { real.putBoolean(key, value) }
+                    override fun remove(key: String?): SharedPreferences.Editor = apply { real.remove(key) }
+                    override fun clear(): SharedPreferences.Editor = apply { real.clear() }
+                    override fun commit(): Boolean {
+                        commitCalls++
+                        return real.commit()
+                    }
+                    override fun apply() {
+                        applyCalls++
+                        real.apply()
+                    }
+                }
+            }
+        }
+
+        val blindPrefs = CountingPrefs(context.getSharedPreferences(BlindWindowNotice.PREFS_FILE, Context.MODE_PRIVATE))
+        val throttlePrefs = CountingPrefs(context.getSharedPreferences("barber_request_throttle", Context.MODE_PRIVATE))
+        val watchPrefs = CountingPrefs(context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE))
+        val wrapped = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = when (name) {
+                BlindWindowNotice.PREFS_FILE -> blindPrefs
+                "barber_request_throttle" -> throttlePrefs
+                "robot_watch" -> watchPrefs
+                else -> super.getSharedPreferences(name, mode)
+            }
+        }
+
+        BlindWindowNotice(context).record(baseClock, chatAna, "Ana")
+        BarberRequestThrottle(context).record(chatAna, baseClock)
+        watchState().blindFrom = baseClock - 10 * minute
+        watchState().blindUntil = baseClock
+
+        BlindWindowNotice(wrapped).clear()
+        BarberRequestThrottle(wrapped).clear()
+        RobotWatchState(wrapped).clearBlindWindow()
+
+        assertEquals(1, blindPrefs.commitCalls)
+        assertEquals(0, blindPrefs.applyCalls)
+        assertEquals(1, throttlePrefs.commitCalls)
+        assertEquals(0, throttlePrefs.applyCalls)
+        assertEquals(1, watchPrefs.commitCalls)
+        assertEquals(0, watchPrefs.applyCalls)
+    }
+
+    @Test
+    fun `OwnerNoticeDelivery cancelAll still clears blind window notice and watch state when throttle throws`() {
+        val failingThrottle = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences =
+                if (name == "barber_request_throttle") {
+                    throw IllegalStateException("throttle indisponivel")
+                } else {
+                    super.getSharedPreferences(name, mode)
+                }
+        }
+        assertTrue(BlindWindowNotice(context).record(baseClock, chatAna, "Ana"))
+        watchState().blindFrom = baseClock - 10 * minute
+        watchState().blindUntil = baseClock
+
+        OwnerNoticeDelivery.cancelAll(failingThrottle)
+
+        assertFalse(context.getSharedPreferences(BlindWindowNotice.PREFS_FILE, Context.MODE_PRIVATE).contains("entries"))
+        assertEquals(0L, watchState().blindFrom)
+        assertEquals(0L, watchState().blindUntil)
     }
 }

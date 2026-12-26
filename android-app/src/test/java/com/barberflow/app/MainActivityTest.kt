@@ -4,13 +4,16 @@ import android.app.AlarmManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.BadParcelableException
 import android.view.WindowManager
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.ui.shell.MainTab
 import com.barberflow.app.update.UpdateBackgroundCheck
 import com.barberflow.app.update.UpdateConfiguration
 import com.barberflow.app.update.UpdateRuntime
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowLooper
@@ -100,5 +103,46 @@ class MainActivityTest {
         assertTrue(intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP != 0)
         assertFalse(MainActivity.wantsOpenRoboGuia(null))
         assertFalse(MainActivity.wantsOpenRoboGuia(Intent()))
+    }
+
+    @Test fun `malformed extras never crash MainActivity extra helpers onCreate or onNewIntent`() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val throwingRead = object : Intent(app, MainActivity::class.java) {
+            override fun getBooleanExtra(name: String?, defaultValue: Boolean): Boolean =
+                throw BadParcelableException("extra invalido")
+
+            override fun getStringExtra(name: String?): String? =
+                throw BadParcelableException("extra invalido")
+
+            override fun removeExtra(name: String?) {
+                throw BadParcelableException("extra invalido")
+            }
+        }
+        assertFalse(MainActivity.wantsOpenUpdates(throwingRead))
+        assertFalse(MainActivity.wantsOpenActivation(throwingRead))
+        assertFalse(MainActivity.wantsOpenRoboGuia(throwingRead))
+        assertFalse(MainActivity.wantsOpenBateria(throwingRead))
+        assertNull(MainActivity.requestedTab(throwingRead))
+
+        val throwingRemove = object : Intent(app, MainActivity::class.java) {
+            override fun removeExtra(name: String?) {
+                throw BadParcelableException("extra invalido")
+            }
+        }.putExtra(MainActivity.EXTRA_OPEN_UPDATES, true)
+            .putExtra(MainActivity.EXTRA_OPEN_ACTIVATION, true)
+            .putExtra(MainActivity.EXTRA_OPEN_ROBO_GUIA, true)
+            .putExtra(MainActivity.EXTRA_OPEN_BATERIA, true)
+            .putExtra(MainActivity.EXTRA_OPEN_TAB, MainTab.CLIENTES.name)
+
+        Robolectric.buildActivity(MainActivity::class.java, throwingRead).create().use { controller ->
+            assertFalse(controller.get().isFinishing)
+            controller.newIntent(throwingRead)
+            assertFalse(controller.get().isFinishing)
+            controller.newIntent(throwingRemove)
+            assertFalse(controller.get().isFinishing)
+        }
+        Robolectric.buildActivity(MainActivity::class.java, throwingRemove).create().use { controller ->
+            assertFalse(controller.get().isFinishing)
+        }
     }
 }

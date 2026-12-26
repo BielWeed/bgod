@@ -698,6 +698,17 @@ class RobotWatchdogTest {
         assertNull("dados apagados: o lembrete de bateria perdeu o sentido", batteryReminder())
     }
 
+    @Test fun `erasing the data clears the battery reminder cooldown timestamp`() {
+        postBatteryReminder()
+        val prefs = context.getSharedPreferences(BatteryReminder.PREFS_FILE, Context.MODE_PRIVATE)
+        assertTrue(prefs.contains("last_reminded_at"))
+
+        stopRobotExtras(context)
+
+        assertNull("dados apagados: o lembrete de bateria perdeu o sentido", batteryReminder())
+        assertFalse("dados apagados: o prazo de 24 h do lembrete também precisa ser limpo", prefs.contains("last_reminded_at"))
+    }
+
     @Test fun `watchdog removes the battery reminder when battery is unrestricted even while paused or disconnected`() {
         val powerManager = context.getSystemService(android.os.PowerManager::class.java)
         val reminderPrefs = context.getSharedPreferences(BatteryReminder.PREFS_FILE, Context.MODE_PRIVATE)
