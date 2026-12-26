@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -86,6 +87,8 @@ import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
+import com.barberflow.app.ui.ajustarEstiloParaNaoPartirPalavra
+import com.barberflow.app.ui.larguraMaiorPalavraPx
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.finishDespiteRotation
@@ -736,24 +739,34 @@ private fun DetalheConteudo(
     onCorrigir: (String) -> Unit,
 ) {
     val cores = MaterialTheme.colorScheme
-    AoLadoOuEmbaixo(
-        principal = {
-            Text(
-                text = detalhe.nome,
-                style = MaterialTheme.typography.headlineSmall,
-                color = cores.onSurface,
-                modifier = Modifier.semantics { heading() },
-            )
-        },
-        lateral = {
-            if (detalhe.podeEditar) {
-                BotaoEditar(enabled = !ocupado, onClick = onEditar)
-            }
-        },
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        vao = 12.dp,
-        vaoEmbaixo = 8.dp,
-    )
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        val estiloNome = ajustarEstiloParaNaoPartirPalavra(
+            texto = detalhe.nome,
+            estiloBase = MaterialTheme.typography.headlineSmall,
+            larguraMaxPx = constraints.maxWidth,
+            minSp = 16f,
+        )
+        val larguraMinima = larguraMaiorPalavraPx(detalhe.nome, estiloNome)
+        AoLadoOuEmbaixo(
+            principal = {
+                Text(
+                    text = detalhe.nome,
+                    style = estiloNome,
+                    color = cores.onSurface,
+                    modifier = Modifier.semantics { heading() },
+                )
+            },
+            lateral = {
+                if (detalhe.podeEditar) {
+                    BotaoEditar(enabled = !ocupado, onClick = onEditar)
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            larguraMinima = larguraMinima,
+            vao = 12.dp,
+            vaoEmbaixo = 8.dp,
+        )
+    }
     Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         detalhe.subtitulos.forEach {
             Text(text = it, style = MaterialTheme.typography.bodyMedium, color = cores.onSurfaceVariant)

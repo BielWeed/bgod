@@ -201,7 +201,8 @@ class CortesVarredura0571Test : ClientesHarness() {
         mostrar(fontScale = escala) {
             HojeScreen(db = banco, data = dados, host = hostAgora())
         }
-        esperar("Próximos em $onde") { texts().any { it == "Próximos" } }
+        esperar("Hoje em $onde") { texts().any { it == "Novo agendamento" } }
+        acharTextoRolando("Próximos")
         listOf(
             "Carlos Eduardo",
             "Corte e barba com toalha · Rafael Oliveira",

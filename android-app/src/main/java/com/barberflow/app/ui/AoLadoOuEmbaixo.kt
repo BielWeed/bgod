@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.ceil
 
 /**
  * [principal] à esquerda e [lateral] à direita, centrados na altura, como uma Row em que o principal tem o peso. Quando o que
@@ -58,6 +59,25 @@ internal fun AoLadoOuEmbaixo(
                 lado.placeRelative(recuo, corpo.height + espaco)
             }
         }
+    }
+}
+
+@Composable
+internal fun larguraMaiorPalavraPx(texto: String, estilo: TextStyle): Int {
+    val palavras = texto.split(ESPACOS_RE).filter { it.isNotEmpty() }.distinct()
+    if (palavras.isEmpty()) return 0
+    val medidor = rememberTextMeasurer()
+    val densidade = LocalDensity.current
+    return palavras.maxOf { palavra ->
+        val res = medidor.measure(
+            text = palavra,
+            style = estilo,
+            softWrap = false,
+            maxLines = 1,
+            density = densidade,
+        )
+        val linha = if (res.lineCount > 0) res.getLineRight(0) - res.getLineLeft(0) else res.size.width.toFloat()
+        ceil(maxOf(res.size.width.toFloat(), linha)).toInt()
     }
 }
 
