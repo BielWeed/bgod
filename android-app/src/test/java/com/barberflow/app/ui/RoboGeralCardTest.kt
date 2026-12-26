@@ -1,5 +1,11 @@
 package com.barberflow.app.ui
 
+import androidx.activity.ComponentDialog
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -7,7 +13,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import com.barberflow.app.clientesconversas.RoboGeralCard
 import com.barberflow.app.clientesconversas.RoboGeralEstado
@@ -25,6 +30,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 /**
  * O robô geral no topo de Clientes (telas 01, 01b, 01c, 01d e a confirmação 05b): a mesma chave da Instalação, agora com
@@ -134,6 +140,50 @@ class RoboGeralCardTest : ClientesHarness() {
     fun `busy keeps the switch from being touched`() {
         carta(RoboGeralEstado.Ligado(2), busy = true)
         assertEquals(false, chave().isEnabled())
+    }
+
+    @Test
+    fun `confirmacao de desligar fica desabilitada e nao fecha enquanto busy`() {
+        var ocupado by mutableStateOf(false)
+        mostrar {
+            RoboGeralCard(
+                estado = RoboGeralEstado.Ligado(atendendoAgora = 2),
+                busy = ocupado,
+                onLigar = { ligou++ },
+                onDesligar = { desligou++ },
+                onResolver = { resolveu += it },
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+        }
+        tocar(chave(), "chave")
+        mostra("Desligar o robô para todos?", "Cancelar", "Desligar")
+
+        ocupado = true
+        Snapshot.sendApplyNotifications()
+        settle()
+
+        val confirmar = clickableWithText("Desligar")
+        val cancelar = clickableWithText("Cancelar")
+        assertFalse("Desligar deve ficar desabilitado enquanto busy", confirmar.isEnabled())
+        assertFalse("Cancelar deve ficar desabilitado enquanto busy", cancelar.isEnabled())
+        confirmar.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
+        cancelar.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
+        val dialogo = ShadowDialog.getShownDialogs().lastOrNull { it.isShowing } as? ComponentDialog
+        assertNotNull("o diálogo de desligar deve seguir aberto", dialogo)
+        dialogo!!.onBackPressedDispatcher.onBackPressed()
+        settle()
+        roots().last().walk()
+            .filter { it.config.contains(SemanticsActions.Dismiss) }
+            .forEach { it.config[SemanticsActions.Dismiss].action?.invoke() }
+        settle()
+        mostra("Desligar o robô para todos?")
+        assertEquals(0, desligou)
+
+        ocupado = false
+        Snapshot.sendApplyNotifications()
+        settle()
+        assertTrue("Desligar volta a habilitar ao terminar busy", clickableWithText("Desligar").isEnabled())
+        assertTrue("Cancelar volta a habilitar ao terminar busy", clickableWithText("Cancelar").isEnabled())
     }
 
     @Test

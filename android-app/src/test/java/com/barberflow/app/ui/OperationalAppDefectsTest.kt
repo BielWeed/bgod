@@ -23,6 +23,10 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.node.RootForTest
@@ -43,6 +47,7 @@ import com.barberflow.app.exportBackupToUri
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
+import com.barberflow.app.ui.shell.MainTab
 import com.barberflow.app.ui.theme.BarberTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -791,5 +796,62 @@ class OperationalAppDefectsTest {
         settle()
         activity.click("Fazer cópia agora")
         assertEquals("resposta do seletor tambem precisa destravar", 3, launchCount.get())
+    }
+
+    @Test
+    fun `notification navigation clears pending restore dialog so it does not reopen on return`() {
+        var lastRequestCode = -1
+        var openTabRequest by mutableStateOf(0)
+        var openTab by mutableStateOf<MainTab?>(null)
+        val registry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: ActivityResultContract<I, O>,
+                input: I,
+                options: ActivityOptionsCompat?,
+            ) {
+                lastRequestCode = requestCode
+            }
+
+            fun deliverBackupUri() {
+                dispatchResult(lastRequestCode, Uri.parse("content://example/backup.json"))
+            }
+        }
+        val registryOwner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry: ActivityResultRegistry = registry
+        }
+        val activity = launch {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+                OperationalApp(
+                    db = db,
+                    initialState = AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.COPIA)),
+                    openTabRequest = openTabRequest,
+                    openTab = openTab,
+                )
+            }
+        }
+        activity.shows("Fazer cópia agora", "Restaurar cópia")
+        activity.click("Restaurar cópia")
+        registry.deliverBackupUri()
+        settle()
+        activity.shows("Restaurar substitui a agenda atual. Continuar?")
+
+        openTab = MainTab.HOJE
+        openTabRequest = 1
+        Snapshot.sendApplyNotifications()
+        settle()
+        assertFalse(
+            "navegação por notificação deve fechar o diálogo de restauração",
+            texts(activity).any { it.contains("Restaurar substitui a agenda atual. Continuar?") },
+        )
+
+        activity.click("Instalação")
+        activity.shows(InstallItem.COPIA.label)
+        activity.click(InstallItem.COPIA.label)
+        activity.shows("Fazer cópia agora", "Restaurar cópia")
+        assertFalse(
+            "ao voltar para Cópia o diálogo antigo não pode reabrir",
+            texts(activity).any { it.contains("Restaurar substitui a agenda atual. Continuar?") },
+        )
     }
 }

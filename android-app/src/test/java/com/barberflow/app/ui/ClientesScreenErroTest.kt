@@ -190,4 +190,39 @@ class ClientesScreenErroTest : ClientesTelaHarness() {
         mostra(ClientesTextos.STATUS_DESLIGADO_TEXTO, "Não deu para conferir a conversa de Bruno agora")
         naoMostra(ClientesTextos.BOTAO_DEVOLVER, "Quando ligar, Bruno continua com você até 09:58")
     }
+
+    @Test
+    fun `unexpected exception in Desfazer keeps the undo banner visible for retry`() {
+        semear(listOf(andre), listOf(conversaAndre))
+        abrirTela()
+        tocar(nodeWithDescription(linhaNaTela("André Souza")), "André Souza")
+        clicar(ClientesTextos.BOTAO_BLOQUEAR)
+        clicar(ClientesTextos.BOTAO_BLOQUEAR)
+        esperar("bloqueou André Souza") { binding(conversaAndre.conversationId)?.blocked == true }
+        esperar("faixa Desfazer apareceu") { texts().contains(ClientesTextos.DESFAZER) }
+
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL(
+            """
+            CREATE TRIGGER fail_undo_block
+            BEFORE UPDATE ON messaging_bindings
+            WHEN NEW.blocked = 0
+            BEGIN
+                SELECT RAISE(ABORT, 'falha simulada no desfazer');
+            END
+            """.trimIndent(),
+        )
+        try {
+            clicar(ClientesTextos.DESFAZER)
+            esperar("erro inesperado foi entregue ao topo") { avisosDoTopo.isNotEmpty() }
+            mostra(ClientesTextos.bloqueadoAviso("André Souza"), ClientesTextos.DESFAZER)
+            assertTrue("o bloqueio segue ativo após exceção", binding(conversaAndre.conversationId)?.blocked == true)
+        } finally {
+            sql.execSQL("DROP TRIGGER IF EXISTS fail_undo_block")
+        }
+
+        clicar(ClientesTextos.DESFAZER)
+        esperar("segunda tentativa desfez o bloqueio") { binding(conversaAndre.conversationId)?.blocked == false }
+        esperar("faixa Desfazer sumiu após concluir") { !texts().contains(ClientesTextos.DESFAZER) }
+    }
 }
