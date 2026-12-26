@@ -5,7 +5,9 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.SharedPreferences
 import com.barberflow.app.MainActivity
 import com.barberflow.app.R
 import org.junit.Assert.assertEquals
@@ -155,5 +157,44 @@ class BatteryReminderTest {
         assertTrue(open.savedIntent.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP != 0)
         assertTrue(open.flags and PendingIntent.FLAG_IMMUTABLE != 0)
         assertTrue(open.flags and PendingIntent.FLAG_UPDATE_CURRENT != 0)
+    }
+
+    @Test fun `storing the reminder timestamp uses commit synchronously instead of apply`() {
+        val realPrefs = context.getSharedPreferences(BatteryReminder.PREFS_FILE, Context.MODE_PRIVATE)
+        var applyCalls = 0
+        var commitCalls = 0
+        val countingPrefs = object : SharedPreferences by realPrefs {
+            override fun edit(): SharedPreferences.Editor {
+                val realEditor = realPrefs.edit()
+                return object : SharedPreferences.Editor by realEditor {
+                    override fun putLong(key: String?, value: Long): SharedPreferences.Editor {
+                        realEditor.putLong(key, value)
+                        return this
+                    }
+
+                    override fun apply() {
+                        applyCalls++
+                        realEditor.apply()
+                    }
+
+                    override fun commit(): Boolean {
+                        commitCalls++
+                        return realEditor.commit()
+                    }
+                }
+            }
+        }
+        val wrapped = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences =
+                if (name == BatteryReminder.PREFS_FILE) countingPrefs else super.getSharedPreferences(name, mode)
+        }
+
+        BatteryReminder(wrapped, now = { clock }).check(false)
+
+        assertNotNull("o lembrete deve sair antes de gravar o carimbo", posted())
+        assertEquals("o carimbo precisa ser gravado com commit()", 1, commitCalls)
+        assertEquals("não deve usar apply() assíncrono", 0, applyCalls)
+        assertEquals(clock, diskLong(sharedPrefsDiskText(realPrefs), "last_reminded_at"))
     }
 }

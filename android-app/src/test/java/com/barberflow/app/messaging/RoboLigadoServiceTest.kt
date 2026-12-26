@@ -2,6 +2,7 @@ package com.barberflow.app.messaging
 
 import android.Manifest
 import android.app.ForegroundServiceStartNotAllowedException
+import android.app.InvalidForegroundServiceTypeException
 import android.app.MissingForegroundServiceTypeException
 import android.app.Notification
 import android.app.NotificationManager
@@ -616,5 +617,111 @@ class RoboLigadoServiceTest {
         KeepAlive.reconcile(context)
         assertEquals("sem parada por licença, erro passageiro mantém o serviço", 1, startsWhenRunning.size)
         assertFalse(state.keepAliveStoppedForLicense)
+    }
+
+    @Test fun `on android 14 foreground start refusal does not fall back to manifest type and keeps retry flag`() {
+        val state = RobotWatchState(context)
+        state.keepAliveStartRefused = false
+        val calledTypes = mutableListOf<Int>()
+        RoboLigadoService.foregroundStarter = { _, _, _, type ->
+            calledTypes += type
+            if (type == ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) {
+                throw ForegroundServiceStartNotAllowedException("app em segundo plano")
+            }
+            throw InvalidForegroundServiceTypeException("tipo manifest inválido no Android 14+")
+        }
+
+        val service = service()
+        val result = service.onStartCommand(Intent(), 0, 1)
+
+        assertEquals(Service.START_NOT_STICKY, result)
+        assertEquals(
+            "Android 14+ não pode tentar fallback com FOREGROUND_SERVICE_TYPE_MANIFEST",
+            listOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE),
+            calledTypes,
+        )
+        assertTrue(
+            "recusa passageira no Android 14+ precisa manter keepAliveStartRefused ligada",
+            state.keepAliveStartRefused,
+        )
+        assertTrue(state.keepAliveFailure!!.contains("ForegroundServiceStartNotAllowedException"))
+    }
+
+    @Test
+    @Config(sdk = [33])
+    fun `on android 13 background start refusal skips manifest fallback and keeps retry flag`() {
+        val state = RobotWatchState(context)
+        state.keepAliveStartRefused = false
+        val calledTypes = mutableListOf<Int>()
+        RoboLigadoService.foregroundStarter = { _, _, _, type ->
+            calledTypes += type
+            if (type == ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) {
+                throw ForegroundServiceStartNotAllowedException("app em segundo plano")
+            }
+            throw IllegalArgumentException("tipo manifest inválido")
+        }
+
+        val service = service()
+        val result = service.onStartCommand(Intent(), 0, 1)
+
+        assertEquals(Service.START_NOT_STICKY, result)
+        assertEquals(
+            "recusa por segundo plano não deve tentar fallback com FOREGROUND_SERVICE_TYPE_MANIFEST",
+            listOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE),
+            calledTypes,
+        )
+        assertTrue("keepAliveStartRefused precisa ficar ligada", state.keepAliveStartRefused)
+        assertTrue(state.keepAliveFailure!!.contains("ForegroundServiceStartNotAllowedException"))
+    }
+
+    @Test
+    @Config(sdk = [33])
+    fun `on android 13 manifest fallback failure still evaluates canRetry from the first exception`() {
+        val state = RobotWatchState(context)
+        state.keepAliveStartRefused = false
+        val calledTypes = mutableListOf<Int>()
+        RoboLigadoService.foregroundStarter = { _, _, _, type ->
+            calledTypes += type
+            if (type == ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) {
+                throw IllegalStateException("falha passageira")
+            }
+            throw IllegalArgumentException("manifesto inválido")
+        }
+
+        val service = service()
+        val result = service.onStartCommand(Intent(), 0, 1)
+
+        assertEquals(Service.START_NOT_STICKY, result)
+        assertEquals(
+            listOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST),
+            calledTypes,
+        )
+        assertTrue(
+            "canRetry deve avaliar a primeira exceção, não a do fallback MANIFEST",
+            state.keepAliveStartRefused,
+        )
+        assertTrue(state.keepAliveFailure!!.contains("IllegalStateException"))
+    }
+
+    @Test
+    @Config(sdk = [33])
+    fun `on android 13 manifest fallback still succeeds when specialUse is rejected`() {
+        val calledTypes = mutableListOf<Int>()
+        RoboLigadoService.foregroundStarter = { _, _, _, type ->
+            calledTypes += type
+            if (type == ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) {
+                throw IllegalArgumentException("specialUse desconhecido")
+            }
+        }
+
+        val service = service()
+        val result = service.onStartCommand(Intent(), 0, 1)
+
+        assertEquals(Service.START_STICKY, result)
+        assertEquals(
+            listOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST),
+            calledTypes,
+        )
+        assertFalse(shadowOf(service).isStoppedBySelf)
     }
 }
