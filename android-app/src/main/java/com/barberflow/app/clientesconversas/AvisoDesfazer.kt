@@ -51,6 +51,7 @@ internal fun FabOuAvisoDesfazer(
     modifier: Modifier = Modifier,
     avisoId: Int = 0,
     ocupado: Boolean = false,
+    rearmarKey: Int = 0,
     esperar: suspend (Long) -> Unit = { delay(it) },
 ) {
     Box(modifier) {
@@ -62,6 +63,7 @@ internal fun FabOuAvisoDesfazer(
                     onSumir = onSumir,
                     modifier = Modifier.fillMaxWidth(),
                     ocupado = ocupado,
+                    rearmarKey = rearmarKey,
                     esperar = esperar,
                 )
             }
@@ -85,6 +87,7 @@ internal fun AvisoDesfazer(
     onSumir: () -> Unit,
     modifier: Modifier = Modifier,
     ocupado: Boolean = false,
+    rearmarKey: Int = 0,
     esperar: suspend (Long) -> Unit = { delay(it) },
 ) {
     val cores = MaterialTheme.colorScheme
@@ -92,7 +95,7 @@ internal fun AvisoDesfazer(
     val acessibilidade = LocalAccessibilityManager.current
     var usado by remember(mensagem) { mutableStateOf(false) }
     // Um toque que o host recusou (já havia outra gravação) deixa a faixa no ar: quando a fila esvazia ela volta a valer.
-    LaunchedEffect(ocupado) { if (!ocupado) usado = false }
+    LaunchedEffect(ocupado, rearmarKey) { if (!ocupado) usado = false }
     LaunchedEffect(mensagem) {
         val espera = acessibilidade?.calculateRecommendedTimeoutMillis(
             AVISO_DESFAZER_MS,

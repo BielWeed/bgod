@@ -200,6 +200,12 @@ class AppNavigationStateTest {
         assertFalse(isBackBlocked(busy = false, destination = Destination.NovoAgendamento()))
         assertTrue(isBackBlocked(busy = true, destination = Destination.InstalacaoItem(InstallItem.COPIA)))
         assertFalse(isBackBlocked(busy = false, destination = Destination.InstalacaoItem(InstallItem.COPIA)))
+        assertFalse(isBackBlocked(busy = true, destination = Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        assertFalse(isBackBlocked(busy = true, destination = Destination.InstalacaoItem(InstallItem.HISTORICO)))
+        assertFalse(isBackBlocked(busy = true, destination = Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)))
+        assertFalse(isBackBlocked(busy = true, destination = Destination.InstalacaoItem(InstallItem.ATIVACAO)))
+        assertFalse(isBackBlocked(busy = true, destination = Destination.InstalacaoItem(InstallItem.ATUALIZACOES)))
+        assertFalse(isBackBlocked(busy = true, destination = Destination.InstalacaoItem(InstallItem.AJUDA)))
         assertFalse(isBackBlocked(busy = true, destination = tab(MainTab.AGENDA)))
         assertFalse(isBackBlocked(busy = true, destination = Destination.Instalacao))
     }

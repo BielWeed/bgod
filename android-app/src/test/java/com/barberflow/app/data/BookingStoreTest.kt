@@ -434,4 +434,21 @@ class BookingStoreTest {
         assertFalse(withNull.appointmentTimeChanged)
         assertEquals("client", db.dao().appointment("a")?.clientId)
     }
+
+    @Test fun `reschedule replay with same operationId returns false after cancel or later move`() = runBlocking {
+        val firstMove = begins + duration
+        val secondMove = begins + 2 * duration
+        assertTrue(store.reserve(booking("a", begins)))
+        assertTrue(store.reschedule("a", firstMove, firstMove + duration, "op-first"))
+        assertTrue(store.reschedule("a", firstMove, firstMove + duration, "op-first"))
+
+        assertTrue(store.reschedule("a", secondMove, secondMove + duration, "op-second"))
+        assertFalse(store.reschedule("a", firstMove, firstMove + duration, "op-first"))
+        assertEquals(secondMove, db.dao().appointment("a")?.startsAtEpochMs)
+        assertEquals("CONFIRMED", db.dao().appointment("a")?.status)
+
+        assertTrue(store.cancel("a"))
+        assertFalse(store.reschedule("a", secondMove, secondMove + duration, "op-second"))
+        assertEquals("CANCELLED", db.dao().appointment("a")?.status)
+    }
 }

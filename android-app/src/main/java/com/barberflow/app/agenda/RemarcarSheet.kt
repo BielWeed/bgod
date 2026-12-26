@@ -817,7 +817,7 @@ internal fun RemarcarSheet(
 
                 Button(
                     onClick = {
-                        if (host.busy) return@Button
+                        if (host.busy || executionState?.inFlight?.get() == true) return@Button
                         val slot = readySlot ?: return@Button
                         val date = targetDate
                         val opId = operationId
@@ -1084,7 +1084,7 @@ internal fun RemarcarSheet(
                 TextButton(
                     enabled = !host.busy,
                     onClick = confirmCancelClick@{
-                        if (host.busy) return@confirmCancelClick
+                        if (host.busy || executionState?.inFlight?.get() == true) return@confirmCancelClick
                         val apptId = appointment.id
                         val expectedStart = seenStartsAtEpochMs
                         confirmCancel = false
@@ -1204,7 +1204,7 @@ internal fun RemarcarSheet(
             onDismiss = { if (!host.busy) pendingNewClientId = null },
             nowEpochMs = nowEpochMs,
             onConfirm = confirmChangeClient@{
-                if (host.busy) return@confirmChangeClient
+                if (host.busy || executionState?.inFlight?.get() == true) return@confirmChangeClient
                 val apptId = appointment.id
                 val targetId = targetClient.id
                 val currentName = clientName

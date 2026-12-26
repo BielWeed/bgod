@@ -663,7 +663,13 @@ class BookingStore(private val db: AppDatabase, private val now: () -> Long = Sy
     ): Boolean = db.withTransaction {
         if (operationId.isBlank()) return@withTransaction false
         val operation = BookingOperationEntity(operationId, id, start, end)
-        db.dao().bookingOperation(operationId)?.let { return@withTransaction it == operation }
+        db.dao().bookingOperation(operationId)?.let { existing ->
+            if (existing != operation) return@withTransaction false
+            val current = db.dao().appointment(id) ?: return@withTransaction false
+            return@withTransaction current.status == "CONFIRMED" &&
+                current.startsAtEpochMs == start &&
+                current.endsAtEpochMs == end
+        }
         val current = db.dao().appointment(id) ?: return@withTransaction false
         if (current.status != "CONFIRMED") return@withTransaction false
         if (expectedStartsAtEpochMs != null && current.startsAtEpochMs != expectedStartsAtEpochMs) return@withTransaction false

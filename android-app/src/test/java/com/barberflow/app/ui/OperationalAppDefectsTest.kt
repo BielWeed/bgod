@@ -49,6 +49,7 @@ import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
 import com.barberflow.app.ui.theme.BarberTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch as launchCoroutine
@@ -349,6 +350,7 @@ class OperationalAppDefectsTest {
         private val allowCommit: CountDownLatch,
         private val commitDone: CountDownLatch,
         private val commitResult: Boolean = true,
+        private val commitError: Throwable? = null,
     ) : SharedPreferences by delegate {
         override fun edit(): SharedPreferences.Editor = BlockingEditor(delegate.edit())
 
@@ -368,6 +370,10 @@ class OperationalAppDefectsTest {
                 if (shouldBlock) {
                     commitStarted.countDown()
                     allowCommit.await(10, TimeUnit.SECONDS)
+                    if (commitError != null) {
+                        commitDone.countDown()
+                        throw commitError
+                    }
                     if (!commitResult) {
                         commitDone.countDown()
                         return false
@@ -853,5 +859,57 @@ class OperationalAppDefectsTest {
             "ao voltar para Cópia o diálogo antigo não pode reabrir",
             texts(activity).any { it.contains("Restaurar substitui a agenda atual. Continuar?") },
         )
+    }
+
+    @Test(timeout = 30_000)
+    fun `finishOnboarding recovers from CancellationException thrown during commit so user can retry`() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val realPrefs = appContext.getSharedPreferences("onboarding", Context.MODE_PRIVATE)
+        realPrefs.edit().putBoolean("completed", false).commit()
+        val blockOnce = AtomicBoolean(true)
+        val commitStarted = CountDownLatch(1)
+        val allowCommit = CountDownLatch(1)
+        val commitDone = CountDownLatch(1)
+
+        try {
+            val activity = launch { baseActivity ->
+                val wrappedContext = object : ContextWrapper(baseActivity) {
+                    override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences =
+                        if (name == "onboarding") {
+                            BlockingCommitPreferences(
+                                super.getSharedPreferences(name, mode),
+                                blockOnce,
+                                commitStarted,
+                                allowCommit,
+                                commitDone,
+                                commitError = CancellationException("abort"),
+                            )
+                        } else {
+                            super.getSharedPreferences(name, mode)
+                        }
+                }
+                CompositionLocalProvider(LocalContext provides wrappedContext) {
+                    OperationalApp(
+                        db = db,
+                        initialState = AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.AJUDA)),
+                    )
+                }
+            }
+            activity.shows("Vamos preparar sua barbearia", "Ir para a agenda")
+            activity.click("Ir para a agenda")
+            assertTrue("esperava commit de finishOnboarding iniciar em IO", commitStarted.await(5, TimeUnit.SECONDS))
+
+            allowCommit.countDown()
+            assertTrue("esperava commit cancelado de finishOnboarding concluir", commitDone.await(5, TimeUnit.SECONDS))
+            assertFalse(realPrefs.getBoolean("completed", false))
+
+            activity.shows("Não foi possível salvar a conclusão. Você pode continuar usando as abas.")
+            activity.click("Ir para a agenda")
+            activity.awaitNotShowing("Vamos preparar sua barbearia")
+            assertTrue("Hoje precisa estar selecionado após segunda tentativa", activity.isTabSelected("Hoje"))
+            assertTrue("onboarding deve ficar marcado como concluído na segunda tentativa", realPrefs.getBoolean("completed", false))
+        } finally {
+            allowCommit.countDown()
+        }
     }
 }

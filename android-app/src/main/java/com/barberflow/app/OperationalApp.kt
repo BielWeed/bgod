@@ -84,6 +84,7 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.time.*
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
 
 internal const val EXPORT_LIMIT_WARNING_MESSAGE =
@@ -623,18 +624,39 @@ internal fun OperationalApp(
                 else -> FinishOnboardingOrigin.NONE
             }
             finishOnboardingOriginName = origin.name
-            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                finishDespiteRotation {
-                    val saved = try {
-                        withContext(Dispatchers.IO) {
-                            onboardingPreferences.edit().putBoolean("completed", true).commit()
+            val recorded = AtomicBoolean(false)
+            val job = try {
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        finishDespiteRotation {
+                            val saved = try {
+                                withContext(Dispatchers.IO) {
+                                    onboardingPreferences.edit().putBoolean("completed", true).commit()
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                false
+                            }
+                            if (recorded.compareAndSet(false, true)) {
+                                executionState.finishOnboardingResult(saved)
+                            }
                         }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        false
+                    } finally {
+                        if (recorded.compareAndSet(false, true)) {
+                            executionState.finishOnboardingResult(false)
+                        }
                     }
-                    executionState.finishOnboardingResult(saved)
+                }
+            } catch (failure: Throwable) {
+                if (recorded.compareAndSet(false, true)) {
+                    executionState.finishOnboardingResult(false)
+                }
+                throw failure
+            }
+            job.invokeOnCompletion {
+                if (recorded.compareAndSet(false, true)) {
+                    executionState.finishOnboardingResult(false)
                 }
             }
         }

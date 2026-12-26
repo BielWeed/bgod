@@ -1,6 +1,7 @@
 package com.barberflow.app.ui
 
 import androidx.activity.ComponentDialog
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -8,6 +9,8 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import com.barberflow.app.LocalOperationalExecutionState
+import com.barberflow.app.OperationalExecutionState
 import com.barberflow.app.clientesconversas.ClienteEditarSheet
 import com.barberflow.app.clientesconversas.PodeRemover
 import com.barberflow.app.clientesconversas.podeRemoverDe
@@ -16,6 +19,7 @@ import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ReminderEntity
 import com.barberflow.app.data.scopedReminderRequestKey
 import com.barberflow.app.history.reminderRequestKey
+import com.barberflow.app.screens.ScreenHost
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -365,5 +369,41 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
             "Tem horário em 05/01. Não dá para remover.",
             textoRemocaoRecusada(PodeRemover.TemFuturo(jan5Utc), ZoneId.of("UTC"), edge),
         )
+    }
+
+    @Test
+    fun `ClienteEditarSheet does not call execute when inFlight is already true`() {
+        semear(listOf(gustavo))
+        aberta = true
+        val executionState = OperationalExecutionState().apply { inFlight.set(true) }
+        var executed = 0
+        mostrar {
+            if (aberta) {
+                CompositionLocalProvider(LocalOperationalExecutionState provides executionState) {
+                    ClienteEditarSheet(
+                        cliente = gustavo,
+                        clientes = clientesNoBanco.toList(),
+                        nomeNoWhatsApp = null,
+                        conversasDoCliente = emptyList(),
+                        remocao = PodeRemover.Pode,
+                        zone = zone,
+                        db = db,
+                        acoes = acoes,
+                        host = ScreenHost(
+                            busy = false,
+                            execute = { executed += 1 },
+                            navigate = {},
+                            onOpenAppointment = {},
+                        ),
+                        onFechar = { aberta = false },
+                        onUsarCliente = {},
+                    )
+                }
+            }
+        }
+        mostra("Editar cliente", "Salvar cliente")
+        clicar("Salvar cliente")
+        assertEquals("com inFlight=true não deve chamar host.execute", 0, executed)
+        assertTrue("a folha continua aberta", aberta)
     }
 }

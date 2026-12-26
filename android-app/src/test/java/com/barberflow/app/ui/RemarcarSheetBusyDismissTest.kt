@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.ComponentDialog
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -25,8 +26,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.OperationalApp
 import com.barberflow.app.OperationalDataFlows
+import com.barberflow.app.OperationalExecutionState
 import com.barberflow.app.agenda.APPOINTMENT_TIME_CHANGED_MESSAGE
 import com.barberflow.app.agenda.RemarcarSheet
 import com.barberflow.app.agenda.agendaNowEpochMs
@@ -1306,5 +1309,35 @@ class RemarcarSheetBusyDismissTest {
             controller = null
             dbLocal.close()
         }
+    }
+
+    @Test
+    fun `RemarcarSheet does not call execute when inFlight is already true`() {
+        val (data, appointment) = sampleData(status = "CONFIRMED")
+        val executionState = OperationalExecutionState().apply { inFlight.set(true) }
+        var executed = 0
+        val activity = launch {
+            CompositionLocalProvider(LocalOperationalExecutionState provides executionState) {
+                RemarcarSheet(
+                    db = db,
+                    data = data,
+                    host = ScreenHost(
+                        busy = false,
+                        execute = { executed += 1 },
+                        navigate = {},
+                        onOpenAppointment = {},
+                    ),
+                    appointmentId = appointment.id,
+                    onDismiss = {},
+                    appointmentsLoaded = true,
+                )
+            }
+        }
+        activity.shows("Confirmado", "Remarcar horário")
+        activity.click("Remarcar horário")
+        activity.shows("Confirmar novo horário", "10:00")
+        activity.click("10:00")
+        activity.click("Confirmar novo horário")
+        assertEquals("com inFlight=true não deve chamar host.execute", 0, executed)
     }
 }

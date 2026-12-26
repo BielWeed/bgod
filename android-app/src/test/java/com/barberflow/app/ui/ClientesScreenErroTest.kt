@@ -1,12 +1,27 @@
 package com.barberflow.app.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import com.barberflow.app.LocalOperationalExecutionState
+import com.barberflow.app.OperationalExecutionState
 import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.data.ConversationSessionEntity
+import com.barberflow.app.screens.ClientesTela
+import com.barberflow.app.screens.ScreenHost
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -236,5 +251,96 @@ class ClientesScreenErroTest : ClientesTelaHarness() {
         clicar(ClientesTextos.DESFAZER)
         esperar("segunda tentativa desfez o bloqueio") { binding(conversaAndre.conversationId)?.blocked == false }
         esperar("faixa Desfazer sumiu após concluir") { !texts().contains(ClientesTextos.DESFAZER) }
+    }
+
+    @Test
+    fun `undo re-enables when host refuses via inFlight or fails in under a frame`() {
+        semear(listOf(andre), listOf(conversaAndre))
+        dados = lerDados()
+        val executionState = OperationalExecutionState()
+        val token = Any()
+        val fastScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val fastExecute = operationalExecute(
+            scope = fastScope,
+            dispatcher = Dispatchers.Unconfined,
+            onBusyChange = executionState::onBusyChange,
+            onFeedback = { msg, kind -> executionState.deliverFeedback(token, msg, kind) },
+            inFlight = executionState.inFlight,
+        )
+        var fastFail by mutableStateOf(false)
+        var executeCalls = 0
+        try {
+            mostrar {
+                val atuais = dados
+                if (atuais != null) {
+                    CompositionLocalProvider(LocalOperationalExecutionState provides executionState) {
+                        ClientesTela(
+                            db = db,
+                            data = atuais,
+                            host = ScreenHost(
+                                busy = ocupado || executionState.busy,
+                                execute = { bloco ->
+                                    executeCalls += 1
+                                    if (fastFail) {
+                                        fastExecute { throw IllegalStateException("falha rapida") }
+                                    } else if (!executionState.inFlight.get()) {
+                                        val assumiuOcupado = !ocupado
+                                        if (assumiuOcupado) ocupado = true
+                                        escopoTela.launch {
+                                            try {
+                                                runCatching { bloco() }
+                                                    .onSuccess { mensagens += it }
+                                                    .onFailure { avisosDoTopo += it.message.orEmpty() }
+                                            } finally {
+                                                val novos = lerDados()
+                                                withContext(NonCancellable + Dispatchers.Main) {
+                                                    dados = novos
+                                                    if (assumiuOcupado) ocupado = false
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                navigate = {},
+                                onOpenAppointment = {},
+                            ),
+                            robot = robo,
+                            esperarAviso = { relogioDaFaixa(it) },
+                        )
+                    }
+                }
+            }
+            tocar(nodeWithDescription(linhaNaTela("André Souza")), "André Souza")
+            clicar(ClientesTextos.BOTAO_BLOQUEAR)
+            clicar(ClientesTextos.BOTAO_BLOQUEAR)
+            esperar("bloqueou André Souza") { binding(conversaAndre.conversationId)?.blocked == true }
+            esperar("faixa Desfazer apareceu") { texts().contains(ClientesTextos.DESFAZER) && !ocupado }
+
+            executeCalls = 0
+            executionState.inFlight.set(true)
+            try {
+                clicar(ClientesTextos.DESFAZER)
+            } finally {
+                executionState.inFlight.set(false)
+            }
+            settle()
+            assertEquals("toque recusado por inFlight não deve chamar host.execute", 0, executeCalls)
+            assertTrue(
+                "Desfazer precisa reabilitar após recusa por inFlight",
+                clickableWithText(ClientesTextos.DESFAZER).isEnabled(),
+            )
+
+            fastFail = true
+            executeCalls = 0
+            clicar(ClientesTextos.DESFAZER)
+            settle()
+            assertEquals(1, executeCalls)
+            assertTrue(
+                "Desfazer precisa reabilitar após falha em menos de um quadro",
+                clickableWithText(ClientesTextos.DESFAZER).isEnabled(),
+            )
+        } finally {
+            fastScope.cancel()
+        }
     }
 }

@@ -216,6 +216,7 @@ internal fun ClienteEditarSheet(
     }
 
     fun salvar() {
+        if (host.busy || executionState?.inFlight?.get() == true) return
         val nomeLimpo = sanitizeClientName(nome)
         val telefoneLimpo = telefone.trim()
         val nomeOk = nomeLimpo.isNotEmpty()
@@ -475,7 +476,8 @@ internal fun ClienteEditarSheet(
             destrutiva = true,
             ocupado = host.busy,
             onCancelar = { confirmandoRemocao = false },
-            onConfirmar = {
+            onConfirmar = confirmarRemocao@{
+                if (host.busy || executionState?.inFlight?.get() == true) return@confirmarRemocao
                 confirmandoRemocao = false
                 erro = null
                 falhaSeqAoIniciar = executionState?.failureSeq ?: 0
