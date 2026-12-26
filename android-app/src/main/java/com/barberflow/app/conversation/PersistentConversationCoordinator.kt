@@ -51,6 +51,7 @@ private val REJECTED_NAME_PREFIXES = listOf(
     "oi", "ola", "opa", "eai", "e ai",
     "bom dia", "boa tarde", "boa noite", "tudo bem",
     "obrigado", "obrigada", "valeu",
+    "brigado", "brigada", "grato", "grata", "suave", "aceitam", "seguinte", "precisava",
     "sim", "nao", "ok",
 )
 
@@ -72,6 +73,10 @@ private val NOT_A_NAME_START = Regex(
         "(?:na|no) (?:segunda|terca|quarta|quinta|sexta|sabado|domingo)|(?:pra|pro|para) \\S+|(?:(?:de|a|pela) )?(?:manha|tarde|noite)|depois|mais tarde|" +
         "quanto|qual|quando|onde|que|como|aceita|precos?|valor(?:es)?|tabela|endereco|" +
         "fala (?:ai|mano|irmao|chefe|parceiro|amigo|meu)|salve|tudo|beleza|blz|vlw|oi{2,}|oi+e+|k{3,}|ta)\\b",
+)
+
+private val EXTRA_NOT_A_NAME_START = Regex(
+    "^(?:td\\s+(?:bem|bom)|de\\s+boa|boa\\s+(?:chefe|amigo)|novo\\s+aqui|(?:vou|vim)\\s+(?:(?:pelo|pela|pra|pro|para|de)\\s+)?(?:(?:[ao]|um|uma)\\s+)?(?:$SERVICE_WORDS|agendar|marcar|remarcar|reagendar|fazer))\\b",
 )
 
 private val INTRO_NAME_PHRASES: List<List<String>> = listOf(
@@ -161,7 +166,7 @@ private fun stripIntroPhrase(text: String): String {
 internal fun parseClientName(raw: String): String? {
     if (raw.any { it == '\n' || it == '\r' || it.code < 32 }) return null
     // O teclado do iPhone troca o apóstrofo reto pelo curvo ("D’Ávila"); outros mandam o acento solto ("D´Ávila").
-    val nfc = Normalizer.normalize(raw, Normalizer.Form.NFC).replace(CURLY_APOSTROPHES, "'")
+    val nfc = normalizeUnicodeSpaces(Normalizer.normalize(raw, Normalizer.Form.NFC)).replace(CURLY_APOSTROPHES, "'")
     val trimmed = trimEdgeNoise(nfc)
     if ('?' in trimmed) return null
     val collapsed = trimmed.replace(Regex("\\s+"), " ")
@@ -183,7 +188,10 @@ internal fun parseClientName(raw: String): String? {
                 (normalized.startsWith(prefix) && !normalized[prefix.length].isLetter())
         }
     ) return null
-    if (HOLIDAY_WISH.containsMatchIn(normalized) || NOT_A_NAME_START.containsMatchIn(normalized)) return null
+    if (HOLIDAY_WISH.containsMatchIn(normalized) ||
+        NOT_A_NAME_START.containsMatchIn(normalized) ||
+        EXTRA_NOT_A_NAME_START.containsMatchIn(normalized)
+    ) return null
     val locale = Locale.forLanguageTag("pt-BR")
     return words.joinToString(" ") { word ->
         val lower = word.lowercase(locale)
@@ -921,10 +929,14 @@ class PersistentConversationCoordinator(
                         if (menusOnly || !canSelectFromMenu) {
                             val retry = dateMenu(conversationId, now, current, prefix = null, menusOnly = menusOnly)
                             if (retry.session.step == Step.DATE) {
+                                val menuChanged = !canSelectFromMenu || reprintChangedMenu(conversationId, dateSnapshot)
+                                if (!menuChanged && dateSnapshot != null) {
+                                    saveMenu(conversationId, now, dateSnapshot)
+                                }
                                 retry.copy(
                                     messageKey = "invalid",
                                     unrecognizedInput = true,
-                                    menuRebuilt = !canSelectFromMenu || reprintChangedMenu(conversationId, dateSnapshot),
+                                    menuRebuilt = menuChanged,
                                 )
                             } else {
                                 retry
@@ -1022,11 +1034,17 @@ class PersistentConversationCoordinator(
                         if (menusOnly || !canSelectFromMenu) {
                             val retry = timeMenu(conversationId, now, current, menusOnly = menusOnly, page = timeSnapshot?.page ?: 0, withEmojis = withEmojis)
                             when (retry.session.step) {
-                                Step.TIME -> retry.copy(
-                                    messageKey = "invalid",
-                                    unrecognizedInput = true,
-                                    menuRebuilt = !canSelectFromMenu || reprintChangedMenu(conversationId, timeSnapshot),
-                                )
+                                Step.TIME -> {
+                                    val menuChanged = !canSelectFromMenu || reprintChangedMenu(conversationId, timeSnapshot)
+                                    if (!menuChanged && timeSnapshot != null) {
+                                        saveMenu(conversationId, now, timeSnapshot)
+                                    }
+                                    retry.copy(
+                                        messageKey = "invalid",
+                                        unrecognizedInput = true,
+                                        menuRebuilt = menuChanged,
+                                    )
+                                }
                                 Step.START -> retry
                                 else -> retry.copy(unrecognizedInput = true, menuRebuilt = retry.menuRebuilt || retry.session.step == Step.DATE)
                             }

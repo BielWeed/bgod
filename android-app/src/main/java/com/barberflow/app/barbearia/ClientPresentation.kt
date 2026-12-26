@@ -91,7 +91,7 @@ internal fun clientPhoneErrorText(raw: String): String {
     }
 }
 
-/** Remove o DDI brasileiro `55` quando o número tem 12 ou 13 dígitos começando com `55` (mesma regra de [formatPhone]). */
+/** Remove o DDI brasileiro `55` quando o número tem 12 ou 13 dígitos começando com `55` (contrato de [normalizedPhoneDigits]; [formatPhone] também remove `0055` e zero de tronco). */
 internal fun stripBrazilDdi(digits: String): String = when {
     (digits.length == 12 || digits.length == 13) && digits.startsWith("55") -> digits.drop(2)
     else -> digits
@@ -412,7 +412,8 @@ internal fun formatPhone(raw: String): String {
             else -> trimmed
         }
     }
-    val local = stripBrazilDdi(digits)
+    val withoutDdi = stripComparisonBrazilDdi(trimmed, digits, stripExplicitPlus55 = false)
+    val local = stripComparisonTrunkZero(withoutDdi, allowPartialPrefix = false)
     return when (local.length) {
         11 -> "(${local.substring(0, 2)}) ${local.substring(2, 7)}-${local.substring(7)}"
         10 -> "(${local.substring(0, 2)}) ${local.substring(2, 6)}-${local.substring(6)}"
