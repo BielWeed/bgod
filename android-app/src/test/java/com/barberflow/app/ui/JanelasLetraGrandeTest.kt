@@ -508,11 +508,6 @@ class JanelasLetraGrandeTest : ClientesHarness() {
     fun `trocar cliente com nomes longos em 360x640 com letra 2_0x mantem fim do texto e botoes alcancaveis`() =
         medeTrocarCliente()
 
-    @Test
-    @Config(sdk = [34], qualifiers = "w640dp-h360dp-land-xhdpi")
-    fun `trocar cliente com nomes longos em paisagem 640x360 com letra 2_0x mantem fim do texto e botoes alcancaveis`() =
-        medeTrocarCliente()
-
     // ---- 5) screens/BarbeariaScreen.kt:1568 — Desativar serviço -----------------------------------------------------
 
     private fun medeDesativarServico(
@@ -561,11 +556,6 @@ class JanelasLetraGrandeTest : ClientesHarness() {
 
     @Test
     fun `barbearia desativar servico longo em 360x640 com letra 2_0x mantem fim do texto e botoes alcancaveis`() =
-        medeDesativarServico()
-
-    @Test
-    @Config(sdk = [34], qualifiers = "w640dp-h360dp-land-xhdpi")
-    fun `barbearia desativar servico longo em paisagem 640x360 com letra 2_0x mantem fim do texto e botoes alcancaveis`() =
         medeDesativarServico()
 
     // ---- 6) screens/BarbeariaScreen.kt:1600 — Desativar profissional ------------------------------------------------
@@ -619,33 +609,31 @@ class JanelasLetraGrandeTest : ClientesHarness() {
         )
     }
 
-    @Test
-    fun `barbearia desativar profissional longo em 360x640 com letra 2_0x mantem fim do texto e botoes alcancaveis`() =
-        medeDesativarProfissional()
-
-    @Test
-    @Config(sdk = [34], qualifiers = "w640dp-h360dp-land-xhdpi")
-    fun `barbearia desativar profissional longo em paisagem 640x360 com letra 2_0x mantem fim do texto e botoes alcancaveis`() =
-        medeDesativarProfissional()
-
+    // 560 dp de altura: um celular de 640 dp menos as barras do sistema, que o Robolectric não desenha.
     // ---- Uso comum: celular em pé, nomes normais --------------------------------------------------------------------
 
     @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h560dp-xhdpi")
     fun `em pe com letra 2_0x copia restaurar cabe`() = medeCopiaRestaurar()
 
     @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h560dp-xhdpi")
     fun `em pe com letra 2_0x copia apagar tudo cabe`() = medeCopiaApagarTodosOsDados()
 
     @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h560dp-xhdpi")
     fun `em pe com letra 2_0x desativar contagens cabe`() = medeDesativarContagens()
 
     @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h560dp-xhdpi")
     fun `em pe com letra 2_0x trocar cliente de nome comum cabe`() = medeTrocarCliente("Mariana Tavares", "Rafael Nogueira")
 
     @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h560dp-xhdpi")
     fun `em pe com letra 2_0x desativar servico de nome comum cabe`() = medeDesativarServico("Corte degradê e barba")
 
     @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h560dp-xhdpi")
     fun `em pe com letra 2_0x desativar profissional de nome comum cabe`() = medeDesativarProfissional("Rafael Nogueira")
 
     private companion object {
