@@ -145,7 +145,7 @@ class ClientesScreenTest : ClientesTelaHarness() {
         clicar("Bruno Lima")
         clicar("Bloquear")
         clicar("Bloquear")
-        esperar("a faixa apareceu") { texts().contains("Desfazer") }
+        esperar("a faixa apareceu") { texts().contains("Desfazer") && !ocupado }
 
         clicar("Desfazer")
         esperar("o Bruno voltou") { binding(conversaBruno.conversationId)?.blocked == false }
@@ -165,7 +165,7 @@ class ClientesScreenTest : ClientesTelaHarness() {
         clicar("Bruno Lima")
         clicar("Bloquear")
         clicar("Bloquear")
-        esperar("a faixa apareceu") { texts().contains("Desfazer") }
+        esperar("a faixa apareceu") { texts().contains("Desfazer") && !ocupado }
         // Antes do toque, o dono desbloqueia por outro caminho: a geração da conversa mudou e o desfazer não vale mais.
         runBlocking { check(bindings.unblock(conversaBruno.conversationId, agora)) }
         val depois = binding(conversaBruno.conversationId)!!
@@ -390,7 +390,7 @@ class ClientesScreenTest : ClientesTelaHarness() {
         clicar("Bloquear")
         clicar("Bloquear")
         esperar("o bloqueio foi gravado") { binding(conversaBruno.conversationId)?.blocked == true }
-        esperar("a faixa apareceu") { texts().contains("Desfazer") }
+        esperar("a faixa apareceu") { texts().contains("Desfazer") && !ocupado }
     }
 
     private fun desfazerEstaDesligado(): Boolean =

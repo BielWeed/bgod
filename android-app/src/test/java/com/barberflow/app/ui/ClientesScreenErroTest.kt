@@ -200,7 +200,7 @@ class ClientesScreenErroTest : ClientesTelaHarness() {
         clicar(ClientesTextos.BOTAO_BLOQUEAR)
         clicar(ClientesTextos.BOTAO_BLOQUEAR)
         esperar("bloqueou André Souza") { binding(conversaAndre.conversationId)?.blocked == true }
-        esperar("faixa Desfazer apareceu") { texts().contains(ClientesTextos.DESFAZER) }
+        esperar("faixa Desfazer apareceu") { texts().contains(ClientesTextos.DESFAZER) && !ocupado }
 
         val sql = db.openHelper.writableDatabase
         sql.execSQL(
