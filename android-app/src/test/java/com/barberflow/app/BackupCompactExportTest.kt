@@ -323,7 +323,7 @@ class BackupCompactExportTest {
 
             val root = JSONObject(exported)
             assertEquals("Barber Flow", root.getString("application"))
-            assertEquals(14, root.getInt("databaseVersion"))
+            assertEquals(15, root.getInt("databaseVersion"))
             val tables = root.getJSONObject("tables")
             assertEquals(16, tables.length())
 

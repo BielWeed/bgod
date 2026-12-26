@@ -75,7 +75,7 @@ class LocalDataTransfer(
         const val MAX_RESTORE_BYTES = 25 * 1024 * 1024
         const val MAX_RESTORE_RECORDS = 60_000
         private const val MIN_SUPPORTED_SCHEMA_VERSION = 2L
-        private const val MAX_SUPPORTED_SCHEMA_VERSION = 14L
+        private const val MAX_SUPPORTED_SCHEMA_VERSION = 15L
         private const val STREAM_BUFFER_BYTES = 16 * 1024
         // 2100-01-01T00:00:00Z: hora além disso é absurda e faria `ultima + 1` estourar em gravarEscolhaDoDono.
         private const val MAX_OWNER_MARK_AT_MS = 4_102_444_800_000L

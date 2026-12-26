@@ -76,10 +76,10 @@ class PauseAutoResumeMigrationTest {
 
         val before = System.currentTimeMillis()
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_13_14)
+            .addMigrations(AppDatabase.MIGRATION_13_14, AppDatabase.MIGRATION_14_15)
             .build()
         try {
-            assertEquals(14, db.openHelper.readableDatabase.version)
+            assertEquals(15, db.openHelper.readableDatabase.version)
             val after = System.currentTimeMillis()
             val expectedRange = (before - 1_000L)..(after + 1_000L)
 
@@ -204,10 +204,10 @@ class PauseAutoResumeMigrationTest {
 
         val before = System.currentTimeMillis()
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_13_14)
+            .addMigrations(AppDatabase.MIGRATION_13_14, AppDatabase.MIGRATION_14_15)
             .build()
         try {
-            assertEquals(14, db.openHelper.readableDatabase.version)
+            assertEquals(15, db.openHelper.readableDatabase.version)
             val after = System.currentTimeMillis()
             val expectedRange = (before - 1_000L)..(after + 1_000L)
 
