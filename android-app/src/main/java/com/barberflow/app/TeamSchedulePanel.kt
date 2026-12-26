@@ -388,7 +388,7 @@ fun TeamSchedulePanel(
                 clearDraftSaveMarker()
                 return@LaunchedEffect
             }
-            if (executionFailureSeq < savingDraftFailureSeq) {
+            if (executionFailureSeq < savingDraftFailureSeq || executionSuccessSeq < savingDraftSuccessSeq) {
                 savingDraftFailureSeq = executionFailureSeq
                 savingDraftSuccessSeq = executionSuccessSeq
             } else if (executionFailureSeq != savingDraftFailureSeq && executionSuccessSeq == savingDraftSuccessSeq) {
@@ -422,7 +422,7 @@ fun TeamSchedulePanel(
                 clearBlockSaveMarker()
                 return@LaunchedEffect
             }
-            if (executionFailureSeq < savingBlockFailureSeq) {
+            if (executionFailureSeq < savingBlockFailureSeq || executionSuccessSeq < savingBlockSuccessSeq) {
                 savingBlockFailureSeq = executionFailureSeq
                 savingBlockSuccessSeq = executionSuccessSeq
             } else if (executionFailureSeq != savingBlockFailureSeq && executionSuccessSeq == savingBlockSuccessSeq) {

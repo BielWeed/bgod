@@ -1,11 +1,24 @@
 package com.barberflow.app.ui
 
 import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
+import com.barberflow.app.LocalOperationalExecutionState
+import com.barberflow.app.OperationalExecutionState
+import com.barberflow.app.TeamSchedulePanel
 import com.barberflow.app.agenda.agendaNowEpochMs
 import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.ClientEntity
@@ -20,13 +33,18 @@ import com.barberflow.app.screens.sanitizeCatalogName
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.MainTab
+import com.barberflow.app.ui.shell.ScreenColumn
+import com.barberflow.app.ui.theme.BarberTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -420,6 +438,101 @@ class BarbeariaAbasEInvisiveisTest : ShellHarness() {
         } finally {
             soltar.countDown()
             agendaNowEpochMs = System::currentTimeMillis
+        }
+    }
+
+    @OptIn(InternalComposeUiApi::class, ExperimentalComposeUiApi::class)
+    @Test
+    fun `resyncs savingDraftSuccessSeq when executionState resets with failureSeq zero after process death`() {
+        val zone = ZoneId.of("America/Sao_Paulo")
+        val pro = ProfessionalEntity("p-proc", "Eduardo Prado", active = true)
+        runBlocking { db.dao().saveProfessional(pro) }
+        val state1 = OperationalExecutionState().apply { markCommitted() }
+        val state2 = OperationalExecutionState()
+        var currentExecState by mutableStateOf(state1)
+        var panelBusy by mutableStateOf(false)
+        val localController = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            val hostActivity = localController.get()
+            hostActivity.setContent {
+                CompositionLocalProvider(LocalOperationalExecutionState provides currentExecState) {
+                    BarberTheme {
+                        ScreenColumn {
+                            TeamSchedulePanel(
+                                db = db,
+                                professionals = listOf(pro),
+                                zone = zone,
+                                busy = panelBusy,
+                                execute = { panelBusy = true },
+                                initialProfessionalId = pro.id,
+                            )
+                        }
+                    }
+                }
+            }
+            fun settleHost() {
+                repeat(3) {
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+                    findRoot(hostActivity.window.decorView)?.measureAndLayoutForTest()
+                }
+            }
+            fun mergedRoot(): SemanticsNode =
+                requireNotNull(findRoot(hostActivity.window.decorView)?.semanticsOwner?.rootSemanticsNode)
+            fun findButton(label: String): SemanticsNode =
+                mergedRoot().walk().first { node ->
+                    node.config.contains(SemanticsActions.OnClick) &&
+                        node.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label } }
+                }
+            fun findSegChip(): SemanticsNode =
+                mergedRoot().walk().first { node ->
+                    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("Segunda-feira")
+                }
+
+            settleHost()
+            check(findButton("Seg").config[SemanticsActions.OnClick].action!!.invoke())
+            settleHost()
+            check(findButton("Salvar jornada").config[SemanticsActions.OnClick].action!!.invoke())
+            settleHost()
+            assertTrue("execute deve ter colocado o painel em busy", panelBusy)
+            assertEquals(true, findSegChip().config.getOrNull(SemanticsProperties.Selected))
+
+            // Simula recriação pós-morte de processo: failureSeq=0 e successSeq=0, enquanto rememberSaveable guardou (0, 1).
+            currentExecState = state2
+            panelBusy = false
+            Snapshot.sendApplyNotifications()
+            settleHost()
+
+            // Novo sucesso seguido de WARNING (como BLOCK_SAVED_NOTICE) leva state2 para failureSeq=1 e successSeq=1.
+            // Sem ressincronizar savingDraftSuccessSeq (1 -> 0), o LaunchedEffect confundiria com falha e limparia a assinatura.
+            state2.markCommitted()
+            state2.deliverFeedback(Any(), "aviso", FeedbackKind.WARNING)
+            Snapshot.sendApplyNotifications()
+            settleHost()
+
+            runBlocking {
+                db.dao().saveWorkingHours(WorkingHoursEntity("w-proc", pro.id, 1, 9 * 60, 18 * 60))
+            }
+            var tries = 0
+            while (
+                mergedRoot().walk().none { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text.contains("09:00–18:00") }
+                } && tries++ < 40
+            ) {
+                Thread.sleep(25)
+                settleHost()
+            }
+            settleHost()
+            assertEquals(
+                "assinatura preservada deve limpar o rascunho quando o horário salvo chegar do banco",
+                false,
+                findSegChip().config.getOrNull(SemanticsProperties.Selected),
+            )
+            assertTrue(
+                "botão Salvar jornada deve voltar a ficar desabilitado após limpar o rascunho",
+                findButton("Salvar jornada").config.contains(SemanticsProperties.Disabled),
+            )
+        } finally {
+            runCatching { localController.pause().stop().destroy() }
         }
     }
 
