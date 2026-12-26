@@ -37,6 +37,7 @@ import com.barberflow.app.data.*
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.askOnScreen
 import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.rememberOverlayMounted
 import com.barberflow.app.ui.updateScreenAfterSave
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -207,6 +208,7 @@ fun TeamSchedulePanel(
     initialProfessionalId: String? = null,
     onUnsavedChangesChange: (Boolean) -> Unit = {},
 ) {
+    val isOverlayActive = rememberOverlayMounted()
     val readRetryState = remember(db) { mutableIntStateOf(0) }
     var readFailedAttempt by remember(db) { mutableIntStateOf(-1) }
     val readRetry = readRetryState.intValue
@@ -494,7 +496,7 @@ fun TeamSchedulePanel(
                     }
                 } catch (error: Exception) {
                     if (error !is CancellationException) {
-                        updateScreenAfterSave {
+                        updateScreenAfterSave(isActive = isOverlayActive) {
                             if (savingDraftSignature == expectedDraftSignature) {
                                 savingDraftSignature = null
                             }
@@ -504,7 +506,7 @@ fun TeamSchedulePanel(
                 }
                 when (result) {
                     is ScheduleSaveResult.NeedsConfirmation -> {
-                        askOnScreen {
+                        askOnScreen(isActive = isOverlayActive) {
                             savingDraftSignature = null
                             pendingAction = PendingScheduleAction.SaveDraft(
                                 professionalId = person,
@@ -520,7 +522,7 @@ fun TeamSchedulePanel(
                         ""
                     }
                     ScheduleSaveResult.Saved -> {
-                        updateScreenAfterSave {
+                        updateScreenAfterSave(isActive = isOverlayActive) {
                             workingDraftSaved()
                         }
                         SCHEDULE_SAVED_MESSAGE
@@ -558,7 +560,7 @@ fun TeamSchedulePanel(
                                                         nowEpochMs = scheduleNowEpochMs(),
                                                     )
                                                 }
-                                                askOnScreen {
+                                                askOnScreen(isActive = isOverlayActive) {
                                                     pendingAction = PendingScheduleAction.RemoveWorkingHours(
                                                         professionalId = person,
                                                         workingHoursId = rowId,
@@ -648,7 +650,7 @@ fun TeamSchedulePanel(
                     saveResult to computedRange
                 } catch (error: Exception) {
                     if (error !is CancellationException) {
-                        updateScreenAfterSave {
+                        updateScreenAfterSave(isActive = isOverlayActive) {
                             if (savingBlockSignature == expectedBlockSignature) {
                                 savingBlockSignature = null
                             }
@@ -658,7 +660,7 @@ fun TeamSchedulePanel(
                 }
                 when (result) {
                     is ScheduleSaveResult.NeedsConfirmation -> {
-                        askOnScreen {
+                        askOnScreen(isActive = isOverlayActive) {
                             savingBlockSignature = null
                             pendingAction = PendingScheduleAction.SaveBlock(
                                 professionalId = person,
@@ -671,7 +673,7 @@ fun TeamSchedulePanel(
                         ""
                     }
                     ScheduleSaveResult.Saved -> {
-                        updateScreenAfterSave {
+                        updateScreenAfterSave(isActive = isOverlayActive) {
                             resetBlockDraft()
                         }
                         throw FeedbackNotice(BLOCK_SAVED_NOTICE)
@@ -731,13 +733,13 @@ fun TeamSchedulePanel(
                                     )
                                     when (result) {
                                         is ScheduleSaveResult.NeedsConfirmation -> {
-                                            askOnScreen {
+                                            askOnScreen(isActive = isOverlayActive) {
                                                 pendingAction = activePending.copy(affectedCount = result.affectedCount)
                                             }
                                             ""
                                         }
                                         ScheduleSaveResult.Saved -> {
-                                            updateScreenAfterSave {
+                                            updateScreenAfterSave(isActive = isOverlayActive) {
                                                 if (editing == activePending.workingHoursId) {
                                                     resetWorkingDraft()
                                                 }
@@ -771,7 +773,7 @@ fun TeamSchedulePanel(
                                         nowEpochMs = scheduleNowEpochMs(),
                                         force = true,
                                     )
-                                    updateScreenAfterSave {
+                                    updateScreenAfterSave(isActive = isOverlayActive) {
                                         if (editing == activePending.workingHoursId) {
                                             resetWorkingDraft()
                                         }
@@ -814,7 +816,7 @@ fun TeamSchedulePanel(
                                         force = true,
                                     )
                                 }
-                                updateScreenAfterSave {
+                                updateScreenAfterSave(isActive = isOverlayActive) {
                                     workingDraftSaved()
                                 }
                                 SCHEDULE_SAVED_MESSAGE
@@ -855,7 +857,7 @@ fun TeamSchedulePanel(
                                     }
                                 } catch (error: Exception) {
                                     if (error !is CancellationException) {
-                                        updateScreenAfterSave {
+                                        updateScreenAfterSave(isActive = isOverlayActive) {
                                             if (savingBlockSignature == expectedBlockSignature) {
                                                 savingBlockSignature = null
                                             }
@@ -863,7 +865,7 @@ fun TeamSchedulePanel(
                                     }
                                     throw error
                                 }
-                                updateScreenAfterSave {
+                                updateScreenAfterSave(isActive = isOverlayActive) {
                                     resetBlockDraft()
                                 }
                                 throw FeedbackNotice(BLOCK_SAVED_NOTICE)

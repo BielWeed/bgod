@@ -94,9 +94,9 @@ private val CLIENT_NAME_WHITESPACE = Regex("[\\s\\u00A0\\u0085\\u2028\\u2029]+")
 internal fun sanitizeClientName(raw: String): String {
     val visible = stripInvisibleChars(raw, keepZwj = true)
         .replace(CLIENT_NAME_WHITESPACE, " ")
-        .trim()
+        .trimStart { it.isWhitespace() || it == '\u200D' }
     if (!hasVisibleContent(visible)) return ""
-    return limitCatalogName(visible).trimEnd { it.isWhitespace() || it == '\u200D' }.trim()
+    return limitCatalogName(visible).trim { it.isWhitespace() || it == '\u200D' }
 }
 
 /** O que a folha de editar diz no lugar do link "Remover cliente" quando não dá para remover. Nulo: pode remover. */

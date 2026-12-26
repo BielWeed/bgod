@@ -14,6 +14,7 @@ import com.barberflow.app.OperationalExecutionState
 import com.barberflow.app.clientesconversas.ClienteEditarSheet
 import com.barberflow.app.clientesconversas.PodeRemover
 import com.barberflow.app.clientesconversas.podeRemoverDe
+import com.barberflow.app.clientesconversas.sanitizeClientName
 import com.barberflow.app.clientesconversas.textoRemocaoRecusada
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ReminderEntity
@@ -244,6 +245,11 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
 
     @Test
     fun `new client name sanitizes invisible chars nbsp line breaks and preserves emoji surrogate pairs`() {
+        assertEquals("Ana", sanitizeClientName("\u200DAna"))
+        assertEquals("Ana", sanitizeClientName("\u200D".repeat(120) + "Ana"))
+        assertEquals("Ana 👨‍🦰", sanitizeClientName("Ana 👨‍🦰"))
+        assertEquals("Corte 👨‍🦰", sanitizeClientName("Corte 👨‍🦰"))
+
         abrir(null)
         for (invalido in listOf("\u200B\u200C\uFEFF\u00A0\n\r", "\u200D", "\u2028\u2029")) {
             digitar("Nome", invalido)

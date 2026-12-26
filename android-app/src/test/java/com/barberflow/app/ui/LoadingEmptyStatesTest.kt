@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -21,6 +22,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.LocalStoreZoneLoaded
 import com.barberflow.app.agenda.NovoAgendamentoScreen
 import com.barberflow.app.agenda.agendaNowEpochMs
 import com.barberflow.app.data.AppDatabase
@@ -48,6 +50,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -275,6 +278,94 @@ class LoadingEmptyStatesTest {
         updateState { timeBlocksLoaded = true }
         activity.shows("Livre até 18:00")
         activity.doesNotShow("Nenhum agendamento neste dia.")
+    }
+
+    @Test
+    fun `agenda preserves chosen next day across fallback Sao Paulo zone while storeZoneLoaded is false near midnight`() {
+        val manaus = ZoneId.of("America/Manaus")
+        val saoPaulo = ZoneId.of("America/Sao_Paulo")
+        // 2026-12-27T03:30:00Z = 2026-12-26 23:30 em Manaus (sábado) e 2026-12-27 00:30 em São Paulo (domingo).
+        agendaNowEpochMs = { Instant.parse("2026-12-27T03:30:00Z").toEpochMilli() }
+        var currentZone by mutableStateOf(manaus)
+        var storeZoneLoaded by mutableStateOf(true)
+        val activity = launch {
+            CompositionLocalProvider(LocalStoreZoneLoaded provides storeZoneLoaded) {
+                AgendaScreen(
+                    db = db,
+                    data = emptyData().copy(zone = currentZone),
+                    host = host(),
+                )
+            }
+        }
+        fun dayChipMatches(node: SemanticsNode, description: String): Boolean =
+            node.walk().any { child ->
+                child.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                    .any { desc -> desc == description || desc.startsWith("$description, ") }
+            }
+        fun isDayChipSelected(description: String): Boolean =
+            roots(activity).asReversed().flatMap { it.walk().toList() }.any { node ->
+                node.config.getOrNull(SemanticsProperties.Selected) == true && dayChipMatches(node, description)
+            }
+        fun clickDayChip(description: String) {
+            val node = roots(activity).asReversed().flatMap { it.walk().toList() }.firstOrNull { candidate ->
+                candidate.config.contains(SemanticsActions.OnClick) && dayChipMatches(candidate, description)
+            } ?: error("nenhum chip '$description' na tela; tem: ${texts(activity)}")
+            assertTrue("chip '$description' recusou o toque", node.config[SemanticsActions.OnClick].action!!.invoke())
+            settle()
+        }
+
+        assertTrue("em Manaus 23:30 deveria iniciar em Sáb, dia 26", isDayChipSelected("Sáb, dia 26"))
+        clickDayChip("Dom, dia 27")
+        assertTrue("usuário escolheu Dom, dia 27", isDayChipSelected("Dom, dia 27"))
+        activity.shows("Ir para hoje")
+
+        // Simula primeiro quadro após giro: fallback São Paulo antes de bot_settings emitir.
+        updateState {
+            currentZone = saoPaulo
+            storeZoneLoaded = false
+        }
+        // Em seguida bot_settings emite America/Manaus: a escolha explícita do dia seguinte não pode sumir.
+        updateState {
+            currentZone = manaus
+            storeZoneLoaded = true
+        }
+        assertTrue("escolha explícita Dom, dia 27 deve ser mantida após emissão de America/Manaus", isDayChipSelected("Dom, dia 27"))
+        activity.shows("Ir para hoje")
+    }
+
+    @Test
+    fun `agenda follows saved non-Brasilia zone once storeZoneLoaded becomes true when user did not pick a date`() {
+        val manaus = ZoneId.of("America/Manaus")
+        val saoPaulo = ZoneId.of("America/Sao_Paulo")
+        // 2026-12-27T03:30:00Z = 2026-12-26 23:30 em Manaus (sábado) e 2026-12-27 00:30 em São Paulo (domingo).
+        agendaNowEpochMs = { Instant.parse("2026-12-27T03:30:00Z").toEpochMilli() }
+        var currentZone by mutableStateOf(saoPaulo)
+        var storeZoneLoaded by mutableStateOf(false)
+        val activity = launch {
+            CompositionLocalProvider(LocalStoreZoneLoaded provides storeZoneLoaded) {
+                AgendaScreen(
+                    db = db,
+                    data = emptyData().copy(zone = currentZone),
+                    host = host(),
+                )
+            }
+        }
+        fun isDayChipSelected(description: String): Boolean =
+            roots(activity).asReversed().flatMap { it.walk().toList() }.any { node ->
+                node.config.getOrNull(SemanticsProperties.Selected) == true &&
+                    node.walk().any { child ->
+                        child.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                            .any { desc -> desc == description || desc.startsWith("$description, ") }
+                    }
+            }
+
+        assertTrue("antes de carregar o fuso, fallback São Paulo abre em Dom, dia 27", isDayChipSelected("Dom, dia 27"))
+        updateState {
+            currentZone = manaus
+            storeZoneLoaded = true
+        }
+        assertTrue("sem escolha explícita, deve acompanhar Sáb, dia 26 em America/Manaus", isDayChipSelected("Sáb, dia 26"))
+        activity.doesNotShow("Ir para hoje")
     }
 
     @Test

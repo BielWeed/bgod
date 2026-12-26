@@ -1817,6 +1817,8 @@ class BarbeariaDefectsTest : ShellHarness() {
         assertEquals("Corte 👨‍🦰", limitCatalogName("Corte 👨‍🦰"))
         assertEquals("", sanitizeCatalogName("\u200B"))
         assertEquals("", sanitizeCatalogName("\u200D"))
+        assertEquals("Corte", sanitizeCatalogName("\u200DCorte"))
+        assertEquals("Corte", sanitizeCatalogName("\u200D".repeat(120) + "Corte"))
         assertEquals("Corte", sanitizeCatalogName("Corte\u200B"))
         assertEquals("Corte", sanitizeCatalogName("Corte\u200D"))
         assertEquals("Corte 👨‍🦰", sanitizeCatalogName("Corte 👨‍🦰"))
@@ -3721,6 +3723,181 @@ class BarbeariaDefectsTest : ShellHarness() {
             flowController = null
             BarbeariaDefectsFlowActivity.contentProvider = null
             dbLocal.close()
+        }
+    }
+
+    @Test
+    fun `switching tab while checking working hours removal conflict warns QUESTION_LOST_NOTICE without opening dialog`() {
+        val zone = ZoneId.of("America/Sao_Paulo")
+        val monday = LocalDate.of(2031, 5, 19)
+        val fakeNow = LocalDateTime.of(monday, LocalTime.of(8, 0)).atZone(zone).toInstant().toEpochMilli()
+        val apptStart = LocalDateTime.of(monday, LocalTime.of(10, 0)).atZone(zone).toInstant().toEpochMilli()
+        val segurarContagem = AtomicBoolean(false)
+        val contando = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        agendaNowEpochMs = {
+            if (Looper.myLooper() != Looper.getMainLooper() && segurarContagem.compareAndSet(true, false)) {
+                contando.countDown()
+                soltar.segura()
+            }
+            fakeNow
+        }
+        try {
+            runBlocking {
+                db.dao().saveProfessional(ProfessionalEntity("p-rem-tab", "Cláudio Rezende", active = true))
+                db.dao().saveService(ServiceEntity("s-rem-tab", "Corte navalhado", 30, 4_500L, active = true))
+                db.dao().saveClient(ClientEntity("c-rem-tab", "Fábio Nogueira", "34994445566"))
+                db.dao().saveWorkingHours(WorkingHoursEntity("w-rem-tab-seg", "p-rem-tab", 1, 9 * 60, 18 * 60))
+                db.dao().saveWorkingHours(WorkingHoursEntity("w-rem-tab-ter", "p-rem-tab", 2, 9 * 60, 18 * 60))
+                db.dao().insertAppointment(
+                    AppointmentEntity("a-rem-tab", "c-rem-tab", "p-rem-tab", "s-rem-tab", apptStart, apptStart + 1_800_000L, "CONFIRMED"),
+                )
+            }
+
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+            activity.shows("Cláudio Rezende")
+            activity.click("Cláudio Rezende")
+            activity.shows("Segunda-feira", "09:00–18:00", "Remover")
+
+            try {
+                segurarContagem.set(true)
+                activity.click("Remover")
+                assertTrue("esperava a contagem da remoção entrar na transação", contando.await(10, TimeUnit.SECONDS))
+                activity.click("Agenda")
+                activity.shows("Dia", "Semana")
+            } finally {
+                soltar.countDown()
+            }
+
+            activity.shows(QUESTION_LOST_NOTICE)
+            assertEquals(
+                "expediente não pode ter sido removido após troca de aba",
+                listOf("w-rem-tab-seg", "w-rem-tab-ter"),
+                runBlocking { db.dao().allWorkingHours().filter { it.professionalId == "p-rem-tab" }.map { it.id }.sorted() },
+            )
+            activity.click("Barbearia")
+            activity.shows("Segunda-feira", "09:00–18:00")
+            activity.doesNotShow("Remover horário?", "Confirmar remoção")
+        } finally {
+            soltar.countDown()
+            agendaNowEpochMs = System::currentTimeMillis
+        }
+    }
+
+    @Test
+    fun `switching tab while checking schedule draft conflict warns QUESTION_LOST_NOTICE without opening dialog`() {
+        val zone = ZoneId.of("America/Sao_Paulo")
+        val monday = LocalDate.of(2031, 5, 19)
+        val fakeNow = LocalDateTime.of(monday, LocalTime.of(8, 0)).atZone(zone).toInstant().toEpochMilli()
+        val apptStart = LocalDateTime.of(monday, LocalTime.of(12, 15)).atZone(zone).toInstant().toEpochMilli()
+        val segurarJornada = AtomicBoolean(false)
+        val gravando = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        agendaNowEpochMs = {
+            if (Looper.myLooper() != Looper.getMainLooper() && segurarJornada.compareAndSet(true, false)) {
+                gravando.countDown()
+                soltar.segura()
+            }
+            fakeNow
+        }
+        try {
+            runBlocking {
+                db.dao().saveProfessional(ProfessionalEntity("p-jorn-tab", "Henrique Bastos", active = true))
+                db.dao().saveService(ServiceEntity("s-jorn-tab", "Corte clássico", 30, 4_500L, active = true))
+                db.dao().saveClient(ClientEntity("c-jorn-tab", "Rômulo Dias", "34992223344"))
+                db.dao().saveWorkingHours(WorkingHoursEntity("w-jorn-tab", "p-jorn-tab", 1, 9 * 60, 18 * 60))
+                db.dao().insertAppointment(
+                    AppointmentEntity("a-jorn-tab", "c-jorn-tab", "p-jorn-tab", "s-jorn-tab", apptStart, apptStart + 1_800_000L, "CONFIRMED"),
+                )
+            }
+
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+            activity.shows("Henrique Bastos")
+            activity.click("Henrique Bastos")
+            activity.shows("Segunda-feira", "09:00–18:00", "Editar horário")
+            activity.click("Editar horário")
+            activity.shows("Tem intervalo?", "Salvar alteração")
+            activity.click("Tem intervalo?")
+            activity.shows("Início do intervalo", "Fim do intervalo")
+
+            try {
+                segurarJornada.set(true)
+                activity.click("Salvar alteração")
+                assertTrue("esperava a verificação da jornada entrar em NonCancellable", gravando.await(10, TimeUnit.SECONDS))
+                activity.click("Agenda")
+                activity.shows("Dia", "Semana")
+            } finally {
+                soltar.countDown()
+            }
+
+            activity.shows(QUESTION_LOST_NOTICE)
+            assertEquals(
+                "jornada não pode ter sido gravada após troca de aba",
+                listOf(9 * 60 to 18 * 60),
+                runBlocking { db.dao().allWorkingHours().filter { it.professionalId == "p-jorn-tab" }.map { it.startMinute to it.endMinute } },
+            )
+            activity.click("Barbearia")
+            activity.shows("Salvar alteração")
+            activity.doesNotShow("Salvar jornada?")
+        } finally {
+            soltar.countDown()
+            agendaNowEpochMs = System::currentTimeMillis
+        }
+    }
+
+    @Test
+    fun `switching tab while checking professional deactivation conflict warns QUESTION_LOST_NOTICE without opening dialog`() {
+        val zone = ZoneId.of("America/Sao_Paulo")
+        val day = LocalDate.of(2031, 5, 19)
+        val fakeNow = LocalDateTime.of(day, LocalTime.of(8, 0)).atZone(zone).toInstant().toEpochMilli()
+        val apptStart = LocalDateTime.of(day, LocalTime.of(10, 0)).atZone(zone).toInstant().toEpochMilli()
+        val segurarConsulta = AtomicBoolean(false)
+        val consultando = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        barbeariaNowEpochMs = {
+            if (Looper.myLooper() != Looper.getMainLooper() && segurarConsulta.compareAndSet(true, false)) {
+                consultando.countDown()
+                soltar.segura()
+            }
+            fakeNow
+        }
+        try {
+            runBlocking {
+                db.dao().saveProfessional(ProfessionalEntity("p-des-tab", "Marcos Ribeiro", active = true))
+                db.dao().saveService(ServiceEntity("s-des-tab", "Corte", 30, 4_000L, active = true))
+                db.dao().saveClient(ClientEntity("c-des-tab", "Lucas Prado", "34991112233"))
+                db.dao().insertAppointment(
+                    AppointmentEntity("a-des-tab", "c-des-tab", "p-des-tab", "s-des-tab", apptStart, apptStart + 1_800_000L, "CONFIRMED"),
+                )
+            }
+
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+            activity.shows("Marcos Ribeiro")
+            activity.click("Marcos Ribeiro")
+            activity.shows("Aceita novas reservas", "Disponível para novos agendamentos.")
+
+            try {
+                segurarConsulta.set(true)
+                activity.click("Aceita novas reservas")
+                assertTrue("esperava a consulta de desativação iniciar em background", consultando.await(10, TimeUnit.SECONDS))
+                activity.click("Agenda")
+                activity.shows("Dia", "Semana")
+            } finally {
+                soltar.countDown()
+            }
+
+            activity.shows(QUESTION_LOST_NOTICE)
+            assertEquals(
+                "profissional não pode ser desativado após troca de aba",
+                true,
+                runBlocking { db.dao().professional("p-des-tab")?.active },
+            )
+            activity.click("Barbearia")
+            activity.shows("Aceita novas reservas")
+            activity.doesNotShow("Desativar profissional?")
+        } finally {
+            soltar.countDown()
+            barbeariaNowEpochMs = System::currentTimeMillis
         }
     }
 }

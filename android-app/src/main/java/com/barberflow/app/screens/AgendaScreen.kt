@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.barberflow.app.LocalStoreZoneLoaded
 import com.barberflow.app.agenda.AGENDA_LOCALE
 import com.barberflow.app.agenda.AGENDA_WEEK_PAGE_COUNT
 import com.barberflow.app.agenda.AgendaDatePickerDialog
@@ -119,6 +120,7 @@ private const val CLOCK_REFRESH_MS = 30_000L
 @Composable
 internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     val zone = data.zone
+    val storeZoneLoaded = LocalStoreZoneLoaded.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var nowEpochMs by remember { mutableLongStateOf(agendaNowEpochMs()) }
     LaunchedEffect(lifecycleOwner) {
@@ -134,7 +136,9 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     var viewModeName by rememberSaveable { mutableStateOf(AgendaViewMode.DAY.name) }
     var userSelectedDate by rememberSaveable { mutableStateOf(false) }
     var selectedDateText by rememberSaveable { mutableStateOf(today.toString()) }
-    LaunchedEffect(zone, today) {
+    LaunchedEffect(zone, today, storeZoneLoaded) {
+        // Sem fuso salvo ainda, o fallback de São Paulo não pode apagar o dia escolhido perto da meia-noite.
+        if (!storeZoneLoaded) return@LaunchedEffect
         // O dia escolhido virou hoje: volta a acompanhar o relógio, senão amanhã a tela fica presa em ontem.
         if (selectedDateText == today.toString()) userSelectedDate = false
         if (!userSelectedDate) {

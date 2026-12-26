@@ -110,6 +110,7 @@ import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.rememberFechamentoDaFolha
+import com.barberflow.app.ui.rememberOverlayMounted
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.askOnScreen
 import com.barberflow.app.ui.finishDespiteRotation
@@ -166,8 +167,9 @@ internal fun limitCatalogName(raw: String, maxChars: Int = MAX_CATALOG_NAME_LENG
 /** Remove caracteres invisíveis (preservando ZWJ interno), limita o nome e apara espaços/ZWJ das pontas. */
 internal fun sanitizeCatalogName(raw: String): String {
     val visible = stripInvisibleChars(raw, keepZwj = true)
+        .trimStart { it.isWhitespace() || it == '\u200D' }
     if (!hasVisibleContent(visible)) return ""
-    return limitCatalogName(visible).trimEnd { it.isWhitespace() || it == '\u200D' }.trim()
+    return limitCatalogName(visible).trim { it.isWhitespace() || it == '\u200D' }
 }
 
 private fun hasUnsavedServiceEdits(
@@ -310,6 +312,7 @@ internal fun BarbeariaScreen(
     val services = data.services
     val professionals = data.professionals
     val executionState = LocalOperationalExecutionState.current
+    val isOverlayActive = rememberOverlayMounted()
     val pendingNotificationNavigationNow by rememberUpdatedState(LocalPendingNotificationNavigation.current)
     val executionFailureSeq = executionState?.failureSeq ?: 0
     val (permitirEncaixe, setPermitirEncaixe) = rememberPermitirEncaixeControl()
@@ -659,11 +662,14 @@ internal fun BarbeariaScreen(
         togglingServiceId = targetId
         host.execute {
             var rotationNotice: String? = null
-            val result = runInsideOverlay(onError = {
-                togglingServiceId = null
-                serviceSheetNotice = null
-                serviceSheetError = it
-            }) {
+            val result = runInsideOverlay(
+                isActive = isOverlayActive,
+                onError = {
+                    togglingServiceId = null
+                    serviceSheetNotice = null
+                    serviceSheetError = it
+                },
+            ) {
                 when (
                     val update = setServiceActiveCheckingConflicts(
                         db = db,
@@ -674,7 +680,7 @@ internal fun BarbeariaScreen(
                     )
                 ) {
                     is ActiveUpdateResult.NeedsConfirmation -> {
-                        askOnScreen {
+                        askOnScreen(isActive = isOverlayActive) {
                             togglingServiceId = null
                             confirmDeactivateServiceId = targetId
                             confirmDeactivateServiceCount = update.futureCount
@@ -683,7 +689,7 @@ internal fun BarbeariaScreen(
                     }
                     is ActiveUpdateResult.Saved -> {
                         val saved = update.service
-                        val updatedOnScreen = updateScreenAfterSave {
+                        val updatedOnScreen = updateScreenAfterSave(isActive = isOverlayActive) {
                             togglingServiceId = null
                             serviceSheetError = null
                             val hasPendingEdits = saved != null &&
@@ -729,7 +735,7 @@ internal fun BarbeariaScreen(
                 )
             ) {
                 is ActiveUpdateResult.NeedsConfirmation -> {
-                    askOnScreen {
+                    askOnScreen(isActive = isOverlayActive) {
                         confirmDeactivateProId = targetId
                         confirmDeactivateProCount = result.futureCount
                     }
@@ -835,7 +841,7 @@ internal fun BarbeariaScreen(
                             }
                         } catch (error: Exception) {
                             if (error !is CancellationException) {
-                                updateScreenAfterSave {
+                                updateScreenAfterSave(isActive = isOverlayActive) {
                                     if (selectedProfessionalId == targetId && proNameBeingSaved == trimmed) {
                                         proNameBeingSaved = null
                                     }
@@ -843,7 +849,7 @@ internal fun BarbeariaScreen(
                             }
                             throw error
                         }
-                        updateScreenAfterSave {
+                        updateScreenAfterSave(isActive = isOverlayActive) {
                             if (selectedProfessionalId == targetId) {
                                 lastSavedProName = trimmed
                                 proNameBeingSaved = null
@@ -1368,13 +1374,16 @@ internal fun BarbeariaScreen(
                             savingServiceInFlight = true
                             host.execute {
                                 var priceChangeNotice: String? = null
-                                val result = runInsideOverlay(onError = {
-                                    savingServiceInFlight = false
-                                    savingServiceUnchangedClose = false
-                                    savingServiceId = null
-                                    serviceSheetNotice = null
-                                    serviceSheetError = it
-                                }) {
+                                val result = runInsideOverlay(
+                                    isActive = isOverlayActive,
+                                    onError = {
+                                        savingServiceInFlight = false
+                                        savingServiceUnchangedClose = false
+                                        savingServiceId = null
+                                        serviceSheetNotice = null
+                                        serviceSheetError = it
+                                    },
+                                ) {
                                     // Sobrevive ao giro enquanto grava; na tela recriada, savingServiceId fecha a folha quando o serviço chegar.
                                     val futureCount = finishDespiteRotation {
                                         db.withTransaction {
@@ -1406,7 +1415,7 @@ internal fun BarbeariaScreen(
                                     if (futureCount > 0) {
                                         priceChangeNotice = servicePriceChangedWithFutureAppointmentsMessage(futureCount)
                                     }
-                                    updateScreenAfterSave {
+                                    updateScreenAfterSave(isActive = isOverlayActive) {
                                         savingServiceInFlight = false
                                         savingServiceUnchangedClose = false
                                         togglingServiceId = null
@@ -1588,10 +1597,13 @@ internal fun BarbeariaScreen(
                             savingNewProFailureSeq = executionState?.failureSeq ?: 0
                             savingNewProId = targetId
                             host.execute {
-                                runInsideOverlay(onError = {
-                                    savingNewProId = null
-                                    newProSaveError = it
-                                }) {
+                                runInsideOverlay(
+                                    isActive = isOverlayActive,
+                                    onError = {
+                                        savingNewProId = null
+                                        newProSaveError = it
+                                    },
+                                ) {
                                     // Sobrevive ao giro enquanto grava; na tela recriada, savingNewProId fecha a folha quando o profissional chegar.
                                     finishDespiteRotation {
                                         db.withTransaction {
@@ -1601,7 +1613,7 @@ internal fun BarbeariaScreen(
                                             dao.saveProfessional(ProfessionalEntity(targetId, trimmed, active = true))
                                         }
                                     }
-                                    updateScreenAfterSave {
+                                    updateScreenAfterSave(isActive = isOverlayActive) {
                                         savingNewProId = null
                                         newProSheetOpen = false
                                         newProName = ""
