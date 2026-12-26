@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -48,7 +48,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -290,7 +289,7 @@ internal fun TrocarClienteStep(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .sizeIn(minWidth = 36.dp, minHeight = 36.dp)
                                 .clip(CircleShape)
                                 .background(
                                     if (isCurrent) {
@@ -298,18 +297,21 @@ internal fun TrocarClienteStep(
                                     } else {
                                         MaterialTheme.colorScheme.surfaceVariant
                                     },
-                                ),
+                                )
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = initials,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelLarge.copy(lineHeight = 18.sp),
                                 fontWeight = FontWeight.Bold,
                                 color = if (isCurrent) {
                                     MaterialTheme.colorScheme.onPrimaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
                         Spacer(Modifier.width(12.dp))
@@ -324,7 +326,7 @@ internal fun TrocarClienteStep(
                                         } else {
                                             MaterialTheme.colorScheme.onSurface
                                         },
-                                        maxLines = if (LocalDensity.current.fontScale > 1f) 2 else 1,
+                                        maxLines = 3,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     if (formattedPhone.isNotEmpty()) {

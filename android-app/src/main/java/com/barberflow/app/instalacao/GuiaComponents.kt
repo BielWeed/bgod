@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -293,16 +294,20 @@ internal fun GuiaStepCard(
                     Row(verticalAlignment = Alignment.Top) {
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .sizeIn(minWidth = 28.dp, minHeight = 28.dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
+                                .background(MaterialTheme.colorScheme.primary)
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = number.toString(),
                                 fontSize = 14.sp,
+                                lineHeight = 18.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimary,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
                         Spacer(Modifier.width(12.dp))
@@ -384,15 +389,19 @@ internal fun GuiaStepCard(
                         Row(verticalAlignment = Alignment.Top) {
                             Box(
                                 modifier = Modifier
-                                    .size(28.dp)
-                                    .border(1.5.dp, GuiaFutureCircleBorder, CircleShape),
+                                    .sizeIn(minWidth = 28.dp, minHeight = 28.dp)
+                                    .border(1.5.dp, GuiaFutureCircleBorder, CircleShape)
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = number.toString(),
                                     fontSize = 14.sp,
+                                    lineHeight = 18.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = GuiaFutureTitleColor,
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                             Spacer(Modifier.width(12.dp))
@@ -427,15 +436,19 @@ internal fun GuiaStepCard(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
-                                .border(1.5.dp, GuiaFutureCircleBorder, CircleShape),
+                                .sizeIn(minWidth = 28.dp, minHeight = 28.dp)
+                                .border(1.5.dp, GuiaFutureCircleBorder, CircleShape)
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = number.toString(),
                                 fontSize = 14.sp,
+                                lineHeight = 18.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = GuiaFutureTitleColor,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
                         Spacer(Modifier.width(12.dp))

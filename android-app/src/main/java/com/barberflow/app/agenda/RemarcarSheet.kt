@@ -522,8 +522,6 @@ internal fun RemarcarSheet(
                         text = clientName,
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                     val detailLine = buildString {
                         append(serviceName)
@@ -559,8 +557,6 @@ internal fun RemarcarSheet(
                                 fontWeight = FontWeight.Medium,
                             ),
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     if (clientPhone.isNotEmpty()) {

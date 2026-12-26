@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -225,13 +226,17 @@ private fun Avatar(linha: ClienteLinhaModelo) {
         else -> cores.onSurfaceVariant
     }
     Box(
-        modifier = Modifier.size(40.dp).clip(CircleShape).background(fundo),
+        modifier = Modifier
+            .sizeIn(minWidth = 40.dp, minHeight = 40.dp)
+            .clip(CircleShape)
+            .background(fundo)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center,
     ) {
         if (linha.iniciais != null) {
             Text(
                 text = linha.iniciais,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold),
                 color = tom,
                 maxLines = 1,
                 softWrap = false,
