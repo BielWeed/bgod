@@ -246,71 +246,73 @@ internal suspend fun reconhecerNaPrimeiraMensagem(
     if (comEsteNome.isNotEmpty()) {
         // Conversa desbloqueada à mão pelo dono (e eventualmente podada após 7 dias): a escolha dele vence o marcador,
         // que fica intacto para o outro número. A menos que o bloqueio tenha sido pedido DEPOIS do desbloqueio.
+        // Quando nenhum marcador vale para esta conversa (todos invalidados por solta:/outra:), segue para o passo 2.
         val validos = marcadoresQueValem(dao, id, comEsteNome)
-        if (validos.isEmpty()) return false
-        val marcadores = if (atual != null) {
-            val clienteDaConversa = atual.clientId?.let { dao.client(it) }
-            marcadoresSemOutraPessoa(validos, agenda, chave, atual.displayLabel, clienteDaConversa)
-        } else {
-            validos
-        }
-        // A agenda provou que esses pedidos são de outra pessoa. O telefone que provou isso some do rótulo agora, então a
-        // resposta fica gravada por par: sem ela, a próxima mensagem bloquearia. Bloqueio mais novo desse marcador volta a valer.
-        if (marcadores.size < validos.size) {
-            val idsValidos = marcadores.mapTo(HashSet()) { it.conversationId }
-            soltarDosPedidos(dao, id, validos.filter { it.conversationId !in idsValidos })
-        }
-        if (marcadores.isNotEmpty()) {
-            dao.deleteInboundEvent(soltaEventKey(id))
-            // Mais de um marcador com o mesmo nome (homônimos): não dá para saber de quem é; nasce bloqueada SEM cliente, e só um
-            // marcador é consumido. Cliente apagado enquanto o marcador esperava também não vira vínculo.
-            // Conversa que o dono separou também nasce bloqueada SEM cliente: ligada ao do marcador, ela voltaria a ser dele no Desbloquear.
-            val separada = dao.inboundEventCount(separadaEventKey(id)) > 0
-            val dono = marcadores.map { it.clientId }.distinct().singleOrNull()?.takeIf { !separada && dao.client(it) != null }
-            // Todos apontam para o mesmo cliente que existe: são o mesmo bloqueio gravado por dois caminhos (contato e cliente), saem juntos.
-            // Na separada, o marcador de um cliente fica: a conversa não é a dele, e ele segue bloqueado para quando escrever.
-            val consumidos = when {
-                dono != null -> marcadores
-                separada -> marcadores.filter { it.clientId == null }.take(1)
-                else -> marcadores.take(1)
+        if (validos.isNotEmpty()) {
+            val marcadores = if (atual != null) {
+                val clienteDaConversa = atual.clientId?.let { dao.client(it) }
+                marcadoresSemOutraPessoa(validos, agenda, chave, atual.displayLabel, clienteDaConversa)
+            } else {
+                validos
             }
-            for (marcador in consumidos) {
-                // Com vários números o marcador continua, e aqui não se grava [juntoEventKey]: só o nome casou, e quem escreveu pode
-                // ser um homônimo. Desbloqueá-lo não pode soltar a pessoa que o dono bloqueou.
-                if (dao.inboundEventCount(variosEventKey(marcador.conversationId)) == 0) {
-                    clientes.deleteMessagingBinding(marcador.conversationId)
-                    apagarMarcasDoMarcador(dao, marcador.conversationId)
+            // A agenda provou que esses pedidos são de outra pessoa. O telefone que provou isso some do rótulo agora, então a
+            // resposta fica gravada por par: sem ela, a próxima mensagem bloquearia. Bloqueio mais novo desse marcador volta a valer.
+            if (marcadores.size < validos.size) {
+                val idsValidos = marcadores.mapTo(HashSet()) { it.conversationId }
+                soltarDosPedidos(dao, id, validos.filter { it.conversationId !in idsValidos })
+            }
+            if (marcadores.isNotEmpty()) {
+                dao.deleteInboundEvent(soltaEventKey(id))
+                // Mais de um marcador com o mesmo nome (homônimos): não dá para saber de quem é; nasce bloqueada SEM cliente, e só um
+                // marcador é consumido. Cliente apagado enquanto o marcador esperava também não vira vínculo.
+                // Conversa que o dono separou também nasce bloqueada SEM cliente: ligada ao do marcador, ela voltaria a ser dele no Desbloquear.
+                val separada = dao.inboundEventCount(separadaEventKey(id)) > 0
+                val dono = marcadores.map { it.clientId }.distinct().singleOrNull()?.takeIf { !separada && dao.client(it) != null }
+                // Todos apontam para o mesmo cliente que existe: são o mesmo bloqueio gravado por dois caminhos (contato e cliente), saem juntos.
+                // Na separada, o marcador de um cliente fica: a conversa não é a dele, e ele segue bloqueado para quando escrever.
+                val consumidos = when {
+                    dono != null -> marcadores
+                    separada -> marcadores.filter { it.clientId == null }.take(1)
+                    else -> marcadores.take(1)
                 }
+                for (marcador in consumidos) {
+                    // Com vários números o marcador continua, e aqui não se grava [juntoEventKey]: só o nome casou, e quem escreveu pode
+                    // ser um homônimo. Desbloqueá-lo não pode soltar a pessoa que o dono bloqueou.
+                    if (dao.inboundEventCount(variosEventKey(marcador.conversationId)) == 0) {
+                        clientes.deleteMessagingBinding(marcador.conversationId)
+                        apagarMarcasDoMarcador(dao, marcador.conversationId)
+                    }
+                }
+                if (atual != null) {
+                    // Igual a bloquear a conversa (ConversationBindings.block): nada pendente, nenhuma sessão, nenhum menu.
+                    dao.cancelPendingOutbox(id)
+                    dao.deleteConversation(id)
+                    db.menus().delete(id)
+                }
+                val bloqueada = atual?.copy(
+                    displayLabel = mostrado,
+                    clientId = dono,
+                    paused = true,
+                    blocked = true,
+                    invalidStreak = 0,
+                    pausedAt = 0L,
+                    // Conversa de verdade sempre tem hora (hora zero é o que marca um marcador).
+                    lastSeenAt = now.coerceAtLeast(1L),
+                ) ?: MessagingBindingEntity(
+                    conversationId = id,
+                    displayLabel = mostrado,
+                    clientId = dono,
+                    paused = true,
+                    lastSeenAt = now.coerceAtLeast(1L),
+                    automationSince = 0,
+                    lastProcessedAt = 0,
+                    blocked = true,
+                    invalidStreak = 0,
+                    pausedAt = 0,
+                )
+                dao.saveMessagingBinding(bloqueada)
+                return true
             }
-            if (atual != null) {
-                // Igual a bloquear a conversa (ConversationBindings.block): nada pendente, nenhuma sessão, nenhum menu.
-                dao.cancelPendingOutbox(id)
-                dao.deleteConversation(id)
-                db.menus().delete(id)
-            }
-            val bloqueada = atual?.copy(
-                displayLabel = mostrado,
-                clientId = dono,
-                paused = true,
-                blocked = true,
-                invalidStreak = 0,
-                pausedAt = 0L,
-                // Conversa de verdade sempre tem hora (hora zero é o que marca um marcador).
-                lastSeenAt = now.coerceAtLeast(1L),
-            ) ?: MessagingBindingEntity(
-                conversationId = id,
-                displayLabel = mostrado,
-                clientId = dono,
-                paused = true,
-                lastSeenAt = now.coerceAtLeast(1L),
-                automationSince = 0,
-                lastProcessedAt = 0,
-                blocked = true,
-                invalidStreak = 0,
-                pausedAt = 0,
-            )
-            dao.saveMessagingBinding(bloqueada)
-            return true
         }
     }
 
@@ -542,7 +544,7 @@ private fun numeroConfirmaCliente(numero: NumeroContato, telefoneCliente: String
 /**
  * Lê a agenda do celular para o reconhecimento ou mudança de rótulo, ANTES e FORA da transação do Room (a leitura da
  * agenda pode demorar e ninguém segura o banco esperando). Só lê quando vai servir: há fonte, o rótulo serve, e OU a
- * conversa é nova/reconhecível sem marcador com este nome (há exatamente um cliente dos contatos para confirmar e não foi
+ * conversa é nova/reconhecível sem marcador válido para ela (há exatamente um cliente dos contatos para confirmar e não foi
  * separada) OU é uma conversa conhecida (inclusive reconhecível) não bloqueada cujo rótulo muda de chave para um nome com
  * marcador sem cliente válido e telefone conhecido com DDD. Nada de contato é anotado em registro nenhum.
  * Devolve nulo quando não leu; leitura que falha ou lança vira [LeituraContatos.Falhou].
@@ -554,7 +556,9 @@ internal suspend fun lerAgendaParaReconhecer(db: AppDatabase, id: String, label:
     val atual = db.dao().messagingBinding(id)
     val chave = contactNameKey(mostrado)
     if (atual == null || ehConversaReconhecivel(db, atual)) {
-        if (db.clientesDao().contactPreBlocks().any { contactNameKey(it.displayLabel) == chave }) {
+        val comEsteNome = db.clientesDao().contactPreBlocks().filter { contactNameKey(it.displayLabel) == chave }
+        val validos = if (comEsteNome.isEmpty()) emptyList() else marcadoresQueValem(db.dao(), id, comEsteNome)
+        if (validos.isNotEmpty()) {
             if (atual == null || !precisaDaAgendaAoMudarRotulo(db, atual, chave)) return null
         } else {
             candidatoDosContatos(db, chave) ?: return null

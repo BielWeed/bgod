@@ -192,11 +192,12 @@ internal fun InstalacaoScreen(
             dismissedConfirmations = health.dismissedConfirmations,
         )
     }
-    val checklist = remember(robot, health.batteryRestricted, health.failed) {
+    val checklist = remember(robot, health.batteryRestricted, health.failed, health.outbox != null) {
         buildChecklistItems(
             robot = robot,
             batteryRestricted = health.batteryRestricted,
             diagnosticFailed = health.failed,
+            diagnosticLoaded = health.outbox != null,
         )
     }
     val pendentes = remember(robot, health) {

@@ -1514,9 +1514,11 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertFalse("a agenda é lida FORA da transação do Room", fonte.lidaDentroDeTransacao)
 
         // A segunda mensagem já não traz o telefone no rótulo: não pode ser bloqueada pelo marcador da outra Maria.
+        // Como o marcador já foi invalidado por outra: e maria-errada segue candidata dos contatos, a agenda é reconferida.
         assertNull(processor(clock + 500L).process(batch(chat, "Maria", "e-maria-1b", "Oi de novo", time = clock + 500L)))
         assertFalse("segunda mensagem também não bloqueia", bindings.get(chat)!!.blocked)
         assertNotNull("marcador segue guardado para a outra Maria", bindings.get(mOutra))
+        assertEquals("sem marcador válido, reconfere a agenda para o candidato dos contatos", 2, fonte.chamadas)
 
         // Depois de não bloquear, a outra Maria escreve em conversa nova e nasce bloqueada consumindo o marcador.
         assertNull(processor(clock + 1_000L).process(batch(chat2, "Maria", "e-maria-2", "Oi", time = clock + 1_000L)))
@@ -1527,7 +1529,7 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertFalse(isContactPreBlock(outra))
         assertNull("marcador gasto pela outra Maria", bindings.get(mOutra))
         assertTrue("robô calado para a outra Maria", fake.sent.isEmpty())
-        assertEquals("conversa nova com marcador não lê a agenda", 1, fonte.chamadas)
+        assertEquals("conversa nova com marcador não lê a agenda", 2, fonte.chamadas)
 
         // Também quando a 1ª resposta chega após a pausa de 1 hora expirar: não bloqueia, responde e cria cadastro próprio.
         val chat3 = "wa:" + "c".repeat(64)
@@ -1547,7 +1549,7 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertEquals("ASK_NAME", db.dao().conversation(chat3)?.step)
         assertNotNull("marcador da outra Maria segue intacto", bindings.get(mOutra2))
         assertEquals(1, fake.sent.size)
-        assertEquals(2, fonte.chamadas)
+        assertEquals(3, fonte.chamadas)
     }
 
     @Test fun `when every marker is proved another person, the proof is remembered and step two still links if agenda uniquely confirms`() = runBlocking {
@@ -2277,5 +2279,102 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertFalse(isContactPreBlock(bloqueada))
         assertNull("marcador consumido", bindings.get(marcadorId))
         assertEquals("marcador sem mudança de chave não lê agenda", 0, fonte.chamadas)
+    }
+
+    @Test fun `imported contact is still linked when every marker with the same name was invalidated by solta`() = runBlocking {
+        contato("maria", "Maria", OrigemCliente.Contatos("Maria"), phone = "34 99877-2222")
+        val mMaria = marcador("k-maria-solta", "Maria")
+        agenda(celular("Maria", "(34) 99877-2222", id = 1))
+        gravarEscolhaDoDono(db.dao(), marcadoEventKey(mMaria), clock - 5_000L)
+        gravarEscolhaDoDono(db.dao(), soltaEventKey(chat), clock - 1_000L)
+
+        assertTrue(
+            "lerAgendaParaReconhecer não pode devolver null cedo quando o marcador foi invalidado por solta:",
+            lerAgendaParaReconhecer(db, chat, "Maria") is LeituraContatos.Lidos,
+        )
+        assertEquals(1, fonte.chamadas)
+
+        bindings.observe(chat, "Maria", clock)
+
+        val ligada = requireNotNull(bindings.get(chat))
+        assertEquals("maria", ligada.clientId)
+        assertFalse(ligada.blocked)
+        assertFalse(ligada.paused)
+        assertEquals("contatos", db.dao().client("maria")!!.source)
+        assertNotNull("marcador invalidado permanece intacto", bindings.get(mMaria))
+        assertEquals("não cria cliente provisório duplicado", 1, clientCount())
+        assertEquals(2, fonte.chamadas)
+
+        // Conversa separada pelo dono continua protegida mesmo com solta:.
+        val chatSep = "wa:" + "c".repeat(64)
+        contato("clara", "Clara", OrigemCliente.Contatos("Clara"), phone = "34 99877-3333")
+        val mClara = marcador("k-clara-solta-sep", "Clara")
+        agenda(celular("Clara", "(34) 99877-3333", id = 2))
+        gravarEscolhaDoDono(db.dao(), marcadoEventKey(mClara), clock - 5_000L)
+        gravarEscolhaDoDono(db.dao(), soltaEventKey(chatSep), clock - 1_000L)
+        db.dao().insertEvent(InboundEventEntity(separadaEventKey(chatSep), clock - 500L))
+
+        val chamadasAntesSep = fonte.chamadas
+        assertNull("conversa separada não lê agenda", lerAgendaParaReconhecer(db, chatSep, "Clara"))
+        assertEquals(chamadasAntesSep, fonte.chamadas)
+        bindings.observe(chatSep, "Clara", clock)
+        assertNull("conversa separada não liga ao cliente", bindings.get(chatSep)!!.clientId)
+        assertFalse(bindings.get(chatSep)!!.blocked)
+        assertNotNull(bindings.get(mClara))
+
+        // Controle: marcador pedido DEPOIS de solta: continua válido, não lê agenda e bloqueia.
+        val chatBloq = "wa:" + "d".repeat(64)
+        val mClaraNova = marcador("k-clara-nova", "Clara")
+        gravarEscolhaDoDono(db.dao(), soltaEventKey(chatBloq), clock - 1_000L)
+        gravarEscolhaDoDono(db.dao(), marcadoEventKey(mClaraNova), clock + 1_000L)
+
+        val chamadasAntesBloq = fonte.chamadas
+        assertNull("marcador válido em conversa nova não lê agenda", lerAgendaParaReconhecer(db, chatBloq, "Clara"))
+        assertEquals(chamadasAntesBloq, fonte.chamadas)
+        bindings.observe(chatBloq, "Clara", clock + 2_000L)
+        assertTrue("marcador mais novo que solta: continua bloqueando", bindings.get(chatBloq)!!.blocked)
+        assertNull(bindings.get(chatBloq)!!.clientId)
+        assertNull("marcador válido foi consumido", bindings.get(mClaraNova))
+    }
+
+    @Test fun `imported contact is still linked when every marker with the same name was invalidated by outra`() = runBlocking {
+        contato("maria", "Maria", OrigemCliente.Contatos("Maria"), phone = "34 99877-2222")
+        val mMaria = marcador("k-maria-outra", "Maria")
+        agenda(celular("Maria", "(34) 99877-2222", id = 1))
+        gravarEscolhaDoDono(db.dao(), marcadoEventKey(mMaria), clock - 5_000L)
+        gravarEscolhaDoDono(db.dao(), outraEventKey(mMaria, chat), clock - 1_000L)
+
+        assertTrue(
+            "lerAgendaParaReconhecer não pode devolver null cedo quando o marcador foi invalidado por outra:",
+            lerAgendaParaReconhecer(db, chat, "Maria") is LeituraContatos.Lidos,
+        )
+        assertEquals(1, fonte.chamadas)
+
+        assertEquals(SendResult.Sent, processor(clock).process(batch(chat, "Maria", "e-outra-rec-1", "Oi", time = clock)))
+
+        val ligada = requireNotNull(bindings.get(chat))
+        assertEquals("maria", ligada.clientId)
+        assertFalse(ligada.blocked)
+        assertFalse(ligada.paused)
+        assertEquals("contatos", db.dao().client("maria")!!.source)
+        assertNotNull("marcador invalidado permanece intacto", bindings.get(mMaria))
+        assertEquals("não cria cliente provisório duplicado", 1, clientCount())
+        assertEquals(2, fonte.chamadas)
+
+        // Controle: marcador renovado DEPOIS de outra: volta a bloquear sem ler agenda nem ligar o cliente.
+        contato("beatriz", "Beatriz", OrigemCliente.Contatos("Beatriz"), phone = "34 99877-4444")
+        val mBia = marcador("k-bia-outra", "Beatriz")
+        agenda(celular("Beatriz", "(34) 99877-4444", id = 3))
+        gravarEscolhaDoDono(db.dao(), outraEventKey(mBia, chat2), clock - 5_000L)
+        gravarEscolhaDoDono(db.dao(), marcadoEventKey(mBia), clock - 1_000L)
+
+        val chamadasAntesBia = fonte.chamadas
+        assertNull("marcador válido em conversa nova não lê agenda", lerAgendaParaReconhecer(db, chat2, "Beatriz"))
+        assertEquals(chamadasAntesBia, fonte.chamadas)
+        bindings.observe(chat2, "Beatriz", clock)
+        assertTrue("marcador renovado depois de outra: volta a bloquear", bindings.get(chat2)!!.blocked)
+        assertNull(bindings.get(chat2)!!.clientId)
+        assertNull(bindings.get(mBia))
+        assertEquals(OrigemCliente.Contatos("Beatriz"), decodeOrigem(db.dao().client("beatriz")!!.source))
     }
 }

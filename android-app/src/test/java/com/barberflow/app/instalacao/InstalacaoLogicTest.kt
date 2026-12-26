@@ -771,4 +771,46 @@ class InstalacaoLogicTest {
         assertEquals(expectedWarning, funcionamentoRowPresentation(checkingSummary, timezoneMismatch = true))
         assertEquals(expectedWarning, funcionamentoRowPresentation(attentionSummary, timezoneMismatch = true))
     }
+
+    @Test
+    fun `battery checklist item stops showing checking when diagnostic loaded with unknown battery status`() {
+        val checking = buildChecklistItems(
+            robot = activeRobot,
+            batteryRestricted = null,
+            diagnosticFailed = false,
+            diagnosticLoaded = false,
+        )[2]
+        assertEquals(CheckState.CHECKING, checking.state)
+        assertEquals("Bateria do aparelho", checking.title)
+        assertEquals("Conferindo otimização de bateria…", checking.subtitle)
+
+        val unknownAfterLoad = buildChecklistItems(
+            robot = activeRobot,
+            batteryRestricted = null,
+            diagnosticFailed = false,
+            diagnosticLoaded = true,
+        )[2]
+        assertEquals(CheckState.PENDING, unknownAfterLoad.state)
+        assertEquals("Liberar a bateria", unknownAfterLoad.title)
+        assertEquals("Não foi possível conferir", unknownAfterLoad.subtitle)
+
+        val unrestrictedAfterLoad = buildChecklistItems(
+            robot = activeRobot,
+            batteryRestricted = false,
+            diagnosticFailed = false,
+            diagnosticLoaded = true,
+        )[2]
+        assertEquals(CheckState.OK, unrestrictedAfterLoad.state)
+        assertEquals("Bateria sem restrição", unrestrictedAfterLoad.title)
+
+        val restrictedAfterLoad = buildChecklistItems(
+            robot = activeRobot,
+            batteryRestricted = true,
+            diagnosticFailed = false,
+            diagnosticLoaded = true,
+        )[2]
+        assertEquals(CheckState.PENDING, restrictedAfterLoad.state)
+        assertEquals("Liberar a bateria", restrictedAfterLoad.title)
+        assertEquals("Otimização ativa · pode pausar", restrictedAfterLoad.subtitle)
+    }
 }

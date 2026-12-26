@@ -103,6 +103,8 @@ import com.barberflow.app.barbearia.servicePriceErrorMessage
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
+import com.barberflow.app.messaging.hasVisibleContent
+import com.barberflow.app.messaging.stripInvisibleChars
 import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
@@ -144,13 +146,14 @@ private const val PROFESSIONAL_DELETED_ERROR_MESSAGE =
 internal const val MAX_CATALOG_NAME_LENGTH = 120
 private val CATALOG_NAME_LINE_BREAKS = Regex("[\r\n\t\u0085\u2028\u2029]+")
 
-/** Troca quebras de linha e tabulação por um espaço e limita o nome sem partir par substituto (emoji) ao meio. */
+/** Remove invisíveis (preservando ZWJ interno), troca quebras/tabulação por espaço e limita sem partir par substituto. */
 internal fun limitCatalogName(raw: String, maxChars: Int = MAX_CATALOG_NAME_LENGTH): String {
     if (maxChars <= 0) return ""
-    val singleLine = if (raw.any { it == '\n' || it == '\r' || it == '\t' || it == '\u0085' || it == '\u2028' || it == '\u2029' }) {
-        CATALOG_NAME_LINE_BREAKS.replace(raw, " ")
+    val visible = stripInvisibleChars(raw, keepZwj = true)
+    val singleLine = if (visible.any { it == '\n' || it == '\r' || it == '\t' || it == '\u0085' || it == '\u2028' || it == '\u2029' }) {
+        CATALOG_NAME_LINE_BREAKS.replace(visible, " ")
     } else {
-        raw
+        visible
     }
     if (singleLine.length <= maxChars) return singleLine
     var cut = maxChars
@@ -158,6 +161,13 @@ internal fun limitCatalogName(raw: String, maxChars: Int = MAX_CATALOG_NAME_LENG
         cut -= 1
     }
     return singleLine.substring(0, cut)
+}
+
+/** Remove caracteres invisíveis (preservando ZWJ interno), limita o nome e apara espaços/ZWJ das pontas. */
+internal fun sanitizeCatalogName(raw: String): String {
+    val visible = stripInvisibleChars(raw, keepZwj = true)
+    if (!hasVisibleContent(visible)) return ""
+    return limitCatalogName(visible).trimEnd { it.isWhitespace() || it == '\u200D' }.trim()
 }
 
 private fun hasUnsavedServiceEdits(
@@ -171,7 +181,7 @@ private fun hasUnsavedServiceEdits(
             parseDurationMinutes(duration) != DEFAULT_NEW_SERVICE_DURATION_MINUTES
         val priceChanged = price.trim() != DEFAULT_NEW_SERVICE_PRICE &&
             parsePriceCents(price) != DEFAULT_NEW_SERVICE_PRICE_CENTS
-        return name.isNotBlank() || durationChanged || priceChanged
+        return hasVisibleContent(name) || durationChanged || priceChanged
     }
     val nameChanged = name.trim() != saved.name.trim()
     val durationChanged = duration.trim() != saved.durationMinutes.toString() &&
@@ -361,7 +371,7 @@ internal fun BarbeariaScreen(
         editingService != null -> hasUnsavedServiceEdits(editingService, serviceName, serviceDuration, servicePrice)
         else -> false
     }
-    val hasUnsavedNewProChanges = newProSheetOpen && newProName.isNotBlank()
+    val hasUnsavedNewProChanges = newProSheetOpen && hasVisibleContent(newProName)
 
     val rawSelectedProfessional = selectedProfessionalId?.let { id -> professionals.find { it.id == id } }
     // Enquanto grava (sem falha registrada), o nome em gravação não conta como alteração não salva; após falha ou cancelamento é limpo, e se host.busy terminar sem novo failureSeq é ignorado aqui até o banco emitir ou a tela fechar/regravar.
@@ -798,7 +808,7 @@ internal fun BarbeariaScreen(
                 if (editProNameError != null) editProNameError = null
             },
             onSaveName = {
-                val trimmed = editProName.trim()
+                val trimmed = sanitizeCatalogName(editProName)
                 val error = when {
                     trimmed.isEmpty() -> PROFESSIONAL_NAME_REQUIRED_MESSAGE
                     hasDuplicateProfessionalName(trimmed, professionals, excludingId = selectedProfessional.id) ->
@@ -837,7 +847,7 @@ internal fun BarbeariaScreen(
                             if (selectedProfessionalId == targetId) {
                                 lastSavedProName = trimmed
                                 proNameBeingSaved = null
-                                if (editProName.trim() == trimmed) {
+                                if (sanitizeCatalogName(editProName) == trimmed) {
                                     editProName = trimmed
                                 }
                             }
@@ -1318,7 +1328,7 @@ internal fun BarbeariaScreen(
                     enabled = !host.busy,
                     onClick = {
                         if (host.busy || executionState?.inFlight?.get() == true) return@Button
-                        val trimmedName = serviceName.trim()
+                        val trimmedName = sanitizeCatalogName(serviceName)
                         val parsedDuration = parseDurationMinutes(serviceDuration)
                         val parsedCents = parsePriceCents(servicePrice)
                         val nameError = when {
@@ -1564,7 +1574,7 @@ internal fun BarbeariaScreen(
                     enabled = !host.busy,
                     onClick = {
                         if (host.busy || executionState?.inFlight?.get() == true) return@Button
-                        val trimmed = newProName.trim()
+                        val trimmed = sanitizeCatalogName(newProName)
                         val error = when {
                             trimmed.isEmpty() -> PROFESSIONAL_NAME_REQUIRED_MESSAGE
                             hasDuplicateProfessionalName(trimmed, professionals) ->

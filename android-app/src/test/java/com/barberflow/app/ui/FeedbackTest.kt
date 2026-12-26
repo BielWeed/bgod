@@ -709,4 +709,202 @@ class FeedbackTest {
         assertTrue(cancelShown.isEmpty())
         assertEquals(listOf(true, false), cancelBusy)
     }
+
+    @Test fun `OverlayMountState starts active toggles on dispose and reactivates on remount`() {
+        val state = OverlayMountState()
+        assertTrue(state.isActive())
+        state.markDisposed()
+        assertFalse(state.isActive())
+        state.markActive()
+        assertTrue(state.isActive())
+    }
+
+    @Test fun `unmounted panel returns success to host propagates errors and throws QUESTION_LOST_NOTICE`() = runBlocking {
+        // 1) Sucesso após desmontar não executa atualização no painel morto e devolve a mensagem ao host.
+        val mountSuccess = OverlayMountState()
+        val shownSuccess = mutableListOf<Pair<String, FeedbackKind>>()
+        val busySuccess = mutableListOf<Boolean>()
+        var updatedDeadPanel = false
+        val startedSuccess = CompletableDeferred<Unit>()
+        val releaseSuccess = CountDownLatch(1)
+        val hostSuccessJob = Job()
+        val executeSuccess = operationalExecute(
+            scope = CoroutineScope(coroutineContext + hostSuccessJob),
+            dispatcher = Dispatchers.IO,
+            onBusyChange = { busySuccess += it },
+            onFeedback = { text, kind -> shownSuccess += text to kind },
+        )
+        executeSuccess {
+            runInsideOverlay(
+                onError = { error("painel desmontado não pode receber erro") },
+                mainDispatcher = Dispatchers.Default,
+                isActive = mountSuccess::isActive,
+            ) {
+                startedSuccess.complete(Unit)
+                check(releaseSuccess.await(10, TimeUnit.SECONDS))
+                if (
+                    updateScreenAfterSave(
+                        mainDispatcher = Dispatchers.Default,
+                        isActive = mountSuccess::isActive,
+                    ) {
+                        updatedDeadPanel = true
+                    }
+                ) {
+                    ""
+                } else {
+                    "Configuração salva."
+                }
+            }
+        }
+        startedSuccess.await()
+        mountSuccess.markDisposed()
+        releaseSuccess.countDown()
+        hostSuccessJob.complete()
+        hostSuccessJob.join()
+        assertFalse("painel desmontado não pode executar updateScreenAfterSave", updatedDeadPanel)
+        assertEquals(listOf("Configuração salva." to FeedbackKind.SUCCESS), shownSuccess)
+        assertEquals(listOf(true, false), busySuccess)
+
+        // 2) FeedbackNotice após desmontar não chama onError morto e chega ao host como WARNING.
+        val mountNotice = OverlayMountState()
+        val shownNotice = mutableListOf<Pair<String, FeedbackKind>>()
+        val busyNotice = mutableListOf<Boolean>()
+        val overlayNoticeErrors = mutableListOf<String>()
+        val startedNotice = CompletableDeferred<Unit>()
+        val releaseNotice = CountDownLatch(1)
+        val hostNoticeJob = Job()
+        val executeNotice = operationalExecute(
+            scope = CoroutineScope(coroutineContext + hostNoticeJob),
+            dispatcher = Dispatchers.IO,
+            onBusyChange = { busyNotice += it },
+            onFeedback = { text, kind -> shownNotice += text to kind },
+        )
+        executeNotice {
+            runInsideOverlay(
+                onError = { overlayNoticeErrors += it },
+                mainDispatcher = Dispatchers.Default,
+                isActive = mountNotice::isActive,
+            ) {
+                startedNotice.complete(Unit)
+                check(releaseNotice.await(10, TimeUnit.SECONDS))
+                throw FeedbackNotice("Não foi possível salvar agora. Tente novamente.")
+            }
+        }
+        startedNotice.await()
+        mountNotice.markDisposed()
+        releaseNotice.countDown()
+        hostNoticeJob.complete()
+        hostNoticeJob.join()
+        assertTrue("painel desmontado não pode receber FeedbackNotice", overlayNoticeErrors.isEmpty())
+        assertEquals(
+            listOf("Não foi possível salvar agora. Tente novamente." to FeedbackKind.WARNING),
+            shownNotice,
+        )
+        assertEquals(listOf(true, false), busyNotice)
+
+        // 3) Exceção genérica após desmontar não chama onError morto e chega ao host como ERROR.
+        val mountError = OverlayMountState()
+        val shownError = mutableListOf<Pair<String, FeedbackKind>>()
+        val busyError = mutableListOf<Boolean>()
+        val overlayGenericErrors = mutableListOf<String>()
+        val startedError = CompletableDeferred<Unit>()
+        val releaseError = CountDownLatch(1)
+        val hostErrorJob = Job()
+        val executeError = operationalExecute(
+            scope = CoroutineScope(coroutineContext + hostErrorJob),
+            dispatcher = Dispatchers.IO,
+            onBusyChange = { busyError += it },
+            onFeedback = { text, kind -> shownError += text to kind },
+        )
+        executeError {
+            runInsideOverlay(
+                onError = { overlayGenericErrors += it },
+                mainDispatcher = Dispatchers.Default,
+                isActive = mountError::isActive,
+            ) {
+                startedError.complete(Unit)
+                check(releaseError.await(10, TimeUnit.SECONDS))
+                throw IllegalStateException("falha simulada")
+            }
+        }
+        startedError.await()
+        mountError.markDisposed()
+        releaseError.countDown()
+        hostErrorJob.complete()
+        hostErrorJob.join()
+        assertTrue("painel desmontado não pode receber exceção", overlayGenericErrors.isEmpty())
+        assertEquals(
+            listOf("Não foi possível salvar. Seus dados anteriores foram preservados." to FeedbackKind.ERROR),
+            shownError,
+        )
+        assertEquals(listOf(true, false), busyError)
+
+        // 4) askOnScreen após desmontar não abre diálogo no painel morto e lança QUESTION_LOST_NOTICE ao host.
+        val mountAsk = OverlayMountState()
+        val shownAsk = mutableListOf<Pair<String, FeedbackKind>>()
+        val busyAsk = mutableListOf<Boolean>()
+        var askedDeadPanel = false
+        val startedAsk = CompletableDeferred<Unit>()
+        val releaseAsk = CountDownLatch(1)
+        val hostAskJob = Job()
+        val executeAsk = operationalExecute(
+            scope = CoroutineScope(coroutineContext + hostAskJob),
+            dispatcher = Dispatchers.IO,
+            onBusyChange = { busyAsk += it },
+            onFeedback = { text, kind -> shownAsk += text to kind },
+        )
+        executeAsk {
+            startedAsk.complete(Unit)
+            check(releaseAsk.await(10, TimeUnit.SECONDS))
+            askOnScreen(
+                mainDispatcher = Dispatchers.Default,
+                isActive = mountAsk::isActive,
+            ) {
+                askedDeadPanel = true
+            }
+            ""
+        }
+        startedAsk.await()
+        mountAsk.markDisposed()
+        releaseAsk.countDown()
+        hostAskJob.complete()
+        hostAskJob.join()
+        assertFalse("painel desmontado não pode abrir confirmação", askedDeadPanel)
+        assertEquals(listOf(QUESTION_LOST_NOTICE to FeedbackKind.WARNING), shownAsk)
+        assertEquals(listOf(true, false), busyAsk)
+
+        // 5) Controle: enquanto montado, erro fica no painel (não duplica no host) e askOnScreen executa normalmente.
+        val mountAlive = OverlayMountState()
+        val shownAlive = mutableListOf<Pair<String, FeedbackKind>>()
+        val overlayAliveErrors = mutableListOf<String>()
+        var askedAlivePanel = false
+        val hostAliveJob = Job()
+        val executeAlive = operationalExecute(
+            scope = CoroutineScope(coroutineContext + hostAliveJob),
+            dispatcher = Dispatchers.IO,
+            onBusyChange = {},
+            onFeedback = { text, kind -> shownAlive += text to kind },
+        )
+        executeAlive {
+            val result = runInsideOverlay(
+                onError = { overlayAliveErrors += it },
+                mainDispatcher = Dispatchers.Default,
+                isActive = mountAlive::isActive,
+            ) {
+                throw FeedbackNotice("Erro local.")
+            }
+            askOnScreen(
+                mainDispatcher = Dispatchers.Default,
+                isActive = mountAlive::isActive,
+            ) {
+                askedAlivePanel = true
+            }
+            result
+        }
+        hostAliveJob.complete()
+        hostAliveJob.join()
+        assertEquals(listOf("Erro local."), overlayAliveErrors)
+        assertEquals(listOf("" to FeedbackKind.SUCCESS), shownAlive)
+        assertTrue(askedAlivePanel)
+    }
 }

@@ -258,6 +258,7 @@ fun buildChecklistItems(
     robot: RobotStatus?,
     batteryRestricted: Boolean?,
     diagnosticFailed: Boolean = false,
+    diagnosticLoaded: Boolean = false,
 ): List<ChecklistItem> = listOf(
     ChecklistItem(
         id = "licensed",
@@ -283,18 +284,18 @@ fun buildChecklistItems(
         id = CHECKLIST_BATTERY_ID,
         title = when {
             batteryRestricted == false -> "Bateria sem restrição"
-            batteryRestricted == true || diagnosticFailed -> "Liberar a bateria"
+            batteryRestricted == true || diagnosticFailed || diagnosticLoaded -> "Liberar a bateria"
             else -> "Bateria do aparelho"
         },
         subtitle = when {
             batteryRestricted == false -> "Livre em segundo plano"
             batteryRestricted == true -> "Otimização ativa · pode pausar"
-            diagnosticFailed -> "Não foi possível conferir"
+            diagnosticFailed || diagnosticLoaded -> "Não foi possível conferir"
             else -> "Conferindo otimização de bateria…"
         },
         state = when {
             batteryRestricted == false -> CheckState.OK
-            batteryRestricted == true || diagnosticFailed -> CheckState.PENDING
+            batteryRestricted == true || diagnosticFailed || diagnosticLoaded -> CheckState.PENDING
             else -> CheckState.CHECKING
         },
         target = Destination.Bateria,

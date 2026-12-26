@@ -4,6 +4,8 @@ import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
 import com.barberflow.app.data.WorkingHoursEntity
+import com.barberflow.app.messaging.hasVisibleContent
+import com.barberflow.app.messaging.stripInvisibleChars
 import java.text.Normalizer
 import java.util.Locale
 
@@ -94,10 +96,12 @@ internal fun servicePriceErrorMessage(raw: String): String? = when (parsePriceRe
 
 /**
  * Normaliza nome de serviço/profissional para detecção de duplicidade:
- * colapsa espaços (inclusive nas pontas), remove acentos e ignora maiúsculas/minúsculas.
+ * remove caracteres invisíveis, colapsa espaços (inclusive nas pontas), remove acentos e ignora maiúsculas/minúsculas.
  */
 internal fun normalizeCatalogName(name: String): String {
-    val collapsed = CATALOG_WHITESPACE.replace(name.trim(), " ")
+    val visible = stripInvisibleChars(name, keepZwj = false)
+    if (!hasVisibleContent(visible)) return ""
+    val collapsed = CATALOG_WHITESPACE.replace(visible.trim(), " ")
     val decomposed = Normalizer.normalize(collapsed, Normalizer.Form.NFD)
     return CATALOG_COMBINING_DIACRITICS.replace(decomposed, "").lowercase(BARBEARIA_LOCALE_PT_BR)
 }

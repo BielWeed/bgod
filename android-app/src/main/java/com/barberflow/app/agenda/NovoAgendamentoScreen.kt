@@ -92,6 +92,7 @@ import com.barberflow.app.barbearia.formatPhone
 import com.barberflow.app.barbearia.isValidClientPhone
 import com.barberflow.app.barbearia.sortClientsForDisplay
 import com.barberflow.app.clientesconversas.candidatosDeCliente
+import com.barberflow.app.clientesconversas.sanitizeClientName
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.BookingStore
@@ -1020,7 +1021,7 @@ internal fun NovoAgendamentoScreen(
         val duplicateNewClient = duplicateNewClientId?.let { id -> allSortedClients.find { it.id == id } }
         fun saveNewClient() {
             if (host.busy || executionState?.inFlight?.get() == true) return
-            val trimmedName = newClientName.trim()
+            val trimmedName = sanitizeClientName(newClientName)
             val trimmedPhone = newClientPhone.trim()
             newClientSaveError = null
             if (trimmedName.isEmpty()) return
@@ -1195,7 +1196,7 @@ internal fun NovoAgendamentoScreen(
                                     Text("Usar esse cliente", style = MaterialTheme.typography.labelLarge)
                                 }
                                 OutlinedButton(
-                                    enabled = !host.busy && newClientName.isNotBlank(),
+                                    enabled = !host.busy && sanitizeClientName(newClientName).isNotEmpty(),
                                     onClick = { saveNewClient() },
                                     shape = MaterialTheme.shapes.medium,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
@@ -1214,9 +1215,10 @@ internal fun NovoAgendamentoScreen(
             confirmButton = {
                 if (duplicateNewClient == null) {
                     TextButton(
-                        enabled = !host.busy && newClientName.isNotBlank(),
+                        enabled = !host.busy && sanitizeClientName(newClientName).isNotEmpty(),
                         onClick = {
                             if (host.busy) return@TextButton
+                            if (sanitizeClientName(newClientName).isEmpty()) return@TextButton
                             val trimmedPhone = newClientPhone.trim()
                             newClientSaveError = null
                             if (!isValidClientPhone(trimmedPhone)) {

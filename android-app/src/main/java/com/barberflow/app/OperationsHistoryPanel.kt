@@ -103,6 +103,7 @@ import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.operationalExecute
 import com.barberflow.app.ui.rememberLugarDaLinha
+import com.barberflow.app.ui.rememberOverlayMounted
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.theme.BarberColors
 import com.barberflow.app.ui.updateScreenAfterSave
@@ -159,6 +160,7 @@ internal fun OperationsHistoryPanel(
     hostExecute: ((suspend () -> String) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
+    val isOverlayActive = rememberOverlayMounted()
     val lifecycleOwner = LocalLifecycleOwner.current
     val store = remember(db) { ReminderStore(db) }
 
@@ -251,6 +253,7 @@ internal fun OperationsHistoryPanel(
                     onResult(message, true)
                     now = System.currentTimeMillis()
                 },
+                isActive = isOverlayActive,
             ) {
                 val (message, isError) = try {
                     finishDespiteRotation { action() }
@@ -261,7 +264,7 @@ internal fun OperationsHistoryPanel(
                 }
                 if (isError) throw FeedbackNotice(message)
                 if (
-                    updateScreenAfterSave {
+                    updateScreenAfterSave(isActive = isOverlayActive) {
                         onResult(message, false)
                         now = System.currentTimeMillis()
                     }
