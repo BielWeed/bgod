@@ -59,9 +59,15 @@ internal fun QualNumeroSheet(
     contato: ContatoCelular,
     onUsar: (indice: Int) -> Unit,
     onCancelar: () -> Unit,
+    escolhidoInicial: Int? = null,
+    onEscolher: (indice: Int) -> Unit = {},
 ) {
     val cores = MaterialTheme.colorScheme
-    var escolhido by rememberSaveable(contato.chave) { mutableIntStateOf(indiceInicialDoNumero(contato)) }
+    val ultimoIndice = contato.numeros.lastIndex.coerceAtLeast(0)
+    var escolhido by rememberSaveable(contato.chave) {
+        mutableIntStateOf((escolhidoInicial ?: indiceInicialDoNumero(contato)).coerceIn(0, ultimoIndice))
+    }
+    val indiceSelecionado = escolhido.coerceIn(0, ultimoIndice)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onCancelar,
@@ -93,12 +99,19 @@ internal fun QualNumeroSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 contato.numeros.forEachIndexed { i, numero ->
-                    OpcaoDeNumero(numero = numero, selecionada = i == escolhido, onClick = { escolhido = i })
+                    OpcaoDeNumero(
+                        numero = numero,
+                        selecionada = i == indiceSelecionado,
+                        onClick = {
+                            escolhido = i
+                            onEscolher(i)
+                        },
+                    )
                 }
             }
             ListaBotaoPrincipal(
                 texto = ContatosTextos.USAR_ESTE_NUMERO,
-                onClick = { onUsar(escolhido.coerceIn(0, contato.numeros.lastIndex)) },
+                onClick = { onUsar(indiceSelecionado) },
                 modifier = Modifier.padding(top = 24.dp),
             )
             ListaBotaoDeTexto(texto = ContatosTextos.CANCELAR, onClick = onCancelar, modifier = Modifier.padding(top = 8.dp))

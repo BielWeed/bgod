@@ -178,6 +178,7 @@ internal class ContatosListaEstado(
     confirmarMarcar: Boolean = false,
     confirmarSair: Boolean = false,
     perguntarChave: String? = null,
+    perguntarIndice: Int? = null,
 ) {
     var filtro by mutableStateOf(filtro)
     var busca by mutableStateOf(busca)
@@ -185,26 +186,49 @@ internal class ContatosListaEstado(
     var confirmarMarcar by mutableStateOf(confirmarMarcar)
     var confirmarSair by mutableStateOf(confirmarSair)
     var perguntarChave by mutableStateOf(perguntarChave)
+    var perguntarIndice by mutableStateOf(perguntarIndice)
 
     fun marcar(chave: String, marca: MarcaContato?) {
         marcas = if (marca == null) marcas - chave else marcas + (chave to marca)
     }
 
+    fun abrirPerguntaNumero(chave: String) {
+        perguntarChave = chave
+        perguntarIndice = null
+    }
+
+    fun fecharPerguntaNumero() {
+        perguntarChave = null
+        perguntarIndice = null
+    }
+
     companion object {
         val Saver: Saver<ContatosListaEstado, Any> = listSaver(
             save = { e ->
-                listOf<Any>(e.filtro.name, e.busca, e.confirmarMarcar, e.confirmarSair, e.perguntarChave.orEmpty(), codificar(e.marcas))
+                val indice = if (e.perguntarChave != null) e.perguntarIndice ?: -1 else -1
+                listOf<Any>(
+                    e.filtro.name,
+                    e.busca,
+                    e.confirmarMarcar,
+                    e.confirmarSair,
+                    e.perguntarChave.orEmpty(),
+                    codificar(e.marcas),
+                    indice,
+                )
             },
             restore = { l ->
                 runCatching {
                     @Suppress("UNCHECKED_CAST")
+                    val pergunta = (l[4] as String).ifEmpty { null }
+                    val indice = (l.getOrNull(6) as? Int)?.takeIf { pergunta != null && it >= 0 }
                     ContatosListaEstado(
                         filtro = FiltroContatos.valueOf(l[0] as String),
                         busca = l[1] as String,
                         confirmarMarcar = l[2] as Boolean,
                         confirmarSair = l[3] as Boolean,
-                        perguntarChave = (l[4] as String).ifEmpty { null },
+                        perguntarChave = pergunta,
                         marcas = decodificar(l[5] as ArrayList<String>),
+                        perguntarIndice = indice,
                     )
                 }.getOrNull()
             },
@@ -286,7 +310,7 @@ internal fun ContatosListaTela(
     // Depois de girar, uma pergunta aberta espera a releitura com a tela à mostra: quem mexe em outra coisa desistiu dela.
     fun desistirDaPergunta() {
         estado.confirmarMarcar = false
-        estado.perguntarChave = null
+        estado.fecharPerguntaNumero()
     }
 
     fun aoVoltar() {
@@ -305,7 +329,7 @@ internal fun ContatosListaTela(
         if (salvando || !item.aceita(tipo)) return
         when {
             estado.marcas[item.chave]?.tipo == tipo -> estado.marcar(item.chave, null)
-            tipo == TipoEscolha.CLIENTE && item.perguntaNumero() -> estado.perguntarChave = item.chave
+            tipo == TipoEscolha.CLIENTE && item.perguntaNumero() -> estado.abrirPerguntaNumero(item.chave)
             else -> estado.marcar(item.chave, MarcaContato(tipo))
         }
     }
@@ -555,13 +579,15 @@ internal fun ContatosListaTela(
                 contato = alvo.contato,
                 onUsar = { indice ->
                     estado.marcar(alvo.chave, MarcaContato(TipoEscolha.CLIENTE, indice))
-                    estado.perguntarChave = null
+                    estado.fecharPerguntaNumero()
                 },
-                onCancelar = { estado.perguntarChave = null },
+                onCancelar = { estado.fecharPerguntaNumero() },
+                escolhidoInicial = estado.perguntarIndice,
+                onEscolher = { estado.perguntarIndice = it },
             )
             else -> {
                 // O contato saiu da leitura, já virou cliente ou ficou com um número só: não há mais o que perguntar.
-                LaunchedEffect(perguntando) { estado.perguntarChave = null }
+                LaunchedEffect(perguntando) { estado.fecharPerguntaNumero() }
             }
         }
     }

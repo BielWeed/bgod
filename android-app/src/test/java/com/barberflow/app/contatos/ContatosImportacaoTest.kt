@@ -5077,4 +5077,40 @@ class ContatosImportacaoTest {
             settings.dismissedConfirmationWarnings.map { it.message },
         )
     }
+
+    @Test
+    fun `two-number contact with blocked provisional chat on second number imports clean first number without linking it and still skips second`() {
+        val chatBloq = "wa:" + "f2".repeat(32)
+        val prov = cliente("c-prov-n2", "Cliente WhatsApp", "", source = "whatsapp", confirmado = false)
+        val pauloDois = contato("k-paulo-dois", "Paulo Casa", "(34) 99610-1111", "(34) 99610-2222")
+        runBlocking {
+            dao.saveClient(prov)
+            dao.saveMessagingBinding(conversa(chatBloq, "+55 34 99610-2222", clientId = "c-prov-n2", bloqueada = true))
+        }
+
+        // Importar o 2º número (com conversa provisória bloqueada) continua pulando como CONVERSA_BLOQUEADA.
+        val reciboBloq = recibo(gravar(daTela(listOf(pauloDois), cliqueCliente(pauloDois, indice = 1)), listOf(pauloDois)))
+        assertEquals(0, reciboBloq.clientesNovos)
+        assertEquals(listOf(LinhaImportacao.Pulado("Paulo Casa", MotivoPulo.CONVERSA_BLOQUEADA)), pulados(reciboBloq))
+        assertEquals(listOf(prov), runBlocking { clientes.allClients() })
+        assertTrue(runBlocking { dao.messagingBinding(chatBloq) }!!.blocked)
+
+        // Importar o 1º número (limpo) cria cliente novo sem confirmar o provisório nem ligar à conversa bloqueada do 2º número.
+        val reciboLimpo = recibo(gravar(daTela(listOf(pauloDois), cliqueCliente(pauloDois, indice = 0)), listOf(pauloDois)))
+        assertEquals(1, reciboLimpo.clientesNovos)
+        assertTrue(pulados(reciboLimpo).isEmpty())
+        val linha = reciboLimpo.linhas.single() as LinhaImportacao.ClienteNovo
+        assertEquals("Paulo Casa", linha.nome)
+        assertEquals("não liga à conversa bloqueada do outro número", ConversaDoNovo.NAO_ESCREVEU, linha.conversa)
+        assertTrue("não reaproveita o cadastro provisório do outro número", linha.clientId != prov.id)
+
+        val criado = requireNotNull(runBlocking { dao.client(linha.clientId) })
+        assertEquals("(34) 99610-1111", criado.phone)
+        assertTrue(criado.nameConfirmed)
+        assertEquals("o provisório do 2º número permanece intacto", prov, runBlocking { dao.client(prov.id) })
+        val conversaN2 = requireNotNull(runBlocking { dao.messagingBinding(chatBloq) })
+        assertTrue("a conversa do 2º número permanece bloqueada", conversaN2.blocked)
+        assertEquals("a conversa do 2º número permanece ligada ao provisório", prov.id, conversaN2.clientId)
+        assertTrue("o novo cliente não recebe nenhuma conversa", runBlocking { clientes.bindingsOfClientAll(criado.id) }.isEmpty())
+    }
 }

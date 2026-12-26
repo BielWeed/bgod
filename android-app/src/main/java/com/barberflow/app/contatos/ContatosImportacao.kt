@@ -665,19 +665,19 @@ internal class ContatosImportacao(
 
             val doNome = conversasDoNome(nome)
             val conversaDoContato = atual.conversaId?.let { dao.messagingBinding(it) }
+            // Achado só pelo rótulo de telefone, o provisório é de quem usa AQUELE número. Escolhido o outro número do contato, a
+            // conversa pode ser da mãe, e o cadastro com os horários dela (ou o bloqueio dela) não vale para este número.
+            val provisorioEhDoNumero = doNome.isNotEmpty() || conversasPorTelefone.any { (conversa, doRotulo) ->
+                conversa.conversationId == atual.conversaId && mesmoTelefoneSemDuvidaDeDdd(numero, doRotulo)
+            }
             // Conversa bloqueada com este número no rótulo nem sempre entra em `atual.conversaId`, mas é o mesmo WhatsApp, mesmo de pai e filho.
             val bloqueadaPeloTelefone = conversasPorTelefone.any { (conversa, doRotulo) ->
                 conversa.blocked && mesmoTelefoneSemDuvidaDeDdd(numero, doRotulo)
             }
-            if (doNome.any { it.blocked } || conversaDoContato?.blocked == true || bloqueadaPeloTelefone) {
+            if (doNome.any { it.blocked } || (provisorioEhDoNumero && conversaDoContato?.blocked == true) || bloqueadaPeloTelefone) {
                 return pular(nome, MotivoPulo.CONVERSA_BLOQUEADA)
             }
             val conversaParaLigar = conversaParaLigar(atual, doNome)
-            // Achado só pelo rótulo de telefone, o provisório é de quem usa AQUELE número. Escolhido o outro número do contato, a
-            // conversa pode ser da mãe, e o cadastro com os horários dela viraria o dele.
-            val provisorioEhDoNumero = doNome.isNotEmpty() || conversasPorTelefone.any { (conversa, doRotulo) ->
-                conversa.conversationId == atual.conversaId && mesmoTelefoneSemDuvidaDeDdd(numero, doRotulo)
-            }
             val antesProprio = atual.provisorioId?.takeIf { provisorioEhDoNumero }?.let { dao.client(it) }?.takeIf { it.ehProvisorioDoRobo() }
             val provisorioDeOutro = if (antesProprio == null && doNome.isEmpty()) provisorioDoMesmoTelefone(numero) else null
             val antes = antesProprio ?: provisorioDeOutro?.cliente
