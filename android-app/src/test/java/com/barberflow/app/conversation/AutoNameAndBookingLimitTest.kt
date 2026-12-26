@@ -315,6 +315,25 @@ class AutoNameAndBookingLimitTest {
         assertEquals("Corte-real", parseClientName("Corte-Real"))
     }
 
+    @Test fun `parseClientName accepts the curly apostrophe of the iPhone and the name after pode chamar de`() {
+        assertEquals("D'ávila", parseClientName("D\u2019Ávila"))
+        assertEquals("Joana Sant'ana", parseClientName("Joana Sant\u2019Ana"))
+        assertEquals(parseClientName("D'Ávila"), parseClientName("D\u2018Ávila"))
+        assertEquals("Bia", parseClientName("Pode chamar de Bia"))
+        assertEquals("Maria", parseClientName("Eu chamo Maria"))
+        assertEquals("Maria Clara", parseClientName("Chamo Maria Clara"))
+        assertNull(parseClientName("Pode chamar de"))
+        assertNull(parseClientName("Pode ser sexta"))
+    }
+
+    @Test fun `parseClientName rejects more openings that are not a name`() {
+        listOf(
+            "Oie", "Oiee", "Oii", "Valores", "Preços", "Tabela de preços", "Segunda", "Quarta", "Sexta à tarde", "Agendamento", "Encaixe",
+            "Posso marcar",
+        ).forEach { assertNull("resposta que não é nome: '$it'", parseClientName(it)) }
+        listOf("Oier", "Valoria", "Terça", "Quinta", "Sextílio", "Possidônio", "Segundo").forEach { assertEquals(it, parseClientName(it)) }
+    }
+
     @Test fun `parseClientName rejects commands intents digits and more than four words while accepting real names`() {
         assertEquals("Carlos", parseClientName("Carlos"))
         assertEquals("Ana Paula", parseClientName("Ana Paula"))
