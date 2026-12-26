@@ -1245,8 +1245,10 @@ object UpdateRuntime {
                 ) { sessionId ->
                     activeSessionId = sessionId
                 }
-                if (_state.value is UpdateCheckState.Verifying) {
-                    _state.value = UpdateCheckState.AwaitingConfirmation(update)
+                synchronized(scopeLock) {
+                    if (_state.value is UpdateCheckState.Verifying) {
+                        _state.value = UpdateCheckState.AwaitingConfirmation(update)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 if (synchronized(scopeLock) { activeJob === coroutineContext[Job] }) {

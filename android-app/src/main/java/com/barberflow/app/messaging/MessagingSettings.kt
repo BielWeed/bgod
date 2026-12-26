@@ -481,13 +481,19 @@ class MessagingSettings(
         }
         val snapshot = readMaintenanceSnapshot()
         val operational = preferences.getBoolean("operational", false)
+        val shouldRaiseSafetyStop = operational && (
+            snapshot == null ||
+                snapshot.wasRunningOrHourly ||
+                snapshot.wasSafetyStopped ||
+                snapshot.wasFailurePaused
+            )
         val editor = preferences.edit()
             .putBoolean("paused", true)
-            .putBoolean(KEY_SAFETY_STOPPED, operational)
+            .putBoolean(KEY_SAFETY_STOPPED, shouldRaiseSafetyStop)
             .putBoolean(KEY_HOURLY_LIMIT_PAUSED, false)
             .remove(KEY_HOURLY_LIMIT_RESUME_AT)
         clearMaintenanceKeys(editor)
-        if (operational) {
+        if (shouldRaiseSafetyStop) {
             if (snapshot?.wasFailurePaused == true) {
                 editor.putBoolean(KEY_FAILURE_PAUSED, true)
                     .putInt("op_failures", snapshot.failures.coerceAtLeast(3))

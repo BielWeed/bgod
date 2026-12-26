@@ -1137,61 +1137,65 @@ class WhatsAppNotificationService : NotificationListenerService() {
         val value = sbn ?: return
         if (value.packageName != "com.whatsapp.w4b") return
         if (value.user != Process.myUserHandle()) return
-        if (settings.operationalEnabled) {
-            if (value.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
-            if (!isAndroidSupportedForRobot()) {
-                if (!settings.paused) {
-                    settings.diagnostic(UNSUPPORTED_ANDROID_ROBOT_MESSAGE)
-                }
-                return
-            }
-            val batch = try { OperationalNotificationParser.parse(value.packageName, serial(value.user), value.notification) }
-            catch (_: RuntimeException) { null }
-            if (batch == null) {
-                if (!settings.paused) {
-                    val style = try {
-                        NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(value.notification)
-                    } catch (_: RuntimeException) {
-                        null
+        try {
+            if (settings.operationalEnabled) {
+                if (value.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+                if (!isAndroidSupportedForRobot()) {
+                    if (!settings.paused) {
+                        settings.diagnostic(UNSUPPORTED_ANDROID_ROBOT_MESSAGE)
                     }
-                    if (style != null && !style.isGroupConversation && style.conversationTitle == null) {
-                        settings.diagnostic("Notificação sem metadados seguros; nenhum agendamento processado.")
-                    }
+                    return
                 }
-                return
-            }
-            val dispatcher = ensureOperationalDispatcher()
-            if (dispatcher == null || !dispatcher.enqueue(batch, value.key)) {
-                // Destruído no meio do caminho: teardown normal, não é falha da fila.
-                if (serviceDestroyed) return
-                if (dispatcher == null || dispatcher.isClosed) {
-                    val wasRunning = settings.pauseForSafety()
-                    if (wasRunning) {
-                        settings.diagnostic("Pausado: fila operacional indisponível.")
-                        RobotAlerts(applicationContext).raise(RobotAlertKind.FALHAS) {
-                            settings.alertStillApplies(RobotAlertKind.FALHAS)
+                val batch = try { OperationalNotificationParser.parse(value.packageName, serial(value.user), value.notification) }
+                catch (_: RuntimeException) { null }
+                if (batch == null) {
+                    if (!settings.paused) {
+                        val style = try {
+                            NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(value.notification)
+                        } catch (_: RuntimeException) {
+                            null
+                        }
+                        if (style != null && !style.isGroupConversation && style.conversationTitle == null) {
+                            settings.diagnostic("Notificação sem metadados seguros; nenhum agendamento processado.")
                         }
                     }
-                } else {
-                    settings.diagnostic("Fila operacional momentaneamente cheia; novas mensagens serão reavaliadas.")
+                    return
                 }
+                val dispatcher = ensureOperationalDispatcher()
+                if (dispatcher == null || !dispatcher.enqueue(batch, value.key)) {
+                    // Destruído no meio do caminho: teardown normal, não é falha da fila.
+                    if (serviceDestroyed) return
+                    if (dispatcher == null || dispatcher.isClosed) {
+                        val wasRunning = settings.pauseForSafety()
+                        if (wasRunning) {
+                            settings.diagnostic("Pausado: fila operacional indisponível.")
+                            RobotAlerts(applicationContext).raise(RobotAlertKind.FALHAS) {
+                                settings.alertStillApplies(RobotAlertKind.FALHAS)
+                            }
+                        }
+                    } else {
+                        settings.diagnostic("Fila operacional momentaneamente cheia; novas mensagens serão reavaliadas.")
+                    }
+                }
+                return
             }
-            return
-        }
-        val parsed = try {
-            NotificationParser.parse(value.packageName, value.key, value.notification, value.postTime)
+            val parsed = try {
+                NotificationParser.parse(value.packageName, value.key, value.notification, value.postTime)
+            } catch (_: RuntimeException) {
+                settings.diagnostic("Notificação inválida; conteúdo ignorado.")
+                null
+            }
+            if (value.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0) {
+                settings.recordNotificationObservation(NotificationParser.observation(value.notification, parsed))
+            }
+            if (parsed == null) return
+            if (events.trySend(parsed to value.notification).isFailure) {
+                if (serviceDestroyed) return
+                settings.paused = true
+                settings.diagnostic("Pausado: fila de eventos indisponível ou cheia.")
+            }
         } catch (_: RuntimeException) {
-            settings.diagnostic("Notificação inválida; conteúdo ignorado.")
-            null
-        }
-        if (value.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0) {
-            settings.recordNotificationObservation(NotificationParser.observation(value.notification, parsed))
-        }
-        if (parsed == null) return
-        if (events.trySend(parsed to value.notification).isFailure) {
-            if (serviceDestroyed) return
-            settings.paused = true
-            settings.diagnostic("Pausado: fila de eventos indisponível ou cheia.")
+            clearListenerConnectedIfCurrent()
         }
     }
 

@@ -67,6 +67,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -532,13 +533,48 @@ internal fun OperationalApp(
         )
     }
     var finishingOnboarding by remember { mutableStateOf(false) }
+    var finishOnboardingPending by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(finishOnboardingPending, nav.showOnboarding) {
+        if (!finishOnboardingPending) return@LaunchedEffect
+        if (!nav.showOnboarding) {
+            finishOnboardingPending = false
+            return@LaunchedEffect
+        }
+        if (finishingOnboarding) return@LaunchedEffect
+        val changes = Channel<Unit>(Channel.CONFLATED)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "completed" || key == null) changes.trySend(Unit)
+        }
+        onboardingPreferences.registerOnSharedPreferenceChangeListener(listener)
+        try {
+            while (finishOnboardingPending && nav.showOnboarding) {
+                val completed = withContext(Dispatchers.IO) {
+                    onboardingPreferences.getBoolean("completed", false)
+                }
+                if (completed) {
+                    if (finishOnboardingPending && nav.showOnboarding) {
+                        onboardingCompleted = true
+                        finishOnboardingPending = false
+                        go(nav.navigate(Destination.Tab(MainTab.HOJE)))
+                    }
+                    break
+                }
+                changes.receive()
+            }
+        } finally {
+            onboardingPreferences.unregisterOnSharedPreferenceChangeListener(listener)
+            changes.close()
+        }
+    }
     val finishOnboarding: () -> Unit = {
         if (onboardingPreferences.getBoolean("completed", false)) {
             onboardingCompleted = true
+            finishOnboardingPending = false
             go(nav.navigate(Destination.Tab(MainTab.HOJE)))
         } else if (!finishingOnboarding) {
             val startedFrom = nav
             finishingOnboarding = true
+            finishOnboardingPending = true
             scope.launch {
                 try {
                     val saved = withContext(Dispatchers.IO) {
@@ -546,12 +582,19 @@ internal fun OperationalApp(
                     }
                     if (saved) {
                         onboardingCompleted = true
+                        finishOnboardingPending = false
                         if (nav == startedFrom) {
                             go(nav.navigate(Destination.Tab(MainTab.HOJE)))
                         }
                     } else {
+                        finishOnboardingPending = false
                         showFeedback("Não foi possível salvar a conclusão. Você pode continuar usando as abas.", FeedbackKind.ERROR)
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    finishOnboardingPending = false
+                    throw error
                 } finally {
                     finishingOnboarding = false
                 }

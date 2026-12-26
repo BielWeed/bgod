@@ -38,6 +38,7 @@ import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.updateScreenAfterSave
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
@@ -112,9 +113,10 @@ fun HealthPanel(
             loading = true
             try {
                 val report = capture()
-                withContext(Dispatchers.IO) {
+                withContext(Dispatchers.IO + NonCancellable) {
+                    val payload = report.toJson()
                     val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Destination unavailable")
-                    stream.bufferedWriter(Charsets.UTF_8).use { it.write(report.toJson()) }
+                    stream.bufferedWriter(Charsets.UTF_8).use { it.write(payload) }
                 }
                 snapshot = report
                 feedback = "Diagnóstico salvo no destino escolhido. Nenhum arquivo foi enviado ao suporte."
