@@ -55,7 +55,19 @@ private val REJECTED_NAME_PREFIXES = listOf(
 )
 
 /** Voto de festa na resposta à pergunta do nome ("Feliz ano novo!"). "Feliz" ou "Natal" sozinhos podem ser sobrenome. */
-private val HOLIDAY_WISH = Regex("""\b(?:feliz (?:ano|natal|pascoa|aniversario|dia)|boas (?:festas|entradas)|(?:bom|otimo|prospero) ano|boa virada)\b""")
+private val HOLIDAY_WISH = Regex("""\b(?:feliz (?:ano|novo ano|virada|natal|pascoa|aniversario|dia)|(?:boas|otimas) festas|boas entradas|(?:bom|abencoado) natal|(?:bom|otimo|prospero) ano|boa virada)\b""")
+
+/**
+ * Começo de quem ignora a pergunta do nome e já diz o que quer ("Corte e barba", "Tem horário hoje"). Só o COMEÇO e só a palavra
+ * inteira: "João Barba", "Maria Beleza" e "Corte Real" são nomes. "Terça", "Quinta" e "Domingo" sozinhos também podem ser.
+ */
+private val NOT_A_NAME_START = Regex(
+    "^(?:corte(?! real\\b)|cortar|barba|cabelo|sobrancelha|degrade|pezinho|fazer|so|um|eu|ja|cliente|" +
+        "tem|vagas?|pode|da (?:pra|para)|hoje|amanha|agora|sabado|(?:segunda|terca|quarta|quinta|sexta)[ -]feira|" +
+        "(?:na|no|pra|pro|para) \\S+|(?:de|a|pela) (?:manha|tarde|noite)|mais tarde|" +
+        "quanto|qual|quando|onde|que|como|aceita|preco|valor|endereco|" +
+        "fala (?:ai|mano|irmao|chefe|parceiro|amigo|meu)|salve|tudo|beleza|blz|vlw|oi{2,}|k{3,}|ta)\\b",
+)
 
 private val INTRO_NAME_PHRASES: List<List<String>> = listOf(
     listOf("pode", "me", "chamar", "de"),
@@ -162,7 +174,7 @@ internal fun parseClientName(raw: String): String? {
                 (normalized.startsWith(prefix) && !normalized[prefix.length].isLetter())
         }
     ) return null
-    if (HOLIDAY_WISH.containsMatchIn(normalized)) return null
+    if (HOLIDAY_WISH.containsMatchIn(normalized) || NOT_A_NAME_START.containsMatchIn(normalized)) return null
     val locale = Locale.forLanguageTag("pt-BR")
     return words.joinToString(" ") { word ->
         val lower = word.lowercase(locale)
