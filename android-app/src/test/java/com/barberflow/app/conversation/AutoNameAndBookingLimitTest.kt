@@ -297,7 +297,7 @@ class AutoNameAndBookingLimitTest {
     @Test fun `parseClientName rejects what the customer wants instead of a name`() {
         listOf(
             "Corte", "Corte e barba", "corte social", "Barba", "Cabelo e barba", "Sobrancelha", "Degradê", "Pezinho", "Cortar o cabelo",
-            "Fazer a barba", "Só corte", "Um corte", "Eu quero cortar", "Pra cortar", "Tem horário hoje", "Tem vaga", "Vaga pra hoje",
+            "Fazer a barba", "Só corte", "Só a barba", "Um corte", "Horários disponíveis", "Eu quero cortar", "Pra cortar", "Tem horário hoje", "Tem vaga", "Vaga pra hoje",
             "Pode ser hoje", "Dá pra marcar", "Hoje", "Hoje à tarde", "Amanhã", "Amanhã de manhã", "Agora", "Sábado", "Sábado de manhã",
             "Terça-feira", "sexta feira", "Na terça", "No domingo", "Pra hoje", "De manhã", "À tarde", "Mais tarde", "Quanto custa",
             "Quanto é o corte", "Qual o valor", "Onde fica", "Que horas abre", "Aceita pix", "Sou cliente", "Eu já sou cliente", "Já corto aí",
@@ -307,11 +307,12 @@ class AutoNameAndBookingLimitTest {
 
     @Test fun `parseClientName keeps real names that look like barbershop words`() {
         listOf(
-            "João Barba", "Bárbara", "Barbosa", "Maria Beleza", "Pedro Corte Real", "Corte Real", "Cortez", "Domingos", "Domingo Silva",
+            "João Barba", "Bárbara", "Barbosa", "Maria Beleza", "Pedro Corte Real", "Corte Real", "Nô Souza", "Ná Ozzetti", "Sô Zé", "Só Pedro", "Cortez", "Domingos", "Domingo Silva",
             "João Da Quinta", "Quinta", "Terça", "Salvador", "Salvina", "Bento", "Horácio", "Manhães", "Temer", "Temístocles", "Falabella",
             "Fala", "Pedro Sabino", "Eunice", "Euclides", "Jairo", "Jandira", "Dalva", "Dayane", "Noel", "Noah", "Natan", "Nadir", "Paraíso",
             "Quênia", "Quésia", "Umberto", "Umbelina", "Sofia", "Soraia", "Tales", "Tainá", "Kaká", "De Paula", "Da Silva", "Do Carmo", "Ondina", "Agostinho", "Pilar",
         ).forEach { assertEquals(it, parseClientName(it)) }
+        assertEquals("Corte-real", parseClientName("Corte-Real"))
     }
 
     @Test fun `parseClientName rejects commands intents digits and more than four words while accepting real names`() {

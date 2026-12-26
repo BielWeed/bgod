@@ -57,14 +57,17 @@ private val REJECTED_NAME_PREFIXES = listOf(
 /** Voto de festa na resposta à pergunta do nome ("Feliz ano novo!"). "Feliz" ou "Natal" sozinhos podem ser sobrenome. */
 private val HOLIDAY_WISH = Regex("""\b(?:feliz (?:ano|novo ano|virada|natal|pascoa|aniversario|dia)|(?:boas|otimas) festas|boas entradas|(?:bom|abencoado) natal|(?:bom|otimo|prospero) ano|boa virada)\b""")
 
+/** Serviços que o cliente escreve no lugar do nome, sem acento. "Corte Real" é sobrenome. */
+private const val SERVICE_WORDS = "corte(?![ -]real\\b)|cortar|barba|cabelo|sobrancelha|degrade|pezinho"
+
 /**
  * Começo de quem ignora a pergunta do nome e já diz o que quer ("Corte e barba", "Tem horário hoje"). Só o COMEÇO e só a palavra
  * inteira: "João Barba", "Maria Beleza" e "Corte Real" são nomes. "Terça", "Quinta" e "Domingo" sozinhos também podem ser.
  */
 private val NOT_A_NAME_START = Regex(
-    "^(?:corte(?! real\\b)|cortar|barba|cabelo|sobrancelha|degrade|pezinho|fazer|so|um|eu|ja|cliente|" +
+    "^(?:(?:(?:so|um|fazer) )?(?:[ao] )?(?:$SERVICE_WORDS)|eu|ja|cliente|horarios|" +
         "tem|vagas?|pode|da (?:pra|para)|hoje|amanha|agora|sabado|(?:segunda|terca|quarta|quinta|sexta)[ -]feira|" +
-        "(?:na|no|pra|pro|para) \\S+|(?:de|a|pela) (?:manha|tarde|noite)|mais tarde|" +
+        "(?:na|no) (?:segunda|terca|quarta|quinta|sexta|sabado|domingo)|(?:pra|pro|para) \\S+|(?:de|a|pela) (?:manha|tarde|noite)|mais tarde|" +
         "quanto|qual|quando|onde|que|como|aceita|preco|valor|endereco|" +
         "fala (?:ai|mano|irmao|chefe|parceiro|amigo|meu)|salve|tudo|beleza|blz|vlw|oi{2,}|k{3,}|ta)\\b",
 )
