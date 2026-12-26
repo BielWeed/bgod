@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.activity.ComponentDialog
 import com.barberflow.app.clientesconversas.ClienteDetalheSheet
+import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.clientesconversas.FotoBloqueio
 import com.barberflow.app.clientesconversas.candidatosDeCliente
 import com.barberflow.app.contatos.OrigemCliente
@@ -377,13 +378,100 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
     @Test
     fun `thiago com voce not a client offers devolver and ja tenho`() {
         val thiago = conversa("t1", "Thiago", null, paused = true, pausedAt = at("08:40"), lastSeenAt = at("08:40"))
-        semear(emptyList(), listOf(thiago))
+        semear(listOf(bruno), listOf(thiago))
         abrir("Thiago")
         mostra(
             "Escreveu às 08:40 · não é cliente", "Você respondeu no WhatsApp. O robô volta sozinho às 09:40.",
             "Devolver ao robô", "É um cliente que já tenho", "Bloquear",
         )
         naoMostra("Editar")
+    }
+
+    @Test
+    fun `nao cadastrado sem outros clientes oculta e um cliente que ja tenho`() {
+        val thiago = conversa("t1", "Thiago", null, paused = true, pausedAt = at("08:40"), lastSeenAt = at("08:40"))
+        semear(emptyList(), listOf(thiago))
+        abrir("Thiago")
+        mostra("Devolver ao robô", "Bloquear")
+        naoMostra("É um cliente que já tenho", "Editar")
+    }
+
+    @Test
+    fun `corrigir sem outros clientes oculta e outro cliente e mostra separar`() {
+        val a = conversa("m1", "Marcos", marcos, paused = true)
+        val b = conversa("m2", "Marcos Silva", marcos, paused = true)
+        semear(listOf(marcos), listOf(a, b))
+        abrir("Marcos Silva")
+        clicar("Corrigir")
+        mostra("Corrigir conversa", "Separar de Marcos Silva")
+        naoMostra("É outro cliente")
+    }
+
+    @Test
+    fun `conversa bloqueada do unico cliente oculta botao corrigir`() {
+        val conversaRodrigo = conversa("d1", "Rodrigo Alves", rodrigo, paused = true, blocked = true)
+        semear(listOf(rodrigo), listOf(conversaRodrigo))
+        abrir("Rodrigo Alves")
+        mostra("Aparece como “Rodrigo Alves”", "Desbloquear")
+        naoMostra("Corrigir")
+    }
+
+    @Test
+    fun `escolher cliente sem candidatos mostra vazio e mantem confirmar desabilitado`() {
+        val estranho = conversa("e1", "+55 34 99877-1203", null, lastSeenAt = at("09:05"))
+        semear(listOf(bruno), listOf(estranho))
+        val detalhe = detalheDe("+55 34 99877-1203")
+        var listaCandidatos by mutableStateOf(candidatosDeCliente(clientesNoBanco, conversasNoBanco))
+        aberta = true
+        mostrar {
+            if (aberta) {
+                ClienteDetalheSheet(
+                    detalhe = detalhe,
+                    candidatos = listaCandidatos,
+                    acoes = acoes,
+                    bindings = bindings,
+                    host = hostAgora(),
+                    onFechar = { aberta = false },
+                    onEditar = {},
+                    onBloqueou = { _, _ -> },
+                )
+            }
+        }
+        clicar("É um cliente que já tenho")
+        clicar("Bruno Lima")
+        assertFalse(desligado("Confirmar"))
+
+        listaCandidatos = emptyList()
+        Snapshot.sendApplyNotifications()
+        settle()
+        mostra(ClientesTextos.VAZIO_TODOS_TITULO)
+        assertTrue("Confirmar precisa ficar desabilitado sem candidatos válidos", desligado("Confirmar"))
+    }
+
+    @Test
+    fun `botao corrigir anuncia nome do whatsapp e transicoes limpam erro`() {
+        val a = conversa("m1", "Marcos", marcos, paused = true)
+        val b = conversa("m2", "Marcos Silva", marcos, paused = true)
+        semear(listOf(marcos, andre), listOf(a, b))
+        abrir("Marcos Silva")
+        assertNotNull(nodeWithDescriptionOrNull("Corrigir: Marcos"))
+        assertNotNull(nodeWithDescriptionOrNull("Corrigir: Marcos Silva"))
+
+        clicar("Corrigir")
+        runBlocking { db.clientesDao().deleteMessagingBinding(a.conversationId) }
+        clicar("Separar de Marcos Silva")
+        clicar("Separar")
+        esperar("erro de separação aparece na folha") { texts().contains(ClientesTextos.SEPARAR_FALHOU) }
+
+        tocar(nodeWithDescription("Voltar"), "Voltar")
+        naoMostra(ClientesTextos.SEPARAR_FALHOU)
+
+        clicar("Corrigir")
+        clicar("Separar de Marcos Silva")
+        clicar("Separar")
+        esperar("erro reaparece na etapa Corrigir") { texts().contains(ClientesTextos.SEPARAR_FALHOU) }
+        clicar("É outro cliente")
+        naoMostra(ClientesTextos.SEPARAR_FALHOU)
     }
 
     // ---- 06a e 06b: duas conversas, corrigir -------------------------------------------------------------------------------

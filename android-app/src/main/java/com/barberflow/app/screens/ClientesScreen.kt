@@ -675,13 +675,14 @@ internal fun ClientesTela(
                     // A faixa só sai quando o host de fato RODA o bloco: se havia outra gravação em andamento o toque é recusado em
                     // silêncio, e apagar a faixa antes deixaria a pessoa bloqueada sem aviso e sem como desfazer.
                     host.execute {
+                        val desfeito = finishDespiteRotation { acoes.desfazerBloqueios(paraDesfazer, clientesNowEpochMs()) }
                         updateScreenAfterSave {
                             if (fotos === paraDesfazer) {
                                 aviso = null
                                 fotos = emptyList()
                             }
                         }
-                        if (finishDespiteRotation { acoes.desfazerBloqueios(paraDesfazer, clientesNowEpochMs()) }) {
+                        if (desfeito) {
                             ClientesTextos.BLOQUEIO_DESFEITO
                         } else {
                             throw FeedbackNotice(ClientesTextos.DESFAZER_RECUSADO)

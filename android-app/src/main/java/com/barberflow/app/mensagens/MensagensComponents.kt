@@ -49,7 +49,6 @@ import com.barberflow.app.instalacao.GuiaAllDoneBannerBackground
 import com.barberflow.app.instalacao.GuiaAllDoneBannerBorder
 import com.barberflow.app.instalacao.GuiaButtonShape
 import com.barberflow.app.instalacao.GuiaCardFutureBackground
-import com.barberflow.app.instalacao.GuiaFutureCircleBorder
 import com.barberflow.app.instalacao.InstalacaoCard
 import com.barberflow.app.ui.theme.BarberColors
 
@@ -97,7 +96,7 @@ internal fun MensagensRadioCard(
                 enabled = enabled,
                 colors = RadioButtonDefaults.colors(
                     selectedColor = MaterialTheme.colorScheme.primary,
-                    unselectedColor = GuiaFutureCircleBorder,
+                    unselectedColor = MaterialTheme.colorScheme.outline,
                 ),
             )
             Spacer(Modifier.width(10.dp))

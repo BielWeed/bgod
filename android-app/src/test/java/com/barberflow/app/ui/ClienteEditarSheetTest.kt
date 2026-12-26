@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import com.barberflow.app.clientesconversas.ClienteEditarSheet
 import com.barberflow.app.clientesconversas.PodeRemover
 import com.barberflow.app.clientesconversas.podeRemoverDe
@@ -80,6 +82,11 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         assertEquals("Gustavo Reis", valorDoCampo("Nome"))
         // Telefone vazio: o campo mostra "Sem telefone" (04g); o teste de salvar abaixo prova que o valor guardado continua vazio.
         assertEquals("Sem telefone", textoDesenhadoDoCampo("Telefone"))
+        val campoTelefone = roots().asReversed().flatMap { it.walk().toList() }.first { no ->
+            no.config.contains(SemanticsActions.SetText) &&
+                no.walk().any { filho -> filho.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Telefone" } }
+        }
+        assertEquals("Sem telefone", campoTelefone.config.getOrNull(SemanticsProperties.StateDescription))
     }
 
     @Test
@@ -229,6 +236,33 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         esperar("gravou o cliente") { clientesDoBanco().any { it.name == "Lucas Andrade" } }
         esperar("a folha fechou") { !aberta }
         assertEquals(listOf("Cliente salvo."), mensagens.toList())
+    }
+
+    @Test
+    fun `new client name sanitizes invisible chars nbsp line breaks and preserves emoji surrogate pairs`() {
+        abrir(null)
+        for (invalido in listOf("\u200B\u200C\uFEFF\u00A0\n\r", "\u200D", "\u2028\u2029")) {
+            digitar("Nome", invalido)
+            clicar("Adicionar cliente")
+            mostra("Informe o nome do cliente.")
+            assertTrue("nome só com caracteres invisíveis não pode salvar", clientesDoBanco().isEmpty())
+        }
+
+        digitar("Nome", "  João\u200B\u00A0\u00A0Silva\r\nNeto  ")
+        clicar("Adicionar cliente")
+        esperar("nome sanitizado foi gravado") { clientesDoBanco().any { it.name == "João Silva Neto" } }
+        esperar("a folha fechou") { !aberta }
+
+        fechaHarness()
+        abrir(null)
+        val prefixo = "A".repeat(119)
+        digitar("Nome", prefixo + "\uD83D\uDC88")
+        clicar("Adicionar cliente")
+        esperar("nome longo foi truncado sem partir emoji") { clientesDoBanco().any { it.name == prefixo } }
+        assertTrue(
+            "nenhum cliente deve ficar com surrogate solto",
+            clientesDoBanco().none { c -> c.name.lastOrNull()?.isHighSurrogate() == true },
+        )
     }
 
     @Test

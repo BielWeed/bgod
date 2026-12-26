@@ -942,6 +942,7 @@ object UpdateRuntime {
         val appContext = context.applicationContext ?: context
         lastAppContext = appContext
         val current = synchronized(scopeLock) {
+            if (awaitingPermissionSettingsReturn) return
             val state = _state.value as? UpdateCheckState.NeedsPermission ?: return
             awaitingPermissionSettingsReturn = true
             savePendingPermissionReturn(appContext, state.update.versionCode, clockMillis())

@@ -87,6 +87,7 @@ internal fun CorrigirConversaConteudo(
     onVoltar: () -> Unit,
     onOutroCliente: () -> Unit,
     onSeparar: () -> Unit,
+    mostrarOutroCliente: Boolean = true,
 ) {
     val cores = MaterialTheme.colorScheme
     CabecalhoComVoltar(ClientesTextos.CORRIGIR_TITULO, ocupado, onVoltar)
@@ -104,10 +105,14 @@ internal fun CorrigirConversaConteudo(
         color = cores.onSurfaceVariant,
         modifier = Modifier.padding(top = 24.dp, bottom = 8.dp),
     )
-    OpcaoCorrigir(Icons.Outlined.SwapHoriz, ClientesTextos.OUTRO_CLIENTE, ClientesTextos.OUTRO_CLIENTE_SUB, !ocupado, onOutroCliente)
+    if (mostrarOutroCliente) {
+        OpcaoCorrigir(Icons.Outlined.SwapHoriz, ClientesTextos.OUTRO_CLIENTE, ClientesTextos.OUTRO_CLIENTE_SUB, !ocupado, onOutroCliente)
+        if (!item.bloqueada) {
+            // A linha começa depois do círculo (como no desenho): 44 do círculo + 16 de vão.
+            HorizontalDivider(modifier = Modifier.padding(start = 60.dp), color = cores.surfaceVariant)
+        }
+    }
     if (!item.bloqueada) {
-        // A linha começa depois do círculo (como no desenho): 44 do círculo + 16 de vão.
-        HorizontalDivider(modifier = Modifier.padding(start = 60.dp), color = cores.surfaceVariant)
         OpcaoCorrigir(Icons.Outlined.LinkOff, ClientesTextos.separarDe(nomeDoCliente), ClientesTextos.SEPARAR_SUB, !ocupado, onSeparar)
     }
     ErroDaFolha(erro)
@@ -163,37 +168,51 @@ internal fun EscolherClienteConteudo(
             color = cores.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
         )
-        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 320.dp)) {
-            items(candidatos, key = { it.id }) { cliente ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .selectable(selected = escolhido == cliente.id, enabled = !ocupado, role = Role.RadioButton) { onEscolher(cliente.id) },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = escolhido == cliente.id, onClick = null, enabled = !ocupado)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(text = cliente.name, style = MaterialTheme.typography.bodyLarge, color = cores.onSurface)
-                        if (cliente.phone.isNotBlank()) {
-                            Text(text = formatPhone(cliente.phone), style = MaterialTheme.typography.bodySmall, color = cores.onSurfaceVariant)
+        if (candidatos.isEmpty()) {
+            Text(
+                text = ClientesTextos.VAZIO_TODOS_TITULO,
+                style = MaterialTheme.typography.bodyMedium,
+                color = cores.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 16.dp),
+            )
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 320.dp)) {
+                items(candidatos, key = { it.id }) { cliente ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .selectable(selected = escolhido == cliente.id, enabled = !ocupado, role = Role.RadioButton) { onEscolher(cliente.id) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = escolhido == cliente.id, onClick = null, enabled = !ocupado)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(text = cliente.name, style = MaterialTheme.typography.bodyLarge, color = cores.onSurface)
+                            if (cliente.phone.isNotBlank()) {
+                                Text(text = formatPhone(cliente.phone), style = MaterialTheme.typography.bodySmall, color = cores.onSurfaceVariant)
+                            }
                         }
                     }
                 }
             }
         }
         ErroDaFolha(erro)
+        val confirmarHabilitado = !ocupado && escolhido != null && candidatos.any { it.id == escolhido }
         Surface(
             onClick = onConfirmar,
-            enabled = !ocupado && escolhido != null,
+            enabled = confirmarHabilitado,
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(top = 12.dp),
             shape = RoundedCornerShape(16.dp),
-            color = cores.primary,
-            contentColor = cores.onPrimary,
+            color = if (confirmarHabilitado) cores.primary else cores.surfaceVariant,
+            contentColor = if (confirmarHabilitado) cores.onPrimary else cores.onSurfaceVariant,
         ) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.heightIn(min = 56.dp)) {
-                Text(text = ClientesTextos.CONFIRMAR, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = ClientesTextos.CONFIRMAR,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (confirmarHabilitado) cores.onPrimary else cores.onSurfaceVariant,
+                )
             }
         }
         TextButton(

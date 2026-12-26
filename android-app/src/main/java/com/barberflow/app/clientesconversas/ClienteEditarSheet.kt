@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,10 +67,13 @@ import com.barberflow.app.barbearia.isValidClientPhone
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.messaging.hasVisibleContent
+import com.barberflow.app.messaging.stripInvisibleChars
 import com.barberflow.app.screens.CLIENT_DELETED_ERROR_MESSAGE
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.screens.canDismissClientesSheet
 import com.barberflow.app.screens.clientesNowEpochMs
+import com.barberflow.app.screens.limitCatalogName
 import com.barberflow.app.screens.mergeEditedClient
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
@@ -85,6 +89,15 @@ import java.util.UUID
 
 private val RECUSA_DIA_MES: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM")
 private val RECUSA_DIA_MES_ANO: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy")
+private val CLIENT_NAME_WHITESPACE = Regex("[\\s\\u00A0\\u0085\\u2028\\u2029]+")
+
+internal fun sanitizeClientName(raw: String): String {
+    val visible = stripInvisibleChars(raw, keepZwj = true)
+        .replace(CLIENT_NAME_WHITESPACE, " ")
+        .trim()
+    if (!hasVisibleContent(visible)) return ""
+    return limitCatalogName(visible).trimEnd { it.isWhitespace() || it == '\u200D' }.trim()
+}
 
 /** O que a folha de editar diz no lugar do link "Remover cliente" quando não dá para remover. Nulo: pode remover. */
 internal fun textoRemocaoRecusada(motivo: PodeRemover, zone: ZoneId, nowEpochMs: Long): String? = when (motivo) {
@@ -203,7 +216,7 @@ internal fun ClienteEditarSheet(
     }
 
     fun salvar() {
-        val nomeLimpo = nome.trim()
+        val nomeLimpo = sanitizeClientName(nome)
         val telefoneLimpo = telefone.trim()
         val nomeOk = nomeLimpo.isNotEmpty()
         val telefoneOk = isValidClientPhone(telefoneLimpo)
@@ -251,7 +264,7 @@ internal fun ClienteEditarSheet(
     }
 
     fun salvarConferindoTelefone() {
-        val nomeLimpo = nome.trim()
+        val nomeLimpo = sanitizeClientName(nome)
         val telefoneLimpo = telefone.trim()
         val nomeOk = nomeLimpo.isNotEmpty()
         val telefoneOk = isValidClientPhone(telefoneLimpo)
@@ -308,7 +321,7 @@ internal fun ClienteEditarSheet(
                     salvandoAcao = null
                     salvandoAlvoId = null
                     nome = it
-                    if (erroNome && it.isNotBlank()) erroNome = false
+                    if (erroNome && sanitizeClientName(it).isNotEmpty()) erroNome = false
                     erro = null
                 },
                 readOnly = host.busy,
@@ -338,7 +351,7 @@ internal fun ClienteEditarSheet(
                 // Na edição, telefone vazio mostra "Sem telefone" já no campo (04g). O texto vem de uma transformação visual, e
                 // não de um placeholder, porque o placeholder só aparece com o campo em foco e com a etiqueta levantada.
                 placeholder = if (editando) null else ({ Text(ClientesTextos.TELEFONE_EXEMPLO) }),
-                visualTransformation = if (editando) SemTelefone(cores.outline) else VisualTransformation.None,
+                visualTransformation = if (editando) SemTelefone(cores.onSurfaceVariant) else VisualTransformation.None,
                 singleLine = true,
                 isError = erroTelefone,
                 supportingText = if (erroTelefone) {
@@ -347,7 +360,15 @@ internal fun ClienteEditarSheet(
                     null
                 },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .let { base ->
+                        if (editando && telefone.isEmpty()) {
+                            base.semantics { stateDescription = ClientesTextos.SEM_TELEFONE }
+                        } else {
+                            base
+                        }
+                    },
             )
             if (editando && nomeNoWhatsApp != null) {
                 Row(verticalAlignment = Alignment.Top) {

@@ -449,9 +449,14 @@ internal fun OperationalApp(
         onboardingCompleted = true
     }
     // Trocar de lugar limpa o aviso da tela anterior (como a troca de aba sempre fez); a orientação inicial fecha dentro do estado.
-    val go: (AppNavigationState) -> Unit = { nav = it; clearFeedback() }
+    val go: (AppNavigationState) -> Unit = {
+        if (!busy) restoreUriText = null
+        nav = it
+        clearFeedback()
+    }
     fun applyNotificationNavigation(target: AppNavigationState) {
         appointmentActionsId = null
+        restoreUriText = null
         closeTabOverlaysSeq += 1
         val keepErrorFeedback = deferredNotificationFeedbackSeq >= 0 &&
             feedbackSeq > deferredNotificationFeedbackSeq &&

@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -433,6 +434,8 @@ internal fun ClienteDetalheSheet(
     var falhaSeqAoIniciar by rememberSaveable { mutableIntStateOf(0) }
 
     val itens = (detalhe.whatsapp as? BlocoWhatsApp.Conversas)?.itens.orEmpty()
+    val outrosCandidatos = candidatos.filter { it.id != detalhe.clientId }
+    val temOutrosCandidatos = outrosCandidatos.isNotEmpty()
     val conversaEmFoco = (escolhendo ?: corrigindo)?.let { id -> itens.firstOrNull { it.id == id } }
     // A conversa em foco sumiu (outra tela mexeu nela): a folha volta ao detalhe em vez de mostrar uma conversa que não existe.
     val etapa = when {
@@ -544,8 +547,14 @@ internal fun ClienteDetalheSheet(
             fechamento,
             passoAnterior = when (etapa) {
                 Etapa.DETALHE -> null
-                Etapa.CORRIGIR -> ({ corrigindo = null })
-                Etapa.ESCOLHER -> ({ escolhendo = null })
+                Etapa.CORRIGIR -> ({
+                    erro = null
+                    corrigindo = null
+                })
+                Etapa.ESCOLHER -> ({
+                    erro = null
+                    escolhendo = null
+                })
             },
         )
         when (etapa) {
@@ -558,6 +567,7 @@ internal fun ClienteDetalheSheet(
             ) {
                 DetalheConteudo(
                     detalhe = detalhe,
+                    temOutrosCandidatos = temOutrosCandidatos,
                     ocupado = host.busy,
                     erro = erro,
                     onEditar = onEditar,
@@ -588,10 +598,14 @@ internal fun ClienteDetalheSheet(
                         }
                     },
                     onJaTenho = { id ->
+                        erro = null
                         escolhido = null
                         escolhendo = id
                     },
-                    onCorrigir = { id -> corrigindo = id },
+                    onCorrigir = { id ->
+                        erro = null
+                        corrigindo = id
+                    },
                 )
             }
             Etapa.CORRIGIR -> Column(
@@ -606,10 +620,15 @@ internal fun ClienteDetalheSheet(
                     nomeDoCliente = detalhe.nome,
                     item = item,
                     duasConversas = itens.count { !it.bloqueada } > 1,
+                    mostrarOutroCliente = temOutrosCandidatos,
                     ocupado = host.busy,
                     erro = erro,
-                    onVoltar = { corrigindo = null },
+                    onVoltar = {
+                        erro = null
+                        corrigindo = null
+                    },
                     onOutroCliente = {
+                        erro = null
                         escolhido = null
                         escolhendo = item.id
                     },
@@ -620,12 +639,15 @@ internal fun ClienteDetalheSheet(
                 val id = requireNotNull(escolhendo)
                 EscolherClienteConteudo(
                     titulo = if (corrigindo != null) ClientesTextos.OUTRO_CLIENTE else ClientesTextos.BOTAO_JA_TENHO,
-                    candidatos = candidatos.filter { it.id != detalhe.clientId },
+                    candidatos = outrosCandidatos,
                     escolhido = escolhido,
                     ocupado = host.busy,
                     erro = erro,
                     onEscolher = { escolhido = it },
-                    onVoltar = { escolhendo = null },
+                    onVoltar = {
+                        erro = null
+                        escolhendo = null
+                    },
                     onConfirmar = confirmar@{
                         val clienteId = escolhido ?: return@confirmar
                         rodar("religar", listOf(id)) {
@@ -728,6 +750,7 @@ internal fun ClienteDetalheSheet(
 @Composable
 private fun DetalheConteudo(
     detalhe: ClienteDetalheModelo,
+    temOutrosCandidatos: Boolean,
     ocupado: Boolean,
     erro: String?,
     onEditar: () -> Unit,
@@ -792,8 +815,10 @@ private fun DetalheConteudo(
         detalhe.devolverConversaId?.let { id ->
             BotaoDetalhe(ClientesTextos.BOTAO_DEVOLVER, Icons.Outlined.Refresh, Estilo.SUAVE, !ocupado) { onDevolver(id) }
         }
-        detalhe.jaTenhoConversaId?.let { id ->
-            BotaoDetalhe(ClientesTextos.BOTAO_JA_TENHO, Icons.Outlined.PersonOutline, Estilo.NEUTRO, !ocupado) { onJaTenho(id) }
+        if (temOutrosCandidatos) {
+            detalhe.jaTenhoConversaId?.let { id ->
+                BotaoDetalhe(ClientesTextos.BOTAO_JA_TENHO, Icons.Outlined.PersonOutline, Estilo.NEUTRO, !ocupado) { onJaTenho(id) }
+            }
         }
         if (detalhe.bloquearConversaIds.isNotEmpty()) {
             BotaoDetalhe(ClientesTextos.BOTAO_BLOQUEAR, Icons.Outlined.Block, Estilo.PERIGO, !ocupado, onClick = onBloquear)
@@ -832,17 +857,21 @@ private fun DetalheConteudo(
                         color = cores.onSurface,
                         modifier = Modifier.weight(1f),
                     )
-                    Box(
-                        modifier = Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .clickable(enabled = !ocupado, role = Role.Button) { onCorrigir(item.id) },
-                        contentAlignment = Alignment.CenterEnd,
-                    ) {
-                        Text(
-                            text = ClientesTextos.CORRIGIR,
-                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
-                            color = cores.primary,
-                        )
+                    if (temOutrosCandidatos || !item.bloqueada) {
+                        val descricaoCorrigir = ClientesTextos.CORRIGIR + ": " + item.nomeNoWhatsApp
+                        Box(
+                            modifier = Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .clickable(enabled = !ocupado, role = Role.Button) { onCorrigir(item.id) }
+                                .semantics { contentDescription = descricaoCorrigir },
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
+                            Text(
+                                text = ClientesTextos.CORRIGIR,
+                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                                color = cores.primary,
+                            )
+                        }
                     }
                 }
             }

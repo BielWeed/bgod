@@ -960,4 +960,36 @@ class UpdateRuntimeTest {
         assertEquals(2, downloadCalls.get())
         assertEquals(2, installCalls.get())
     }
+
+    @Test(timeout = 30_000)
+    fun `double tap on openPermissionSettings before resume launches settings only once and unlocks after resume`() {
+        val v2 = sampleUpdate(versionCode = BuildConfig.VERSION_CODE + 1, versionName = "0.9.12")
+        val settingsCalls = AtomicInteger(0)
+
+        UpdateRuntime.configProvider = { testConfig }
+        UpdateRuntime.clockMillis = { nowMs }
+        UpdateRuntime.canInstallChecker = { false }
+        UpdateRuntime.permissionSettingsOpener = {
+            settingsCalls.incrementAndGet()
+            true
+        }
+
+        UpdateRuntime.setAvailableUpdateForTest(v2)
+        UpdateRuntime.startUpdate(app, v2)
+        assertEquals(UpdateCheckState.NeedsPermission(v2), UpdateRuntime.state.value)
+
+        UpdateRuntime.openPermissionSettings(app)
+        UpdateRuntime.openPermissionSettings(app)
+        assertEquals("segundo toque antes do ON_RESUME deve ser ignorado", 1, settingsCalls.get())
+
+        UpdateRuntime.onPauseInUpdatePanel()
+        UpdateRuntime.onResumeInUpdatePanel(app)
+        assertEquals(
+            UpdateCheckState.NeedsPermission(v2, permissionStillDenied = true),
+            UpdateRuntime.state.value,
+        )
+
+        UpdateRuntime.openPermissionSettings(app)
+        assertEquals("após ON_RESUME o botão precisa voltar a abrir os Ajustes", 2, settingsCalls.get())
+    }
 }

@@ -238,6 +238,7 @@ class ScreenDefectsTest : ShellHarness() {
         val chatId = "wa:" + "9".repeat(56) + "87654321"
         runBlocking {
             db.dao().saveClient(ClientEntity("c1", "Maria", "34991234567"))
+            db.dao().saveClient(ClientEntity("c2", "Pedro", "34991234568"))
             db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
             db.dao().saveService(ServiceEntity("s1", "Corte", 30, 3_500L))
             db.dao().insertAppointment(

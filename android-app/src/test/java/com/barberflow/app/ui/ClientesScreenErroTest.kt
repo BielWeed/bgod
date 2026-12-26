@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.data.ConversationSessionEntity
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -189,5 +190,51 @@ class ClientesScreenErroTest : ClientesTelaHarness() {
         tocar(nodeWithDescription(linhaNaTela("Bruno Lima")), "Bruno Lima")
         mostra(ClientesTextos.STATUS_DESLIGADO_TEXTO, "Não deu para conferir a conversa de Bruno agora")
         naoMostra(ClientesTextos.BOTAO_DEVOLVER, "Quando ligar, Bruno continua com você até 09:58")
+    }
+
+    @Test
+    fun `unexpected exception in Desfazer keeps the undo banner visible for retry`() {
+        semear(listOf(andre), listOf(conversaAndre))
+        abrirTela()
+        tocar(nodeWithDescription(linhaNaTela("André Souza")), "André Souza")
+        clicar(ClientesTextos.BOTAO_BLOQUEAR)
+        clicar(ClientesTextos.BOTAO_BLOQUEAR)
+        esperar("bloqueou André Souza") { binding(conversaAndre.conversationId)?.blocked == true }
+        esperar("faixa Desfazer apareceu") { texts().contains(ClientesTextos.DESFAZER) && !ocupado }
+
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL(
+            """
+            CREATE TRIGGER fail_undo_block
+            BEFORE UPDATE ON messaging_bindings
+            WHEN NEW.blocked = 0
+            BEGIN
+                SELECT RAISE(ABORT, 'falha simulada no desfazer');
+            END
+            """.trimIndent(),
+        )
+        val portao = CompletableDeferred<Unit>()
+        antesDeLiberarHost = portao
+        try {
+            clicar(ClientesTextos.DESFAZER)
+            esperar("erro inesperado foi entregue ao topo") { avisosDoTopo.isNotEmpty() }
+            settle()
+            assertTrue("enquanto ocupado o host mantém a trava ligada", ocupado)
+            portao.complete(Unit)
+            antesDeLiberarHost = null
+            esperar("botão Desfazer reabilitou após falha") {
+                clickableWithText(ClientesTextos.DESFAZER).isEnabled()
+            }
+            mostra(ClientesTextos.bloqueadoAviso("André Souza"), ClientesTextos.DESFAZER)
+            assertTrue("o bloqueio segue ativo após exceção", binding(conversaAndre.conversationId)?.blocked == true)
+        } finally {
+            portao.complete(Unit)
+            antesDeLiberarHost = null
+            sql.execSQL("DROP TRIGGER IF EXISTS fail_undo_block")
+        }
+
+        clicar(ClientesTextos.DESFAZER)
+        esperar("segunda tentativa desfez o bloqueio") { binding(conversaAndre.conversationId)?.blocked == false }
+        esperar("faixa Desfazer sumiu após concluir") { !texts().contains(ClientesTextos.DESFAZER) }
     }
 }
