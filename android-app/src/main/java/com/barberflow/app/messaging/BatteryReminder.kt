@@ -103,6 +103,20 @@ internal class BatteryReminder(
             }
         }
 
+        fun clear(context: Context): Boolean = synchronized(LOCK) {
+            val app = context.applicationContext ?: context
+            cancel(app)
+            try {
+                app.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
+                    .edit()
+                    .remove(KEY_LAST_REMINDED_AT)
+                    .commit()
+            } catch (error: Exception) {
+                Log.w(TAG, "não consegui cancelar o lembrete de bateria: ${error.javaClass.simpleName}")
+                false
+            }
+        }
+
         const val CHANNEL_ID = "robo_lembrete"
         const val CHANNEL_NAME = "Lembretes do robô"
         const val NOTIFICATION_ID = 7113

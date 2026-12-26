@@ -206,7 +206,7 @@ private fun falhaAoRestaurar(erro: Throwable?): String =
 
 private suspend fun restaurarCopia(context: Context, db: AppDatabase, uri: Uri): RestoreCompletion =
     restoreBackupFromUri(context, db, uri, clearPreferences = {
-        clearLocalDataAndStopRobotExtras(context) { MessagingSettings(context).clearLocalData() }
+        check(clearLocalDataAndStopRobotExtras(context) { MessagingSettings(context).clearLocalData() })
     })
 
 private suspend fun comecarDoZero(context: Context, db: AppDatabase): RestoreCompletion {
@@ -216,7 +216,7 @@ private suspend fun comecarDoZero(context: Context, db: AppDatabase): RestoreCom
         pauseBeforeWrite = pausa::pause,
         undoPauseOnFailure = pausa::undo,
         erase = { LocalDataTransfer(db).erase(context, manterGuardados = true) },
-        clearPreferences = { clearLocalDataAndStopRobotExtras(context) { robo.clearLocalData() } },
+        clearPreferences = { check(clearLocalDataAndStopRobotExtras(context) { robo.clearLocalData() }) },
         afterErase = { initializeStoreTimezoneIfEmpty(db) },
     )
 }

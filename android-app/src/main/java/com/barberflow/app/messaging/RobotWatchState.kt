@@ -332,9 +332,9 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
         get() = preferences.getLong(KEY_BLIND_MERGE_BARRIER_AT, 0L)
 
     /** Limpa a janela de cegueira (e a barreira de junção) sem apagar `lastAliveAt` nem o histórico de paradas. */
-    fun clearBlindWindow() = synchronized(BLIND_LOCK) {
+    fun clearBlindWindow(): Boolean = synchronized(BLIND_LOCK) {
         preferences.edit().putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L)
-            .putLong(KEY_BLIND_MERGE_BARRIER_AT, 0L).apply()
+            .putLong(KEY_BLIND_MERGE_BARRIER_AT, 0L).commit()
     }
 
     /**

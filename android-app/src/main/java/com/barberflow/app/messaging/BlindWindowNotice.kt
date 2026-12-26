@@ -96,13 +96,14 @@ internal class BlindWindowNotice(
     }
 
     /** Tira o aviso da bandeja, cancela postagem pendente e limpa os nomes acumulados (apagar dados ou restaurar cópia). Nunca lança. */
-    fun clear() = synchronized(LOCK) {
+    fun clear(): Boolean = synchronized(LOCK) {
         cancelScheduledPostLocked()
         cancelNotification()
         try {
-            preferences.edit().clear().apply()
+            preferences.edit().clear().commit()
         } catch (error: Exception) {
             Log.w(TAG, "não consegui limpar estado do aviso de clientes sem resposta: ${error.javaClass.simpleName}")
+            false
         }
     }
 

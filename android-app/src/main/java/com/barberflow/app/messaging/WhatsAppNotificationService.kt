@@ -1009,7 +1009,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         if (serviceDestroyed || fatalPauseFailed) return null
         val current = operationalDispatcher ?: return null
         if (!current.isClosed) return current
-        if (!current.isFatalHandled || settings.paused) return current
+        if (!current.isFatalHandled || settings.pausedAsStored) return current
         createOperationalDispatcher().also { operationalDispatcher = it }
     }
 
@@ -1082,7 +1082,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             // O celular tirou a permissão de ler as mensagens: sem ela o Android não religa nada sozinho, então avisa já.
             // Robô pausado pela dona ou nunca ligado: não há o que avisar. A pausa da hora volta sozinha: ali avisa.
             try {
-                if (settings.operationalEnabled && (!settings.paused || settings.pausedOnlyForHourlyLimit())) {
+                if (settings.operationalEnabled && (!settings.pausedAsStored || settings.pausedOnlyForHourlyLimit())) {
                     RobotAlerts(applicationContext).raise(RobotAlertKind.PERMISSAO) { settings.alertStillApplies(RobotAlertKind.PERMISSAO) }
                 }
             } catch (error: RuntimeException) {
@@ -1141,7 +1141,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             if (settings.operationalEnabled) {
                 if (value.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
                 if (!isAndroidSupportedForRobot()) {
-                    if (!settings.paused) {
+                    if (!settings.pausedAsStored) {
                         settings.diagnostic(UNSUPPORTED_ANDROID_ROBOT_MESSAGE)
                     }
                     return
@@ -1149,7 +1149,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 val batch = try { OperationalNotificationParser.parse(value.packageName, serial(value.user), value.notification) }
                 catch (_: RuntimeException) { null }
                 if (batch == null) {
-                    if (!settings.paused) {
+                    if (!settings.pausedAsStored) {
                         val style = try {
                             NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(value.notification)
                         } catch (_: RuntimeException) {
