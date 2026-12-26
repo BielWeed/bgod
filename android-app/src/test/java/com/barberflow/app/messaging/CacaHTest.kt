@@ -452,6 +452,36 @@ class CacaHTest : BarberWaitingTestBase() {
         assertTrue(sent().isEmpty())
     }
 
+    @Test fun `caca H6 control - three bubble burst - the third one moved the conversation and was deleted - the old prompt never comes back`() = runBlocking {
+        t = clock
+        assertEquals(SendResult.Sent, proc().process(batch(event("h6g-open", "oi", t))))
+        fake.sent.clear()
+        var valid = true
+        val defer = ReplyPacing { valid = false }
+        t += 2_000L
+        val e1 = event("h6g-e1", "abc", t)
+        proc(pacing = defer, snapshotCurrent = { valid }).process(batch(e1))
+        assertEquals("PENDING", db.dao().outboxMessage("reply:h6g-e1")?.state)
+
+        t += 2_000L
+        valid = true
+        val e2 = event("h6g-e2", "abc", t)
+        proc(pacing = defer, snapshotCurrent = { valid }).process(batch(e1, e2))
+        assertNull(db.dao().outboxMessage("reply:h6g-e2"))
+
+        t += 2_000L
+        valid = true
+        val e3 = event("h6g-e3", "1", t)
+        proc(pacing = defer, snapshotCurrent = { valid }).process(batch(e1, e2, e3))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:h6g-e1")?.state)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:h6g-e3")?.state)
+
+        t += 1_000L
+        val e3Deleted = OperationalEvent("h6g-e3-del", "🚫 Mensagem apagada", e3.timestamp, own = false, media = true, mediaFromBodyOnly = true)
+        assertNull(proc().process(batch(e1, e2, e3Deleted)))
+        assertTrue("o menu antigo nao pode voltar: ${sent()}", sent().isEmpty())
+    }
+
     // ---------- H7: confirmacao de horario ja gravado cancelada sem avisar a dona ----------
 
     @Test fun `caca H7 - global hourly limit during the wait - the booked slot confirmation that is cancelled warns the owner`() = runBlocking {
