@@ -69,6 +69,16 @@ class MainThreadDiagnosticsContractTest {
     }
 
     @Test
+    fun `RoboGuiaScreen never runs AppStartup rebindListener outside IO block`() {
+        val lines = readSource("src/main/java/com/barberflow/app/instalacao/RoboGuiaScreen.kt")
+        assertEquals(
+            "AppStartup.rebindListener fora de IO em RoboGuiaScreen.kt",
+            emptyList<String>(),
+            callsOutsideIo(lines, "AppStartup.rebindListener(", listOf("withContext(Dispatchers.IO)"), maxLookback = 0),
+        )
+    }
+
+    @Test
     fun `FuncionamentoScreen initializes diagnostic and dismissed warnings neutrally and loads them off main thread`() {
         val lines = readSource("src/main/java/com/barberflow/app/instalacao/FuncionamentoScreen.kt")
         val text = lines.joinToString("\n")

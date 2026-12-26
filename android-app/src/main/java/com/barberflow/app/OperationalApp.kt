@@ -535,29 +535,93 @@ internal fun OperationalApp(
             },
         )
     }
-    var finishingOnboarding by remember { mutableStateOf(false) }
+    var finishOnboardingOriginName by rememberSaveable { mutableStateOf(FinishOnboardingOrigin.NONE.name) }
+    val finishOnboardingOrigin = runCatching { FinishOnboardingOrigin.valueOf(finishOnboardingOriginName) }
+        .getOrDefault(FinishOnboardingOrigin.NONE)
+    val finishOnboardingState = executionState.finishOnboardingState
+    val isAtFinishOnboardingOrigin: () -> Boolean = {
+        when (finishOnboardingOrigin) {
+            FinishOnboardingOrigin.ONBOARDING -> nav.showOnboarding
+            FinishOnboardingOrigin.AJUDA -> !nav.showOnboarding && nav.destination == Destination.InstalacaoItem(InstallItem.AJUDA)
+            FinishOnboardingOrigin.NONE -> false
+        }
+    }
+    LaunchedEffect(finishOnboardingOrigin, nav.showOnboarding, nav.destination, finishOnboardingState) {
+        if (finishOnboardingOrigin == FinishOnboardingOrigin.NONE) {
+            if (finishOnboardingState == OperationalExecutionState.FinishOnboardingState.SUCCEEDED ||
+                finishOnboardingState == OperationalExecutionState.FinishOnboardingState.FAILED
+            ) {
+                executionState.consumeFinishOnboardingResult()
+            }
+            return@LaunchedEffect
+        }
+        val stillAtOrigin = isAtFinishOnboardingOrigin()
+        if (!stillAtOrigin) {
+            finishOnboardingOriginName = FinishOnboardingOrigin.NONE.name
+            if (finishOnboardingState != OperationalExecutionState.FinishOnboardingState.IN_PROGRESS) {
+                executionState.consumeFinishOnboardingResult()
+            }
+            return@LaunchedEffect
+        }
+        when (finishOnboardingState) {
+            OperationalExecutionState.FinishOnboardingState.IN_PROGRESS -> Unit
+            OperationalExecutionState.FinishOnboardingState.SUCCEEDED -> {
+                if (executionState.consumeFinishOnboardingResult() ==
+                    OperationalExecutionState.FinishOnboardingState.SUCCEEDED
+                ) {
+                    onboardingCompleted = true
+                    finishOnboardingOriginName = FinishOnboardingOrigin.NONE.name
+                    go(nav.navigate(Destination.Tab(MainTab.HOJE)))
+                }
+            }
+            OperationalExecutionState.FinishOnboardingState.FAILED -> {
+                if (executionState.consumeFinishOnboardingResult() ==
+                    OperationalExecutionState.FinishOnboardingState.FAILED
+                ) {
+                    finishOnboardingOriginName = FinishOnboardingOrigin.NONE.name
+                    showFeedback("Não foi possível salvar a conclusão. Você pode continuar usando as abas.", FeedbackKind.ERROR)
+                }
+            }
+            OperationalExecutionState.FinishOnboardingState.IDLE -> {
+                val completed = withContext(Dispatchers.IO) {
+                    onboardingPreferences.getBoolean("completed", false)
+                }
+                if (isAtFinishOnboardingOrigin() &&
+                    executionState.finishOnboardingState == OperationalExecutionState.FinishOnboardingState.IDLE
+                ) {
+                    finishOnboardingOriginName = FinishOnboardingOrigin.NONE.name
+                    if (completed) {
+                        onboardingCompleted = true
+                        go(nav.navigate(Destination.Tab(MainTab.HOJE)))
+                    }
+                }
+            }
+        }
+    }
     val finishOnboarding: () -> Unit = {
         if (onboardingPreferences.getBoolean("completed", false)) {
             onboardingCompleted = true
+            finishOnboardingOriginName = FinishOnboardingOrigin.NONE.name
             go(nav.navigate(Destination.Tab(MainTab.HOJE)))
-        } else if (!finishingOnboarding) {
-            val startedFrom = nav
-            finishingOnboarding = true
-            scope.launch {
-                try {
-                    val saved = withContext(Dispatchers.IO) {
-                        onboardingPreferences.edit().putBoolean("completed", true).commit()
-                    }
-                    if (saved) {
-                        onboardingCompleted = true
-                        if (nav == startedFrom) {
-                            go(nav.navigate(Destination.Tab(MainTab.HOJE)))
+        } else if (executionState.beginFinishOnboarding()) {
+            val origin = when {
+                nav.showOnboarding -> FinishOnboardingOrigin.ONBOARDING
+                nav.destination == Destination.InstalacaoItem(InstallItem.AJUDA) -> FinishOnboardingOrigin.AJUDA
+                else -> FinishOnboardingOrigin.NONE
+            }
+            finishOnboardingOriginName = origin.name
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                finishDespiteRotation {
+                    val saved = try {
+                        withContext(Dispatchers.IO) {
+                            onboardingPreferences.edit().putBoolean("completed", true).commit()
                         }
-                    } else {
-                        showFeedback("Não foi possível salvar a conclusão. Você pode continuar usando as abas.", FeedbackKind.ERROR)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        false
                     }
-                } finally {
-                    finishingOnboarding = false
+                    executionState.finishOnboardingResult(saved)
                 }
             }
         }
@@ -1081,3 +1145,5 @@ internal suspend fun eraseAllLocalData(
         completion
     }
 }
+
+private enum class FinishOnboardingOrigin { NONE, ONBOARDING, AJUDA }

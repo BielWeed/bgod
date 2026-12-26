@@ -16,7 +16,11 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Caca K3c (21/12/2026): depois de a versao RETIRADA sair da tela, nem um evento atrasado do instalador nem um toque velho em "Tentar
@@ -185,5 +189,61 @@ class CacaK3cUpdateTest {
         while (installCalls.get() == 0 && System.currentTimeMillis() < deadline) Thread.sleep(10)
         assertEquals("o apk conferido esta no disco: instala sem baixar", 1, installCalls.get())
         assertEquals(0, downloadCalls.get())
+    }
+
+    private fun runInstallerEventRace(
+        eventForSession: (Int) -> InstallCallbackEvent,
+        expectedFinal: (VerifiedUpdate) -> UpdateCheckState,
+    ) {
+        val (update, _) = offered()
+        val installerBlocked = AtomicBoolean(false)
+        val stateWhenBlocked = AtomicReference<UpdateCheckState?>(null)
+        val holderRef = AtomicReference<Thread?>(null)
+        val lockHeld = CountDownLatch(1)
+        val installerDone = CountDownLatch(1)
+
+        UpdateRuntime.apkInstaller = { _, _, _, _, onCreated ->
+            val installerThread = Thread.currentThread()
+            onCreated(60)
+            val holder = Thread {
+                UpdateRuntime.withScopeLockForTest {
+                    lockHeld.countDown()
+                    awaitBlocked(installerThread)
+                    installerBlocked.set(installerThread.state == Thread.State.BLOCKED)
+                    stateWhenBlocked.set(UpdateRuntime.state.value)
+                    UpdateInstaller.dispatchInstallEvent(eventForSession(60))
+                }
+            }.also { holderRef.set(it); it.start() }
+            assertTrue("thread auxiliar nao adquiriu scopeLock a tempo", lockHeld.await(5, TimeUnit.SECONDS))
+            installerDone.countDown()
+            60
+        }
+
+        UpdateRuntime.startUpdate(app, update)
+        assertTrue("apkInstaller nao rodou a tempo", installerDone.await(5, TimeUnit.SECONDS))
+        holderRef.get()?.join(5_000)
+        settle()
+
+        assertTrue("a corrotina deve aguardar scopeLock antes de sair de Verifying", installerBlocked.get())
+        assertEquals(
+            "o bloqueio deve ocorrer ainda em Verifying (antes do if), nao no finally",
+            UpdateCheckState.Verifying(update),
+            stateWhenBlocked.get(),
+        )
+        assertEquals(expectedFinal(update), UpdateRuntime.state.value)
+    }
+
+    @Test fun `installer Succeeded emitted while verifying awaits scopeLock and is not overwritten by AwaitingConfirmation`() {
+        runInstallerEventRace(
+            eventForSession = { sessionId -> InstallCallbackEvent.Succeeded(sessionId) },
+            expectedFinal = { update -> UpdateCheckState.Installed(update) },
+        )
+    }
+
+    @Test fun `installer Failed emitted while verifying awaits scopeLock and is not overwritten by AwaitingConfirmation`() {
+        runInstallerEventRace(
+            eventForSession = { sessionId -> InstallCallbackEvent.Failed(sessionId, UpdateFailureReason.INSTALL_CANCELLED) },
+            expectedFinal = { update -> UpdateCheckState.InstallFailed(UpdateFailureReason.INSTALL_CANCELLED, update) },
+        )
     }
 }

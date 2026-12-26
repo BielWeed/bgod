@@ -220,7 +220,7 @@ fun RoboGuiaScreen(
         if (passoDoErro != progresso.passoAtual) erroPasso = null
         if (androidSuportado && progresso.passoAtual == 3) {
             demorandoConectar = false
-            AppStartup.rebindListener(context)
+            withContext(Dispatchers.IO) { AppStartup.rebindListener(context) }
             delay(REBIND_WAIT_MS)
             demorandoConectar = true
         } else {

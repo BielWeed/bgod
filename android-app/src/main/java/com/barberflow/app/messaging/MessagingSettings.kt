@@ -132,7 +132,9 @@ class MessagingSettings(
     internal fun setListenerConnected(value: Boolean) {
         connected = value
         // A marca "estava conectado" sobrevive a processo morto: e o que o contador "parou sem avisar" le na proxima abertura.
-        RobotWatchState(appContext).lastKnownConnected = value
+        try {
+            RobotWatchState(appContext).lastKnownConnected = value
+        } catch (_: RuntimeException) { }
     }
 
     internal fun activeOwnSpeechCutoff(at: Long): Long =
@@ -458,7 +460,7 @@ class MessagingSettings(
         return@synchronized { synchronized(operationalLock) { restoreAfterFailedMaintenance(before) } }
     }
 
-    internal enum class StaleMaintenanceOutcome { NONE, AFTER_COMMIT_PENDING_CLEAR, RECONCILED_TO_SAFETY_STOP }
+    internal enum class StaleMaintenanceOutcome { NONE, AFTER_COMMIT_PENDING_CLEAR, RECONCILED_TO_SAFETY_STOP, RECONCILED_KEEP_PAUSED }
 
     internal fun hasPendingMaintenancePause(): Boolean = preferences.getBoolean(KEY_MAINTENANCE_PAUSE, false)
 
@@ -481,13 +483,19 @@ class MessagingSettings(
         }
         val snapshot = readMaintenanceSnapshot()
         val operational = preferences.getBoolean("operational", false)
+        val shouldRaiseSafetyStop = operational && (
+            snapshot == null ||
+                snapshot.wasRunningOrHourly ||
+                snapshot.wasSafetyStopped ||
+                snapshot.wasFailurePaused
+            )
         val editor = preferences.edit()
             .putBoolean("paused", true)
-            .putBoolean(KEY_SAFETY_STOPPED, operational)
+            .putBoolean(KEY_SAFETY_STOPPED, shouldRaiseSafetyStop)
             .putBoolean(KEY_HOURLY_LIMIT_PAUSED, false)
             .remove(KEY_HOURLY_LIMIT_RESUME_AT)
         clearMaintenanceKeys(editor)
-        if (operational) {
+        if (shouldRaiseSafetyStop) {
             if (snapshot?.wasFailurePaused == true) {
                 editor.putBoolean(KEY_FAILURE_PAUSED, true)
                     .putInt("op_failures", snapshot.failures.coerceAtLeast(3))
@@ -495,7 +503,11 @@ class MessagingSettings(
             editor.putString(KEY_ALERT_SIGNAL, SIGNAL_FAILURES)
         }
         check(editor.commit())
-        StaleMaintenanceOutcome.RECONCILED_TO_SAFETY_STOP
+        if (shouldRaiseSafetyStop) {
+            StaleMaintenanceOutcome.RECONCILED_TO_SAFETY_STOP
+        } else {
+            StaleMaintenanceOutcome.RECONCILED_KEEP_PAUSED
+        }
     }
 
     private class MaintenanceSnapshot(

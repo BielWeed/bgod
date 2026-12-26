@@ -22,10 +22,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Vive num [ViewModel] da [ComponentActivity] para sobreviver ao giro e morrer com a Activity de verdade.
  */
 internal class OperationalExecutionState {
+    internal enum class FinishOnboardingState { IDLE, IN_PROGRESS, SUCCEEDED, FAILED }
+
     val inFlight: AtomicBoolean = AtomicBoolean(false)
     var busy: Boolean by mutableStateOf(false)
         private set
     var pendingFeedback: Pair<String, FeedbackKind>? by mutableStateOf(null)
+        private set
+    var finishOnboardingState: FinishOnboardingState by mutableStateOf(FinishOnboardingState.IDLE)
         private set
 
     /** Sobe quando uma gravação falha ou cancela antes de gravar, sem confundir com atraso do Flow após sucesso. */
@@ -128,6 +132,26 @@ internal class OperationalExecutionState {
         synchronized(lock) {
             pendingFeedback = null
         }
+    }
+
+    fun beginFinishOnboarding(): Boolean = synchronized(lock) {
+        if (finishOnboardingState == FinishOnboardingState.IN_PROGRESS) return false
+        finishOnboardingState = FinishOnboardingState.IN_PROGRESS
+        true
+    }
+
+    fun finishOnboardingResult(saved: Boolean) {
+        synchronized(lock) {
+            finishOnboardingState = if (saved) FinishOnboardingState.SUCCEEDED else FinishOnboardingState.FAILED
+        }
+    }
+
+    fun consumeFinishOnboardingResult(): FinishOnboardingState = synchronized(lock) {
+        val current = finishOnboardingState
+        if (current == FinishOnboardingState.SUCCEEDED || current == FinishOnboardingState.FAILED) {
+            finishOnboardingState = FinishOnboardingState.IDLE
+        }
+        current
     }
 }
 
