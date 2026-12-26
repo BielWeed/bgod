@@ -14,7 +14,16 @@ import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.conversation.ConversationMenuDao
 import com.barberflow.app.messaging.safeGraphemeEnd
 
-@Entity(tableName = "appointments", indices = [Index("professionalId"), Index("clientId")])
+@Entity(
+    tableName = "appointments",
+    indices = [
+        Index("professionalId"),
+        Index("clientId"),
+        Index(value = ["professionalId", "status", "startsAtEpochMs"]),
+        Index(value = ["clientId", "status", "startsAtEpochMs"]),
+        Index(value = ["status", "endsAtEpochMs"]),
+    ],
+)
 data class AppointmentEntity(
     @PrimaryKey val id: String,
     val clientId: String,
@@ -56,7 +65,14 @@ data class AuditEventEntity(@PrimaryKey val id: String, val kind: String, val ap
 @Entity(tableName = "inbound_events")
 data class InboundEventEntity(@PrimaryKey val eventKey: String, val receivedAt: Long)
 
-@Entity(tableName = "outbox", indices = [Index(value=["deduplicationKey"], unique=true)])
+@Entity(
+    tableName = "outbox",
+    indices = [
+        Index(value=["deduplicationKey"], unique=true),
+        Index(value = ["conversationId", "state"]),
+        Index(value = ["state"]),
+    ],
+)
 data class OutboxEntity(@PrimaryKey val id: String, val conversationId: String, val body: String, val deduplicationKey: String, val state: String = "PENDING", val attempts: Int = 0, @ColumnInfo(defaultValue = "0") val nextAttemptAt: Long = 0)
 
 @Entity(tableName = "bot_settings")
@@ -94,7 +110,13 @@ data class ConversationMetricsEntity(@PrimaryKey val source: String, val started
     init { require(source in setOf("simulator", "operational") && listOf(started, completed, failed, human).all { it >= 0 }) }
 }
 
-@Entity(tableName = "messaging_bindings")
+@Entity(
+    tableName = "messaging_bindings",
+    indices = [
+        Index(value = ["clientId", "blocked"]),
+        Index(value = ["blocked", "lastSeenAt"]),
+    ],
+)
 data class MessagingBindingEntity(
     @PrimaryKey val conversationId: String,
     val displayLabel: String,
@@ -135,7 +157,14 @@ data class WorkingHoursEntity(@PrimaryKey val id: String, val professionalId: St
     init { require(id.isNotBlank()); require(professionalId.isNotBlank()); require(dayOfWeek in 1..7); require(startMinute in 0..1439); require(endMinute in 1..1440 && endMinute > startMinute) }
 }
 
-@Entity(tableName = "time_blocks", indices = [Index("professionalId")])
+@Entity(
+    tableName = "time_blocks",
+    indices = [
+        Index("professionalId"),
+        Index(value = ["professionalId", "endsAtEpochMs"]),
+        Index(value = ["endsAtEpochMs"]),
+    ],
+)
 data class TimeBlockEntity(@PrimaryKey val id: String, val professionalId: String, val startsAtEpochMs: Long, val endsAtEpochMs: Long, val reason: String) {
     init { require(id.isNotBlank()); require(professionalId.isNotBlank()); require(endsAtEpochMs > startsAtEpochMs) }
 }
@@ -143,7 +172,7 @@ data class TimeBlockEntity(@PrimaryKey val id: String, val professionalId: Strin
 @Entity(tableName = "booking_operations")
 data class BookingOperationEntity(@PrimaryKey val id: String, val appointmentId: String, val startsAtEpochMs: Long, val endsAtEpochMs: Long)
 
-@Entity(tableName = "conversation_sessions")
+@Entity(tableName = "conversation_sessions", indices = [Index(value = ["clientId"])])
 data class ConversationSessionEntity(
     @PrimaryKey val conversationId: String, val clientId: String, val step: String,
     val service: String?, val professional: String?, val date: String?, val time: String?,
@@ -278,7 +307,7 @@ data class ConversationSessionEntity(
     ServiceEntity::class, ProfessionalEntity::class, ClientEntity::class, WorkingHoursEntity::class,
     TimeBlockEntity::class, BookingOperationEntity::class, ConversationSessionEntity::class, MessagingBindingEntity::class,
     ConversationPreferencesEntity::class, ConversationMetricsEntity::class, ReminderEntity::class, AuditEventEntity::class,
-    ConversationMenuEntity::class, MessageTemplateEntity::class], version=14, exportSchema=true)
+    ConversationMenuEntity::class, MessageTemplateEntity::class], version=15, exportSchema=true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): BarberDao
     abstract fun menus(): ConversationMenuDao
@@ -294,10 +323,24 @@ abstract class AppDatabase : RoomDatabase() {
             val appContext = context.applicationContext ?: context
             instance ?: Room.databaseBuilder(appContext, AppDatabase::class.java, "barber-flow.db")
                 .openHelperFactory(BancoDanificado.fabrica)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14).build().also {
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15).build().also {
                     instanceAppContext = appContext
                     instance = it
                 }
+        }
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_appointments_professionalId_status_startsAtEpochMs ON appointments(professionalId, status, startsAtEpochMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_appointments_clientId_status_startsAtEpochMs ON appointments(clientId, status, startsAtEpochMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_appointments_status_endsAtEpochMs ON appointments(status, endsAtEpochMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_outbox_conversationId_state ON outbox(conversationId, state)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_outbox_state ON outbox(state)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_messaging_bindings_clientId_blocked ON messaging_bindings(clientId, blocked)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_messaging_bindings_blocked_lastSeenAt ON messaging_bindings(blocked, lastSeenAt)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_conversation_sessions_clientId ON conversation_sessions(clientId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_time_blocks_professionalId_endsAtEpochMs ON time_blocks(professionalId, endsAtEpochMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_time_blocks_endsAtEpochMs ON time_blocks(endsAtEpochMs)")
+            }
         }
         val MIGRATION_13_14 = object : Migration(13, 14) {
             override fun migrate(db: SupportSQLiteDatabase) {
