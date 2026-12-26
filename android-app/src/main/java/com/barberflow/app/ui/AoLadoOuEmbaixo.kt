@@ -36,7 +36,12 @@ internal fun AoLadoOuEmbaixo(
         val largura = limites.maxWidth
         val recuo = recuoEmbaixo.roundToPx()
         // O lateral que desce recuado não pode passar da borda direita: a largura dele já desconta o recuo.
-        val lado = laterais.firstOrNull()?.measure(solto.copy(maxWidth = (largura - recuo.coerceAtLeast(0)).coerceAtLeast(0)))
+        val maxLarguraLateral = if (largura == Constraints.Infinity) {
+            Constraints.Infinity
+        } else {
+            (largura - recuo.coerceAtLeast(0)).coerceAtLeast(0)
+        }
+        val lado = laterais.firstOrNull()?.measure(solto.copy(maxWidth = maxLarguraLateral))
         val sobra = (largura - (lado?.let { it.width + vao.roundToPx() } ?: 0)).coerceAtLeast(0)
         if (lado == null || sempreAoLado || maxOf(meio.minIntrinsicWidth(Constraints.Infinity), larguraMinima) <= sobra) {
             val corpo = meio.measure(solto.copy(minWidth = sobra, maxWidth = sobra))
@@ -71,7 +76,7 @@ internal fun ajustarEstiloParaNaoPartirPalavra(
     if (larguraMaxPx <= 0 || larguraMaxPx == Constraints.Infinity || !estiloBase.fontSize.isSp) {
         return estiloBase
     }
-    val palavras = texto.split(Regex("\\s+")).filter { it.isNotEmpty() }.distinct()
+    val palavras = texto.split(ESPACOS_RE).filter { it.isNotEmpty() }.distinct()
     if (palavras.isEmpty()) return estiloBase
     val medidor = rememberTextMeasurer()
     val densidade = LocalDensity.current
@@ -88,6 +93,7 @@ internal fun ajustarEstiloParaNaoPartirPalavra(
     }
     if (cabe(estiloBase)) return estiloBase
     val baseSp = estiloBase.fontSize.value
+    if (baseSp <= minSp) return estiloBase
     var sp = baseSp - 1f
     while (sp > minSp) {
         val candidato = escalarFonte(estiloBase, sp)
@@ -105,3 +111,5 @@ private fun escalarFonte(base: TextStyle, alvoSp: Float): TextStyle {
     }
     return base.copy(fontSize = alvoSp.sp, lineHeight = altura)
 }
+
+private val ESPACOS_RE = Regex("\\s+")

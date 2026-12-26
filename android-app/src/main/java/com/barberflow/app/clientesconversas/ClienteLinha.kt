@@ -119,16 +119,17 @@ internal fun ClienteLinha(
             Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val maxLinhasNome = when {
+                        dataAoLado -> 1
+                        ehTelefone || densidade.fontScale >= ESCALA_DATA_EMBAIXO || telaEstreita -> Int.MAX_VALUE
+                        else -> 2
+                    }
                     Text(
                         text = linha.nome,
                         style = estiloDoNome,
                         color = cores.onSurface,
-                        maxLines = when {
-                            dataAoLado -> 1
-                            ehTelefone || densidade.fontScale >= ESCALA_DATA_EMBAIXO || telaEstreita -> Int.MAX_VALUE
-                            else -> 2
-                        },
-                        overflow = if (dataAoLado) TextOverflow.Ellipsis else TextOverflow.Clip,
+                        maxLines = maxLinhasNome,
+                        overflow = if (maxLinhasNome == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                     if (dataAoLado && data != null) {

@@ -291,6 +291,32 @@ class CortesVarredura0571Test : ClientesHarness() {
         confereInteiro(acharTextoRolando(ClientesTextos.SO_VOLTA_QUANDO_DEVOLVER), "ClienteLinha com voce 320dp 2,0x")
     }
 
+    @Test
+    fun `clientes em 360dp com nome muito longo mostra reticencias em vez de cortar sem aviso`() {
+        val nomeLongo = "Francisco de Assis Oliveira Júnior de Albuquerque Sobrinho"
+        val casos = listOf(
+            Triple(1.0f, modeloCliente(nomeLongo, segunda = "Bloqueado", data = null, bloqueado = true), "360dp 1,0x sem data"),
+            Triple(1.3f, modeloCliente(nomeLongo, segunda = "Pediu o barbeiro", data = "10:50"), "360dp 1,3x data embaixo"),
+        )
+        for ((escala, modelo, onde) in casos) {
+            mostrar(fontScale = escala) {
+                Column(Modifier.padding(horizontal = 24.dp).fillMaxWidth()) {
+                    ClienteLinha(modelo, onClick = {})
+                }
+            }
+            val layout = layoutMedido(textoSolto(nomeLongo))
+            assertTrue(
+                "$onde: esperava reticências ao limitar a 2 linhas (linhas=${layout.lineCount}, ellipsized=${layout.isLineEllipsized(layout.lineCount - 1)}, overflow=${layout.hasVisualOverflow})",
+                !layout.hasVisualOverflow || layout.isLineEllipsized(layout.lineCount - 1),
+            )
+            assertTrue(
+                "$onde: esperava nome limitado com reticências em 2 linhas (linhas=${layout.lineCount})",
+                layout.lineCount == 2 && layout.isLineEllipsized(1),
+            )
+            fechaHarness()
+        }
+    }
+
     // ---- 3. OperationsHistoryPanel: histórico expandido -------------------------------------------------------------
 
     private fun medeHistoricoExpandido(onde: String) {
