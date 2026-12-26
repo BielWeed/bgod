@@ -32,8 +32,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -147,8 +149,16 @@ internal fun RoboGeralCard(
     busy: Boolean = false,
     // Avisa a tela que a pergunta abriu ou fechou: ela some no primeiro toque e deixa a lista sob o dedo.
     onConfirmando: (Boolean) -> Unit = {},
+    closeConfirmSeq: Int = 0,
 ) {
     var confirmando by rememberSaveable { mutableStateOf(false) }
+    var handledCloseConfirmSeq by rememberSaveable { mutableIntStateOf(closeConfirmSeq) }
+    LaunchedEffect(closeConfirmSeq) {
+        if (closeConfirmSeq > handledCloseConfirmSeq) {
+            handledCloseConfirmSeq = closeConfirmSeq
+            confirmando = false
+        }
+    }
     SideEffect { onConfirmando(confirmando) }
     when (estado) {
         is RoboGeralEstado.FaltaPasso -> CartaoFaltaPasso(

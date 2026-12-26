@@ -447,16 +447,18 @@ internal fun ClientesTela(
 
     // Folha ou pergunta que fecha no primeiro toque: o segundo não pode devolver ao robô a pessoa que ficou embaixo.
     var confirmandoDesligar by remember { mutableStateOf(false) }
+    var closeRoboConfirmSeq by rememberSaveable { mutableIntStateOf(0) }
     var handledCloseOverlaysSeq by rememberSaveable { mutableIntStateOf(closeOverlaysSeq) }
-    LaunchedEffect(closeOverlaysSeq) {
-        if (closeOverlaysSeq > handledCloseOverlaysSeq) {
+    LaunchedEffect(closeOverlaysSeq, host.busy) {
+        if (closeOverlaysSeq > handledCloseOverlaysSeq && !host.busy) {
             handledCloseOverlaysSeq = closeOverlaysSeq
-            if (!host.busy) {
-                detalheChave = null
-                editarAberto = false
-                editarClienteId = null
-                confirmandoDesligar = false
-                if (!fluxoContatos.salvando) fluxoContatos.aoSairDaTela()
+            detalheChave = null
+            editarAberto = false
+            editarClienteId = null
+            closeRoboConfirmSeq += 1
+            confirmandoDesligar = false
+            if (fluxoContatos.etapa != EtapaContatos.FECHADO || fluxoContatos.salvando) {
+                fluxoContatos.aoSairDaTela()
             }
         }
     }
@@ -497,6 +499,7 @@ internal fun ClientesTela(
                     onResolver = host.navigate,
                     busy = host.busy,
                     onConfirmando = { confirmandoDesligar = it },
+                    closeConfirmSeq = closeRoboConfirmSeq,
                     modifier = lateral.padding(top = 4.dp),
                 )
             }
