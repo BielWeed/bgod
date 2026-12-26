@@ -30,6 +30,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -387,7 +388,13 @@ class PaidRobotTest {
 
         now = t0.plus(Duration.ofHours(2))
         horaMudou()
-        assertNull("licença voltou a valer: aviso PLANO_VENCIDO sai mesmo na pausa por limite da hora", alert())
+        assertEquals(
+            "licença voltou a valer: aviso PLANO_VENCIDO sai e PAUSA_HORA volta silenciosamente enquanto a pausa da hora segue ativa",
+            RobotAlertKind.PAUSA_HORA.name,
+            RobotWatchState(context).activeAlertKind,
+        )
+        assertEquals(RobotAlerts.CHANNEL_PAUSA, requireNotNull(alert()).channelId)
+        assertNotEquals(RobotAlerts.TEXT_PLANO_VENCIDO, requireNotNull(alert()).text())
         assertEquals("na pausa da hora (que volta sozinha) KeepAlive religa uma vez", 2, starts)
         KeepAlive.startHandled()
 

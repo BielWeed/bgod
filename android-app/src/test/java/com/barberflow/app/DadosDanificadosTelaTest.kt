@@ -536,7 +536,7 @@ class DadosDanificadosTelaTest {
         tela.tocar("Começar do zero")
         tela.tocar("Sim, começar do zero")
 
-        esperar({ "a marca não saiu" }) { !marca.contains("arquivo") }
+        esperar({ "a marca não saiu" }) { !marca.contains("arquivo") && reaberturas.isNotEmpty() }
         assertEquals(listOf(false), reaberturas)
         assertTrue("o aviso precisa estar gravado no disco antes de reabrirApp matar o processo", avisoNoDiscoAoReabrir)
 

@@ -740,7 +740,7 @@ class SettingsPanelDefectsTest : ShellHarness() {
         activity.shows("Alteração não salva")
 
         val rotated = failWhileRotating(activity) { it.click("Voltar para 30 minutos") }
-        runBlocking { LocalConversationSettings(db).save(30, "", "") }
+        runBlocking { LocalConversationSettings(db).save(30, "Olá!", "Não entendi.") }
         waitForFlowDelivery()
 
         assertEquals("45", rotated.editableText("Minutos sem resposta"))

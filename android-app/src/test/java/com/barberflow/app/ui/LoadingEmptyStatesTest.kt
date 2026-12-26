@@ -370,7 +370,7 @@ class LoadingEmptyStatesTest {
             )
         }
 
-        activity.shows("Cliente", "Serviço", "Com quem", "Cadastrar novo cliente")
+        activity.shows("CLIENTE", "SERVIÇO", "COM QUEM", "Cadastrar novo cliente")
         activity.doesNotShow(emptyClients, emptyServices, emptyProfessionals)
 
         updateState { clientsLoaded = true }
