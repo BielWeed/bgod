@@ -857,19 +857,21 @@ private fun DetalheConteudo(
                         color = cores.onSurface,
                         modifier = Modifier.weight(1f),
                     )
-                    val descricaoCorrigir = ClientesTextos.CORRIGIR + ": " + item.nomeNoWhatsApp
-                    Box(
-                        modifier = Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .clickable(enabled = !ocupado, role = Role.Button) { onCorrigir(item.id) }
-                            .semantics { contentDescription = descricaoCorrigir },
-                        contentAlignment = Alignment.CenterEnd,
-                    ) {
-                        Text(
-                            text = ClientesTextos.CORRIGIR,
-                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
-                            color = cores.primary,
-                        )
+                    if (temOutrosCandidatos || !item.bloqueada) {
+                        val descricaoCorrigir = ClientesTextos.CORRIGIR + ": " + item.nomeNoWhatsApp
+                        Box(
+                            modifier = Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .clickable(enabled = !ocupado, role = Role.Button) { onCorrigir(item.id) }
+                                .semantics { contentDescription = descricaoCorrigir },
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
+                            Text(
+                                text = ClientesTextos.CORRIGIR,
+                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                                color = cores.primary,
+                            )
+                        }
                     }
                 }
             }

@@ -241,10 +241,12 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
     @Test
     fun `new client name sanitizes invisible chars nbsp line breaks and preserves emoji surrogate pairs`() {
         abrir(null)
-        digitar("Nome", "\u200B\u200C\uFEFF\u00A0\n\r")
-        clicar("Adicionar cliente")
-        mostra("Informe o nome do cliente.")
-        assertTrue("nome só com caracteres invisíveis não pode salvar", clientesDoBanco().isEmpty())
+        for (invalido in listOf("\u200B\u200C\uFEFF\u00A0\n\r", "\u200D", "\u2028\u2029")) {
+            digitar("Nome", invalido)
+            clicar("Adicionar cliente")
+            mostra("Informe o nome do cliente.")
+            assertTrue("nome só com caracteres invisíveis não pode salvar", clientesDoBanco().isEmpty())
+        }
 
         digitar("Nome", "  João\u200B\u00A0\u00A0Silva\r\nNeto  ")
         clicar("Adicionar cliente")

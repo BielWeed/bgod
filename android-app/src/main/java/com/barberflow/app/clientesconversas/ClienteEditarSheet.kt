@@ -67,6 +67,7 @@ import com.barberflow.app.barbearia.isValidClientPhone
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.messaging.hasVisibleContent
 import com.barberflow.app.messaging.stripInvisibleChars
 import com.barberflow.app.screens.CLIENT_DELETED_ERROR_MESSAGE
 import com.barberflow.app.screens.ScreenHost
@@ -88,13 +89,14 @@ import java.util.UUID
 
 private val RECUSA_DIA_MES: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM")
 private val RECUSA_DIA_MES_ANO: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy")
-private val CLIENT_NAME_WHITESPACE = Regex("[\\s\\u00A0]+")
+private val CLIENT_NAME_WHITESPACE = Regex("[\\s\\u00A0\\u0085\\u2028\\u2029]+")
 
 internal fun sanitizeClientName(raw: String): String {
     val visible = stripInvisibleChars(raw, keepZwj = true)
         .replace(CLIENT_NAME_WHITESPACE, " ")
         .trim()
-    return limitCatalogName(visible).trim()
+    if (!hasVisibleContent(visible)) return ""
+    return limitCatalogName(visible).trimEnd { it.isWhitespace() || it == '\u200D' }.trim()
 }
 
 /** O que a folha de editar diz no lugar do link "Remover cliente" quando não dá para remover. Nulo: pode remover. */

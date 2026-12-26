@@ -408,6 +408,15 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
     }
 
     @Test
+    fun `conversa bloqueada do unico cliente oculta botao corrigir`() {
+        val conversaRodrigo = conversa("d1", "Rodrigo Alves", rodrigo, paused = true, blocked = true)
+        semear(listOf(rodrigo), listOf(conversaRodrigo))
+        abrir("Rodrigo Alves")
+        mostra("Aparece como “Rodrigo Alves”", "Desbloquear")
+        naoMostra("Corrigir")
+    }
+
+    @Test
     fun `escolher cliente sem candidatos mostra vazio e mantem confirmar desabilitado`() {
         val estranho = conversa("e1", "+55 34 99877-1203", null, lastSeenAt = at("09:05"))
         semear(listOf(bruno), listOf(estranho))

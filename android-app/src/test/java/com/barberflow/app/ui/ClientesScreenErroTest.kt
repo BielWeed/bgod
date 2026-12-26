@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.data.ConversationSessionEntity
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -212,12 +213,23 @@ class ClientesScreenErroTest : ClientesTelaHarness() {
             END
             """.trimIndent(),
         )
+        val portao = CompletableDeferred<Unit>()
+        antesDeLiberarHost = portao
         try {
             clicar(ClientesTextos.DESFAZER)
             esperar("erro inesperado foi entregue ao topo") { avisosDoTopo.isNotEmpty() }
+            settle()
+            assertTrue("enquanto ocupado o host mantém a trava ligada", ocupado)
+            portao.complete(Unit)
+            antesDeLiberarHost = null
+            esperar("botão Desfazer reabilitou após falha") {
+                clickableWithText(ClientesTextos.DESFAZER).isEnabled()
+            }
             mostra(ClientesTextos.bloqueadoAviso("André Souza"), ClientesTextos.DESFAZER)
             assertTrue("o bloqueio segue ativo após exceção", binding(conversaAndre.conversationId)?.blocked == true)
         } finally {
+            portao.complete(Unit)
+            antesDeLiberarHost = null
             sql.execSQL("DROP TRIGGER IF EXISTS fail_undo_block")
         }
 

@@ -3,6 +3,7 @@ package com.barberflow.app.ui
 import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.mensagens.ExemploConversaDialog
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
@@ -20,6 +21,13 @@ class ExemploConversaA11yTest : ClientesHarness() {
                 onDismiss = {},
             )
         }
+        if (texts().any { it == "Mostrar tudo" }) {
+            clicar("Mostrar tudo")
+        }
+        assertTrue(
+            "precisa exibir ao menos um balão do robô antes de validar os checks; textos=${texts()}",
+            texts().any { it.contains("Antes de começarmos, qual é o seu nome?") },
+        )
         assertFalse(
             "o marcador decorativo ✓✓ não deve aparecer na árvore de acessibilidade",
             texts().any { it.contains("✓✓") },

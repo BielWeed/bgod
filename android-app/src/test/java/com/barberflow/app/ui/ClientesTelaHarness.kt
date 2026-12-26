@@ -15,8 +15,10 @@ import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ClientesTela
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.shell.Destination
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -50,6 +52,9 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
     internal var fonteDeContatos: ContatosFonte? = null
     internal var aoTentarDeNovo: () -> Unit = {}
 
+    /** Portão opcional para o teste garantir recomposição com `ocupado = true` antes do `finally` devolver `ocupado = false`. */
+    internal var antesDeLiberarHost: CompletableDeferred<Unit>? = null
+
     /** Tirar e pôr a tela de volta é o que a troca de aba faz: a tela sai da composição e entra de novo (uma "volta à tela"). */
     protected var telaVisivel by mutableStateOf(true)
 
@@ -66,6 +71,7 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
         pedidosAtendidos.set(0)
         fonteDeContatos = null
         aoTentarDeNovo = {}
+        antesDeLiberarHost = null
         telaVisivel = true
         relogioDaFaixa = { kotlinx.coroutines.delay(it) }
     }
@@ -99,12 +105,24 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
     internal fun hostTela() = ScreenHost(
         busy = ocupado,
         execute = { bloco ->
-            if (!descartaBlocos) escopoTela.launch {
-                runCatching { bloco() }
-                    .onSuccess { mensagens += it }
-                    .onFailure { avisosDoTopo += it.message.orEmpty() }
-                val novos = lerDados()
-                withContext(Dispatchers.Main) { dados = novos }
+            if (!descartaBlocos) {
+                val assumiuOcupado = !ocupado
+                if (assumiuOcupado) ocupado = true
+                val portao = antesDeLiberarHost
+                escopoTela.launch {
+                    try {
+                        runCatching { bloco() }
+                            .onSuccess { mensagens += it }
+                            .onFailure { avisosDoTopo += it.message.orEmpty() }
+                    } finally {
+                        portao?.await()
+                        val novos = lerDados()
+                        withContext(NonCancellable + Dispatchers.Main) {
+                            dados = novos
+                            if (assumiuOcupado) ocupado = false
+                        }
+                    }
+                }
             }
         },
         navigate = { destinos += it },
