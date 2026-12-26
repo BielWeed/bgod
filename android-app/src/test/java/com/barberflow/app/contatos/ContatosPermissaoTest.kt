@@ -1,7 +1,8 @@
 package com.barberflow.app.contatos
 
-import androidx.compose.runtime.saveable.SaverScope
+import android.content.ActivityNotFoundException
 import android.content.Context
+import androidx.compose.runtime.saveable.SaverScope
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -289,6 +290,42 @@ class ContatosPermissaoTest {
         celular.pedidoFalha = false
         controle.aoContinuar()
         assertEquals(1, celular.pedidos)
+    }
+
+    @Test fun `ActivityNotFoundException when opening request falls back to settings without marking asked`() {
+        val celular = Celular()
+        val controle = ContatosPermissaoControle(
+            concedida = { celular.concedida },
+            podePerguntarDeNovo = { celular.androidAindaPergunta },
+            memoria = celular,
+            pedir = { throw ActivityNotFoundException("sem tela de permissao") },
+            abrirConfiguracoes = { celular.aberturasDeConfiguracao++; celular.configuracaoAbre },
+        )
+
+        controle.aoContinuar()
+
+        assertEquals(ContatosPermissaoTela.NEGOU_DE_VEZ, controle.tela)
+        assertFalse(celular.pediuAntes)
+        controle.aoAbrirConfiguracoes()
+        assertEquals(1, celular.aberturasDeConfiguracao)
+    }
+
+    @Test fun `SecurityException when opening request falls back to settings without marking asked`() {
+        val celular = Celular()
+        val controle = ContatosPermissaoControle(
+            concedida = { celular.concedida },
+            podePerguntarDeNovo = { celular.androidAindaPergunta },
+            memoria = celular,
+            pedir = { throw SecurityException("negado pela ROM") },
+            abrirConfiguracoes = { celular.aberturasDeConfiguracao++; celular.configuracaoAbre },
+        )
+
+        controle.aoContinuar()
+
+        assertEquals(ContatosPermissaoTela.NEGOU_DE_VEZ, controle.tela)
+        assertFalse(celular.pediuAntes)
+        controle.aoAbrirConfiguracoes()
+        assertEquals(1, celular.aberturasDeConfiguracao)
     }
 
     @Test fun `a granted answer opens the list even if nothing was asked by this screen`() {

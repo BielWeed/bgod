@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import com.barberflow.app.conversation.ConversationStyles
+import com.barberflow.app.data.LocalConversationSettings
 import com.barberflow.app.data.businessNameOf
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.ShellHarness
@@ -627,5 +628,122 @@ class SettingsPanelDefectsTest : ShellHarness() {
         } finally {
             unblockTableWrites("conversation_preferences")
         }
+    }
+
+    private fun failWhileRotating(
+        activity: ShellTestActivity,
+        trigger: (ShellTestActivity) -> Unit,
+    ): ShellTestActivity {
+        val hold = CountDownLatch(1)
+        val holding = CountDownLatch(1)
+        blockTableWrites("conversation_preferences")
+        return try {
+            val blocker = thread { db.runInTransaction { holding.countDown(); hold.segura() } }
+            val rotated: ShellTestActivity
+            try {
+                assertTrue(holding.await(10, TimeUnit.SECONDS))
+                trigger(activity)
+                Thread.sleep(100)
+                rotated = recreateActivity()
+            } finally {
+                hold.countDown()
+                blocker.join(10_000)
+            }
+            rotated.shows(saveErrorMessage)
+            rotated.awaitReloaded()
+            rotated
+        } finally {
+            unblockTableWrites("conversation_preferences")
+        }
+    }
+
+    private fun waitForFlowDelivery() {
+        repeat(10) {
+            Thread.sleep(25)
+            settle()
+        }
+    }
+
+    @Test
+    fun `rotating while saving business name fails clears pending marker so later db updates keep user draft`() {
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.shows("Sua barbearia", "Nome da barbearia", "Salvar nome")
+        activity.setText("Nome da barbearia", "Barbearia do Caetano")
+        activity.shows("Alteração não salva")
+
+        val rotated = failWhileRotating(activity) { it.click("Salvar nome") }
+        val settings = LocalConversationSettings(db)
+        runBlocking { settings.saveBusinessName("Barbearia do Caetano") }
+        waitForFlowDelivery()
+        runBlocking { settings.saveBusinessName("Outra Barbearia") }
+        waitForFlowDelivery()
+
+        assertEquals("Barbearia do Caetano", rotated.editableText("Nome da barbearia"))
+        rotated.shows("Alteração não salva")
+    }
+
+    @Test
+    fun `rotating while saving style preset fails clears pending marker so later db updates keep user selection`() {
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.shows("Jeito de falar", "Formal")
+        activity.click("Formal")
+        activity.shows("Alteração não salva")
+
+        val rotated = failWhileRotating(activity) { it.clickFirst("Salvar") }
+        val settings = LocalConversationSettings(db)
+        runBlocking {
+            settings.saveServicePreset(
+                menusOnly = true,
+                stylePresetId = ConversationStyles.FORMAL,
+                styleEmojis = false,
+                styleFormal = true,
+                styleConcise = false,
+            )
+        }
+        waitForFlowDelivery()
+        runBlocking {
+            settings.saveServicePreset(
+                menusOnly = true,
+                stylePresetId = ConversationStyles.ENXUTO,
+                styleEmojis = false,
+                styleFormal = false,
+                styleConcise = true,
+            )
+        }
+        waitForFlowDelivery()
+
+        assertTrue("Formal deve continuar selecionado", rotated.isSelected("Formal"))
+        rotated.shows("Alteração não salva")
+    }
+
+    @Test
+    fun `rotating while saving Pix payment fails clears pending marker so later db updates keep user draft`() {
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.click("Pix")
+        activity.setText("Sua chave Pix", "(34) 99876-5432")
+        activity.shows("Alteração não salva")
+
+        val rotated = failWhileRotating(activity) { it.clickLast("Salvar") }
+        runBlocking { LocalConversationSettings(db).savePayment("PIX", "+5534998765432") }
+        waitForFlowDelivery()
+
+        assertEquals("(34) 99876-5432", rotated.editableText("Sua chave Pix"))
+        rotated.shows("Alteração não salva")
+    }
+
+    @Test
+    fun `rotating while resetting timeout fails clears pending marker so later db updates keep user draft`() {
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.click("Mais opções")
+        activity.shows("Minutos sem resposta", "Voltar para 30 minutos")
+        activity.setText("Minutos sem resposta", "45")
+        activity.shows("Alteração não salva")
+
+        val rotated = failWhileRotating(activity) { it.click("Voltar para 30 minutos") }
+        runBlocking { LocalConversationSettings(db).save(30, "", "") }
+        waitForFlowDelivery()
+
+        assertEquals("45", rotated.editableText("Minutos sem resposta"))
+        rotated.shows("Alteração não salva")
     }
 }
