@@ -255,8 +255,9 @@ internal fun readRobotLicenseStatus(context: Context): RobotLicenseRead {
  * não podem ficar na bandeja/rodando até o próximo alarme. Cada passo nunca lança. Chamar DEPOIS de `clearLocalData`,
  * por [clearLocalDataAndStopRobotExtras] (e nunca de dentro de uma trava de `MessagingSettings`).
  */
-internal fun stopRobotExtras(context: Context) {
+internal fun stopRobotExtras(context: Context): Boolean {
     val app = context.applicationContext
+    var allCleared = true
     try {
         RobotAlerts(app).clear()
         RobotWatchState(app).apply {
@@ -264,14 +265,16 @@ internal fun stopRobotExtras(context: Context) {
             keepAliveStartRefused = false
         }
     } catch (error: RuntimeException) {
+        allCleared = false
         Log.w("KeepAlive", "não consegui limpar o aviso: ${error.javaClass.simpleName}")
     }
     // Avisos de cliente e de horário são dado de cliente: não ficam na bandeja depois de apagar ou restaurar.
-    OwnerNoticeDelivery.cancelAll(app)
-    BatteryReminder.cancel(app)
+    if (!OwnerNoticeDelivery.cancelAll(app)) allCleared = false
+    if (!BatteryReminder.clear(app)) allCleared = false
     RobotWatchdog.cancel(app)
     KeepAlive.stop(app)
     DataMaintenanceLock.notifyMaintenanceReset()
+    return allCleared
 }
 
 /**
@@ -281,12 +284,14 @@ internal fun stopRobotExtras(context: Context) {
  * preferências ainda sujas essa conferência dava "deve rodar" e o aviso fixo "Robô ligado" ficava preso na barra de
  * status. O `finally` garante que os extras param mesmo que a limpeza falhe (o erro continua subindo).
  */
-internal fun clearLocalDataAndStopRobotExtras(context: Context, clearLocalData: () -> Unit) {
+internal fun clearLocalDataAndStopRobotExtras(context: Context, clearLocalData: () -> Unit): Boolean {
+    var extrasCleared = false
     try {
         clearLocalData()
     } finally {
-        stopRobotExtras(context)
+        extrasCleared = stopRobotExtras(context)
     }
+    return extrasCleared
 }
 
 /**

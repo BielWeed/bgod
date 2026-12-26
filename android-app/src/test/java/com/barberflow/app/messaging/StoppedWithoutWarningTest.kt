@@ -2,6 +2,8 @@ package com.barberflow.app.messaging
 
 import android.app.Application
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import com.barberflow.app.BuildConfig
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -163,5 +165,52 @@ class StoppedWithoutWarningTest {
         watch.edit().putInt("last_version_code", BuildConfig.VERSION_CODE).putInt("last_boot_count", boot).commit()
         (context as Application).onCreate()
         assertEquals("o Application chama o contador", 1, StoppedWithoutWarning.read(context).total)
+    }
+
+    @Test fun `expired hourly limit pause does not commit on onAppCreate and does not count as stopped without warning`() {
+        val safetyPrefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        safetyPrefs.edit()
+            .putBoolean("operational", true)
+            .putBoolean("paused", true)
+            .putBoolean("op_hourly_limit_paused", true)
+            .putLong("op_hourly_limit_resume_at", at - 1_000L)
+            .commit()
+        processDiesWhileConnected()
+
+        var safetyCommitCalls = 0
+        val countingSafety = object : SharedPreferences by safetyPrefs {
+            override fun edit(): SharedPreferences.Editor {
+                val real = safetyPrefs.edit()
+                return object : SharedPreferences.Editor {
+                    override fun putString(key: String?, value: String?): SharedPreferences.Editor = apply { real.putString(key, value) }
+                    override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = apply { real.putStringSet(key, values) }
+                    override fun putInt(key: String?, value: Int): SharedPreferences.Editor = apply { real.putInt(key, value) }
+                    override fun putLong(key: String?, value: Long): SharedPreferences.Editor = apply { real.putLong(key, value) }
+                    override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = apply { real.putFloat(key, value) }
+                    override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = apply { real.putBoolean(key, value) }
+                    override fun remove(key: String?): SharedPreferences.Editor = apply { real.remove(key) }
+                    override fun clear(): SharedPreferences.Editor = apply { real.clear() }
+                    override fun commit(): Boolean {
+                        safetyCommitCalls++
+                        return real.commit()
+                    }
+                    override fun apply() {
+                        real.apply()
+                    }
+                }
+            }
+        }
+        val wrapped = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences =
+                if (name == "messaging_safety") countingSafety else super.getSharedPreferences(name, mode)
+        }
+
+        StoppedWithoutWarning.onAppCreate(wrapped, version, at + 5_000L)
+
+        assertEquals("onAppCreate não deve fazer commit síncrono em messaging_safety", 0, safetyCommitCalls)
+        assertEquals("pausa horária vencida não deve gerar falso parou sem avisar", 0, StoppedWithoutWarning.read(context).total)
+        assertTrue("pausa horária vencida segue gravada até rotina de fundo soltá-la", safetyPrefs.getBoolean("paused", false))
+        assertFalse(watch.getBoolean("listener_last_known_connected", true))
     }
 }

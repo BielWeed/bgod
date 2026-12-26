@@ -16,6 +16,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 private const val PREFS_NAME = "barber_flow_agenda"
 private const val KEY_PERMITIR_ENCAIXE = "permitir_encaixe"
 private const val DEFAULT_PERMITIR_ENCAIXE = true
+private val ENCAIXE_LOCK = Any()
 
 private fun encaixePrefs(context: Context): SharedPreferences =
     (context.applicationContext ?: context).getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -23,11 +24,27 @@ private fun encaixePrefs(context: Context): SharedPreferences =
 fun permitirEncaixe(context: Context): Boolean =
     encaixePrefs(context).getBoolean(KEY_PERMITIR_ENCAIXE, DEFAULT_PERMITIR_ENCAIXE)
 
-fun salvarPermitirEncaixe(context: Context, v: Boolean): Boolean =
-    encaixePrefs(context).edit().putBoolean(KEY_PERMITIR_ENCAIXE, v).commit()
+fun salvarPermitirEncaixe(context: Context, v: Boolean): Boolean = synchronized(ENCAIXE_LOCK) {
+    val prefs = encaixePrefs(context)
+    val tinhaChave = prefs.contains(KEY_PERMITIR_ENCAIXE)
+    val anterior = prefs.getBoolean(KEY_PERMITIR_ENCAIXE, DEFAULT_PERMITIR_ENCAIXE)
+    if (prefs.edit().putBoolean(KEY_PERMITIR_ENCAIXE, v).commit()) return@synchronized true
+    val rollback = prefs.edit()
+    if (tinhaChave) rollback.putBoolean(KEY_PERMITIR_ENCAIXE, anterior) else rollback.remove(KEY_PERMITIR_ENCAIXE)
+    rollback.apply()
+    false
+}
 
-fun limparPermitirEncaixe(context: Context): Boolean =
-    encaixePrefs(context).edit().clear().commit()
+fun limparPermitirEncaixe(context: Context): Boolean = synchronized(ENCAIXE_LOCK) {
+    val prefs = encaixePrefs(context)
+    val tinhaChave = prefs.contains(KEY_PERMITIR_ENCAIXE)
+    val anterior = prefs.getBoolean(KEY_PERMITIR_ENCAIXE, DEFAULT_PERMITIR_ENCAIXE)
+    if (prefs.edit().clear().commit()) return@synchronized true
+    val rollback = prefs.edit()
+    if (tinhaChave) rollback.putBoolean(KEY_PERMITIR_ENCAIXE, anterior) else rollback.remove(KEY_PERMITIR_ENCAIXE)
+    rollback.apply()
+    false
+}
 
 internal fun aplicarToggleEncaixe(
     context: Context,

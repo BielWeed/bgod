@@ -41,47 +41,50 @@ class MainActivity : ComponentActivity() {
             openTabRequest = savedInstanceState.getInt(STATE_OPEN_TAB_REQUEST, 0)
             openTabName = savedInstanceState.getString(STATE_OPEN_TAB_NAME)
         }
-        val initialOpenUpdates = savedInstanceState == null && wantsOpenUpdates(intent)
+        val launchedFromHistory =
+            ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        val handleInitialExtras = savedInstanceState == null && !launchedFromHistory
+        val initialOpenUpdates = handleInitialExtras && wantsOpenUpdates(intent)
         if (initialOpenUpdates) {
-            intent?.removeExtra(EXTRA_OPEN_UPDATES)
+            removeExtraSafely(intent, EXTRA_OPEN_UPDATES)
         }
-        val initialOpenActivation = savedInstanceState == null && wantsOpenActivation(intent)
+        val initialOpenActivation = handleInitialExtras && wantsOpenActivation(intent)
         if (initialOpenActivation) {
-            intent?.removeExtra(EXTRA_OPEN_ACTIVATION)
+            removeExtraSafely(intent, EXTRA_OPEN_ACTIVATION)
         }
-        val initialOpenRoboGuia = savedInstanceState == null && wantsOpenRoboGuia(intent)
+        val initialOpenRoboGuia = handleInitialExtras && wantsOpenRoboGuia(intent)
         if (initialOpenRoboGuia) {
-            intent?.removeExtra(EXTRA_OPEN_ROBO_GUIA)
+            removeExtraSafely(intent, EXTRA_OPEN_ROBO_GUIA)
         }
-        val initialOpenBateria = savedInstanceState == null && wantsOpenBateria(intent)
+        val initialOpenBateria = handleInitialExtras && wantsOpenBateria(intent)
         if (initialOpenBateria) {
-            intent?.removeExtra(EXTRA_OPEN_BATERIA)
+            removeExtraSafely(intent, EXTRA_OPEN_BATERIA)
         }
-        val initialOpenTab = if (savedInstanceState == null) requestedTab(intent) else null
+        val initialOpenTab = if (handleInitialExtras) requestedTab(intent) else null
         if (initialOpenTab != null) {
-            intent?.removeExtra(EXTRA_OPEN_TAB)
+            removeExtraSafely(intent, EXTRA_OPEN_TAB)
         }
         addOnNewIntentListener { newIntent ->
             setIntent(newIntent)
             if (wantsOpenUpdates(newIntent)) {
-                newIntent.removeExtra(EXTRA_OPEN_UPDATES)
+                removeExtraSafely(newIntent, EXTRA_OPEN_UPDATES)
                 openUpdatesRequest += 1
             }
             if (wantsOpenActivation(newIntent)) {
-                newIntent.removeExtra(EXTRA_OPEN_ACTIVATION)
+                removeExtraSafely(newIntent, EXTRA_OPEN_ACTIVATION)
                 openActivationRequest += 1
             }
             if (wantsOpenRoboGuia(newIntent)) {
-                newIntent.removeExtra(EXTRA_OPEN_ROBO_GUIA)
+                removeExtraSafely(newIntent, EXTRA_OPEN_ROBO_GUIA)
                 openRoboGuiaRequest += 1
             }
             if (wantsOpenBateria(newIntent)) {
-                newIntent.removeExtra(EXTRA_OPEN_BATERIA)
+                removeExtraSafely(newIntent, EXTRA_OPEN_BATERIA)
                 openBateriaRequest += 1
             }
             val tab = requestedTab(newIntent)
             if (tab != null) {
-                newIntent.removeExtra(EXTRA_OPEN_TAB)
+                removeExtraSafely(newIntent, EXTRA_OPEN_TAB)
                 openTabName = tab.name
                 openTabRequest += 1
             }
@@ -149,8 +152,38 @@ class MainActivity : ComponentActivity() {
                         Intent.FLAG_ACTIVITY_CLEAR_TOP,
                 )
 
+        private fun Intent?.readBooleanExtraSafely(name: String): Boolean =
+            if (this == null) {
+                false
+            } else {
+                try {
+                    getBooleanExtra(name, false)
+                } catch (_: RuntimeException) {
+                    false
+                }
+            }
+
+        private fun Intent?.readStringExtraSafely(name: String): String? =
+            if (this == null) {
+                null
+            } else {
+                try {
+                    getStringExtra(name)
+                } catch (_: RuntimeException) {
+                    null
+                }
+            }
+
+        internal fun removeExtraSafely(intent: Intent?, name: String) {
+            if (intent == null) return
+            try {
+                intent.removeExtra(name)
+            } catch (_: RuntimeException) {
+            }
+        }
+
         internal fun requestedTab(intent: Intent?): MainTab? {
-            val name = intent?.getStringExtra(EXTRA_OPEN_TAB) ?: return null
+            val name = intent.readStringExtraSafely(EXTRA_OPEN_TAB) ?: return null
             return MainTab.entries.firstOrNull { it.name == name }
         }
 
@@ -164,7 +197,7 @@ class MainActivity : ComponentActivity() {
                 )
 
         internal fun wantsOpenUpdates(intent: Intent?): Boolean =
-            intent?.getBooleanExtra(EXTRA_OPEN_UPDATES, false) == true
+            intent.readBooleanExtraSafely(EXTRA_OPEN_UPDATES)
 
         fun openActivationIntent(context: Context): Intent =
             Intent(context, MainActivity::class.java)
@@ -176,7 +209,7 @@ class MainActivity : ComponentActivity() {
                 )
 
         internal fun wantsOpenActivation(intent: Intent?): Boolean =
-            intent?.getBooleanExtra(EXTRA_OPEN_ACTIVATION, false) == true
+            intent.readBooleanExtraSafely(EXTRA_OPEN_ACTIVATION)
 
         fun openRoboGuiaIntent(context: Context): Intent =
             Intent(context, MainActivity::class.java)
@@ -188,7 +221,7 @@ class MainActivity : ComponentActivity() {
                 )
 
         internal fun wantsOpenRoboGuia(intent: Intent?): Boolean =
-            intent?.getBooleanExtra(EXTRA_OPEN_ROBO_GUIA, false) == true
+            intent.readBooleanExtraSafely(EXTRA_OPEN_ROBO_GUIA)
 
         fun openBateriaIntent(context: Context): Intent =
             Intent(context, MainActivity::class.java)
@@ -200,6 +233,6 @@ class MainActivity : ComponentActivity() {
                 )
 
         internal fun wantsOpenBateria(intent: Intent?): Boolean =
-            intent?.getBooleanExtra(EXTRA_OPEN_BATERIA, false) == true
+            intent.readBooleanExtraSafely(EXTRA_OPEN_BATERIA)
     }
 }

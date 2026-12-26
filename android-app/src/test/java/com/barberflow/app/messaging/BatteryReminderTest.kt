@@ -197,4 +197,26 @@ class BatteryReminderTest {
         assertEquals("não deve usar apply() assíncrono", 0, applyCalls)
         assertEquals(clock, diskLong(sharedPrefsDiskText(realPrefs), "last_reminded_at"))
     }
+
+    @Test fun `clear removes notification and cooldown timestamp synchronously and returns false on disk failure`() {
+        val prefs = context.getSharedPreferences(BatteryReminder.PREFS_FILE, Context.MODE_PRIVATE)
+        reminder().check(false)
+        assertNotNull(posted())
+        assertTrue(prefs.contains("last_reminded_at"))
+
+        assertTrue(BatteryReminder.clear(context))
+        assertNull(posted())
+        assertFalse(prefs.contains("last_reminded_at"))
+
+        reminder().check(false)
+        assertNotNull(posted())
+        val broken = BrokenDisk(prefs)
+        try {
+            broken.breakIt()
+            assertFalse(BatteryReminder.clear(context))
+            assertNull(posted())
+        } finally {
+            broken.heal()
+        }
+    }
 }

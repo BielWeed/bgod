@@ -160,6 +160,19 @@ class UpdateNotificationNavigationTest {
         assertTrue("continua na tela atual sem voltar para Hoje", texts(activity).none { it.contains("PREVISTO NO DIA") })
     }
 
+    @Test(timeout = 30_000)
+    fun `onCreate ignores navigation extras when launched from recents history`() {
+        context.getSharedPreferences("onboarding", Context.MODE_PRIVATE).edit().putBoolean("completed", true).commit()
+        val historyIntent = MainActivity.openUpdatesIntent(context)
+            .addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+        val started = Robolectric.buildActivity(MainActivity::class.java, historyIntent).setup()
+        controller = started
+        val activity = started.get()
+
+        shows(activity, "PREVISTO NO DIA")
+        assertTrue("não abriu Atualizações pelos Recentes", texts(activity).none { it.contains("Atualizações") })
+    }
+
     @OptIn(InternalComposeUiApi::class, ExperimentalComposeUiApi::class)
     private fun settle(activity: MainActivity) {
         repeat(3) {

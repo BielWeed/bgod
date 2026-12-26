@@ -215,12 +215,28 @@ internal object OwnerNoticeDelivery {
     }
 
     /** Apagar os dados ou restaurar uma cópia: nenhum aviso de cliente ou horário pode ficar na bandeja. Nunca lança. */
-    fun cancelAll(context: Context) {
+    fun cancelAll(context: Context): Boolean {
+        var allCleared = true
         try {
-            BarberRequestThrottle(context).clear()
-            BlindWindowNotice(context).clear()
-            RobotWatchState(context).clearBlindWindow()
-            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            if (!BarberRequestThrottle(context).clear()) allCleared = false
+        } catch (error: Exception) {
+            allCleared = false
+            Log.w(TAG, "não consegui limpar os avisos de cliente: ${error.javaClass.simpleName}")
+        }
+        try {
+            if (!BlindWindowNotice(context).clear()) allCleared = false
+        } catch (error: Exception) {
+            allCleared = false
+            Log.w(TAG, "não consegui limpar os avisos de cliente: ${error.javaClass.simpleName}")
+        }
+        try {
+            if (!RobotWatchState(context).clearBlindWindow()) allCleared = false
+        } catch (error: Exception) {
+            allCleared = false
+            Log.w(TAG, "não consegui limpar os avisos de cliente: ${error.javaClass.simpleName}")
+        }
+        try {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return allCleared
             for (active in manager.activeNotifications) {
                 if (active.id == BarberRequestAlerts.NOTIFICATION_ID ||
                     active.id == BookingAlerts.NOTIFICATION_ID ||
@@ -232,6 +248,7 @@ internal object OwnerNoticeDelivery {
         } catch (error: Exception) {
             Log.w(TAG, "não consegui limpar os avisos de cliente: ${error.javaClass.simpleName}")
         }
+        return allCleared
     }
 }
 
@@ -393,9 +410,7 @@ internal class BarberRequestThrottle(context: Context) {
         preferences.edit().remove(KEY_PREFIX + conversationId).apply()
     }
 
-    fun clear() {
-        preferences.edit().clear().apply()
-    }
+    fun clear(): Boolean = preferences.edit().clear().commit()
 
     companion object {
         const val WINDOW_MS = 30 * 60_000L

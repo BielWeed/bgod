@@ -4,6 +4,9 @@ import android.Manifest
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import com.barberflow.app.RestoreCompletion
+import com.barberflow.app.restoreThenClearPreferences
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -95,5 +98,36 @@ class RobotExtrasOrderTest {
         assertTrue("o erro continua subindo para quem avisa a dona", failure is IllegalStateException)
         assertEquals("o vigia foi cancelado mesmo assim", 0L, RobotWatchState(context).nextTickAt)
         assertNull(RobotWatchState(context).activeAlertKind)
+    }
+
+    @Test fun `extra preference commit failure reports false and becomes PREFERENCES_CLEANUP_PENDING`() = runBlocking {
+        val cases = listOf(
+            BlindWindowNotice.PREFS_FILE to "entries",
+            "barber_request_throttle" to "last_chat",
+            "robot_watch" to "blind_window_from",
+            BatteryReminder.PREFS_FILE to "last_reminded_at",
+        )
+        for ((prefFile, key) in cases) {
+            val prefs = context.getSharedPreferences(prefFile, Context.MODE_PRIVATE)
+            prefs.edit().putLong(key, 1L).commit()
+            val broken = BrokenDisk(prefs)
+            try {
+                broken.breakIt()
+                val completion = restoreThenClearPreferences(
+                    restore = {},
+                    clearPreferences = {
+                        check(clearLocalDataAndStopRobotExtras(context) { MessagingSettings(context).clearLocalData() })
+                    },
+                )
+                assertEquals(
+                    "falha em $prefFile deve virar PREFERENCES_CLEANUP_PENDING",
+                    RestoreCompletion.PREFERENCES_CLEANUP_PENDING,
+                    completion,
+                )
+            } finally {
+                broken.heal()
+                prefs.edit().clear().commit()
+            }
+        }
     }
 }
