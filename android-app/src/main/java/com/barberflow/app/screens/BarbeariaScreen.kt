@@ -364,7 +364,7 @@ internal fun BarbeariaScreen(
     val hasUnsavedNewProChanges = newProSheetOpen && newProName.isNotBlank()
 
     val rawSelectedProfessional = selectedProfessionalId?.let { id -> professionals.find { it.id == id } }
-    // Enquanto grava (sem falha registrada), o nome em gravação não conta como alteração não salva; após falha ou término de host.busy ele é ignorado e limpo.
+    // Enquanto grava (sem falha registrada), o nome em gravação não conta como alteração não salva; após falha ou cancelamento é limpo, e se host.busy terminar sem novo failureSeq é ignorado aqui até o banco emitir ou a tela fechar/regravar.
     val effectiveSavedProName =
         proNameBeingSaved?.takeIf { host.busy && executionFailureSeq == proNameSaveFailureSeq }
             ?: lastSavedProName

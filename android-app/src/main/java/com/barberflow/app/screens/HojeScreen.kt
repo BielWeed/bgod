@@ -228,7 +228,7 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 }
             }
 
-            if (data.appointmentsLoaded) {
+            if (data.appointmentsLoaded && data.servicesLoaded) {
                 item(key = "summary") {
                     Spacer(Modifier.height(8.dp))
                     SummaryDarkCard(

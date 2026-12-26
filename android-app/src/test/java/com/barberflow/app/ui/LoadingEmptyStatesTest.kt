@@ -24,6 +24,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.agenda.NovoAgendamentoScreen
 import com.barberflow.app.agenda.agendaNowEpochMs
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.ProfessionalEntity
+import com.barberflow.app.data.ServiceEntity
+import com.barberflow.app.data.WorkingHoursEntity
 import com.barberflow.app.screens.AgendaScreen
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.BarbeariaScreen
@@ -103,6 +106,7 @@ class LoadingEmptyStatesTest {
         professionalsLoaded: Boolean = true,
         clientsLoaded: Boolean = true,
         appointmentsLoaded: Boolean = true,
+        timeBlocksLoaded: Boolean = true,
     ): AppData = AppData(
         services = emptyList(),
         professionals = emptyList(),
@@ -117,6 +121,7 @@ class LoadingEmptyStatesTest {
         professionalsLoaded = professionalsLoaded,
         clientsLoaded = clientsLoaded,
         appointmentsLoaded = appointmentsLoaded,
+        timeBlocksLoaded = timeBlocksLoaded,
     )
 
     private fun host(): ScreenHost = ScreenHost(
@@ -241,6 +246,38 @@ class LoadingEmptyStatesTest {
     }
 
     @Test
+    fun `agenda hides provisional free slots while appointments or time blocks are not loaded`() {
+        var appointmentsLoaded by mutableStateOf(false)
+        var timeBlocksLoaded by mutableStateOf(false)
+        val scheduleData = emptyData().copy(
+            services = listOf(ServiceEntity("s1", "Corte", 30, 3_500L, active = true)),
+            professionals = listOf(ProfessionalEntity("p1", "Rafael", active = true)),
+            workingHours = listOf(WorkingHoursEntity("w1", "p1", day.dayOfWeek.value, 9 * 60, 18 * 60)),
+        )
+        val activity = launch {
+            AgendaScreen(
+                db = db,
+                data = scheduleData.copy(
+                    appointmentsLoaded = appointmentsLoaded,
+                    timeBlocksLoaded = timeBlocksLoaded,
+                ),
+                host = host(),
+            )
+        }
+
+        activity.shows("Dia", "Semana")
+        activity.doesNotShow("Livre até", "Nenhum agendamento neste dia.")
+
+        updateState { appointmentsLoaded = true }
+        activity.shows("Nenhum agendamento neste dia.")
+        activity.doesNotShow("Livre até")
+
+        updateState { timeBlocksLoaded = true }
+        activity.shows("Livre até 18:00")
+        activity.doesNotShow("Nenhum agendamento neste dia.")
+    }
+
+    @Test
     fun `barbearia hides empty service and professional cards until each table is loaded`() {
         var servicesLoaded by mutableStateOf(false)
         var professionalsLoaded by mutableStateOf(false)
@@ -269,12 +306,16 @@ class LoadingEmptyStatesTest {
     }
 
     @Test
-    fun `hoje hides summary card and empty upcoming card while appointments are not loaded`() {
+    fun `hoje hides summary card and empty upcoming card until required tables are loaded`() {
         var appointmentsLoaded by mutableStateOf(false)
+        var servicesLoaded by mutableStateOf(false)
         val activity = launch {
             HojeScreen(
                 db = db,
-                data = emptyData(appointmentsLoaded = appointmentsLoaded),
+                data = emptyData(
+                    appointmentsLoaded = appointmentsLoaded,
+                    servicesLoaded = servicesLoaded,
+                ),
                 host = host(),
             )
         }
@@ -285,13 +326,24 @@ class LoadingEmptyStatesTest {
             "ATENDIMENTOS",
             "PREVISTO NO DIA",
             "Nenhum atendimento hoje",
+            "R$ 0",
         )
 
         updateState { appointmentsLoaded = true }
+        activity.shows("Dia livre por enquanto")
+        activity.doesNotShow(
+            "ATENDIMENTOS",
+            "PREVISTO NO DIA",
+            "Nenhum atendimento hoje",
+            "R$ 0",
+        )
+
+        updateState { servicesLoaded = true }
         activity.shows(
             "ATENDIMENTOS",
             "PREVISTO NO DIA",
             "Nenhum atendimento hoje",
+            "R$ 0",
             "Dia livre por enquanto",
         )
     }

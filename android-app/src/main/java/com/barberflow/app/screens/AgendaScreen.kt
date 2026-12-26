@@ -212,6 +212,7 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     }
 
     val permitirEncaixe by rememberPermitirEncaixe()
+    val freeSlotsReady = data.appointmentsLoaded && data.timeBlocksLoaded
     val dayTimeline = remember(
         periodAppointments,
         viewMode,
@@ -224,12 +225,13 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         data.timeBlocks,
         data.appointments,
         permitirEncaixe,
+        freeSlotsReady,
     ) {
         if (viewMode == AgendaViewMode.DAY) {
             buildDayTimeline(
                 dayAppointments = periodAppointments,
                 date = selectedDate,
-                focusedProfessionalId = focusedProfessionalId,
+                focusedProfessionalId = if (freeSlotsReady) focusedProfessionalId else null,
                 activeServiceDurationsMs = activeDurationsMs,
                 nowEpochMs = nowEpochMs,
                 zone = zone,
