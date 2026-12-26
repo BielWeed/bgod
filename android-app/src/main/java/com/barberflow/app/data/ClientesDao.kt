@@ -6,8 +6,9 @@ import androidx.room.Query
 /**
  * Consultas da tela Clientes com conversas (cliente, horários, conversas e contatos do celular).
  *
- * NÃO cria entidade nem coluna: só lê e escreve nas tabelas que já existem. Por isso o banco continua na versão 14 e o
- * identity hash do Room não muda (DAO não entra nele). Está num arquivo à parte para ser copiado como está para o Salão em
+ * NÃO cria entidade nem coluna: só lê e escreve nas tabelas que já existem e não entra no identity hash do Room (DAO não
+ * entra nele). Os índices usados pelas consultas ficam nas entidades e migrações do `AppDatabase` (versão 16, com
+ * `index_clients_source` para `clientsFromContacts`). Está num arquivo à parte para ser copiado como está para o Salão em
  * Dia e a Adega Flow, que têm versões diferentes do banco.
  */
 @Dao interface ClientesDao {
@@ -31,7 +32,7 @@ import androidx.room.Query
     /** Marcadores de "bloquear antes de escrever": bloqueados e com `lastSeenAt = 0` (conversa de verdade sempre tem hora). */
     @Query("SELECT * FROM messaging_bindings WHERE blocked=1 AND lastSeenAt=0 ORDER BY conversationId") suspend fun contactPreBlocks(): List<MessagingBindingEntity>
     /** Clientes trazidos dos contatos: `source` é exatamente "contatos" ou começa com "contatos" + separador invisível (U+2063). */
-    @Query("SELECT * FROM clients WHERE source = 'contatos' OR substr(source, 1, 9) = 'contatos' || char(8291) ORDER BY name, id")
+    @Query("SELECT * FROM clients WHERE source = 'contatos' OR (source >= 'contatos' || char(8291) AND source < 'contatos' || char(8292)) ORDER BY name, id")
     suspend fun clientsFromContacts(): List<ClientEntity>
     /** Todos os clientes e todas as linhas de conversa (marcadores inclusive), para checar se um nome já é de outra pessoa. */
     @Query("SELECT * FROM clients") suspend fun allClients(): List<ClientEntity>

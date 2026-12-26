@@ -23,6 +23,7 @@ import com.barberflow.app.messaging.stripInvisibleChars
         Index("professionalId"),
         Index("clientId"),
         Index(value = ["professionalId", "status", "startsAtEpochMs"]),
+        Index(value = ["professionalId", "status", "endsAtEpochMs"]),
         Index(value = ["clientId", "status", "startsAtEpochMs"]),
         Index(value = ["status", "endsAtEpochMs"]),
     ],
@@ -143,7 +144,7 @@ data class ProfessionalEntity(@PrimaryKey val id: String, val name: String, val 
     init { com.barberflow.app.domain.Professional(id, name, active) }
 }
 
-@Entity(tableName = "clients")
+@Entity(tableName = "clients", indices = [Index(value = ["source"])])
 data class ClientEntity(
     @PrimaryKey val id: String,
     val name: String,
@@ -310,7 +311,7 @@ data class ConversationSessionEntity(
     ServiceEntity::class, ProfessionalEntity::class, ClientEntity::class, WorkingHoursEntity::class,
     TimeBlockEntity::class, BookingOperationEntity::class, ConversationSessionEntity::class, MessagingBindingEntity::class,
     ConversationPreferencesEntity::class, ConversationMetricsEntity::class, ReminderEntity::class, AuditEventEntity::class,
-    ConversationMenuEntity::class, MessageTemplateEntity::class], version=15, exportSchema=true)
+    ConversationMenuEntity::class, MessageTemplateEntity::class], version=16, exportSchema=true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): BarberDao
     abstract fun menus(): ConversationMenuDao
@@ -326,10 +327,16 @@ abstract class AppDatabase : RoomDatabase() {
             val appContext = context.applicationContext ?: context
             instance ?: Room.databaseBuilder(appContext, AppDatabase::class.java, "barber-flow.db")
                 .openHelperFactory(BancoDanificado.fabrica)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15).build().also {
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16).build().also {
                     instanceAppContext = appContext
                     instance = it
                 }
+        }
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_appointments_professionalId_status_endsAtEpochMs ON appointments(professionalId, status, endsAtEpochMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_clients_source ON clients(source)")
+            }
         }
         val MIGRATION_14_15 = object : Migration(14, 15) {
             override fun migrate(db: SupportSQLiteDatabase) {
