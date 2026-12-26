@@ -457,7 +457,7 @@ class MessagingSettings(
     internal fun pausedOnlyForHourlyLimit(): Boolean = synchronized(operationalLock) { isPausedForGlobalHourlyLimit() }
 
     /** Parado pelas 3 falhas de envio (e ainda pausado)? É a única pausa de segurança que deixa marca no disco. */
-    internal fun pausedForFailures(): Boolean = synchronized(operationalLock) { isPausedForFailures() }
+    internal fun stoppedForSafety(): Boolean = synchronized(operationalLock) { isPausedForFailures() }
 
     internal fun pauseForGlobalHourlyLimit() = synchronized(operationalLock) {
         if (isPausedByOtherReason()) return@synchronized
