@@ -32,6 +32,7 @@ import com.barberflow.app.data.WorkingHoursEntity
 import com.barberflow.app.scheduleBlockRange
 import com.barberflow.app.screens.barbeariaNowEpochMs
 import com.barberflow.app.screens.limitCatalogName
+import com.barberflow.app.screens.sanitizeCatalogName
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.MainTab
@@ -1806,6 +1807,75 @@ class BarbeariaDefectsTest : ShellHarness() {
         activity.click("Salvar nome")
         assertEquals("Matheus Rocha Jr", awaitDb({ db.dao().professional(createdPro.id)?.name }, { it == "Matheus Rocha Jr" }))
         activity.shows("Profissional salvo.")
+    }
+
+    @Test
+    fun `invisible characters are rejected or normalized as duplicates in service and professional names`() {
+        assertEquals("", limitCatalogName("\u200B"))
+        assertEquals("Corte", limitCatalogName("Corte\u200B"))
+        assertEquals("Corte", limitCatalogName("\u200B".repeat(120) + "Corte"))
+        assertEquals("Corte 👨‍🦰", limitCatalogName("Corte 👨‍🦰"))
+        assertEquals("", sanitizeCatalogName("\u200B"))
+        assertEquals("", sanitizeCatalogName("\u200D"))
+        assertEquals("Corte", sanitizeCatalogName("Corte\u200B"))
+        assertEquals("Corte", sanitizeCatalogName("Corte\u200D"))
+        assertEquals("Corte 👨‍🦰", sanitizeCatalogName("Corte 👨‍🦰"))
+
+        runBlocking {
+            db.dao().saveService(ServiceEntity("s-corte", "Corte", 30, 3_500L, active = true))
+            db.dao().saveProfessional(ProfessionalEntity("p-joao", "João", active = true))
+        }
+
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+        activity.shows("Serviços", "Equipe", "Corte", "João")
+
+        // 1) Serviço só com ZWSP ou ZWJ é recusado como vazio; "Corte\u200B" é barrado como duplicata.
+        activity.click("+ Adicionar")
+        activity.shows("Novo serviço", "Adicionar serviço")
+        activity.setText("Nome do serviço", "\u200B")
+        assertEquals("", activity.editableText("Nome do serviço"))
+        activity.click("Adicionar serviço")
+        activity.shows("Informe o nome do serviço.")
+        activity.setText("Nome do serviço", "\u200D")
+        activity.click("Adicionar serviço")
+        activity.shows("Informe o nome do serviço.")
+        activity.click("Cancelar")
+        activity.doesNotShow("Sair sem salvar?", "Novo serviço")
+
+        activity.click("+ Adicionar")
+        activity.shows("Novo serviço", "Adicionar serviço")
+        activity.setText("Nome do serviço", "Corte\u200B")
+        assertEquals("Corte", activity.editableText("Nome do serviço"))
+        activity.click("Adicionar serviço")
+        activity.shows("Já existe um serviço com esse nome.")
+        activity.click("Cancelar")
+        activity.shows("Sair sem salvar?")
+        activity.click("Sair sem salvar")
+        assertEquals(1, runBlocking { db.dao().services().first().size })
+
+        // 2) Profissional só com ZWSP ou ZWJ é recusado; "João\u200B" é barrado como duplicata.
+        activity.clickLast("+ Adicionar")
+        activity.shows("Novo profissional", "Adicionar profissional")
+        activity.setText("Nome do profissional", "\u200B")
+        assertEquals("", activity.editableText("Nome do profissional"))
+        activity.click("Adicionar profissional")
+        activity.shows("Informe o nome do profissional.")
+        activity.setText("Nome do profissional", "\u200D")
+        activity.click("Adicionar profissional")
+        activity.shows("Informe o nome do profissional.")
+        activity.click("Cancelar")
+        activity.doesNotShow("Sair sem salvar?", "Novo profissional")
+
+        activity.clickLast("+ Adicionar")
+        activity.shows("Novo profissional", "Adicionar profissional")
+        activity.setText("Nome do profissional", "João\u200B")
+        assertEquals("João", activity.editableText("Nome do profissional"))
+        activity.click("Adicionar profissional")
+        activity.shows("Já existe um profissional com esse nome.")
+        activity.click("Cancelar")
+        activity.shows("Sair sem salvar?")
+        activity.click("Sair sem salvar")
+        assertEquals(1, runBlocking { db.dao().professionals().first().size })
     }
 
     @Test

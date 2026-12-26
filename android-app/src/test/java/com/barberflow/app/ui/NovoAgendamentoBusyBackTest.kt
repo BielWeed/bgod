@@ -1733,4 +1733,77 @@ class NovoAgendamentoBusyBackTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `NovoAgendamentoScreen sanitizes quick client name rejecting invisible chars collapsing newlines and capping at 120 chars`() {
+        runBlocking {
+            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael", active = true))
+            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 3_500L, active = true))
+            db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", day.dayOfWeek.value, 9 * 60, 18 * 60))
+            db.dao().saveClient(ClientEntity("existing", "Carlos Mota", "34991112222"))
+        }
+
+        val initialInBooking = AppNavigationState()
+            .navigate(Destination.Tab(MainTab.AGENDA))
+            .navigate(Destination.NovoAgendamento(date = day.toString()))
+        val activity = launch { OperationalApp(db = db, initialState = initialInBooking) }
+        activity.shows("Novo agendamento", "Carlos Mota")
+
+        // 1) Nome só com caracteres invisíveis mantém "Salvar cliente" desabilitado e não grava.
+        activity.click("Cadastrar novo cliente")
+        activity.shows("Novo cliente", "Salvar cliente")
+        activity.setText("Telefone", "(34) 99222-3333")
+        activity.setText("Nome do cliente", "\u200B")
+        assertTrue(
+            "nome com ZWSP não pode habilitar Salvar cliente",
+            findClickableByText(activity, "Salvar cliente").config.contains(SemanticsProperties.Disabled),
+        )
+        activity.setText("Nome do cliente", "\u200D")
+        assertTrue(
+            "nome com ZWJ isolado não pode habilitar Salvar cliente",
+            findClickableByText(activity, "Salvar cliente").config.contains(SemanticsProperties.Disabled),
+        )
+        assertEquals(1, runBlocking { db.dao().clients().first().size })
+
+        // 2) Telefone duplicado com nome trocado para invisível também desabilita "Salvar mesmo assim".
+        activity.setText("Nome do cliente", "Ana")
+        activity.setText("Telefone", "(34) 99111-2222")
+        activity.click("Salvar cliente")
+        activity.shows("Salvar mesmo assim")
+        activity.setText("Nome do cliente", "\u200B")
+        assertTrue(
+            "nome com ZWSP não pode habilitar Salvar mesmo assim",
+            findClickableByText(activity, "Salvar mesmo assim").config.contains(SemanticsProperties.Disabled),
+        )
+        activity.click("Cancelar")
+
+        // 3) Quebra de linha é colapsada para espaço simples.
+        activity.click("Cadastrar novo cliente")
+        activity.shows("Novo cliente", "Salvar cliente")
+        activity.setText("Nome do cliente", "João\nSilva")
+        activity.setText("Telefone", "(34) 99222-3333")
+        activity.click("Salvar cliente")
+        val afterNewline = awaitDb({ db.dao().clients().first() }, { it.size == 2 })
+        assertTrue(afterNewline.any { it.name == "João Silva" })
+        activity.shows("João Silva", "Trocar")
+
+        // 4) Acentos e apóstrofos curvo/reto são preservados; texto > 120 chars é limitado.
+        activity.click("Trocar")
+        activity.click("Cadastrar novo cliente")
+        activity.shows("Novo cliente", "Salvar cliente")
+        activity.setText("Nome do cliente", "D'Angelo D’Oliveira João")
+        activity.setText("Telefone", "(34) 99333-4444")
+        activity.click("Salvar cliente")
+        val afterApostrophe = awaitDb({ db.dao().clients().first() }, { it.size == 3 })
+        assertTrue(afterApostrophe.any { it.name == "D'Angelo D’Oliveira João" })
+
+        activity.click("Trocar")
+        activity.click("Cadastrar novo cliente")
+        activity.shows("Novo cliente", "Salvar cliente")
+        activity.setText("Nome do cliente", "A".repeat(150))
+        activity.setText("Telefone", "(34) 99444-5555")
+        activity.click("Salvar cliente")
+        val afterLong = awaitDb({ db.dao().clients().first() }, { it.size == 4 })
+        assertTrue(afterLong.any { it.name == "A".repeat(120) })
+    }
 }

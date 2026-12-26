@@ -68,6 +68,7 @@ import com.barberflow.app.screens.Execute
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.askOnScreen
 import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.rememberOverlayMounted
 import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
@@ -96,6 +97,7 @@ internal fun FuncionamentoPanel(
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val settings = remember(context) { MessagingSettings(context) }
+    val isOverlayActive = rememberOverlayMounted()
 
     val robot by rememberRobotStatus(db)
     var health by remember(db) { mutableStateOf(InstallationHealth()) }
@@ -297,7 +299,7 @@ internal fun FuncionamentoPanel(
                                     val (updated, cleared) = counts
                                     val (nextDismissed, nextDiagnostic, nextDiagnosticAt) = nextPrefs
                                     if (
-                                        updateScreenAfterSave {
+                                        updateScreenAfterSave(isActive = isOverlayActive) {
                                             dismissedWarnings = nextDismissed
                                             lastDiagnostic = nextDiagnostic
                                             lastDiagnosticAt = nextDiagnosticAt
@@ -312,7 +314,7 @@ internal fun FuncionamentoPanel(
                                         } catch (_: Exception) {
                                             null
                                         }
-                                        updateScreenAfterSave {
+                                        updateScreenAfterSave(isActive = isOverlayActive) {
                                             if (nextHealth != null) health = nextHealth
                                             refreshTick++
                                         }
@@ -453,14 +455,14 @@ internal fun FuncionamentoPanel(
                             }
                         }
                         if (adjustedBlocks == null) {
-                            askOnScreen {
+                            askOnScreen(isActive = isOverlayActive) {
                                 pendingTimezoneId = validZone.id
                                 pendingAffectedAppointments = impact.affectedAppointments
                                 pendingAffectedPartialBlocks = impact.affectedPartialBlocks
                             }
                             ""
                         } else {
-                            updateScreenAfterSave {
+                            updateScreenAfterSave(isActive = isOverlayActive) {
                                 timezoneTouched = false
                                 selectedZoneId = validZone.id
                             }
@@ -558,7 +560,7 @@ internal fun FuncionamentoPanel(
                             val adjustedBlocks = finishDespiteRotation {
                                 saveBusinessTimezone(db, validZone)
                             }
-                            updateScreenAfterSave {
+                            updateScreenAfterSave(isActive = isOverlayActive) {
                                 timezoneTouched = false
                                 selectedZoneId = validZone.id
                             }

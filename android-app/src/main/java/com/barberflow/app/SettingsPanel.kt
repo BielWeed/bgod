@@ -71,6 +71,7 @@ import com.barberflow.app.mensagens.stylePresetOptions
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.operationalExecute
+import com.barberflow.app.ui.rememberOverlayMounted
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.updateScreenAfterSave
 import kotlinx.coroutines.CancellationException
@@ -96,6 +97,7 @@ fun SettingsPanel(
 ) {
     val settings = remember(db) { LocalConversationSettings(db) }
     val scope = rememberCoroutineScope()
+    val isOverlayActive = rememberOverlayMounted()
     val styleOptions = remember { stylePresetOptions() }
     val executionState = LocalOperationalExecutionState.current
     val executionFailureSeq = executionState?.failureSeq ?: 0
@@ -342,6 +344,7 @@ fun SettingsPanel(
                     onError()
                     showFeedback(target, message, isError = true)
                 },
+                isActive = isOverlayActive,
             ) {
                 try {
                     finishDespiteRotation { action() }
@@ -353,7 +356,7 @@ fun SettingsPanel(
                     throw FeedbackNotice("Não foi possível salvar agora. Tente novamente.")
                 }
                 if (
-                    updateScreenAfterSave {
+                    updateScreenAfterSave(isActive = isOverlayActive) {
                         onSuccess()
                         showFeedback(target, success, isError = false)
                     }

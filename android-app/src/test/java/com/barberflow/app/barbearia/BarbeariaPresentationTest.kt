@@ -250,6 +250,35 @@ class BarbeariaPresentationTest {
     }
 
     @Test
+    fun `catalog name normalization and duplicate checks strip invisible characters`() {
+        assertEquals("", normalizeCatalogName("\u200B"))
+        assertEquals("", normalizeCatalogName("  \u200D\uFEFF\u2060  "))
+        assertEquals("corte", normalizeCatalogName("Corte\u200B"))
+        assertEquals("corte", normalizeCatalogName("Cor\u200Dte"))
+        assertEquals("corte", normalizeCatalogName("\uFEFFCorte\uFE0F"))
+
+        val services = listOf(
+            ServiceEntity("s1", "Corte", 30, 3_500L, active = true),
+            ServiceEntity("s2", "Barba\u200B", 20, 2_000L, active = true),
+        )
+        assertTrue(hasDuplicateServiceName("Corte\u200B", services))
+        assertTrue(hasDuplicateServiceName("Cor\u200Dte", services))
+        assertTrue(hasDuplicateServiceName("Barba", services))
+        assertFalse(hasDuplicateServiceName("\u200B", services))
+        assertFalse(hasDuplicateServiceName("\u200D", services))
+
+        val professionals = listOf(
+            ProfessionalEntity("p1", "João", active = true),
+            ProfessionalEntity("p2", "Lucas\u200B", active = true),
+        )
+        assertTrue(hasDuplicateProfessionalName("João\u200B", professionals))
+        assertTrue(hasDuplicateProfessionalName("Jo\u200Dão", professionals))
+        assertTrue(hasDuplicateProfessionalName("Lucas", professionals))
+        assertFalse(hasDuplicateProfessionalName("\u200B", professionals))
+        assertFalse(hasDuplicateProfessionalName("\u200D", professionals))
+    }
+
+    @Test
     fun `price change warning counts only future confirmed appointments with a stored price`() {
         val now = 1_700_000_000_000L
         val appointments = listOf(

@@ -34,6 +34,7 @@ import com.barberflow.app.messaging.hasNotificationListenerAccess
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.operationalExecute
+import com.barberflow.app.ui.rememberOverlayMounted
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.updateScreenAfterSave
 import kotlinx.coroutines.CancellationException
@@ -55,6 +56,7 @@ fun HealthPanel(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isOverlayActive = rememberOverlayMounted()
     var snapshot by remember { mutableStateOf<DiagnosticSnapshot?>(null) }
     var dismissedWarnings by remember { mutableStateOf<List<DismissedConfirmationWarning>>(emptyList()) }
     var diagnosticNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -203,6 +205,7 @@ fun HealthPanel(
                                             feedback = message
                                             feedbackIsError = true
                                         },
+                                        isActive = isOverlayActive,
                                     ) {
                                         val (updated, clearedDismissed) = try {
                                             finishDespiteRotation {
@@ -234,7 +237,7 @@ fun HealthPanel(
                                                 "Nenhuma resposta incerta pendente."
                                         }
                                         if (
-                                            updateScreenAfterSave {
+                                            updateScreenAfterSave(isActive = isOverlayActive) {
                                                 dismissedWarnings = emptyList()
                                                 onAcknowledged()
                                                 feedback = successMessage
@@ -249,7 +252,7 @@ fun HealthPanel(
                                                 null
                                             }
                                             if (nextSnapshot != null) {
-                                                updateScreenAfterSave { snapshot = nextSnapshot }
+                                                updateScreenAfterSave(isActive = isOverlayActive) { snapshot = nextSnapshot }
                                             }
                                             ""
                                         } else {

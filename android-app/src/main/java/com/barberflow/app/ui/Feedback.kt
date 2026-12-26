@@ -14,7 +14,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,23 +74,54 @@ internal fun feedbackErrorMessage(error: Exception): String = when (error) {
 }
 
 /**
+ * Acompanha se o painel/tela que iniciou a ação continua montado.
+ * Começa ativo desde a primeira composição (sem janela falsa antes do efeito rodar),
+ * volta a ativo se o efeito reiniciar na mesma instância e passa a inativo em `onDispose`.
+ */
+internal class OverlayMountState {
+    @Volatile
+    private var active: Boolean = true
+
+    fun isActive(): Boolean = active
+
+    internal fun markActive() {
+        active = true
+    }
+
+    internal fun markDisposed() {
+        active = false
+    }
+}
+
+@Composable
+internal fun rememberOverlayMounted(): () -> Boolean {
+    val state = remember { OverlayMountState() }
+    DisposableEffect(state) {
+        state.markActive()
+        onDispose { state.markDisposed() }
+    }
+    return remember(state) { { state.isActive() } }
+}
+
+/**
  * Executa uma ação iniciada dentro de folha inferior ou diálogo: em caso de falha, entrega a mensagem
  * de erro para aparecer na própria folha ([onError], na thread principal) e devolve vazio para o aviso
- * geral não aparecer atrás da janela aberta. Se o giro descartou a folha antes de ela receber o erro,
- * relança a exceção original para que o aviso geral mostre que não salvou, uma vez só.
+ * geral não aparecer atrás da janela aberta. Se o giro ou a desmontagem descartaram a folha antes de ela
+ * receber o erro, relança a exceção original para que o aviso geral mostre que não salvou, uma vez só.
  */
 internal suspend fun runInsideOverlay(
     onError: (String) -> Unit,
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
+    isActive: () -> Boolean = { true },
     block: suspend () -> String,
 ): String = try {
     block()
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (notice: FeedbackNotice) {
-    deliverOverlayErrorOrRethrow(notice, notice.message.orEmpty(), onError, mainDispatcher)
+    deliverOverlayErrorOrRethrow(notice, notice.message.orEmpty(), onError, mainDispatcher, isActive)
 } catch (error: Exception) {
-    deliverOverlayErrorOrRethrow(error, feedbackErrorMessage(error), onError, mainDispatcher)
+    deliverOverlayErrorOrRethrow(error, feedbackErrorMessage(error), onError, mainDispatcher, isActive)
 }
 
 private suspend fun deliverOverlayErrorOrRethrow(
@@ -96,14 +129,17 @@ private suspend fun deliverOverlayErrorOrRethrow(
     message: String,
     onError: (String) -> Unit,
     mainDispatcher: CoroutineDispatcher,
+    isActive: () -> Boolean,
 ): String {
     var delivered = false
     val showInHost = try {
         withContext(mainDispatcher) {
-            onError(message)
-            delivered = true
+            if (isActive()) {
+                onError(message)
+                delivered = true
+            }
         }
-        false
+        !delivered
     } catch (_: CancellationException) {
         // Só devolve ao host se a folha foi descartada antes de receber; se já recebeu, evita duplicar.
         !delivered
@@ -128,15 +164,19 @@ internal suspend fun <T> finishDespiteRotation(block: suspend () -> T): T {
 }
 
 /**
- * Atualiza a tela depois que a gravação já terminou; se o giro cancelou o escopo, ignora o cancelamento
- * para o bloco seguir até devolver o texto de sucesso ou lançar a ressalva.
+ * Atualiza a tela depois que a gravação já terminou; se o giro cancelou o escopo ou o painel desmontou,
+ * ignora a atualização e devolve `false` para o bloco seguir até devolver o texto de sucesso ou lançar a ressalva.
  */
 internal suspend fun updateScreenAfterSave(
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
+    isActive: () -> Boolean = { true },
     update: () -> Unit,
 ): Boolean = try {
-    withContext(mainDispatcher) { update() }
-    true
+    withContext(mainDispatcher) {
+        if (!isActive()) return@withContext false
+        update()
+        true
+    }
 } catch (_: CancellationException) {
     false
 }
@@ -144,12 +184,16 @@ internal suspend fun updateScreenAfterSave(
 internal const val QUESTION_LOST_NOTICE = "A tela girou antes da confirmação e nada foi salvo. Toque de novo para continuar."
 
 /**
- * Abre uma pergunta de confirmação antes de gravar. Se o giro descartou a tela antes de a pergunta aparecer, avisa que nada
- * foi salvo: sem isso o toque sumiria calado.
+ * Abre uma pergunta de confirmação antes de gravar. Se o giro ou a desmontagem descartaram a tela antes de a pergunta aparecer,
+ * avisa que nada foi salvo: sem isso o toque sumiria calado.
  */
-internal suspend fun askOnScreen(mainDispatcher: CoroutineDispatcher = Dispatchers.Main, ask: () -> Unit) {
+internal suspend fun askOnScreen(
+    mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
+    isActive: () -> Boolean = { true },
+    ask: () -> Unit,
+) {
     var asked = false
-    updateScreenAfterSave(mainDispatcher) {
+    updateScreenAfterSave(mainDispatcher = mainDispatcher, isActive = isActive) {
         ask()
         asked = true
     }
