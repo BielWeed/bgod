@@ -27,13 +27,19 @@ import android.provider.Settings
 import com.barberflow.app.activation.ActivationResult
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.activation.TestKeys
+import com.barberflow.app.agenda.agendaNowEpochMs
+import com.barberflow.app.feedbackDelay
 import com.barberflow.app.instalacao.KEY_PASSO2_FEITO
 import com.barberflow.app.instalacao.KEY_PASSO3_FEITO
 import com.barberflow.app.instalacao.PREFS_BATERIA
 import com.barberflow.app.instalacao.WHATSAPP_BUSINESS_PACKAGE
 import com.barberflow.app.instalacao.settingsActivityLauncher
+import com.barberflow.app.screens.clientesNowEpochMs
+import com.barberflow.app.screens.hojeNowEpochMs
 import com.barberflow.licensing.DeviceCode
 import java.io.File
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -406,71 +412,95 @@ class ShellInteractionTest : ShellHarness() {
     }
 
     @Test fun `an appointment opens the cancel and reschedule actions from the host`() {
-        // a Agenda abre no dia de hoje: o agendamento é de hoje (meio-dia no fuso padrão do app)
+        // a Agenda abre no dia de hoje: congelamos o relógio para não divergir perto da meia-noite
         val zone = java.time.ZoneId.of("America/Sao_Paulo")
-        runBlocking {
-            db.dao().saveClient(ClientEntity("c1", "Maria", ""))
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
-            val start = java.time.LocalDate.now(zone).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
-            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
+        val day = java.time.LocalDate.of(2031, 2, 12)
+        val fakeNow = day.atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        val prevAgenda = agendaNowEpochMs
+        agendaNowEpochMs = { fakeNow }
+        try {
+            runBlocking {
+                db.dao().saveClient(ClientEntity("c1", "Maria", ""))
+                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+                db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
+                val start = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+                db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
+            }
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
+            activity.shows("Maria")
+            activity.click("Maria") // o cartão inteiro é o botão
+            // folha curta: o resumo, "Remarcar horário" já ligado e "Cancelar agendamento" à vista, sem grade de horários
+            activity.shows("Confirmado", "Remarcar horário", "Cancelar agendamento")
+            activity.doesNotShow("Confirmar novo horário", "Novo dia".uppercase(), "Novo horário".uppercase())
+            assertFalse("Remarcar horário nasce desligado", activity.isDisabled("Remarcar horário"))
+            activity.click("Cancelar agendamento")
+            activity.shows("Cancelar este agendamento?", "O horário será liberado na agenda.")
+        } finally {
+            agendaNowEpochMs = prevAgenda
         }
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-        activity.shows("Maria")
-        activity.click("Maria") // o cartão inteiro é o botão
-        // folha curta: o resumo, "Remarcar horário" já ligado e "Cancelar agendamento" à vista, sem grade de horários
-        activity.shows("Confirmado", "Remarcar horário", "Cancelar agendamento")
-        activity.doesNotShow("Confirmar novo horário", "Novo dia".uppercase(), "Novo horário".uppercase())
-        assertFalse("Remarcar horário nasce desligado", activity.isDisabled("Remarcar horário"))
-        activity.click("Cancelar agendamento")
-        activity.shows("Cancelar este agendamento?", "O horário será liberado na agenda.")
     }
 
     @Test fun `Remarcar horario opens the second step with the grid and a confirm button that waits for a time`() {
         val zone = java.time.ZoneId.of("America/Sao_Paulo")
-        runBlocking {
-            db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
-            val start = java.time.LocalDate.now(zone).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
-            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
+        val day = java.time.LocalDate.of(2031, 2, 12)
+        val fakeNow = day.atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        val prevAgenda = agendaNowEpochMs
+        agendaNowEpochMs = { fakeNow }
+        try {
+            runBlocking {
+                db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
+                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+                db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
+                val start = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+                db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
+            }
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
+            activity.shows("Maria")
+            activity.click("Maria")
+            // o telefone aparece com máscara, nunca cru
+            activity.shows("(11) 90000-0001", "Remarcar horário")
+            activity.doesNotShow("11900000001")
+            activity.click("Remarcar horário")
+            // passo 2: a grade de novo dia/horário e o botão de confirmar (desligado até escolher horário); sai a escolha de cancelar
+            activity.shows("Remarcar", "Novo dia".uppercase(), "Novo horário".uppercase(), "Confirmar novo horário")
+            activity.doesNotShow("Cancelar agendamento", "Remarcar horário")
+            assertTrue("sem horário escolhido o botão de confirmar fica desligado", activity.isDisabled("Confirmar novo horário"))
+        } finally {
+            agendaNowEpochMs = prevAgenda
         }
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-        activity.shows("Maria")
-        activity.click("Maria")
-        // o telefone aparece com máscara, nunca cru
-        activity.shows("(11) 90000-0001", "Remarcar horário")
-        activity.doesNotShow("11900000001")
-        activity.click("Remarcar horário")
-        // passo 2: a grade de novo dia/horário e o botão de confirmar (desligado até escolher horário); sai a escolha de cancelar
-        activity.shows("Remarcar", "Novo dia".uppercase(), "Novo horário".uppercase(), "Confirmar novo horário")
-        activity.doesNotShow("Cancelar agendamento", "Remarcar horário")
-        assertTrue("sem horário escolhido o botão de confirmar fica desligado", activity.isDisabled("Confirmar novo horário"))
     }
 
     @Test fun `reschedule sheet closes when its appointment is deleted from the database`() {
         val zone = java.time.ZoneId.of("America/Sao_Paulo")
-        runBlocking {
-            db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
-            val start = java.time.LocalDate.now(zone).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
-            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
-        }
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-        activity.shows("Maria")
-        activity.click("Maria")
-        activity.shows("Confirmado", "Remarcar horário", "Cancelar agendamento")
-
-        runBlocking {
-            db.withTransaction {
-                db.openHelper.writableDatabase.execSQL("DELETE FROM appointments WHERE id = 'a1'")
+        val day = java.time.LocalDate.of(2031, 2, 12)
+        val fakeNow = day.atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        val prevAgenda = agendaNowEpochMs
+        agendaNowEpochMs = { fakeNow }
+        try {
+            runBlocking {
+                db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
+                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+                db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
+                val start = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+                db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
             }
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
+            activity.shows("Maria")
+            activity.click("Maria")
+            activity.shows("Confirmado", "Remarcar horário", "Cancelar agendamento")
+
+            runBlocking {
+                db.withTransaction {
+                    db.openHelper.writableDatabase.execSQL("DELETE FROM appointments WHERE id = 'a1'")
+                }
+            }
+            settle()
+            activity.shows("Nenhum agendamento neste dia.")
+            settle()
+            activity.doesNotShow("Remarcar horário", "Cancelar agendamento")
+        } finally {
+            agendaNowEpochMs = prevAgenda
         }
-        settle()
-        activity.shows("Nenhum agendamento neste dia.")
-        settle()
-        activity.doesNotShow("Remarcar horário", "Cancelar agendamento")
     }
 
     /** O botão com este texto está desligado (a semântica do Compose marca `disabled`)? */
@@ -544,22 +574,31 @@ class ShellInteractionTest : ShellHarness() {
     @Config(sdk = [34], qualifiers = "w360dp-h800dp") // tela alta: a lista de Hoje só compõe o que cabe na janela
     @Test fun `the next appointment of today shows up on Hoje and a tap on it opens cancel and reschedule`() {
         val zone = java.time.ZoneId.of("America/Sao_Paulo")
-        val now = java.time.ZonedDateTime.now(zone)
-        val minutesToMidnight = java.time.Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay(zone)).toMinutes()
-        org.junit.Assume.assumeTrue("perto da meia-noite o 'hoje' do teste e o do app podem divergir", minutesToMidnight > 20)
-        runBlocking {
-            db.dao().saveClient(ClientEntity("c1", "Maria", ""))
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
-            val start = now.plusMinutes(10).toInstant().toEpochMilli()
-            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
-            // cancelado e de outro dia não podem entrar na conta de hoje
-            db.dao().insertAppointment(AppointmentEntity("a2", "c1", "p1", "s1", start + 600_000L, start + 2_400_000L, "CANCELLED"))
+        val day = java.time.LocalDate.of(2031, 2, 12)
+        val now = day.atTime(11, 0).atZone(zone)
+        val fakeNow = now.toInstant().toEpochMilli()
+        val prevHoje = hojeNowEpochMs
+        val prevAgenda = agendaNowEpochMs
+        hojeNowEpochMs = { fakeNow }
+        agendaNowEpochMs = { fakeNow }
+        try {
+            runBlocking {
+                db.dao().saveClient(ClientEntity("c1", "Maria", ""))
+                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+                db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
+                val start = now.plusMinutes(10).toInstant().toEpochMilli()
+                db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
+                // cancelado e de outro dia não podem entrar na conta de hoje
+                db.dao().insertAppointment(AppointmentEntity("a2", "c1", "p1", "s1", start + 600_000L, start + 2_400_000L, "CANCELLED"))
+            }
+            val activity = launch(AppNavigationState())
+            activity.shows("Maria", "Corte · Rafael", "R$ 50")
+            activity.click("Maria")
+            activity.shows("Confirmado", "Cancelar agendamento")
+        } finally {
+            hojeNowEpochMs = prevHoje
+            agendaNowEpochMs = prevAgenda
         }
-        val activity = launch(AppNavigationState())
-        activity.shows("Maria", "Corte · Rafael", "R$ 50")
-        activity.click("Maria")
-        activity.shows("Confirmado", "Cancelar agendamento")
     }
 
     // --- Instalação: o robô nunca aparece ligado sem prova ---
@@ -908,65 +947,101 @@ class ShellInteractionTest : ShellHarness() {
 
     @Test fun `clients list shows masked phone and today time, and feedback banner announces politely and dismisses on tap`() {
         val zone = java.time.ZoneId.of("America/Sao_Paulo")
-        val start = java.time.LocalDate.now(zone).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
-        runBlocking {
-            db.dao().saveClient(ClientEntity("c1", "Maria", "34991234567"))
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 3_500L))
-            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
+        val day = java.time.LocalDate.of(2031, 2, 12)
+        val fakeNow = day.atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        val start = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val prevClientes = clientesNowEpochMs
+        clientesNowEpochMs = { fakeNow }
+        try {
+            runBlocking {
+                db.dao().saveClient(ClientEntity("c1", "Maria", "34991234567"))
+                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+                db.dao().saveService(ServiceEntity("s1", "Corte", 30, 3_500L))
+                db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
+            }
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
+            activity.shows("Maria", "(34) 99123-4567", "Hoje, 12:00")
+            activity.click("Maria")
+            activity.click("Editar")
+            activity.shows("Editar cliente", "Salvar cliente")
+            activity.click("Salvar cliente")
+            activity.shows("Cliente salvo.")
+            val politeBanner = roots(activity).flatMap { it.walk().toList() }.firstOrNull { node ->
+                node.config.getOrNull(SemanticsProperties.LiveRegion) == LiveRegionMode.Polite &&
+                    node.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Cliente salvo." } }
+            }
+            assertTrue("a faixa de confirmação precisa usar liveRegion Polite", politeBanner != null)
+            activity.click("Cliente salvo.")
+            activity.doesNotShow("Cliente salvo.")
+        } finally {
+            clientesNowEpochMs = prevClientes
         }
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
-        activity.shows("Maria", "(34) 99123-4567", "Hoje, 12:00")
-        activity.click("Maria")
-        activity.click("Editar")
-        activity.shows("Editar cliente", "Salvar cliente")
-        activity.click("Salvar cliente")
-        activity.shows("Cliente salvo.")
-        val politeBanner = roots(activity).flatMap { it.walk().toList() }.firstOrNull { node ->
-            node.config.getOrNull(SemanticsProperties.LiveRegion) == LiveRegionMode.Polite &&
-                node.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Cliente salvo." } }
-        }
-        assertTrue("a faixa de confirmação precisa usar liveRegion Polite", politeBanner != null)
-        activity.click("Cliente salvo.")
-        activity.doesNotShow("Cliente salvo.")
     }
 
     @Test fun `warning feedback banner stays visible after the success timeout and dismisses on tap`() {
-        runBlocking { db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael")) }
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
-        activity.shows("Rafael")
-        activity.click("Rafael")
-        activity.shows("Folgas e bloqueios")
-        activity.click("Folgas e bloqueios")
-        activity.shows("Salvar bloqueio")
-        activity.click("Salvar bloqueio")
-        val expected = "Bloqueio salvo. Confira os agendamentos já marcados."
-        activity.shows(expected)
-        val politeWarning = roots(activity).flatMap { it.walk().toList() }.firstOrNull { node ->
-            node.config.getOrNull(SemanticsProperties.LiveRegion) == LiveRegionMode.Polite &&
-                node.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == expected } }
+        val delayCalls = Collections.synchronizedList(mutableListOf<Long>())
+        val prevDelay = feedbackDelay
+        // Retorna na hora: se WARNING agendasse auto-fechamento, o aviso sumiria imediatamente.
+        feedbackDelay = { ms -> delayCalls += ms }
+        try {
+            runBlocking { db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael")) }
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+            activity.shows("Rafael")
+            activity.click("Rafael")
+            activity.shows("Folgas e bloqueios")
+            activity.click("Folgas e bloqueios")
+            activity.shows("Salvar bloqueio")
+            activity.click("Salvar bloqueio")
+            val expected = "Bloqueio salvo. Confira os agendamentos já marcados."
+            activity.shows(expected)
+            val politeWarning = roots(activity).flatMap { it.walk().toList() }.firstOrNull { node ->
+                node.config.getOrNull(SemanticsProperties.LiveRegion) == LiveRegionMode.Polite &&
+                    node.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == expected } }
+            }
+            assertTrue("o aviso precisa anunciar com liveRegion Polite", politeWarning != null)
+            settle()
+            assertTrue("aviso de atenção não deve agendar auto-fechamento; chamou delay($delayCalls)", delayCalls.isEmpty())
+            activity.shows(expected)
+            activity.click(expected)
+            activity.doesNotShow(expected)
+        } finally {
+            feedbackDelay = prevDelay
         }
-        assertTrue("o aviso precisa anunciar com liveRegion Polite", politeWarning != null)
-        // O delay do LaunchedEffect roda no DefaultExecutor (tempo REAL): o relógio do Robolectric não o
-        // move, então a espera é real e passa dos 4 s em que um SUCESSO já teria sumido.
-        Thread.sleep(4_500)
-        settle()
-        activity.shows(expected)
-        activity.click(expected)
-        activity.doesNotShow(expected)
     }
 
     @Test fun `success feedback disappears by itself after about four seconds`() {
         // Controle do teste acima: o mesmo mecanismo de espera fecha a mensagem de sucesso sozinho.
-        runBlocking { db.dao().saveClient(ClientEntity("c1", "Maria", "34999990000")) }
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
-        activity.click("Maria")
-        activity.click("Editar")
-        activity.click("Salvar cliente")
-        activity.shows("Cliente salvo.")
-        Thread.sleep(4_500)
-        settle()
-        activity.doesNotShow("Cliente salvo.")
+        val requestedDelayMs = AtomicReference<Long?>(null)
+        val releaseDismiss = CompletableDeferred<Unit>()
+        val prevDelay = feedbackDelay
+        feedbackDelay = { ms ->
+            requestedDelayMs.set(ms)
+            releaseDismiss.await()
+        }
+        try {
+            runBlocking { db.dao().saveClient(ClientEntity("c1", "Maria", "34999990000")) }
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
+            activity.click("Maria")
+            activity.click("Editar")
+            activity.click("Salvar cliente")
+            activity.shows("Cliente salvo.")
+            var tries = 0
+            while (requestedDelayMs.get() == null && tries++ < 40) {
+                settle()
+            }
+            assertEquals("o sucesso deve agendar auto-fechamento de 4 s", 4_000L, requestedDelayMs.get())
+            settle()
+            activity.shows("Cliente salvo.")
+            releaseDismiss.complete(Unit)
+            tries = 0
+            while (texts(activity).any { it == "Cliente salvo." } && tries++ < 40) {
+                settle()
+            }
+            activity.doesNotShow("Cliente salvo.")
+        } finally {
+            releaseDismiss.complete(Unit)
+            feedbackDelay = prevDelay
+        }
     }
 
     @Test fun `a general notice stacks above the undo strip instead of covering it and the strip stays tappable`() {
@@ -1069,83 +1144,103 @@ class ShellInteractionTest : ShellHarness() {
 
     @Test fun `reschedule sheet survives rotation on step two`() {
         val zone = java.time.ZoneId.of("America/Sao_Paulo")
-        runBlocking {
-            db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
-            val start = java.time.LocalDate.now(zone).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
-            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
-        }
-        val started = Robolectric.buildActivity(ShellTestActivity::class.java).also { controller = it }
-        ShellTestActivity.initial = AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA))
-        started.setup(); settle()
-        val first = started.get()
-        first.shows("Maria")
-        first.click("Maria")
-        first.shows("Remarcar horário")
-        first.click("Remarcar horário")
-        first.shows("Confirmar novo horário")
+        val day = java.time.LocalDate.of(2031, 2, 12)
+        val fakeNow = day.atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        val prevAgenda = agendaNowEpochMs
+        agendaNowEpochMs = { fakeNow }
+        try {
+            runBlocking {
+                db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
+                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+                db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
+                val start = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+                db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
+            }
+            val started = Robolectric.buildActivity(ShellTestActivity::class.java).also { controller = it }
+            ShellTestActivity.initial = AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA))
+            started.setup(); settle()
+            val first = started.get()
+            first.shows("Maria")
+            first.click("Maria")
+            first.shows("Remarcar horário")
+            first.click("Remarcar horário")
+            first.shows("Confirmar novo horário")
 
-        ShellTestActivity.initial = null
-        started.recreate(); settle()
-        val second = started.get()
-        second.shows("Confirmar novo horário")
+            ShellTestActivity.initial = null
+            started.recreate(); settle()
+            val second = started.get()
+            second.shows("Confirmar novo horário")
+        } finally {
+            agendaNowEpochMs = prevAgenda
+        }
     }
 
     @Config(sdk = [34], qualifiers = "w360dp-h800dp")
     @Test fun `agenda with single active barber shows free gap and hides empty day message`() {
         val zone = java.time.ZoneId.of("America/Sao_Paulo")
-        val now = java.time.ZonedDateTime.now(zone)
-        val minutesToMidnight = java.time.Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay(zone)).toMinutes()
-        org.junit.Assume.assumeTrue("perto da meia-noite o 'hoje' do teste e o do app podem divergir", minutesToMidnight > 20)
-        runBlocking {
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael", active = true))
-            db.dao().saveProfessional(ProfessionalEntity("p2", "Bruno", active = false))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 15, 3_500L))
-            db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", now.toLocalDate().dayOfWeek.value, 0, 1440))
+        val day = java.time.LocalDate.of(2031, 2, 12)
+        val now = day.atTime(11, 0).atZone(zone)
+        val fakeNow = now.toInstant().toEpochMilli()
+        val prevAgenda = agendaNowEpochMs
+        agendaNowEpochMs = { fakeNow }
+        try {
+            runBlocking {
+                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael", active = true))
+                db.dao().saveProfessional(ProfessionalEntity("p2", "Bruno", active = false))
+                db.dao().saveService(ServiceEntity("s1", "Corte", 15, 3_500L))
+                db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", day.dayOfWeek.value, 0, 1440))
+            }
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
+            activity.shows("Livre até")
+            activity.doesNotShow("Nenhum agendamento neste dia.")
+        } finally {
+            agendaNowEpochMs = prevAgenda
         }
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-        activity.shows("Livre até")
-        activity.doesNotShow("Nenhum agendamento neste dia.")
     }
 
     @Config(sdk = [34], qualifiers = "w360dp-h800dp")
     @Test fun `agenda under Todos hides free gaps with two active barbers and shows empty day message when no free gap exists`() {
         val zone = java.time.ZoneId.of("America/Sao_Paulo")
-        val now = java.time.ZonedDateTime.now(zone)
-        val minutesToMidnight = java.time.Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay(zone)).toMinutes()
-        org.junit.Assume.assumeTrue("perto da meia-noite o 'hoje' do teste e o do app podem divergir", minutesToMidnight > 20)
-        val dow = now.toLocalDate().dayOfWeek.value
-        runBlocking {
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael", active = true))
-            db.dao().saveProfessional(ProfessionalEntity("p2", "Bruno", active = true))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 15, 3_500L))
-            db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", dow, 0, 1440))
-            db.dao().saveWorkingHours(WorkingHoursEntity("w2", "p2", dow, 0, 1440))
-        }
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-        activity.shows("Todos", "Rafael", "Bruno", "Nenhum agendamento neste dia.")
-        Thread.sleep(300); settle()
-        assertTrue(
-            "em Todos com 2 barbeiros ativos não deve mostrar blocos de livre; tem: ${texts(activity)}",
-            texts(activity).none { it.contains("Livre até") },
-        )
+        val day = java.time.LocalDate.of(2031, 2, 12)
+        val now = day.atTime(11, 0).atZone(zone)
+        val fakeNow = now.toInstant().toEpochMilli()
+        val dow = day.dayOfWeek.value
+        val prevAgenda = agendaNowEpochMs
+        agendaNowEpochMs = { fakeNow }
+        try {
+            runBlocking {
+                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael", active = true))
+                db.dao().saveProfessional(ProfessionalEntity("p2", "Bruno", active = true))
+                db.dao().saveService(ServiceEntity("s1", "Corte", 15, 3_500L))
+                db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", dow, 0, 1440))
+                db.dao().saveWorkingHours(WorkingHoursEntity("w2", "p2", dow, 0, 1440))
+            }
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
+            activity.shows("Todos", "Rafael", "Bruno", "Nenhum agendamento neste dia.")
+            Thread.sleep(300); settle()
+            assertTrue(
+                "em Todos com 2 barbeiros ativos não deve mostrar blocos de livre; tem: ${texts(activity)}",
+                texts(activity).none { it.contains("Livre até") },
+            )
 
-        activity.click("Rafael")
-        activity.shows("Livre até")
-        activity.doesNotShow("Nenhum agendamento neste dia.")
+            activity.click("Rafael")
+            activity.shows("Livre até")
+            activity.doesNotShow("Nenhum agendamento neste dia.")
 
-        // Abrir Novo agendamento pelo livre e fechar no X: a Agenda volta com "Rafael" ainda escolhido.
-        activity.click("+ Agendar")
-        activity.shows("Confirmar agendamento")
-        val closeButton = roots(activity).flatMap { it.walk().toList() }.first { node ->
-            node.config.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick) &&
-                node.walk().any { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("Fechar") }
+            // Abrir Novo agendamento pelo livre e fechar no X: a Agenda volta com "Rafael" ainda escolhido.
+            activity.click("+ Agendar")
+            activity.shows("Confirmar agendamento")
+            val closeButton = roots(activity).flatMap { it.walk().toList() }.first { node ->
+                node.config.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick) &&
+                    node.walk().any { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("Fechar") }
+            }
+            closeButton.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action!!.invoke()
+            settle()
+            activity.shows("Livre até")
+            activity.doesNotShow("Nenhum agendamento neste dia.")
+        } finally {
+            agendaNowEpochMs = prevAgenda
         }
-        closeButton.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action!!.invoke()
-        settle()
-        activity.shows("Livre até")
-        activity.doesNotShow("Nenhum agendamento neste dia.")
     }
 
     @Test fun `activation screen title does not claim the device is activated`() {

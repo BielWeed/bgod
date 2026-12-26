@@ -111,6 +111,14 @@ class TrocarClienteScreenTest : ShellHarness() {
         return active.get()
     }
 
+    private fun ShellTestActivity.isButtonDisabled(label: String): Boolean {
+        val node = roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
+            node.config.contains(SemanticsActions.OnClick) &&
+                node.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label } }
+        } ?: return false
+        return node.config.contains(SemanticsProperties.Disabled)
+    }
+
     private fun awaitCondition(condition: () -> Boolean): Boolean {
         var tries = 0
         while (!condition() && tries++ < 40) {
@@ -121,106 +129,127 @@ class TrocarClienteScreenTest : ShellHarness() {
     }
 
     @Test fun `tapping Trocar cliente, picking another client and confirming moves the appointment in the database`() {
-        val today = LocalDate.now(zone)
+        val today = LocalDate.of(2031, 2, 12)
+        val fakeNow = LocalDateTime.of(today, LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli()
         val start = today.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
         val end = start + 1_800_000L
         val expectedDayMonth = today.format(dayMonthFormatter)
-        runBlocking {
-            db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
-            db.dao().saveClient(ClientEntity("c2", "João", "11900000002"))
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
-            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, end, "CONFIRMED"))
+        val prevAgenda = agendaNowEpochMs
+        agendaNowEpochMs = { fakeNow }
+        try {
+            runBlocking {
+                db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
+                db.dao().saveClient(ClientEntity("c2", "João", "11900000002"))
+                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+                db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
+                db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, end, "CONFIRMED"))
+            }
+
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
+            activity.shows("Maria")
+            activity.click("Maria")
+            activity.shows("Confirmado", "Remarcar horário", "Trocar cliente", "Cancelar agendamento")
+
+            activity.click("Trocar cliente")
+            activity.shows("ESCOLHA O CLIENTE", "Maria", "(11) 90000-0001", "atual", "João", "(11) 90000-0002")
+            activity.doesNotShow("Buscar por nome")
+            assertTrue("o cliente atual precisa aparecer desabilitado", activity.isDisabled("atual"))
+            assertTrue("a linha de Maria (atual) precisa estar desabilitada", activity.isDisabled("Maria"))
+            assertFalse("outro cliente precisa estar habilitado", activity.isDisabled("João"))
+
+            activity.click("João")
+            activity.shows(
+                "Passar o horário de $expectedDayMonth às 12:00 de Maria para João?",
+                "Cancelar",
+                "Passar horário",
+            )
+
+            activity.click("Passar horário")
+            activity.shows("Horário passado para João.", "João")
+            val updated = awaitDb({ db.dao().appointment("a1") }, { it?.clientId == "c2" })
+            assertEquals("c2", updated?.clientId)
+            assertEquals(start, updated?.startsAtEpochMs)
+            assertEquals(end, updated?.endsAtEpochMs)
+            assertEquals("p1", updated?.professionalId)
+            assertEquals("s1", updated?.serviceId)
+            assertEquals("CONFIRMED", updated?.status)
+            settle()
+            activity.doesNotShow("Passar horário", "Cancelar agendamento")
+        } finally {
+            agendaNowEpochMs = prevAgenda
         }
-
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-        activity.shows("Maria")
-        activity.click("Maria")
-        activity.shows("Confirmado", "Remarcar horário", "Trocar cliente", "Cancelar agendamento")
-
-        activity.click("Trocar cliente")
-        activity.shows("ESCOLHA O CLIENTE", "Maria", "(11) 90000-0001", "atual", "João", "(11) 90000-0002")
-        activity.doesNotShow("Buscar por nome")
-        assertTrue("o cliente atual precisa aparecer desabilitado", activity.isDisabled("atual"))
-        assertTrue("a linha de Maria (atual) precisa estar desabilitada", activity.isDisabled("Maria"))
-        assertFalse("outro cliente precisa estar habilitado", activity.isDisabled("João"))
-
-        activity.click("João")
-        activity.shows(
-            "Passar o horário de $expectedDayMonth às 12:00 de Maria para João?",
-            "Cancelar",
-            "Passar horário",
-        )
-
-        activity.click("Passar horário")
-        activity.shows("Horário passado para João.", "João")
-        val updated = awaitDb({ db.dao().appointment("a1") }, { it?.clientId == "c2" })
-        assertEquals("c2", updated?.clientId)
-        assertEquals(start, updated?.startsAtEpochMs)
-        assertEquals(end, updated?.endsAtEpochMs)
-        assertEquals("p1", updated?.professionalId)
-        assertEquals("s1", updated?.serviceId)
-        assertEquals("CONFIRMED", updated?.status)
-        settle()
-        activity.doesNotShow("Passar horário", "Cancelar agendamento")
     }
 
     @Test fun `tapping Cancelar in the confirmation dialog keeps the original client unchanged`() {
-        val today = LocalDate.now(zone)
+        val today = LocalDate.of(2031, 2, 12)
+        val fakeNow = LocalDateTime.of(today, LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli()
         val start = today.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
         val end = start + 1_800_000L
         val expectedDayMonth = today.format(dayMonthFormatter)
-        runBlocking {
-            db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
-            db.dao().saveClient(ClientEntity("c2", "João", "11900000002"))
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
-            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, end, "CONFIRMED"))
+        val prevAgenda = agendaNowEpochMs
+        agendaNowEpochMs = { fakeNow }
+        try {
+            runBlocking {
+                db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
+                db.dao().saveClient(ClientEntity("c2", "João", "11900000002"))
+                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+                db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
+                db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, end, "CONFIRMED"))
+            }
+
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
+            activity.shows("Maria")
+            activity.click("Maria")
+            activity.click("Trocar cliente")
+            activity.click("João")
+            activity.shows(
+                "Passar o horário de $expectedDayMonth às 12:00 de Maria para João?",
+                "Cancelar",
+                "Passar horário",
+            )
+
+            activity.click("Cancelar")
+            settle()
+            activity.doesNotShow("Passar horário")
+            activity.shows("Trocar cliente", "atual")
+            Thread.sleep(200)
+            settle()
+            val persisted = runBlocking { db.dao().appointment("a1") }
+            assertEquals("c1", persisted?.clientId)
+        } finally {
+            agendaNowEpochMs = prevAgenda
         }
-
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-        activity.shows("Maria")
-        activity.click("Maria")
-        activity.click("Trocar cliente")
-        activity.click("João")
-        activity.shows(
-            "Passar o horário de $expectedDayMonth às 12:00 de Maria para João?",
-            "Cancelar",
-            "Passar horário",
-        )
-
-        activity.click("Cancelar")
-        settle()
-        activity.doesNotShow("Passar horário")
-        activity.shows("Trocar cliente", "atual")
-        Thread.sleep(200)
-        settle()
-        val persisted = runBlocking { db.dao().appointment("a1") }
-        assertEquals("c1", persisted?.clientId)
     }
 
     @Test fun `search box appears when there are more than 8 registered clients`() {
-        val today = LocalDate.now(zone)
+        val today = LocalDate.of(2031, 2, 12)
+        val fakeNow = LocalDateTime.of(today, LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli()
         val start = today.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
-        runBlocking {
-            db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
-            for (index in 2..9) {
-                db.dao().saveClient(ClientEntity("c$index", "Cliente $index", ""))
+        val prevAgenda = agendaNowEpochMs
+        agendaNowEpochMs = { fakeNow }
+        try {
+            runBlocking {
+                db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
+                for (index in 2..9) {
+                    db.dao().saveClient(ClientEntity("c$index", "Cliente $index", ""))
+                }
+                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+                db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
+                db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
             }
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
-            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
-        }
 
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-        activity.shows("Maria")
-        activity.click("Maria")
-        activity.click("Trocar cliente")
-        activity.shows("Buscar por nome", "Maria", "atual")
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
+            activity.shows("Maria")
+            activity.click("Maria")
+            activity.click("Trocar cliente")
+            activity.shows("Buscar por nome", "Maria", "atual")
+        } finally {
+            agendaNowEpochMs = prevAgenda
+        }
     }
 
     @Test fun `Remarcar rejects confirming a slot that became past and preserves original appointment`() {
-        val today = LocalDate.now(zone)
+        val today = LocalDate.of(2031, 2, 12)
         val originalStart = today.atTime(17, 0).atZone(zone).toInstant().toEpochMilli()
         val originalEnd = originalStart + 1_800_000L
         var fakeNow = today.atTime(13, 59, 20).atZone(zone).toInstant().toEpochMilli()
@@ -258,7 +287,7 @@ class TrocarClienteScreenTest : ShellHarness() {
     }
 
     @Test fun `Remarcar refreshes clock on resume and removes elapsed slots`() {
-        val today = LocalDate.now(zone)
+        val today = LocalDate.of(2031, 2, 12)
         val originalStart = today.atTime(17, 0).atZone(zone).toInstant().toEpochMilli()
         var fakeNow = today.atTime(9, 0, 0).atZone(zone).toInstant().toEpochMilli()
         agendaNowEpochMs = { fakeNow }
@@ -1101,7 +1130,10 @@ class TrocarClienteScreenTest : ShellHarness() {
             try {
                 assertTrue(holdingReschedule.await(10, TimeUnit.SECONDS))
                 activity.click("Confirmar novo horário")
-                Thread.sleep(100)
+                assertTrue(
+                    "esperava a remarcação entrar em andamento (botão desabilitado)",
+                    awaitCondition { activity.isButtonDisabled("Confirmar novo horário") },
+                )
                 afterReschedule = recreateActivity()
             } finally {
                 holdReschedule.countDown()
@@ -1132,7 +1164,13 @@ class TrocarClienteScreenTest : ShellHarness() {
             try {
                 assertTrue(holdingChange.await(10, TimeUnit.SECONDS))
                 afterReschedule.click("Passar horário")
-                Thread.sleep(100)
+                assertTrue(
+                    "esperava a troca de cliente entrar em andamento (linha desabilitada)",
+                    awaitCondition {
+                        texts(afterReschedule).none { it == "Passar horário" } &&
+                            afterReschedule.isButtonDisabled("Bruno")
+                    },
+                )
                 afterChangeClient = recreateActivity()
             } finally {
                 holdChange.countDown()
@@ -1161,7 +1199,13 @@ class TrocarClienteScreenTest : ShellHarness() {
             try {
                 assertTrue(holdingCancel.await(10, TimeUnit.SECONDS))
                 afterChangeClient.click("Confirmar cancelamento")
-                Thread.sleep(100)
+                assertTrue(
+                    "esperava o cancelamento entrar em andamento (botão desabilitado)",
+                    awaitCondition {
+                        texts(afterChangeClient).none { it == "Confirmar cancelamento" } &&
+                            afterChangeClient.isButtonDisabled("Cancelar agendamento")
+                    },
+                )
                 afterCancel = recreateActivity()
             } finally {
                 holdCancel.countDown()

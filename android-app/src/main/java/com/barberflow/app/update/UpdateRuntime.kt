@@ -1349,6 +1349,18 @@ object UpdateRuntime {
     /** Costura de teste: segura a trava da tela, como a retirada de uma oferta em andamento. */
     internal fun <T> withScopeLockForTest(block: () -> T): T = synchronized(scopeLock) { block() }
 
+    /** Costura de teste: aguarda todos os jobs em andamento em [workScope] terminarem. */
+    internal suspend fun awaitIdleForTest() {
+        while (true) {
+            val pending = synchronized(scopeLock) {
+                listOfNotNull(activeJob, startupJob).filter { !it.isCompleted } +
+                    workScope.coroutineContext[Job]?.children?.filter { !it.isCompleted }.orEmpty()
+            }.distinct()
+            if (pending.isEmpty()) return
+            pending.forEach { it.join() }
+        }
+    }
+
     internal fun resetForTest() {
         synchronized(scopeLock) {
             activeJob?.cancel()
