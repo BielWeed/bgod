@@ -65,7 +65,7 @@ private const val SERVICE_WORDS = "corte(?![ -]real\\b)|cortar|barba|cabelo|sobr
  * inteira: "João Barba", "Maria Beleza" e "Corte Real" são nomes. "Terça", "Quinta" e "Domingo" sozinhos também podem ser.
  */
 private val NOT_A_NAME_START = Regex(
-    "^(?:(?:(?:so|um|fazer) )?(?:[ao] )?(?:$SERVICE_WORDS)|eu|ja|cliente|horarios|" +
+    "^(?:(?:(?:so|um|fazer) )*(?:[ao] )?(?:$SERVICE_WORDS)|eu|ja|cliente|horarios|" +
         "tem|vagas?|pode|da (?:pra|para)|hoje|amanha|agora|sabado|(?:segunda|terca|quarta|quinta|sexta)[ -]feira|" +
         "(?:na|no) (?:segunda|terca|quarta|quinta|sexta|sabado|domingo)|(?:pra|pro|para) \\S+|(?:de|a|pela) (?:manha|tarde|noite)|mais tarde|" +
         "quanto|qual|quando|onde|que|como|aceita|preco|valor|endereco|" +

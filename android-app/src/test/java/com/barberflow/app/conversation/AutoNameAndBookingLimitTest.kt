@@ -297,7 +297,7 @@ class AutoNameAndBookingLimitTest {
     @Test fun `parseClientName rejects what the customer wants instead of a name`() {
         listOf(
             "Corte", "Corte e barba", "corte social", "Barba", "Cabelo e barba", "Sobrancelha", "Degradê", "Pezinho", "Cortar o cabelo",
-            "Fazer a barba", "Só corte", "Só a barba", "Um corte", "Horários disponíveis", "Eu quero cortar", "Pra cortar", "Tem horário hoje", "Tem vaga", "Vaga pra hoje",
+            "Fazer a barba", "Só corte", "Só a barba", "Só um corte", "Fazer um corte", "Um corte", "Horários disponíveis", "Eu quero cortar", "Pra cortar", "Tem horário hoje", "Tem vaga", "Vaga pra hoje",
             "Pode ser hoje", "Dá pra marcar", "Hoje", "Hoje à tarde", "Amanhã", "Amanhã de manhã", "Agora", "Sábado", "Sábado de manhã",
             "Terça-feira", "sexta feira", "Na terça", "No domingo", "Pra hoje", "De manhã", "À tarde", "Mais tarde", "Quanto custa",
             "Quanto é o corte", "Qual o valor", "Onde fica", "Que horas abre", "Aceita pix", "Sou cliente", "Eu já sou cliente", "Já corto aí",
