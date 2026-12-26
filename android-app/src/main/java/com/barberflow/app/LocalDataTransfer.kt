@@ -24,6 +24,7 @@ import com.barberflow.app.contatos.ehConversaDevolvidaReconhecivel
 import com.barberflow.app.contatos.isContactPreBlock
 import com.barberflow.app.data.*
 import com.barberflow.app.messaging.FUTURE_GENERATION_TOLERANCE_MS
+import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.OperationalMessageProcessor
 import com.barberflow.app.messaging.PAUSE_AUTO_RESUME_MS
 import com.barberflow.app.messaging.RobotWatchState
@@ -525,6 +526,13 @@ class LocalDataTransfer(
                 throw BackupValidationException(BackupValidationError.OUT_OF_MEMORY, cause = oom)
             }
             if (targetContext != null) {
+                val phaseSaved = try {
+                    MessagingSettings(targetContext).markMaintenanceCommitted()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    false
+                }
                 val encaixeSaved = try {
                     val restoredPermitirEncaixe = validated.permitirEncaixe
                     if (restoredPermitirEncaixe != null) {
@@ -548,7 +556,7 @@ class LocalDataTransfer(
                 } catch (_: Throwable) {
                     false
                 }
-                if (encaixeSaved && cutoffSaved) {
+                if (phaseSaved && encaixeSaved && cutoffSaved) {
                     RestoreCompletion.COMPLETE
                 } else {
                     RestoreCompletion.PREFERENCES_CLEANUP_PENDING
@@ -1803,6 +1811,17 @@ class LocalDataTransfer(
                     writable.execSQL("DELETE FROM $name")
                 }
             }
+            val phaseSaved = if (alvo != null) {
+                try {
+                    MessagingSettings(alvo).markMaintenanceCommitted()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    false
+                }
+            } else {
+                true
+            }
             // Rebuild the file and then fold the write-ahead log into it, so deleted client data does not
             // linger in old pages. The rows are already gone at this point: a failure here (database busy)
             // must not surface as "your data was preserved", so it is best effort.
@@ -1831,7 +1850,7 @@ class LocalDataTransfer(
                 } catch (_: Throwable) {
                     false
                 }
-                if (encaixeLimpo && cutoffGravado) {
+                if (phaseSaved && encaixeLimpo && cutoffGravado) {
                     RestoreCompletion.COMPLETE
                 } else {
                     RestoreCompletion.PREFERENCES_CLEANUP_PENDING

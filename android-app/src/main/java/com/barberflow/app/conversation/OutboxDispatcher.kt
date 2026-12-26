@@ -1,6 +1,7 @@
 package com.barberflow.app.conversation
 
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.BarberDao
 import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.messaging.MAX_OUTBOUND_BODY_LENGTH
@@ -96,22 +97,27 @@ class OutboxDispatcher(
             } ?: return null
             val message = claim.message
             val claimedPartners = claim.partners
-            suspend fun forGroup(action: suspend (String) -> Unit) {
-                action(id)
-                for (partner in claimedPartners) action(partner.id)
+            suspend fun forGroup(action: suspend (BarberDao, String) -> Unit) {
+                withContext(NonCancellable) {
+                    db.withTransaction {
+                        val dao = db.dao()
+                        action(dao, id)
+                        for (partner in claimedPartners) action(dao, partner.id)
+                    }
+                }
             }
             // Consent/license may have changed while the durable claim was being committed.
             if (DataMaintenanceLock.isMaintenanceActive) {
-                forGroup { db.dao().unclaimOutbox(it) }
+                forGroup { dao, outboxId -> dao.unclaimOutbox(outboxId) }
                 return null
             }
             val conversation = db.dao().conversation(message.conversationId)
             if (pauseGate(message.conversationId) || conversation?.paused == true || humanBlocks(message.deduplicationKey, conversation?.step)) {
-                forGroup { db.dao().finishOutbox(it, "CANCELLED") }
+                forGroup { dao, outboxId -> dao.finishOutbox(outboxId, "CANCELLED") }
                 return null
             }
             if (deferGate(message.conversationId) || DataMaintenanceLock.isMaintenanceActive) {
-                forGroup { db.dao().unclaimOutbox(it) }
+                forGroup { dao, outboxId -> dao.unclaimOutbox(outboxId) }
                 return null
             }
             if (db.dao().outboxMessage(id)?.state != "UNCERTAIN") {

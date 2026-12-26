@@ -596,4 +596,64 @@ class RobotAlertTriggersTest {
             controller.destroy()
         }
     }
+
+    @Test fun `late onListenerConnected after onDestroy does not re-register activeInstance or listenerConnected`() {
+        val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        val service = controller.get()
+        var trayReads = 0
+        service.activeNotificationsProvider = { trayReads++; emptyArray() }
+        controller.destroy()
+
+        service.onListenerConnected()
+
+        assertNull("onListenerConnected atrasado não pode registrar activeInstance", WhatsAppNotificationService.activeInstance)
+        assertFalse("onListenerConnected atrasado não pode marcar ouvinte conectado", settings().listenerConnected)
+        assertFalse("onListenerConnected atrasado não pode marcar ouvinte ao vivo", WhatsAppNotificationService.isLiveListenerConnected())
+        assertEquals("onListenerConnected atrasado não pode ler a bandeja", 0, trayReads)
+    }
+
+    @Test fun `late onListenerDisconnected after onDestroy does not write diagnostic rebind or raise permission alert`() {
+        Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners", "")
+        val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        val service = controller.get()
+        var rebinds = 0
+        service.rebindRequester = { rebinds++ }
+        service.listenerAccessReader = { false }
+        controller.destroy()
+
+        service.onListenerDisconnected()
+
+        assertNull("onListenerDisconnected atrasado não pode levantar alerta PERMISSAO", posted())
+        assertEquals("onListenerDisconnected atrasado não pode pedir rebind", 0, rebinds)
+        assertFalse(
+            "onListenerDisconnected atrasado não pode gravar diagnóstico de desconexão",
+            settings().lastDiagnostic == LISTENER_DISCONNECTED_DIAGNOSTIC,
+        )
+    }
+
+    @Test(timeout = 30_000) fun `queue unavailable during hourly pause becomes safety stop and replaces silent alert`() {
+        // Relógio real: o serviço lê a pausa da hora pelo relógio do sistema.
+        val real = MessagingSettings(context)
+        real.pauseForGlobalHourlyLimit()
+        RobotAlerts(context).drain(real)
+        assertEquals(RobotAlerts.CHANNEL_PAUSA, requireNotNull(posted()).channelId)
+
+        val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        try {
+            val service = controller.get()
+            service.profileSerialProvider = { 7L }
+            service.closeOperationalDispatcherForTest()
+            service.onNotificationPosted(sbn(5, "oi", System.currentTimeMillis()))
+
+            assertTrue(real.paused)
+            assertFalse("pausa da hora deve virar parada de segurança", real.pausedOnlyForHourlyLimit())
+            assertTrue("a parada fica marcada: o vigia refaz o aviso que se perder", real.stoppedForSafety())
+            assertEquals("Pausado: fila operacional indisponível.", real.lastDiagnostic)
+            val replaced = requireNotNull(posted())
+            assertEquals(RobotAlerts.CHANNEL_PARADO, replaced.channelId)
+            assertEquals(RobotAlerts.TEXT_FALHAS, replaced.bigText())
+        } finally {
+            controller.destroy()
+        }
+    }
 }

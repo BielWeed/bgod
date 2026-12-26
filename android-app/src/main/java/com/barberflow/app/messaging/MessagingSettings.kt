@@ -1,6 +1,7 @@
 package com.barberflow.app.messaging
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.OutboxEntity
 import kotlinx.coroutines.CancellationException
@@ -44,7 +45,7 @@ class MessagingSettings(
         set(value) = writePaused(value, safetyStop = false)
 
     /** [safetyStop]: grava junto com a pausa a marca de que foi o robô que parou, e não a dona (ver [stoppedForSafety]). */
-    private fun writePaused(value: Boolean, safetyStop: Boolean) {
+    private fun writePaused(value: Boolean, safetyStop: Boolean, failureSnapshot: MaintenanceSnapshot? = null) {
         synchronized(operationalLock) {
             val wasPaused = preferences.getBoolean("paused", true)
             val editor = preferences.edit()
@@ -54,10 +55,14 @@ class MessagingSettings(
                 .remove(KEY_HOURLY_LIMIT_RESUME_AT)
                 // O setter puro nunca GRAVA sinal de aviso; so descarta o que ficou velho (quem pausou ou religou decidiu).
                 .remove(KEY_ALERT_SIGNAL)
-                // Quem pausa ou religa (a dona, uma parada de seguranca) assume o estado: a pausa da manutencao deixa de valer.
-                .remove(KEY_MAINTENANCE_PAUSE)
-            // Religar e um recomeco: sem zerar, a 1a falha depois de religar ja pausava de novo (3 + 1 -> 3).
-            if (!value) editor.remove(KEY_FAILURE_PAUSED).putInt("op_failures", 0)
+            // Quem pausa ou religa (a dona, uma parada de seguranca) assume o estado: a pausa da manutencao deixa de valer.
+            clearMaintenanceKeys(editor)
+            // Religar e um recomeco; pausar a mao tambem encerra eventual parada por falhas anterior.
+            if (!value || !safetyStop) editor.remove(KEY_FAILURE_PAUSED).putInt("op_failures", 0)
+            if (failureSnapshot != null && value && safetyStop) {
+                if (failureSnapshot.failurePaused) editor.putBoolean(KEY_FAILURE_PAUSED, true)
+                if (failureSnapshot.failures > 0) editor.putInt("op_failures", failureSnapshot.failures)
+            }
             // Transição pausado -> ligado: grava sinal de vida (se já houve algum) para que uma reconexão posterior
             // nunca abra janela de cegueira cobrindo o período em que o robô estava pausado. A janela de uma queda
             // ANTERIOR à pausa também some: se ficasse, a próxima reconexão (dentro de 60 min dela) a juntaria com a nova e
@@ -87,9 +92,9 @@ class MessagingSettings(
                 if (operationalEnabled) {
                     editor.putBoolean("paused", true)
                         .remove(KEY_SAFETY_STOPPED)
-                        .remove(KEY_MAINTENANCE_PAUSE)
                         .putBoolean(KEY_HOURLY_LIMIT_PAUSED, false)
                         .remove(KEY_HOURLY_LIMIT_RESUME_AT)
+                    clearMaintenanceKeys(editor)
                 }
                 editor.putBoolean("operational", false)
             }
@@ -102,10 +107,12 @@ class MessagingSettings(
                 .putBoolean("operational", value)
                 .putBoolean("paused", true)
                 .remove(KEY_SAFETY_STOPPED)
-                .remove(KEY_MAINTENANCE_PAUSE)
+                .remove(KEY_FAILURE_PAUSED)
+                .putInt("op_failures", 0)
                 .putBoolean(KEY_HOURLY_LIMIT_PAUSED, false)
                 .remove(KEY_HOURLY_LIMIT_RESUME_AT)
                 .remove(KEY_ALERT_SIGNAL)
+            clearMaintenanceKeys(editor)
             if (value) editor.putBoolean("test_replies", false)
             check(editor.commit())
         }
@@ -143,7 +150,11 @@ class MessagingSettings(
         when {
             raw == SIGNAL_CLEAR -> AlertSignal.Clear
             raw == SIGNAL_FAILURES ->
-                if (paused && isPausedForFailures()) AlertSignal.Failures else null
+                if (paused && (isPausedForFailures() || preferences.getBoolean(KEY_SAFETY_STOPPED, false))) {
+                    AlertSignal.Failures
+                } else {
+                    null
+                }
             raw.startsWith(SIGNAL_HOURLY_PREFIX) -> {
                 val resumeAt = raw.removePrefix(SIGNAL_HOURLY_PREFIX).toLongOrNull() ?: return@synchronized null
                 val stillThatPause = paused && preferences.getBoolean(KEY_HOURLY_LIMIT_PAUSED, false) &&
@@ -249,7 +260,10 @@ class MessagingSettings(
     internal fun recordResult(result: SendResult) {
         val failures = if (result == SendResult.Sent) 0 else preferences.getInt("failures", 0) + 1
         val editor = preferences.edit().putInt("failures", failures)
-        if (failures >= 3) editor.putBoolean("paused", true).remove(KEY_MAINTENANCE_PAUSE)
+        if (failures >= 3) {
+            editor.putBoolean("paused", true)
+            clearMaintenanceKeys(editor)
+        }
         check(editor.commit())
         diagnostic(when {
             failures >= 3 -> "Pausado após três falhas; confira permissões e notificações."
@@ -291,17 +305,15 @@ class MessagingSettings(
                 if (isPausedByOtherReason()) return@synchronized OperationalQuotaResult.GLOBAL_HOURLY_LIMIT
                 val currentTime = this.now()
                 val resumeAt = computeHourlyLimitResumeAt(clockNow = currentTime, claimNow = now)
-                check(
-                    preferences.edit()
-                        .putBoolean("paused", true)
-                        .remove(KEY_MAINTENANCE_PAUSE)
-                        .putBoolean(KEY_HOURLY_LIMIT_PAUSED, true)
-                        .putLong(KEY_HOURLY_LIMIT_RESUME_AT, resumeAt)
-                        .putString("diagnostic", HOURLY_LIMIT_DIAGNOSTIC)
-                        .putLong("diagnostic_at", currentTime)
-                        .putString(KEY_ALERT_SIGNAL, "$SIGNAL_HOURLY_PREFIX$resumeAt")
-                        .commit(),
-                )
+                val hourlyEditor = preferences.edit()
+                    .putBoolean("paused", true)
+                    .putBoolean(KEY_HOURLY_LIMIT_PAUSED, true)
+                    .putLong(KEY_HOURLY_LIMIT_RESUME_AT, resumeAt)
+                    .putString("diagnostic", HOURLY_LIMIT_DIAGNOSTIC)
+                    .putLong("diagnostic_at", currentTime)
+                    .putString(KEY_ALERT_SIGNAL, "$SIGNAL_HOURLY_PREFIX$resumeAt")
+                clearMaintenanceKeys(hourlyEditor)
+                check(hourlyEditor.commit())
                 return@synchronized OperationalQuotaResult.GLOBAL_HOURLY_LIMIT
             }
             OperationalQuotaResult.CONVERSATION_MINUTE_LIMIT,
@@ -376,9 +388,26 @@ class MessagingSettings(
      * Lê e grava na mesma trava, para não haver janela entre uma coisa e outra.
      */
     internal fun pauseForSafety(): Boolean = synchronized(operationalLock) {
+        if (isMaintenancePauseActive()) {
+            if (preferences.getString(KEY_MAINTENANCE_PHASE, null) == MAINTENANCE_PHASE_AFTER_COMMIT) {
+                return@synchronized false
+            }
+            val snapshot = readMaintenanceSnapshot()
+            if (snapshot != null) {
+                val wasRunning = snapshot.wasRunningOrHourly
+                val wasSafetyStopped = snapshot.wasSafetyStopped
+                val restoreFailures = snapshot.takeIf { wasSafetyStopped && (it.wasFailurePaused || it.failures >= 3) }
+                writePaused(true, safetyStop = wasRunning || wasSafetyStopped, failureSnapshot = restoreFailures)
+                return@synchronized wasRunning
+            }
+            val operational = preferences.getBoolean("operational", false)
+            writePaused(true, safetyStop = operational)
+            return@synchronized operational
+        }
         val wasRunning = !paused || isPausedForGlobalHourlyLimit()
+        val wasSafetyStopped = isPausedForFailures() || preferences.getBoolean(KEY_SAFETY_STOPPED, false)
         // Pausa que a dona já tinha feito continua sendo dela: sem marca, o vigia não avisa.
-        writePaused(true, safetyStop = wasRunning || preferences.getBoolean(KEY_SAFETY_STOPPED, false))
+        writePaused(true, safetyStop = wasRunning || wasSafetyStopped)
         wasRunning
     }
 
@@ -399,14 +428,26 @@ class MessagingSettings(
             failurePaused = preferences.getBoolean(KEY_FAILURE_PAUSED, false),
             failures = preferences.getInt("op_failures", 0),
             safetyStopped = preferences.getBoolean(KEY_SAFETY_STOPPED, false),
+            wasHourlyLimit = isPausedForGlobalHourlyLimit(),
+            wasFailurePaused = isPausedForFailures(),
         )
         try {
-            paused = true
-            // Depois do setter (que apaga a marca): a pausa agora e a da manutencao e so ela pode ser desfeita.
-            check(preferences.edit().putBoolean(KEY_MAINTENANCE_PAUSE, true).commit())
+            // Um unico commit atomico (sem encadear, para decorators de Editor nos testes interceptarem todas as chamadas):
+            // falha aqui nunca deixa `paused = true` sem a marca nem limpa `op_failures`.
+            val editor = preferences.edit()
+            editor.putBoolean("paused", true)
+            editor.putBoolean(KEY_SAFETY_STOPPED, false)
+            editor.putBoolean(KEY_HOURLY_LIMIT_PAUSED, false)
+            editor.remove(KEY_HOURLY_LIMIT_RESUME_AT)
+            editor.remove(KEY_ALERT_SIGNAL)
+            editor.remove(KEY_FAILURE_PAUSED)
+            editor.putInt("op_failures", 0)
+            editor.putBoolean(KEY_MAINTENANCE_PAUSE, true)
+            editor.putString(KEY_MAINTENANCE_SNAPSHOT, before.toJson())
+            editor.putString(KEY_MAINTENANCE_PHASE, MAINTENANCE_PHASE_BEFORE_COMMIT)
+            check(editor.commit())
         } catch (failure: Throwable) {
-            // A pausa falhou no MEIO (o robo ja pode estar pausado, sem a marca): ninguem recebe o "desfazer", entao devolve aqui,
-            // sem depender da marca. Estamos dentro da trava de manutencao, ninguem mais mexe nestas chaves.
+            // Se algum armazenamento nao-atomico tiver gravado parte antes de lancar, devolve o estado anterior.
             try {
                 applyMaintenanceSnapshot(before)
             } catch (undoFailure: Throwable) {
@@ -417,6 +458,46 @@ class MessagingSettings(
         return@synchronized { synchronized(operationalLock) { restoreAfterFailedMaintenance(before) } }
     }
 
+    internal enum class StaleMaintenanceOutcome { NONE, AFTER_COMMIT_PENDING_CLEAR, RECONCILED_TO_SAFETY_STOP }
+
+    internal fun hasPendingMaintenancePause(): Boolean = preferences.getBoolean(KEY_MAINTENANCE_PAUSE, false)
+
+    internal fun markMaintenanceCommitted(): Boolean = synchronized(operationalLock) {
+        if (!preferences.getBoolean(KEY_MAINTENANCE_PAUSE, false)) return@synchronized true
+        preferences.edit().putString(KEY_MAINTENANCE_PHASE, MAINTENANCE_PHASE_AFTER_COMMIT).commit()
+    }
+
+    /**
+     * Reconcilia uma marca de manutenção que sobrou presa depois de morte de processo (chamada apenas com
+     * `DataMaintenanceLock` livre). Nunca religa o robô sozinho sobre um banco que pode já ter sido alterado.
+     */
+    internal fun reconcileStaleMaintenancePauseIfIdle(): StaleMaintenanceOutcome = synchronized(operationalLock) {
+        if (!preferences.getBoolean(KEY_MAINTENANCE_PAUSE, false)) {
+            return@synchronized StaleMaintenanceOutcome.NONE
+        }
+        val phase = preferences.getString(KEY_MAINTENANCE_PHASE, null)
+        if (phase == MAINTENANCE_PHASE_AFTER_COMMIT) {
+            return@synchronized StaleMaintenanceOutcome.AFTER_COMMIT_PENDING_CLEAR
+        }
+        val snapshot = readMaintenanceSnapshot()
+        val operational = preferences.getBoolean("operational", false)
+        val editor = preferences.edit()
+            .putBoolean("paused", true)
+            .putBoolean(KEY_SAFETY_STOPPED, operational)
+            .putBoolean(KEY_HOURLY_LIMIT_PAUSED, false)
+            .remove(KEY_HOURLY_LIMIT_RESUME_AT)
+        clearMaintenanceKeys(editor)
+        if (operational) {
+            if (snapshot?.wasFailurePaused == true) {
+                editor.putBoolean(KEY_FAILURE_PAUSED, true)
+                    .putInt("op_failures", snapshot.failures.coerceAtLeast(3))
+            }
+            editor.putString(KEY_ALERT_SIGNAL, SIGNAL_FAILURES)
+        }
+        check(editor.commit())
+        StaleMaintenanceOutcome.RECONCILED_TO_SAFETY_STOP
+    }
+
     private class MaintenanceSnapshot(
         val paused: Boolean,
         val hourlyPaused: Boolean?,
@@ -425,23 +506,87 @@ class MessagingSettings(
         val failurePaused: Boolean,
         val failures: Int,
         val safetyStopped: Boolean,
-    )
+        val wasHourlyLimit: Boolean = hourlyPaused == true,
+        val wasFailurePaused: Boolean = failurePaused || failures >= 3,
+    ) {
+        val wasRunningOrHourly: Boolean get() = !paused || wasHourlyLimit
+        val wasSafetyStopped: Boolean get() = safetyStopped || wasFailurePaused
+
+        fun withFailures(failures: Int, failurePaused: Boolean = this.failurePaused): MaintenanceSnapshot =
+            MaintenanceSnapshot(
+                paused = paused,
+                hourlyPaused = hourlyPaused,
+                hourlyResumeAt = hourlyResumeAt,
+                alertSignal = alertSignal,
+                failurePaused = failurePaused,
+                failures = failures,
+                safetyStopped = safetyStopped,
+                wasHourlyLimit = wasHourlyLimit,
+                wasFailurePaused = if (failurePaused) true else if (failures < 3) false else wasFailurePaused,
+            )
+
+        fun toJson(): String = JSONObject().apply {
+            put("paused", paused)
+            if (hourlyPaused != null) put("hourlyPaused", hourlyPaused)
+            if (hourlyResumeAt != null) put("hourlyResumeAt", hourlyResumeAt)
+            if (alertSignal != null) put("alertSignal", alertSignal)
+            put("failurePaused", failurePaused)
+            put("failures", failures)
+            put("safetyStopped", safetyStopped)
+            put("wasHourlyLimit", wasHourlyLimit)
+            put("wasFailurePaused", wasFailurePaused)
+        }.toString()
+    }
+
+    private fun isMaintenancePauseActive(): Boolean = preferences.getBoolean(KEY_MAINTENANCE_PAUSE, false)
+
+    private fun clearMaintenanceKeys(editor: SharedPreferences.Editor) {
+        editor.remove(KEY_MAINTENANCE_PAUSE)
+            .remove(KEY_MAINTENANCE_SNAPSHOT)
+            .remove(KEY_MAINTENANCE_PHASE)
+    }
+
+    private fun readMaintenanceSnapshot(): MaintenanceSnapshot? {
+        val raw = preferences.getString(KEY_MAINTENANCE_SNAPSHOT, null) ?: return null
+        if (raw.isBlank()) return null
+        return try {
+            val obj = JSONObject(raw)
+            val hourlyPaused = if (obj.has("hourlyPaused") && !obj.isNull("hourlyPaused")) obj.getBoolean("hourlyPaused") else null
+            val hourlyResumeAt = if (obj.has("hourlyResumeAt") && !obj.isNull("hourlyResumeAt")) obj.getLong("hourlyResumeAt") else null
+            val alertSignal = if (obj.has("alertSignal") && !obj.isNull("alertSignal")) obj.getString("alertSignal") else null
+            val failurePaused = obj.optBoolean("failurePaused", false)
+            val failures = obj.optInt("failures", 0)
+            MaintenanceSnapshot(
+                paused = obj.getBoolean("paused"),
+                hourlyPaused = hourlyPaused,
+                hourlyResumeAt = hourlyResumeAt,
+                alertSignal = alertSignal,
+                failurePaused = failurePaused,
+                failures = failures,
+                safetyStopped = obj.optBoolean("safetyStopped", false),
+                wasHourlyLimit = obj.optBoolean("wasHourlyLimit", hourlyPaused == true),
+                wasFailurePaused = obj.optBoolean("wasFailurePaused", failurePaused || failures >= 3),
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private fun restoreAfterFailedMaintenance(before: MaintenanceSnapshot) {
         // A foto foi tirada ANTES da manutencao. Se a dona pausou/religou, ou uma parada de seguranca agiu, no meio do
         // caminho, a marca sumiu e o estado de agora vale mais que a foto: nada a devolver. Nao se compara o valor de
         // `paused`: a pausa da dona tambem grava `true`.
         if (!preferences.getBoolean(KEY_MAINTENANCE_PAUSE, false)) return
-        applyMaintenanceSnapshot(before)
+        applyMaintenanceSnapshot(readMaintenanceSnapshot() ?: before)
     }
 
     /** Devolve as chaves da pausa ao que a foto guardou, sem olhar a marca (quem chama decide se ainda vale devolver). */
     private fun applyMaintenanceSnapshot(before: MaintenanceSnapshot) {
         val editor = preferences.edit()
-            .remove(KEY_MAINTENANCE_PAUSE)
             .putBoolean("paused", before.paused)
             .putInt("op_failures", before.failures)
             .putBoolean(KEY_SAFETY_STOPPED, before.safetyStopped)
+        clearMaintenanceKeys(editor)
         if (before.hourlyPaused != null) editor.putBoolean(KEY_HOURLY_LIMIT_PAUSED, before.hourlyPaused) else editor.remove(KEY_HOURLY_LIMIT_PAUSED)
         if (before.hourlyResumeAt != null) editor.putLong(KEY_HOURLY_LIMIT_RESUME_AT, before.hourlyResumeAt) else editor.remove(KEY_HOURLY_LIMIT_RESUME_AT)
         if (before.alertSignal != null) editor.putString(KEY_ALERT_SIGNAL, before.alertSignal) else editor.remove(KEY_ALERT_SIGNAL)
@@ -476,12 +621,12 @@ class MessagingSettings(
         val resumeAt = computeHourlyLimitResumeAt(clockNow = currentTime)
         val editor = preferences.edit()
             .putBoolean("paused", true)
-            .remove(KEY_MAINTENANCE_PAUSE)
             .putBoolean(KEY_HOURLY_LIMIT_PAUSED, true)
             .putLong(KEY_HOURLY_LIMIT_RESUME_AT, resumeAt)
             .putString("diagnostic", HOURLY_LIMIT_DIAGNOSTIC)
             .putLong("diagnostic_at", currentTime)
             .putString(KEY_ALERT_SIGNAL, "$SIGNAL_HOURLY_PREFIX$resumeAt")
+        clearMaintenanceKeys(editor)
         if (preferences.getLong(KEY_HOUR_WINDOW, -1L) < 0L) {
             editor.putLong(KEY_HOUR_WINDOW, currentTime)
         }
@@ -497,7 +642,18 @@ class MessagingSettings(
     }
 
     internal fun recordOperationalResult(result: SendResult) = synchronized(operationalLock) {
-        if (result is SendResult.Unavailable && (isPausedForGlobalHourlyLimit() || isPausedForFailures())) {
+        val maintenanceActive = isMaintenancePauseActive()
+        if (maintenanceActive && preferences.getString(KEY_MAINTENANCE_PHASE, null) == MAINTENANCE_PHASE_AFTER_COMMIT) {
+            return@synchronized
+        }
+        val maintenanceSnapshot = if (maintenanceActive) readMaintenanceSnapshot() else null
+        if (maintenanceActive && maintenanceSnapshot == null) {
+            return@synchronized
+        }
+        if (result is SendResult.Unavailable &&
+            (isPausedForGlobalHourlyLimit() || isPausedForFailures() ||
+                maintenanceSnapshot?.wasHourlyLimit == true || maintenanceSnapshot?.wasFailurePaused == true)
+        ) {
             return@synchronized
         }
         // Per-conversation or global rate-limit refusals are safety throttles, never device failures.
@@ -510,6 +666,39 @@ class MessagingSettings(
             diagnostic("Resposta não concluída; confira a conversa. Nenhum reenvio incerto será feito.")
             return@synchronized
         }
+        if (maintenanceSnapshot != null) {
+            if (!maintenanceSnapshot.wasRunningOrHourly) return@synchronized
+            if (result == SendResult.Sent) {
+                val updated = maintenanceSnapshot.withFailures(failures = 0, failurePaused = false)
+                check(preferences.edit().putString(KEY_MAINTENANCE_SNAPSHOT, updated.toJson()).commit())
+                return@synchronized
+            }
+            val nextFailures = (maintenanceSnapshot.failures + 1).coerceAtMost(3)
+            if (nextFailures < 3) {
+                val updated = maintenanceSnapshot.withFailures(failures = nextFailures)
+                check(preferences.edit().putString(KEY_MAINTENANCE_SNAPSHOT, updated.toJson()).commit())
+                return@synchronized
+            }
+            val editor = preferences.edit()
+                .putInt("op_failures", 3)
+                .putString(KEY_ALERT_SIGNAL, SIGNAL_FAILURES)
+                .putBoolean("paused", true)
+                .putBoolean(KEY_SAFETY_STOPPED, true)
+                .putBoolean(KEY_FAILURE_PAUSED, true)
+                .putBoolean(KEY_HOURLY_LIMIT_PAUSED, false)
+                .remove(KEY_HOURLY_LIMIT_RESUME_AT)
+                .putString("diagnostic", FAILURE_PAUSE_DIAGNOSTIC)
+                .putLong("diagnostic_at", now())
+            clearMaintenanceKeys(editor)
+            check(editor.commit())
+            return@synchronized
+        }
+        if (preferences.getBoolean("paused", true) && !isPausedForGlobalHourlyLimit()) {
+            if (result == SendResult.Sent && !isPausedForFailures()) {
+                check(preferences.edit().putInt("op_failures", 0).remove(KEY_FAILURE_PAUSED).commit())
+            }
+            return@synchronized
+        }
         val failures = if (result == SendResult.Sent) 0 else (preferences.getInt("op_failures", 0) + 1).coerceAtMost(3)
         val editor = preferences.edit().putInt("op_failures", failures)
         if (failures >= 3) {
@@ -519,7 +708,7 @@ class MessagingSettings(
             val wasRunningOrHourly = !preferences.getBoolean("paused", true) || isPausedForGlobalHourlyLimit()
             if (wasRunningOrHourly) editor.putString(KEY_ALERT_SIGNAL, SIGNAL_FAILURES)
             editor.putBoolean("paused", true)
-            editor.remove(KEY_MAINTENANCE_PAUSE)
+            clearMaintenanceKeys(editor)
             editor.putBoolean(KEY_FAILURE_PAUSED, true)
             editor.putBoolean(KEY_HOURLY_LIMIT_PAUSED, false)
             editor.remove(KEY_HOURLY_LIMIT_RESUME_AT)
@@ -762,6 +951,10 @@ class MessagingSettings(
         private const val KEY_SAFETY_STOPPED = "op_safety_stopped"
         /** Marca "esta pausa e a da manutencao" (restaurar/apagar): qualquer outra escrita de `paused` a apaga. */
         private const val KEY_MAINTENANCE_PAUSE = "op_maintenance_pause"
+        private const val KEY_MAINTENANCE_SNAPSHOT = "op_maintenance_snapshot"
+        private const val KEY_MAINTENANCE_PHASE = "op_maintenance_phase"
+        private const val MAINTENANCE_PHASE_BEFORE_COMMIT = "before_commit"
+        private const val MAINTENANCE_PHASE_AFTER_COMMIT = "after_commit"
         private const val SIGNAL_CLEAR = "clear"
         private const val SIGNAL_FAILURES = "failures"
         private const val SIGNAL_HOURLY_PREFIX = "hourly:"

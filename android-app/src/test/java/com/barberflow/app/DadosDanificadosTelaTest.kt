@@ -470,4 +470,96 @@ class DadosDanificadosTelaTest {
             TimeZone.setDefault(fusoAnterior)
         }
     }
+
+    @Test fun `comecar do zero com limpeza pendente sai da tela, tira a marca e avisa ao entrar no app`() {
+        semear()
+        estragarCabecalho()
+        val db = abrir()
+        clientes(db)
+        val tela = telaComSaidas(db, zerar = { RestoreCompletion.PREFERENCES_CLEANUP_PENDING })
+
+        tela.tocar("Começar do zero")
+        tela.tocar("Sim, começar do zero")
+
+        esperar({ "limpeza pendente não pode prender na tela de dano" }) { !marca.contains("arquivo") }
+        controller?.let { runCatching { it.pause().stop().destroy() } }
+        controller = null
+        val app = montar { OperationalApp(db) }
+        app.mostra(ERASE_PREFERENCES_CLEANUP_NOTICE)
+
+        controller?.let { runCatching { it.pause().stop().destroy() } }
+        controller = null
+        montar { OperationalApp(db) }.mostra("Hoje")
+        assentar()
+        assertFalse("aviso consumido uma vez só", textos().any { it.contains(ERASE_PREFERENCES_CLEANUP_NOTICE) })
+    }
+
+    @Test fun `restaurar uma copia com limpeza pendente tira a marca e avisa ao entrar no app`() {
+        semear()
+        estragarCabecalho()
+        val db = abrir()
+        clientes(db)
+        val tela = telaComSaidas(db, restaurar = { RestoreCompletion.PREFERENCES_CLEANUP_PENDING })
+
+        tela.escolherArquivo(ByteArray(1))
+
+        esperar({ "a marca não saiu" }) { !marca.contains("arquivo") }
+        controller?.let { runCatching { it.pause().stop().destroy() } }
+        controller = null
+        val app = montar { OperationalApp(db) }
+        app.mostra(RESTORE_PREFERENCES_CLEANUP_NOTICE)
+    }
+
+    @Test fun `limpeza pendente com dano aberto persiste o aviso antes de reabrir o app`() {
+        val db = abrir()
+        clientes(db)
+        var avisoNoDiscoAoReabrir = false
+        BancoDanificado.reabrirApp = {
+            val prefsDir = File(context.applicationInfo.dataDir, "shared_prefs")
+            avisoNoDiscoAoReabrir = prefsDir.listFiles().orEmpty().any { file ->
+                file.isFile && runCatching { file.readText().contains(ERASE_PREFERENCES_CLEANUP_NOTICE) }.getOrDefault(false)
+            }
+            reaberturas += marca.contains("arquivo")
+        }
+        val tela = telaComSaidas(db, zerar = { RestoreCompletion.PREFERENCES_CLEANUP_PENDING })
+        danificarDeNovo(db)
+        tela.mostra(TITULO)
+
+        tela.tocar("Começar do zero")
+        tela.tocar("Sim, começar do zero")
+
+        esperar({ "a marca não saiu" }) { !marca.contains("arquivo") }
+        assertEquals(listOf(false), reaberturas)
+        assertTrue("o aviso precisa estar gravado no disco antes de reabrirApp matar o processo", avisoNoDiscoAoReabrir)
+
+        controller?.let { runCatching { it.pause().stop().destroy() } }
+        controller = null
+        val reaberto = montar { OperationalApp(db) }
+        reaberto.mostra(ERASE_PREFERENCES_CLEANUP_NOTICE)
+    }
+
+    @Test fun `novo dano no meio do comecar do zero com limpeza pendente mantem a marca e nao grava aviso`() {
+        semear()
+        estragarCabecalho()
+        val db = abrir()
+        clientes(db)
+        val primeira = marca.getString("arquivo", null)
+        var terminou = false
+        val tela = telaComSaidas(db, zerar = { danificarDeNovo(db); terminou = true; RestoreCompletion.PREFERENCES_CLEANUP_PENDING })
+
+        tela.tocar("Começar do zero")
+        tela.tocar("Sim, começar do zero")
+        esperar({ "o começar do zero não rodou" }) { terminou }
+        esperar({ "o trabalho ainda está em curso" }) { !desligado("Começar do zero") }
+        assentar()
+
+        val nova = BancoDanificado.observar(context).value
+        assertTrue(nova != null && nova.arquivo != primeira)
+        BancoDanificado.tirar(context, requireNotNull(nova))
+        controller?.let { runCatching { it.pause().stop().destroy() } }
+        controller = null
+        montar { OperationalApp(db) }.mostra("Hoje")
+        assentar()
+        assertFalse("não deve avisar quando o dano novo impediu a saída", textos().any { it.contains(ERASE_PREFERENCES_CLEANUP_NOTICE) })
+    }
 }

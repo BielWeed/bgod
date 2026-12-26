@@ -317,4 +317,49 @@ class RobotWatchdogBordasTest {
         RobotWatchdog.ensureArmed(context)
         assertEquals(first, alarms().single().triggerAtTime)
     }
+
+    @Test fun `watchdog reconciles stale before_commit maintenance pause to safety stop and raises alert`() {
+        val settings = MessagingSettings(context)
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        settings.setListenerConnected(true)
+        settings.pauseForMaintenance()
+
+        RobotWatchdog.run(context)
+
+        assertFalse(prefs.getBoolean("op_maintenance_pause", false))
+        assertTrue("nunca religa sozinho", settings.paused)
+        assertTrue(settings.stoppedForSafety())
+        val raised = requireNotNull(alert())
+        assertEquals(RobotAlerts.TEXT_FALHAS, raised.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+    }
+
+    @Test fun `watchdog reconciles stale after_commit maintenance pause by clearing data and canceling alarms`() {
+        val settings = MessagingSettings(context)
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        settings.pauseForMaintenance()
+        prefs.edit().putString("op_maintenance_phase", "after_commit").commit()
+        RobotWatchdog.arm(context)
+
+        RobotWatchdog.run(context)
+
+        assertFalse(prefs.getBoolean("op_maintenance_pause", false))
+        assertFalse(settings.operationalEnabled)
+        assertTrue(alarms().isEmpty())
+        assertNull(alert())
+    }
+
+    @Test fun `boot or update with stale after_commit maintenance pause clears data and never starts keep-alive`() {
+        var started = 0
+        KeepAlive.starter = { _, _ -> started++ }
+        val settings = MessagingSettings(context)
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        settings.pauseForMaintenance()
+        prefs.edit().putString("op_maintenance_phase", "after_commit").commit()
+
+        RobotWatchdog.onBootOrUpdate(context)
+
+        assertFalse(prefs.getBoolean("op_maintenance_pause", false))
+        assertFalse(settings.operationalEnabled)
+        assertEquals(0, started)
+    }
 }

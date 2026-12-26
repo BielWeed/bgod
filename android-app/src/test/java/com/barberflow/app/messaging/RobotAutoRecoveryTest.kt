@@ -273,4 +273,95 @@ class RobotAutoRecoveryTest {
         assertTrue("Pausa por falhas nunca pode ser liberada sozinha", settings.paused)
         assertEquals(MessagingSettings.FAILURE_PAUSE_DIAGNOSTIC, settings.lastDiagnostic)
     }
+
+    @Test
+    fun `manual pause after three failures clears failure pause and failure counter`() {
+        val settings = MessagingSettings(context).apply {
+            operationalEnabled = true
+            paused = false
+        }
+        repeat(3) { settings.recordOperationalResult(SendResult.Failed("erro-$it")) }
+        assertTrue(settings.paused)
+        assertTrue(settings.stoppedForSafety())
+        assertTrue(prefs.getBoolean("op_failure_paused", false))
+        assertEquals(3, prefs.getInt("op_failures", 0))
+
+        settings.paused = true
+
+        assertFalse("pausar à mão encerra a parada por falhas", settings.stoppedForSafety())
+        assertFalse(prefs.getBoolean("op_failure_paused", false))
+        assertEquals(0, prefs.getInt("op_failures", 0))
+        settings.diagnostic("Robô pausado pela dona.")
+        assertEquals("Robô pausado pela dona.", settings.lastDiagnostic)
+    }
+
+    @Test
+    fun `toggling operationalEnabled after three failures clears failure pause and failure counter`() {
+        val settings = MessagingSettings(context).apply {
+            operationalEnabled = true
+            paused = false
+        }
+        repeat(3) { settings.recordOperationalResult(SendResult.Failed("erro-$it")) }
+        assertTrue(prefs.getBoolean("op_failure_paused", false))
+        assertEquals(3, prefs.getInt("op_failures", 0))
+
+        settings.operationalEnabled = false
+        assertFalse(prefs.getBoolean("op_failure_paused", false))
+        assertEquals(0, prefs.getInt("op_failures", 0))
+        assertFalse(settings.stoppedForSafety())
+
+        settings.operationalEnabled = true
+        assertFalse(prefs.getBoolean("op_failure_paused", false))
+        assertEquals(0, prefs.getInt("op_failures", 0))
+        assertFalse(settings.stoppedForSafety())
+    }
+
+    @Test
+    fun `results recorded while manually paused never increment failures or set failure pause`() {
+        val settings = MessagingSettings(context).apply {
+            operationalEnabled = true
+            paused = true
+        }
+        prefs.edit().putInt("op_failures", 2).commit()
+
+        settings.recordOperationalResult(SendResult.Failed("erro-tardio"))
+
+        assertEquals(2, prefs.getInt("op_failures", 0))
+        assertFalse(prefs.getBoolean("op_failure_paused", false))
+        assertFalse(settings.stoppedForSafety())
+    }
+
+    @Test
+    fun `late sent result after three failures does not clear failure pause`() {
+        val settings = MessagingSettings(context).apply {
+            operationalEnabled = true
+            paused = false
+        }
+        repeat(3) { settings.recordOperationalResult(SendResult.Failed("erro-$it")) }
+
+        settings.recordOperationalResult(SendResult.Sent)
+
+        assertTrue(settings.paused)
+        assertTrue(settings.stoppedForSafety())
+        assertTrue(prefs.getBoolean("op_failure_paused", false))
+        assertEquals(3, prefs.getInt("op_failures", 0))
+        assertEquals(MessagingSettings.FAILURE_PAUSE_DIAGNOSTIC, settings.lastDiagnostic)
+    }
+
+    @Test
+    fun `second pauseForSafety after three failures keeps safety stop and failure pause marked`() {
+        val settings = MessagingSettings(context).apply {
+            operationalEnabled = true
+            paused = false
+        }
+        repeat(3) { settings.recordOperationalResult(SendResult.Failed("erro-$it")) }
+        assertTrue(settings.stoppedForSafety())
+
+        assertFalse(settings.pauseForSafety())
+
+        assertTrue(settings.paused)
+        assertTrue(settings.stoppedForSafety())
+        assertTrue(prefs.getBoolean("op_failure_paused", false))
+        assertEquals(3, prefs.getInt("op_failures", 0))
+    }
 }

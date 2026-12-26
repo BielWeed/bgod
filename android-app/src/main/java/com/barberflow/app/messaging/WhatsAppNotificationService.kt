@@ -646,14 +646,15 @@ class WhatsAppNotificationService : NotificationListenerService() {
         NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
     }
     internal val operationalDispatcherFatalHandled: Boolean get() = operationalDispatcher?.isFatalHandled == true
-    private fun markListenerConnected() {
-        synchronized(activeInstanceLock) {
-            activeInstance = this
-            settings.setListenerConnected(true)
-        }
+    private fun markListenerConnected(): Boolean = synchronized(activeInstanceLock) {
+        if (serviceDestroyed) return false
+        activeInstance = this
+        settings.setListenerConnected(true)
+        true
     }
 
-    private fun clearListenerConnectedIfCurrent(): Boolean = synchronized(activeInstanceLock) {
+    private fun clearListenerConnectedIfCurrent(skipIfDestroyed: Boolean = false): Boolean = synchronized(activeInstanceLock) {
+        if (skipIfDestroyed && serviceDestroyed) return false
         if (activeInstance != null && activeInstance !== this) return false
         activeInstance = null
         settings.setListenerConnected(false)
@@ -1039,8 +1040,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
+        if (serviceDestroyed) return
         cancelTraySweep()
-        markListenerConnected()
+        if (!markListenerConnected()) return
         try {
             val state = watchState()
             val heartbeat = recordListenerConnected(settings, state)
@@ -1052,6 +1054,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         } catch (error: RuntimeException) {
             Log.w("BarberFlow", "Não consegui atualizar janela de cegueira: ${error.javaClass.simpleName}")
         }
+        if (serviceDestroyed) return
         robotIsBack()
         val active = synchronized(trayOrderLock) {
             readActiveNotificationsOrNull()?.also { read -> read.sortedBy { it.postTime }.forEach { handlePosted(it) } }
@@ -1062,9 +1065,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
         scheduleTraySweep()
     }
     override fun onListenerDisconnected() {
-        val cleared = clearListenerConnectedIfCurrent()
+        if (serviceDestroyed) return
+        val cleared = clearListenerConnectedIfCurrent(skipIfDestroyed = true)
         cancelTraySweep()
-        if (!cleared) return
+        if (!cleared || serviceDestroyed) return
         recordAliveSignal(force = true)
         RobotDiary(applicationContext, now = { clock() }).recordDisconnected()
         settings.diagnostic(LISTENER_DISCONNECTED_DIAGNOSTIC)
@@ -1161,11 +1165,12 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 // Destruído no meio do caminho: teardown normal, não é falha da fila.
                 if (serviceDestroyed) return
                 if (dispatcher == null || dispatcher.isClosed) {
-                    if (!settings.paused) {
-                        settings.pauseForSafety()
+                    val wasRunning = settings.pauseForSafety()
+                    if (wasRunning) {
                         settings.diagnostic("Pausado: fila operacional indisponível.")
-                        // Pausa de segurança que a dona não fez: avisa. Já fora da trava (o setter terminou).
-                        RobotAlerts(applicationContext).raise(RobotAlertKind.FALHAS)
+                        RobotAlerts(applicationContext).raise(RobotAlertKind.FALHAS) {
+                            settings.alertStillApplies(RobotAlertKind.FALHAS)
+                        }
                     }
                 } else {
                     settings.diagnostic("Fila operacional momentaneamente cheia; novas mensagens serão reavaliadas.")

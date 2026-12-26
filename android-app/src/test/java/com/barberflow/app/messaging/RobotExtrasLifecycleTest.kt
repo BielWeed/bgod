@@ -6,6 +6,11 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import com.barberflow.app.data.DataMaintenanceLock
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -101,5 +106,60 @@ class RobotExtrasLifecycleTest {
         assertTrue(alarms.isEmpty())
         assertTrue(starts.isEmpty())
         assertFalse(RobotAlerts(context).hasActiveAlert())
+    }
+
+    @Test fun `stale before_commit maintenance pause converts to safety stop and raises alert on reconcile`() {
+        val settings = MessagingSettings(context)
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        settings.pauseForMaintenance()
+        assertTrue(prefs.getBoolean("op_maintenance_pause", false))
+
+        reconcileRobotExtras(context)
+
+        assertFalse("marcador de manutenção não pode ficar preso", prefs.getBoolean("op_maintenance_pause", false))
+        assertTrue("nunca religa sozinho", settings.paused)
+        assertTrue(settings.stoppedForSafety())
+        val raised = requireNotNull(alert())
+        assertEquals(RobotAlerts.TEXT_FALHAS, raised.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+    }
+
+    @Test fun `stale after_commit maintenance pause clears local data without raising failure alert on reconcile`() {
+        val settings = MessagingSettings(context)
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        settings.pauseForMaintenance()
+        prefs.edit().putString("op_maintenance_phase", "after_commit").commit()
+
+        reconcileRobotExtras(context)
+
+        assertFalse(prefs.getBoolean("op_maintenance_pause", false))
+        assertFalse("depois do commit o robô fica desligado", settings.operationalEnabled)
+        assertTrue(settings.paused)
+        assertNull("não alerta FALHAS após commit concluído", alert())
+        assertTrue(alarms.isEmpty())
+        assertTrue(starts.isEmpty())
+    }
+
+    @Test fun `active in-memory maintenance pause is left untouched by reconcile`() = runBlocking {
+        val settings = MessagingSettings(context)
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val job = async(Dispatchers.IO) {
+            DataMaintenanceLock.withMaintenance {
+                settings.pauseForMaintenance()
+                entered.complete(Unit)
+                release.await()
+            }
+        }
+        entered.await()
+        try {
+            reconcileRobotExtras(context)
+            assertTrue("manutenção viva não pode ter o marcador apagado", prefs.getBoolean("op_maintenance_pause", false))
+            assertFalse(settings.stoppedForSafety())
+            assertNull(alert())
+        } finally {
+            release.complete(Unit)
+            job.await()
+        }
     }
 }
