@@ -78,10 +78,16 @@ class ContatosSeletorLetraTest : ClientesHarness() {
         }
         confereInteiro(textoSolto("Carlos Mendes"), onde)
         if (escala == 1f) {
+            val cliente = nodeWithDescription("Cliente, Carlos Mendes").boundsInRoot
             if (exigeAoLado) {
                 val nome = textoSolto("Carlos Mendes").boundsInRoot
-                val cliente = nodeWithDescription("Cliente, Carlos Mendes").boundsInRoot
                 assertTrue("em letra normal o seletor fica ao lado do nome", cliente.left >= nome.right && cliente.top < nome.bottom)
+            } else {
+                val telefone = textoSolto("(34) 99321-4455").boundsInRoot
+                assertTrue(
+                    "em 320dp/1.0x o seletor desce abaixo do telefone: telefone=$telefone, cliente=$cliente",
+                    cliente.top >= telefone.bottom - 1f,
+                )
             }
             val largura = nodeWithDescription("Bloquear, Carlos Mendes").widthDp()
             assertTrue("em letra normal cada metade segue com 68dp: $largura", kotlin.math.abs(largura - 68f) < 1f)

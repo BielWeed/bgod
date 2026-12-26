@@ -914,7 +914,7 @@ class ContatosRenomeSyncTest {
         val emManutencao = CompletableDeferred<Unit>()
         val liberar = CompletableDeferred<Unit>()
         val manutencao = launch(Dispatchers.IO) {
-            DataMaintenanceLock.runMaintenance {
+            DataMaintenanceLock.withMaintenance {
                 emManutencao.complete(Unit)
                 liberar.await()
             }

@@ -517,20 +517,29 @@ internal fun OperationalApp(
             },
         )
     }
+    var finishingOnboarding by remember { mutableStateOf(false) }
     val finishOnboarding: () -> Unit = {
         if (onboardingPreferences.getBoolean("completed", false)) {
             onboardingCompleted = true
             go(nav.navigate(Destination.Tab(MainTab.HOJE)))
-        } else {
+        } else if (!finishingOnboarding) {
+            val startedFrom = nav
+            finishingOnboarding = true
             scope.launch {
-                val saved = withContext(Dispatchers.IO) {
-                    onboardingPreferences.edit().putBoolean("completed", true).commit()
-                }
-                if (saved) {
-                    onboardingCompleted = true
-                    go(nav.navigate(Destination.Tab(MainTab.HOJE)))
-                } else {
-                    showFeedback("Não foi possível salvar a conclusão. Você pode continuar usando as abas.", FeedbackKind.ERROR)
+                try {
+                    val saved = withContext(Dispatchers.IO) {
+                        onboardingPreferences.edit().putBoolean("completed", true).commit()
+                    }
+                    if (saved) {
+                        onboardingCompleted = true
+                        if (nav == startedFrom) {
+                            go(nav.navigate(Destination.Tab(MainTab.HOJE)))
+                        }
+                    } else {
+                        showFeedback("Não foi possível salvar a conclusão. Você pode continuar usando as abas.", FeedbackKind.ERROR)
+                    }
+                } finally {
+                    finishingOnboarding = false
                 }
             }
         }
