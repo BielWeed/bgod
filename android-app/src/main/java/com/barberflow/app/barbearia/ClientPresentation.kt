@@ -414,11 +414,11 @@ internal fun formatPhone(raw: String): String {
     }
     val withoutDdi = stripComparisonBrazilDdi(trimmed, digits, stripExplicitPlus55 = false)
     val local = stripComparisonTrunkZero(withoutDdi, allowPartialPrefix = false)
-    return when (local.length) {
-        11 -> "(${local.substring(0, 2)}) ${local.substring(2, 7)}-${local.substring(7)}"
-        10 -> "(${local.substring(0, 2)}) ${local.substring(2, 6)}-${local.substring(6)}"
-        9 -> "${local.substring(0, 5)}-${local.substring(5)}"
-        8 -> "${local.substring(0, 4)}-${local.substring(4)}"
+    return when {
+        local.length == 11 && isBrazilianDdd(local) -> "(${local.substring(0, 2)}) ${local.substring(2, 7)}-${local.substring(7)}"
+        local.length == 10 && isBrazilianDdd(local) -> "(${local.substring(0, 2)}) ${local.substring(2, 6)}-${local.substring(6)}"
+        local.length == 9 -> "${local.substring(0, 5)}-${local.substring(5)}"
+        local.length == 8 -> "${local.substring(0, 4)}-${local.substring(4)}"
         else -> trimmed
     }
 }
