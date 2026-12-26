@@ -319,11 +319,16 @@ class AutoNameAndBookingLimitTest {
         assertEquals("D'ávila", parseClientName("D\u2019Ávila"))
         assertEquals("Joana Sant'ana", parseClientName("Joana Sant\u2019Ana"))
         assertEquals(parseClientName("D'Ávila"), parseClientName("D\u2018Ávila"))
+        assertEquals(parseClientName("D'Ávila"), parseClientName("D\u00B4Ávila"))
+        assertEquals(parseClientName("D'Ávila"), parseClientName("D`Ávila"))
         assertEquals("Bia", parseClientName("Pode chamar de Bia"))
         assertEquals("Maria", parseClientName("Eu chamo Maria"))
         assertEquals("Maria Clara", parseClientName("Chamo Maria Clara"))
         assertNull(parseClientName("Pode chamar de"))
+        assertNull(parseClientName("Pode chamar de manhã"))
+        assertNull(parseClientName("Eu chamo depois"))
         assertNull(parseClientName("Pode ser sexta"))
+        assertNull(parseClientName("Sobrancelhas"))
     }
 
     @Test fun `parseClientName rejects more openings that are not a name`() {
