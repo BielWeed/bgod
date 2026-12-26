@@ -390,6 +390,10 @@ class ManifestContractTest {
             ?: error("<application> não está no manifesto")
         assertEquals("false", application.getAttributeNS(ANDROID_NS, "allowBackup"))
         assertEquals("@xml/data_extraction_rules", application.getAttributeNS(ANDROID_NS, "dataExtractionRules"))
+        val playApp = factory.newDocumentBuilder().parse(File(moduleDir, "src/play/AndroidManifest.xml"))
+            .getElementsByTagName("application").item(0) as Element
+        assertFalse("src/play/AndroidManifest.xml não deve sobrescrever dataExtractionRules", playApp.hasAttributeNS(ANDROID_NS, "dataExtractionRules"))
+        assertFalse("src/play/AndroidManifest.xml não deve remover dataExtractionRules", "dataExtractionRules" in playApp.getAttributeNS(TOOLS_NS, "remove"))
 
         val rulesFile = File(moduleDir, "src/main/res/xml/data_extraction_rules.xml")
         assertTrue("falta android-app/src/main/res/xml/data_extraction_rules.xml", rulesFile.isFile)
@@ -424,6 +428,14 @@ class ManifestContractTest {
         val application = mainDoc.getElementsByTagName("application").item(0) as? Element
             ?: error("<application> não está no manifesto")
         assertEquals("@xml/network_security_config", application.getAttributeNS(ANDROID_NS, "networkSecurityConfig"))
+        assertFalse(
+            "AndroidManifest.xml não pode liberar cleartext via usesCleartextTraffic",
+            application.getAttributeNS(ANDROID_NS, "usesCleartextTraffic").equals("true", ignoreCase = true),
+        )
+        val playApp = factory.newDocumentBuilder().parse(File(moduleDir, "src/play/AndroidManifest.xml"))
+            .getElementsByTagName("application").item(0) as Element
+        assertFalse("src/play/AndroidManifest.xml não deve sobrescrever networkSecurityConfig", playApp.hasAttributeNS(ANDROID_NS, "networkSecurityConfig"))
+        assertFalse("src/play/AndroidManifest.xml não deve remover networkSecurityConfig", "networkSecurityConfig" in playApp.getAttributeNS(TOOLS_NS, "remove"))
 
         val configFile = File(moduleDir, "src/main/res/xml/network_security_config.xml")
         assertTrue("falta android-app/src/main/res/xml/network_security_config.xml", configFile.isFile)
@@ -449,12 +461,24 @@ class ManifestContractTest {
     @Test fun `release signing guard catches aggregate assemble bundle and build tasks`() {
         val gradle = File(moduleDir, "build.gradle.kts").readText()
         assertTrue(
+            "wantsReleaseBuild deve restringir o prefixo ao modulo do app",
+            gradle.contains("""val targetsApp = pathPrefix.isEmpty() || pathPrefix == project.path.lowercase().removePrefix(":")"""),
+        )
+        assertTrue(
+            "wantsReleaseBuild deve aplicar targetsApp as regras de release",
+            gradle.contains("targetsApp && ("),
+        )
+        assertTrue(
             "wantsReleaseBuild deve cobrir assemble, bundle e build agregados",
             gradle.contains("""name in setOf("assemble", "bundle", "build")"""),
         )
         assertTrue(
             "wantsReleaseBuild deve continuar cobrindo assemble/bundle/package *release*",
             gradle.contains("""((name.startsWith("assemble") || name.startsWith("bundle") || name.startsWith("package")) && name.contains("release"))"""),
+        )
+        assertTrue(
+            "guarda de assinatura de release deve continuar ativa",
+            gradle.contains("if (wantsReleaseBuild && !hasReleaseSigning)"),
         )
     }
 
