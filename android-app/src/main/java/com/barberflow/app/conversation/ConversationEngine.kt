@@ -25,7 +25,8 @@ sealed interface Command {
  * With [menusOnly] the texts it can hand to the customer name numbers, never words to type (the hybrid wording stays as it was).
  */
 class ConversationEngine(private val greeting: String = "Olá!", private val invalidInput: String = "Não entendi.",
-    private val menuQuestion: String = MessageTemplates.defaultBody("menu_question"), private val menusOnly: Boolean = false) {
+    private val menuQuestion: String = MessageTemplates.defaultBody("menu_question"), private val menusOnly: Boolean = false,
+    private val referenceYear: Int = java.time.LocalDate.now().year) {
     init { require(greeting.isNotBlank() && greeting.length <= 240 && invalidInput.isNotBlank() && invalidInput.length <= 240) }
     fun handle(current: Session, raw: String): Transition {
         val input = raw.trim().lowercase().replace(Regex("\\s+"), " ")
@@ -59,10 +60,10 @@ class ConversationEngine(private val greeting: String = "Olá!", private val inv
         }
     }
     private fun validDate(input: String): Boolean {
-        if (!Regex("\\d{2}/\\d{2}").matches(input)) return false
+        if (!DATE_INPUT_REGEX.matches(input)) return false
+        val complete = if (input.length == 5) "$input/$referenceYear" else input
         return try {
-            java.time.MonthDay.of(input.substring(3).toInt(), input.substring(0, 2).toInt())
-            true
+            java.time.LocalDate.parse(complete, STRICT_DATE_FORMATTER).year >= 1
         } catch (_: java.time.DateTimeException) { false }
     }
     private fun menu(session: Session) = Transition(session.copy(step=Step.SERVICE), "$greeting $menuQuestion", messageKey = "greeting")
@@ -99,5 +100,12 @@ class ConversationEngine(private val greeting: String = "Olá!", private val inv
             else -> session
         }
         return Transition(next, "Voltamos uma etapa. Continue por favor.")
+    }
+
+    private companion object {
+        val DATE_INPUT_REGEX = Regex("\\d{2}/\\d{2}(/\\d{4})?")
+        val STRICT_DATE_FORMATTER: java.time.format.DateTimeFormatter =
+            java.time.format.DateTimeFormatter.ofPattern("dd/MM/uuuu")
+                .withResolverStyle(java.time.format.ResolverStyle.STRICT)
     }
 }

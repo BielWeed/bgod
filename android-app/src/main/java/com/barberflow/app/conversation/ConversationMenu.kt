@@ -7,6 +7,8 @@ import androidx.room.Query
 import androidx.room.Upsert
 import com.barberflow.app.messaging.truncateWithEllipsis
 import com.barberflow.app.today.formatBrl
+import java.text.Normalizer
+import java.util.regex.Pattern
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -14,7 +16,17 @@ import org.json.JSONObject
 /** Limite de caracteres por linha exibida no menu numerado (evita mensagens acima de 4096 com nomes longos). */
 internal const val MAX_MENU_LINE_LENGTH = 80
 private val MENU_LINE_BREAKS = Regex("[\r\n]+")
-private val MENU_OPTION_WORD = Regex("^(?:op[çc][ãa]o|n[úu]mero)\\s+(?=\\S)", RegexOption.IGNORE_CASE)
+private val MENU_OPTION_WORD = Pattern.compile(
+    "^(?:op[çc][ãa]o|n[úu]mero)\\s+(?=\\S)",
+    Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE,
+).toRegex()
+
+/** Converte separadores de espaço Unicode (incluindo NBSP `\u00A0`) para espaço ASCII `' '`. */
+internal fun normalizeUnicodeSpaces(text: String): String = buildString(text.length) {
+    for (ch in text) {
+        append(if (Character.isSpaceChar(ch)) ' ' else ch)
+    }
+}
 
 /**
  * Lê o número de opção de menu digitado pelo cliente, aceitando os keycaps exibidos pelo robô
@@ -23,7 +35,8 @@ private val MENU_OPTION_WORD = Regex("^(?:op[çc][ãa]o|n[úu]mero)\\s+(?=\\S)",
  * Recusa "00", sinal ("+1", "-1") e textos com conteúdo extra ("1 hora", "1.5", "1?").
  */
 internal fun menuOptionNumber(text: String): Int? {
-    val cleaned = text.trim()
+    val cleaned = Normalizer.normalize(normalizeUnicodeSpaces(text), Normalizer.Form.NFC)
+        .trim()
         .replace("\uFE0F", "")
         .replace("\u20E3", "")
         .replace(MENU_OPTION_WORD, "")

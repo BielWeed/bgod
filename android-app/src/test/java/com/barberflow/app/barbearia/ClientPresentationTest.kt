@@ -996,4 +996,29 @@ class ClientPresentationTest {
         assertEquals("Volta 10 jan 2027", buildClientStatus("cli-fuso", listOf(jan10Utc), newYearEdge, zone).text)
         assertEquals("Volta 10 jan", buildClientStatus("cli-fuso", listOf(jan10Utc), newYearEdge, ZoneId.of("UTC")).text)
     }
+
+    @Test
+    fun `formatPhone strips 0055 and valid trunk zero without changing normalizedPhoneDigits`() {
+        assertEquals("(34) 99123-4567", formatPhone("0055 34 99123-4567"))
+        assertEquals("(34) 3212-4567", formatPhone("0055 34 3212-4567"))
+        assertEquals("(34) 99123-4567", formatPhone("0055 034 99123-4567"))
+        assertEquals("(34) 3212-4567", formatPhone("0055 034 3212-4567"))
+        assertEquals("(34) 99123-4567", formatPhone("034 99123-4567"))
+        assertEquals("(34) 3212-4567", formatPhone("034 3212-4567"))
+        assertEquals("(55) 99123-4567", formatPhone("055 99123-4567"))
+        assertEquals("(34) 3212-4567", formatPhone("55 034 3212-4567"))
+        assertEquals("(34) 99123-4567", formatPhone("55 034 99123-4567"))
+
+        // Prefixos que nao sao DDI 0055 completo nem zero de tronco com DDD valido seguem intactos.
+        assertEquals("0800 123 4567", formatPhone("0800 123 4567"))
+        assertEquals("0055 99123-4567", formatPhone("0055 99123-4567"))
+        assertEquals("0055 00 99123-4567", formatPhone("0055 00 99123-4567"))
+        assertEquals("+0055 34 99123-4567", formatPhone("+0055 34 99123-4567"))
+        assertEquals("001 212 555 0143", formatPhone("001 212 555 0143"))
+        assertEquals("015 34 99123-4567", formatPhone("015 34 99123-4567"))
+
+        // Contrato existente de normalizedPhoneDigits continua preservado.
+        assertEquals("034991234567", normalizedPhoneDigits("034 99123-4567"))
+        assertEquals("005534991234567", normalizedPhoneDigits("0055 34 99123-4567"))
+    }
 }

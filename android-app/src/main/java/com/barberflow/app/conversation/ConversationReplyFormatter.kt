@@ -22,7 +22,9 @@ private val PT_BR_LOCALE: Locale = Locale.forLanguageTag("pt-BR")
  */
 internal fun extractFirstName(raw: String): String? {
     if (raw.any { it == '\n' || it == '\r' || it.code < 32 }) return null
-    val cleaned = Normalizer.normalize(raw, Normalizer.Form.NFC).trim().replace(Regex("\\s+"), " ")
+    val cleaned = normalizeUnicodeSpaces(Normalizer.normalize(raw, Normalizer.Form.NFC))
+        .trim()
+        .replace(Regex("\\s+"), " ")
     if (cleaned.isEmpty()) return null
     if (cleaned.startsWith("wa:", ignoreCase = true)) return null
     if (PHONE_DIGIT_RUN.containsMatchIn(cleaned)) return null

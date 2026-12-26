@@ -471,4 +471,73 @@ class AutoNameAndBookingLimitTest {
         assertTrue(reply, reply.contains("1️⃣ *Agendar horário*"))
         assertFalse(reply, reply.contains("Voltamos uma etapa"))
     }
+
+    @Test fun `parseClientName and extractFirstName normalize unicode spaces and reject new non-name phrases without blocking real names`() {
+        assertEquals("João Silva", parseClientName("João\u00A0Silva"))
+        assertEquals("João Pedro", parseClientName("\u00A0João\u202FPedro\u00A0"))
+        assertEquals("João", extractFirstName("João\u00A0Silva"))
+        assertEquals("Maria", extractFirstName("\u00A0Maria\u202FClara"))
+        assertNull(parseClientName("\u00A0\u202F"))
+        assertNull(extractFirstName("\u00A0\u202F"))
+        assertNull(parseClientName("João Pedro\u00A0da Silva Santos"))
+
+        listOf(
+            "brigado",
+            "Brigada!",
+            "grato",
+            "Grata",
+            "suave",
+            "aceitam pix",
+            "Aceitam",
+            "td bem",
+            "td\u00A0bem",
+            "td bom",
+            "de boa",
+            "de\u00A0boa",
+            "boa chefe",
+            "Boa\u00A0chefe",
+            "boa amigo",
+            "novo aqui",
+            "Novo\u00A0aqui",
+            "seguinte",
+            "precisava",
+            "precisava marcar",
+            "vou cortar",
+            "vim agendar",
+            "vou marcar",
+            "vim fazer a barba",
+            "vou pro corte",
+            "vim para o corte",
+            "vim\u00A0cortar",
+            "vou remarcar",
+            "vim reagendar",
+            "Sou novo aqui",
+            "Meu nome é Brigado",
+        ).forEach { rejected ->
+            assertNull("Entrada não deve ser aceita como nome: '$rejected'", parseClientName(rejected))
+        }
+
+        // IBGE: "boa" (694 registros) e "tranquilo" (423 registros) seguem aceitos; nomes reais parecidos tambem.
+        listOf(
+            "Boa",
+            "Tranquilo",
+            "João Barba",
+            "Lu",
+            "Jô",
+            "Boa Vista",
+            "Novo",
+            "Brigitte",
+            "Brígida",
+            "Graciele",
+            "Sueli",
+            "Segura",
+            "Tadeu",
+            "Aceituno",
+            "De Paula",
+            "Vou Corte Real",
+        ).forEach { accepted ->
+            assertEquals("Nome real deve ser aceito: '$accepted'", accepted, parseClientName(accepted))
+        }
+        assertEquals("D'ávila", parseClientName("D\u2019Ávila"))
+    }
 }
