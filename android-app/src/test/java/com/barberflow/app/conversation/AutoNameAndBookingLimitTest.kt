@@ -278,6 +278,20 @@ class AutoNameAndBookingLimitTest {
         assertFalse(confirmedReply.contains("{{"))
     }
 
+    @Test fun `parseClientName rejects holiday wishes and keeps names that look like them`() {
+        listOf(
+            "Feliz ano novo!", "feliz ano novo 🎉", "FELIZ ANO NOVO", "Feliz Natal", "Feliz natal 🎄", "Boas festas!!", "boas entradas",
+            "Próspero ano novo", "Bom ano novo", "Feliz Páscoa", "Feliz aniversário", "Feliz dia dos pais", "Carlos feliz ano novo",
+        ).forEach { assertNull("voto de festa não é nome: '$it'", parseClientName(it)) }
+
+        assertEquals("Feliz", parseClientName("Feliz"))
+        assertEquals("Maria Feliz", parseClientName("Maria Feliz"))
+        assertEquals("João Natal", parseClientName("João Natal"))
+        assertEquals("Natália Boas", parseClientName("Natália Boas"))
+        assertEquals("Ana Feliz Anacleto", parseClientName("Ana Feliz Anacleto"))
+        assertEquals("Feliz Natalino", parseClientName("Feliz Natalino"))
+    }
+
     @Test fun `parseClientName rejects commands intents digits and more than four words while accepting real names`() {
         assertEquals("Carlos", parseClientName("Carlos"))
         assertEquals("Ana Paula", parseClientName("Ana Paula"))
