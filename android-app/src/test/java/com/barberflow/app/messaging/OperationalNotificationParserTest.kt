@@ -554,6 +554,119 @@ class OperationalNotificationParserTest {
         assertFalse("Frase contendo texto de apagada continua sendo texto", plain.media)
     }
 
+    @Test fun `reply ignores RemoteInput with null or blank resultKey without throwing`() {
+        val pending = PendingIntent.getBroadcast(
+            context,
+            991,
+            Intent("test.operational.nullkey"),
+            PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        shadowOf(pending).setCreatorPackage("com.whatsapp.w4b")
+        fun remoteInputWithKey(key: String?): RemoteInput {
+            val input = RemoteInput.Builder("reply").setAllowFreeFormInput(true).build()
+            if (key != "reply") {
+                val field = RemoteInput::class.java.getDeclaredField("mResultKey")
+                field.isAccessible = true
+                field.set(input, key)
+            }
+            assertEquals(key, input.resultKey)
+            return input
+        }
+        fun notificationWithInputs(vararg inputs: RemoteInput): Notification {
+            val builder = Notification.Action.Builder(null, "Responder", pending)
+                .setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY)
+            inputs.forEach { builder.addRemoteInput(it) }
+            return Notification.Builder(context, "test").addAction(builder.build()).build()
+        }
+
+        val nullOnly = notificationWithInputs(remoteInputWithKey(null))
+        assertNull(OperationalNotificationParser.replyAction("com.whatsapp.w4b", 7, nullOnly) { 7 })
+
+        val blankOnly = notificationWithInputs(remoteInputWithKey(""), remoteInputWithKey("   "))
+        assertNull(OperationalNotificationParser.replyAction("com.whatsapp.w4b", 7, blankOnly) { 7 })
+
+        val validFallback = notificationWithInputs(remoteInputWithKey(null), remoteInputWithKey("valid-key"))
+        val selected = OperationalNotificationParser.replyAction("com.whatsapp.w4b", 7, validFallback) { 7 }
+        assertNotNull(selected)
+        assertEquals("valid-key", selected!!.second.resultKey)
+    }
+
+    @Test fun `keycap reactions are flagged as non-text while plain digits and punctuation stay text`() {
+        val keycapReactions = listOf(
+            "Reagiu com 0\uFE0F\u20E3 a uma foto",
+            "Reagiu com 1\uFE0F\u20E3 à sua foto",
+            "Reagiu com 9\uFE0F\u20E3 ao vídeo",
+            "Reagiu com 5\u20E3 a uma foto",
+            "Reagiu com #\uFE0F\u20E3 ao áudio",
+            "Reagiu com *\uFE0F\u20E3 a uma foto",
+            "Reacted 7\uFE0F\u20E3 to a photo",
+            "Reaccionó con 3\uFE0F\u20E3 al video",
+            "Reagiu com #\uFE0F\u20E3 a: \"ok\"",
+        )
+        keycapReactions.forEachIndexed { idx, body ->
+            val event = requireBatch(notification(listOf(message(body, 4500L + idx)))).events.single()
+            assertTrue("Reação keycap '$body' deve ser tratada como mídia/não-texto", event.media)
+            assertTrue(event.mediaFromBodyOnly)
+            assertFalse(event.own)
+        }
+
+        val plainTexts = listOf(
+            "Reagiu com 2 a 3 dias",
+            "Reagiu com # a foto",
+            "Reagiu com * a mensagem",
+        )
+        plainTexts.forEachIndexed { idx, body ->
+            val event = requireBatch(notification(listOf(message(body, 4550L + idx)))).events.single()
+            assertFalse("Texto comum '$body' não deve ser tratado como reação keycap", event.media)
+            assertFalse(event.mediaFromBodyOnly)
+        }
+    }
+
+    @Test fun `invisible characters outside whitespace are skipped as blank client messages, ignored in labels, and normalized in markers`() {
+        val invisibles = listOf("\u200B", "\u200C", "\u200D", "\u200E", "\u200F", "\u2060", "\uFE00", "\uFE0F", "\uFEFF")
+        val mixedMessages = buildList {
+            add(message("oi", 1000, peer))
+            invisibles.forEachIndexed { idx, ch -> add(message(ch, 1100L + idx, peer)) }
+            add(message("1", 2000, peer))
+        }
+        val mixed = requireBatch(notification(mixedMessages))
+        assertEquals(listOf("oi", "1"), mixed.events.map { it.body })
+
+        for (ch in listOf("\u200B", "\u2060", "\uFEFF", " \u200B\uFE0F\u2060 ")) {
+            assertNull("Só invisível '$ch' deve devolver null", parse(notification(listOf(message(ch, 1000, peer)))))
+        }
+        assertNull(
+            "Fala própria só com invisível sem mime/uri falha fechado",
+            parse(notification(listOf(message("\u200B\u2060", 1000, self), message("oi", 2000, peer)))),
+        )
+
+        val invisibleLabelBatch = requireBatch(
+            notification(listOf(message("oi", 1000, person("\u200B\u2060", "peer")))),
+        )
+        assertEquals("Conversa", invisibleLabelBatch.displayLabel)
+
+        val markersWithInvisibles = listOf(
+            "\u200B\uD83D\uDCF7 Foto",
+            "\u2060GIF\u200B.",
+            "\u200BReagiu com \u200E\uD83D\uDC4D a uma foto",
+            "\uD83D\uDEAB\u200B Mensagem apagada",
+            "Figurinha",
+            "  figurinha. ",
+            "Sticker",
+            "  sticker  ",
+        )
+        markersWithInvisibles.forEachIndexed { idx, body ->
+            val event = requireBatch(notification(listOf(message(body, 5000L + idx)))).events.single()
+            assertTrue("Marcador '$body' deve ser mídia/não-texto", event.media)
+            assertTrue(event.mediaFromBodyOnly)
+        }
+
+        for ((idx, text) in listOf("Quero uma figurinha", "Tem sticker?", "\u200Boi").withIndex()) {
+            val event = requireBatch(notification(listOf(message(text, 5100L + idx)))).events.single()
+            assertFalse("Texto comum '$text' não deve ser marcado como mídia", event.media)
+        }
+    }
+
     @Test fun `blank or invisible space client message is skipped without dropping siblings while blank own message still fails closed`() {
         val mixed = requireBatch(
             notification(

@@ -77,6 +77,42 @@ class MessagingNotificationTest {
         assertTrue(AndroidMessagingAdapter(context) { notification() }.send("chat", "teste") is SendResult.Unavailable)
     }
 
+    @Test fun `replyAction ignores RemoteInput with null or blank resultKey and picks valid fallback`() {
+        val pending = PendingIntent.getBroadcast(context, 3, Intent("local.test.key"), PendingIntent.FLAG_UPDATE_CURRENT)
+        fun remoteInputWithKey(key: String?): RemoteInput {
+            val input = RemoteInput.Builder("answer").setAllowFreeFormInput(true).build()
+            if (key != "answer") {
+                val field = RemoteInput::class.java.getDeclaredField("mResultKey")
+                field.isAccessible = true
+                field.set(input, key)
+            }
+            assertEquals(key, input.resultKey)
+            return input
+        }
+        fun withInputs(vararg inputs: RemoteInput): Notification {
+            val builder = Notification.Action.Builder(null, "Responder", pending)
+            inputs.forEach { builder.addRemoteInput(it) }
+            return Notification.Builder(context, "test").addAction(builder.build()).build()
+        }
+
+        assertNull(NotificationParser.replyAction(withInputs(remoteInputWithKey(null))))
+        assertNull(NotificationParser.replyAction(withInputs(remoteInputWithKey(""), remoteInputWithKey("   "))))
+        val selected = NotificationParser.replyAction(withInputs(remoteInputWithKey(null), remoteInputWithKey("ok-key")))
+        assertNotNull(selected)
+        assertEquals("ok-key", selected!!.second.resultKey)
+    }
+
+    @Test fun `parse rejects messages and senders with only invisible characters`() {
+        val invisibles = listOf("\u200B", "\u200C", "\u200D", "\u200E", "\u200F", "\u2060", "\uFE00", "\uFE0F", "\uFEFF", " \u200B\uFEFF ")
+        for (body in invisibles) {
+            assertNull("Corpo invisível '$body' deve ser recusado", NotificationParser.parse("com.whatsapp.w4b", "chat", notification(body = body), 2000))
+        }
+        assertNull(
+            "Remetente só com invisíveis deve ser recusado",
+            NotificationParser.parse("com.whatsapp.w4b", "chat", notification(body = "teste", sender = "\u200B\uFEFF"), 2000),
+        )
+    }
+
     @Test fun `conversation group is not eligible for automatic reply`() {
         val value = Notification.Builder(context, "test").setStyle(
             Notification.MessagingStyle("Barbearia").setConversationTitle("Grupo")

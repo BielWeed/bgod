@@ -897,6 +897,149 @@ class OperationalMessageProcessorTest {
         assertTrue(bindings.get(chat)!!.paused)
     }
 
+    @Test fun `robot echo ignores invisible formatting chars while still keeping zwj`() = runBlocking {
+        assertNotEquals(
+            -1L,
+            db.dao().enqueue(
+                OutboxEntity(
+                    "sent-invisibles",
+                    chat,
+                    "Olá\u200B mundo\u2060 \u200E1\uFE0F\u20E3 \uFEFFok\u200C",
+                    "sent-invisibles",
+                    state = "SENT",
+                    attempts = 1,
+                ),
+            ),
+        )
+
+        val result = processor().process(
+            batch(
+                event("echo-invisibles", "Olá mundo 1\u20E3 ok", own = true, time = clock - 1),
+                event("m-invisibles", "oi", time = clock),
+            ),
+        )
+
+        assertEquals(SendResult.Sent, result)
+        assertFalse(bindings.get(chat)!!.paused)
+        assertTrue(hasInboundEvent("echo-invisibles"))
+        assertEquals(1, fake.sent.size)
+    }
+
+    @Test fun `expired pause with only already-expired new owner speech advances pausedAt and resumes`() = runBlocking {
+        val minute = 60_000L
+        val current = requireNotNull(bindings.get(chat))
+
+        // 1) Fala nova do dono com exatamente 60 min (observableOwn inclusivo, pauseExpired inclusivo)
+        // não pode bloquear autoResumeIfExpired nem queimar a mensagem nova do cliente.
+        db.dao().saveMessagingBinding(
+            current.copy(
+                paused = true,
+                pausedAt = clock - 90 * minute,
+                automationSince = clock - 120 * minute,
+                lastProcessedAt = clock - 120 * minute,
+            ),
+        )
+        val ownAtBoundary = event("own-boundary-60m", "Já te atendo", own = true, time = clock - PAUSE_AUTO_RESUME_MS)
+        val clientAfter = event("client-after-boundary", "oi", time = clock)
+        assertEquals(SendResult.Sent, processor().process(batch(ownAtBoundary, clientAfter)))
+        assertEquals(1, fake.sent.size)
+        assertTrue(hasInboundEvent("own-boundary-60m"))
+        val afterBoundary = requireNotNull(bindings.get(chat))
+        assertFalse("pausa vencida com fala já vencida deve retomar automaticamente", afterBoundary.paused)
+        assertEquals(0L, afterBoundary.pausedAt)
+        assertEquals(((clock / 1000L) * 1000L - 1L), afterBoundary.automationSince)
+
+        // 2) Janela de cegueira: fala vencida em clock - 70m, cliente antes do vencimento (clock - 20m) fica ignorado,
+        // mas conversa retoma e pausedAt foi avançado internamente antes do cálculo de geração.
+        fake.sent.clear()
+        val blindProc = OperationalMessageProcessor(
+            db,
+            fake,
+            { true },
+            now = { clock },
+            blindWindow = { (clock - 80 * minute) to clock },
+        )
+        db.dao().saveMessagingBinding(
+            afterBoundary.copy(
+                paused = true,
+                pausedAt = clock - 90 * minute,
+                automationSince = clock - 120 * minute,
+                lastProcessedAt = clock - 120 * minute,
+            ),
+        )
+        val oldBlindOwn = event("own-blind-70m", "Volto já", own = true, time = clock - 70 * minute)
+        val clientInsideOwnPause = event("client-inside-70m", "oi", time = clock - 20 * minute)
+        assertNull(blindProc.process(batch(oldBlindOwn, clientInsideOwnPause)))
+        assertTrue("cliente escreveu antes de vencer 1 h da fala de clock - 70m", fake.sent.isEmpty())
+        assertTrue(hasInboundEvent("own-blind-70m"))
+        val afterBlindInside = requireNotNull(bindings.get(chat))
+        assertFalse("conversa retoma mesmo quando a fala do dono já venceu", afterBlindInside.paused)
+        assertEquals(
+            (((clock - 10 * minute) / 1000L) * 1000L - 1L),
+            afterBlindInside.automationSince,
+        )
+
+        // 3) Janela de cegueira: fala vencida em clock - 70m entra via blindOwnKeys por causa de client1 (clock - 15m),
+        // client1 fica ignorado (dentro da 1 h da fala), e client2 (clock - 5m, após o vencimento) é respondido.
+        fake.sent.clear()
+        db.dao().saveMessagingBinding(
+            afterBlindInside.copy(
+                paused = true,
+                pausedAt = clock - 90 * minute,
+                automationSince = clock - 120 * minute,
+                lastProcessedAt = clock - 120 * minute,
+            ),
+        )
+        val oldBlindOwn2 = event("own-blind-70m-2", "Volto já", own = true, time = clock - 70 * minute)
+        val clientBeforeExpiry = event("client-before-70m", "oi cedo", time = clock - 15 * minute)
+        val clientAfterOwnPause = event("client-after-70m", "oi", time = clock - 5 * minute)
+        assertEquals(SendResult.Sent, blindProc.process(batch(oldBlindOwn2, clientBeforeExpiry, clientAfterOwnPause)))
+        assertEquals(1, fake.sent.size)
+        assertNull("cliente de clock - 15m escreveu dentro da pausa da fala de clock - 70m", db.dao().outboxMessage("reply:client-before-70m"))
+        assertEquals("SENT", db.dao().outboxMessage("reply:client-after-70m")?.state)
+        assertTrue(hasInboundEvent("own-blind-70m-2"))
+        assertFalse(bindings.get(chat)!!.paused)
+
+        // 4) Borda mista: uma fala vencida (60m) + uma fala vigente (10m) ainda impede retomada e pausa em 10m.
+        fake.sent.clear()
+        db.dao().saveMessagingBinding(
+            bindings.get(chat)!!.copy(
+                paused = true,
+                pausedAt = clock - 90 * minute,
+                automationSince = clock - 120 * minute,
+                lastProcessedAt = clock - 120 * minute,
+            ),
+        )
+        val mixedExpiredOwn = event("own-mixed-60m", "Primeira fala", own = true, time = clock - PAUSE_AUTO_RESUME_MS)
+        val mixedActiveOwn = event("own-mixed-10m", "Segunda fala", own = true, time = clock - 10 * minute)
+        val clientMixed = event("client-mixed", "oi", time = clock)
+        assertNull(processor().process(batch(mixedExpiredOwn, mixedActiveOwn, clientMixed)))
+        assertTrue(fake.sent.isEmpty())
+        val afterMixed = requireNotNull(bindings.get(chat))
+        assertTrue(afterMixed.paused)
+        assertEquals(clock - 10 * minute, afterMixed.pausedAt)
+
+        // 5) Cliente ausente impede autoResumeIfExpired, mas a fala vencida é gravada e pausedAt avança.
+        fake.sent.clear()
+        db.dao().saveMessagingBinding(
+            afterMixed.copy(
+                clientId = "missing-client",
+                paused = true,
+                pausedAt = clock - 90 * minute,
+                automationSince = clock - 120 * minute,
+                lastProcessedAt = clock - 120 * minute,
+            ),
+        )
+        val ownMissing = event("own-missing-60m", "Fala vencida", own = true, time = clock - PAUSE_AUTO_RESUME_MS)
+        val clientMissing = event("client-missing", "oi", time = clock)
+        assertNull(processor().process(batch(ownMissing, clientMissing)))
+        assertTrue(fake.sent.isEmpty())
+        assertTrue(hasInboundEvent("own-missing-60m"))
+        val afterMissing = requireNotNull(bindings.get(chat))
+        assertTrue(afterMissing.paused)
+        assertEquals(clock - PAUSE_AUTO_RESUME_MS, afterMissing.pausedAt)
+    }
+
     @Test fun `owner pause records diagnostic reason`() = runBlocking {
         val settings = MessagingSettings(context).apply {
             setListenerConnected(false)

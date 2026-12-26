@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import com.barberflow.app.AppStartup
+import com.barberflow.app.BuildConfig
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -361,5 +362,190 @@ class RobotWatchdogBordasTest {
         assertFalse(prefs.getBoolean("op_maintenance_pause", false))
         assertFalse(settings.operationalEnabled)
         assertEquals(0, started)
+    }
+
+    // ---------- PAUSA_HORA em mudança de relógio e rodada do vigia ----------
+
+    @Test fun `clock change past hourly pause end releases pause and clears PAUSA_HORA alert even while listener is down`() {
+        val settings = MessagingSettings(context)
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        val futureResume = System.currentTimeMillis() + 30 * 60_000L
+        assertTrue(RobotAlerts(context).raise(RobotAlertKind.PAUSA_HORA, resumeAt = futureResume))
+        prefs.edit()
+            .putBoolean("paused", true)
+            .putBoolean("op_hourly_limit_paused", true)
+            .putLong("op_hourly_limit_resume_at", System.currentTimeMillis() - 1_000L)
+            .commit()
+        assertNotNull(alert())
+
+        RobotWatchdog.onClockChanged(context)
+
+        assertFalse(settings.paused)
+        assertFalse(settings.pausedOnlyForHourlyLimit())
+        assertNull(alert())
+        assertNull(RobotWatchState(context).activeAlertKind)
+    }
+
+    @Test fun `clock change far backwards releases hourly pause and clears PAUSA_HORA alert`() {
+        val settings = MessagingSettings(context)
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        val farFutureResume = System.currentTimeMillis() + 3 * 3_600_000L
+        assertTrue(RobotAlerts(context).raise(RobotAlertKind.PAUSA_HORA, resumeAt = farFutureResume))
+        prefs.edit()
+            .putBoolean("paused", true)
+            .putBoolean("op_hourly_limit_paused", true)
+            .putLong("op_hourly_limit_resume_at", farFutureResume)
+            .commit()
+
+        RobotWatchdog.onClockChanged(context)
+
+        assertFalse(settings.paused)
+        assertFalse(settings.pausedOnlyForHourlyLimit())
+        assertNull(alert())
+        assertNull(RobotWatchState(context).activeAlertKind)
+    }
+
+    @Test fun `clock change while hourly pause is still active reposts missing PAUSA_HORA silently`() {
+        val settings = MessagingSettings(context)
+        settings.pauseForGlobalHourlyLimit()
+        RobotAlerts(context).drain(settings)
+        notifications.cancelAll()
+        RobotAlerts(context).forgetAfterReboot()
+        assertNull(alert())
+        assertNull(RobotWatchState(context).activeAlertKind)
+
+        RobotWatchdog.onClockChanged(context)
+
+        assertTrue(settings.paused)
+        assertTrue(settings.pausedOnlyForHourlyLimit())
+        assertEquals("PAUSA_HORA", RobotWatchState(context).activeAlertKind)
+        val raised = requireNotNull(alert())
+        assertEquals(RobotAlerts.CHANNEL_PAUSA, raised.channelId)
+        assertEquals(0L, RobotWatchState(context).lastSoundAt)
+    }
+
+    @Test fun `clock change clears stale PAUSA_HORA when manually paused and leaves FALHAS untouched`() {
+        val settings = MessagingSettings(context)
+        val futureResume = System.currentTimeMillis() + 30 * 60_000L
+        assertTrue(RobotAlerts(context).raise(RobotAlertKind.PAUSA_HORA, resumeAt = futureResume))
+        settings.paused = true
+
+        RobotWatchdog.onClockChanged(context)
+
+        assertNull(alert())
+        assertNull(RobotWatchState(context).activeAlertKind)
+
+        settings.pauseForSafety()
+        assertTrue(RobotAlerts(context).raise(RobotAlertKind.FALHAS))
+        RobotWatchdog.onClockChanged(context)
+        assertEquals("FALHAS", RobotWatchState(context).activeAlertKind)
+        assertNotNull(alert())
+    }
+
+    @Test fun `clock change checks hourly pause even when keepAliveStartRefused is true`() {
+        var starts = 0
+        KeepAlive.starter = { _, _ -> starts++ }
+        val settings = MessagingSettings(context)
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        val state = RobotWatchState(context)
+        state.keepAliveStartRefused = true
+        val futureResume = System.currentTimeMillis() + 30 * 60_000L
+        assertTrue(RobotAlerts(context).raise(RobotAlertKind.PAUSA_HORA, resumeAt = futureResume))
+        prefs.edit()
+            .putBoolean("paused", true)
+            .putBoolean("op_hourly_limit_paused", true)
+            .putLong("op_hourly_limit_resume_at", System.currentTimeMillis() - 1_000L)
+            .commit()
+
+        RobotWatchdog.onClockChanged(context)
+
+        assertFalse(settings.paused)
+        assertNull(alert())
+        assertNull(state.activeAlertKind)
+        assertEquals(1, starts)
+    }
+
+    @Test fun `watchdog run silently reposts PAUSA_HORA when hourly limit pause is active and alert is missing`() {
+        val settings = MessagingSettings(context)
+        settings.setListenerConnected(true)
+        settings.pauseForGlobalHourlyLimit()
+        RobotAlerts(context).drain(settings)
+        assertEquals("PAUSA_HORA", RobotWatchState(context).activeAlertKind)
+        notifications.cancelAll()
+        RobotAlerts(context).forgetAfterReboot()
+        assertNull(RobotWatchState(context).activeAlertKind)
+
+        RobotWatchdog.run(context)
+
+        assertTrue(settings.paused)
+        assertEquals("PAUSA_HORA", RobotWatchState(context).activeAlertKind)
+        val raised = requireNotNull(alert())
+        assertEquals(RobotAlerts.CHANNEL_PAUSA, raised.channelId)
+        assertEquals(0L, RobotWatchState(context).lastSoundAt)
+    }
+
+    @Test fun `watchdog run does not replace an active grave alert with PAUSA_HORA during hourly pause`() {
+        val settings = MessagingSettings(context)
+        settings.pauseForGlobalHourlyLimit()
+        RobotAlerts(context).drain(settings)
+        assertTrue(RobotAlerts(context).raise(RobotAlertKind.DESCONECTADO))
+
+        RobotWatchdog.run(context)
+
+        assertEquals("DESCONECTADO", RobotWatchState(context).activeAlertKind)
+    }
+
+    @Test fun `watchdog run releases expired hourly pause without reposting PAUSA_HORA`() {
+        val settings = MessagingSettings(context)
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putBoolean("paused", true)
+            .putBoolean("op_hourly_limit_paused", true)
+            .putLong("op_hourly_limit_resume_at", System.currentTimeMillis() - 1_000L)
+            .commit()
+
+        RobotWatchdog.run(context)
+
+        assertFalse(settings.paused)
+        assertNull(alert())
+        assertNull(RobotWatchState(context).activeAlertKind)
+    }
+
+    // ---------- boot/update já tratado por StoppedWithoutWarning ----------
+
+    @Test fun `boot broadcast preserves a fresh alert raised after StoppedWithoutWarning already handled this boot`() {
+        StoppedWithoutWarning.bootCountProvider = { 42 }
+        StoppedWithoutWarning.onAppCreate(context, BuildConfig.VERSION_CODE)
+        assertTrue(RobotAlerts(context).raise(RobotAlertKind.PERMISSAO))
+        assertNotNull(alert())
+
+        RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+        assertEquals("PERMISSAO", RobotWatchState(context).activeAlertKind)
+        assertNotNull(alert())
+
+        // Controle 1: novo reboot (bootCount 43) sem onAppCreate ainda esquece o alerta anterior.
+        StoppedWithoutWarning.bootCountProvider = { 43 }
+        notifications.cancelAll()
+        RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+        assertNull(RobotWatchState(context).activeAlertKind)
+
+        // Controle 2: BOOT_COUNT indisponível (-1) falha seguro e esquece o alerta no boot.
+        StoppedWithoutWarning.bootCountProvider = { -1 }
+        assertTrue(RobotAlerts(context).raise(RobotAlertKind.PERMISSAO))
+        notifications.cancelAll()
+        RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+        assertNull(RobotWatchState(context).activeAlertKind)
+    }
+
+    @Test fun `package replaced broadcast preserves a fresh alert after StoppedWithoutWarning already handled the update`() {
+        StoppedWithoutWarning.bootCountProvider = { 42 }
+        StoppedWithoutWarning.onAppCreate(context, BuildConfig.VERSION_CODE)
+        assertTrue(RobotAlerts(context).raise(RobotAlertKind.PERMISSAO))
+        assertNotNull(alert())
+
+        RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+
+        assertEquals("PERMISSAO", RobotWatchState(context).activeAlertKind)
+        assertNotNull(alert())
     }
 }
