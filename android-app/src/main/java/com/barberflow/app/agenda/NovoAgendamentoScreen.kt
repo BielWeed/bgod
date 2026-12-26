@@ -471,7 +471,7 @@ internal fun NovoAgendamentoScreen(
                         readySlot != null
                     Button(
                         onClick = {
-                            if (host.busy) return@Button
+                            if (host.busy || executionState?.inFlight?.get() == true) return@Button
                             val client = selectedClient ?: return@Button
                             val professional = selectedProfessional ?: return@Button
                             val service = selectedService ?: return@Button
@@ -532,7 +532,7 @@ internal fun NovoAgendamentoScreen(
                                                     startsAtEpochMs = startEpochMs,
                                                     endsAtEpochMs = startEpochMs + service.durationMinutes * 60_000L,
                                                     status = STATUS_CONFIRMED,
-                                                    priceCents = service.priceCents,
+                                                    priceCents = 0L,
                                                 ),
                                             ).also { ok ->
                                                 if (ok) executionState?.markCommitted()
@@ -1019,7 +1019,7 @@ internal fun NovoAgendamentoScreen(
     if (showNewClientDialog) {
         val duplicateNewClient = duplicateNewClientId?.let { id -> allSortedClients.find { it.id == id } }
         fun saveNewClient() {
-            if (host.busy) return
+            if (host.busy || executionState?.inFlight?.get() == true) return
             val trimmedName = newClientName.trim()
             val trimmedPhone = newClientPhone.trim()
             newClientSaveError = null

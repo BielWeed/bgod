@@ -636,6 +636,7 @@ internal fun BarbeariaScreen(
     }
 
     fun saveServiceActive(targetId: String, active: Boolean, force: Boolean) {
+        if (host.busy || executionState?.inFlight?.get() == true) return
         serviceSheetError = null
         serviceSheetNotice = null
         savingServiceInFlight = false
@@ -805,7 +806,7 @@ internal fun BarbeariaScreen(
                     else -> null
                 }
                 editProNameError = error
-                if (error == null) {
+                if (error == null && !host.busy && executionState?.inFlight?.get() != true) {
                     val targetId = selectedProfessional.id
                     proNameBeingSaved = trimmed
                     proNameSaveFailureSeq = executionState?.failureSeq ?: 0
@@ -1316,6 +1317,7 @@ internal fun BarbeariaScreen(
                 Button(
                     enabled = !host.busy,
                     onClick = {
+                        if (host.busy || executionState?.inFlight?.get() == true) return@Button
                         val trimmedName = serviceName.trim()
                         val parsedDuration = parseDurationMinutes(serviceDuration)
                         val parsedCents = parsePriceCents(servicePrice)
@@ -1561,6 +1563,7 @@ internal fun BarbeariaScreen(
                 Button(
                     enabled = !host.busy,
                     onClick = {
+                        if (host.busy || executionState?.inFlight?.get() == true) return@Button
                         val trimmed = newProName.trim()
                         val error = when {
                             trimmed.isEmpty() -> PROFESSIONAL_NAME_REQUIRED_MESSAGE

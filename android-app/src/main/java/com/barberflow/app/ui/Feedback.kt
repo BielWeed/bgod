@@ -168,12 +168,29 @@ internal fun operationalExecute(
     val job = try {
         scope.launch {
             var finished: String? = null
+            var failed: Exception? = null
             try {
-                onFeedback(withContext(dispatcher) { block().also { finished = it } }, FeedbackKind.SUCCESS)
+                onFeedback(
+                    withContext(dispatcher) {
+                        try {
+                            block().also { finished = it }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            failed = error
+                            throw error
+                        }
+                    },
+                    FeedbackKind.SUCCESS,
+                )
             } catch (cancelled: CancellationException) {
                 // Girar cancela a volta à thread principal mesmo com a ação já concluída: o aviso segue para a tela recriada.
                 // Vazio não segue: é a falha que a folha já mostrou, e quem espera a gravação precisa saber que ela não houve.
-                finished?.takeIf { it.isNotEmpty() }?.let { onFeedback(it, FeedbackKind.SUCCESS) }
+                when (val error = failed) {
+                    is FeedbackNotice -> onFeedback(error.message.orEmpty(), FeedbackKind.WARNING)
+                    is Exception -> onFeedback(feedbackErrorMessage(error), FeedbackKind.ERROR)
+                    null -> finished?.takeIf { it.isNotEmpty() }?.let { onFeedback(it, FeedbackKind.SUCCESS) }
+                }
                 throw cancelled
             } catch (notice: FeedbackNotice) {
                 onFeedback(notice.message.orEmpty(), FeedbackKind.WARNING)

@@ -87,6 +87,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.AppStartup
+import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.barbearia.nameInitials
 import com.barberflow.app.clientesconversas.ClienteDetalheSheet
 import com.barberflow.app.clientesconversas.ClienteEditarSheet
@@ -294,6 +295,8 @@ internal fun ClientesTela(
     var fotos by remember { mutableStateOf<List<FotoBloqueio>>(emptyList()) }
     // Muda a cada bloqueio: dois bloqueios com o MESMO texto ("Bruno Lima bloqueado.") são dois avisos, cada um com os seus 10 s.
     var avisoId by remember { mutableIntStateOf(0) }
+    val executionState = LocalOperationalExecutionState.current
+    var desfazerRecusados by remember { mutableIntStateOf(0) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var nowEpochMs by remember { mutableLongStateOf(clientesNowEpochMs()) }
@@ -669,8 +672,13 @@ internal fun ClientesTela(
                 aviso = aviso,
                 avisoId = avisoId,
                 ocupado = host.busy,
+                rearmarKey = (executionState?.failureSeq ?: 0) + desfazerRecusados,
                 esperar = esperarAviso,
                 onDesfazer = {
+                    if (executionState?.inFlight?.get() == true) {
+                        desfazerRecusados += 1
+                        return@FabOuAvisoDesfazer
+                    }
                     val paraDesfazer = fotos
                     // A faixa só sai quando o host de fato RODA o bloco: se havia outra gravação em andamento o toque é recusado em
                     // silêncio, e apagar a faixa antes deixaria a pessoa bloqueada sem aviso e sem como desfazer.

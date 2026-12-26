@@ -55,6 +55,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.BuildConfig
 import com.barberflow.app.LocalStoreZoneLoaded
+import com.barberflow.app.isBackBlocked
 import com.barberflow.app.OnboardingPanel
 import com.barberflow.app.OperationsHistoryPanel
 import com.barberflow.app.SettingsPanel
@@ -461,7 +462,7 @@ internal fun InstalacaoItemScreen(
     onProximoEtapa: ((EtapaInstalacao) -> Unit)? = null,
     backBlocked: Boolean = false,
 ) {
-    val effectiveBackBlocked = backBlocked || (item == InstallItem.COPIA && host.busy)
+    val effectiveBackBlocked = backBlocked || isBackBlocked(host.busy, Destination.InstalacaoItem(item))
     val safeOnBack: () -> Unit = { if (!effectiveBackBlocked) onBack() }
     val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val onHeaderBack: () -> Unit = {
