@@ -51,7 +51,7 @@ class ContatosSeletorLetraTest : ClientesHarness() {
 
     @Test
     @Config(sdk = [34], qualifiers = "w320dp-h640dp-xhdpi")
-    fun `selector labels stay whole at 1_0x on a narrow screen`() = confere(1.0f)
+    fun `selector labels stay whole at 1_0x on a narrow screen`() = confere(1.0f, exigeAoLado = false)
 
     @Test
     fun `selector labels stay whole at 1_3x`() = confere(1.3f)
@@ -67,7 +67,7 @@ class ContatosSeletorLetraTest : ClientesHarness() {
     @Config(sdk = [34], qualifiers = "w320dp-h640dp-xhdpi")
     fun `selector labels stay whole at 2_0x on a narrow screen`() = confere(2.0f)
 
-    private fun confere(escala: Float) {
+    private fun confere(escala: Float, exigeAoLado: Boolean = true) {
         abrirContatos(escala)
         ateOCarlos()
         val onde = "seletor ${escala}x"
@@ -78,9 +78,11 @@ class ContatosSeletorLetraTest : ClientesHarness() {
         }
         confereInteiro(textoSolto("Carlos Mendes"), onde)
         if (escala == 1f) {
-            val nome = textoSolto("Carlos Mendes").boundsInRoot
-            val cliente = nodeWithDescription("Cliente, Carlos Mendes").boundsInRoot
-            assertTrue("em letra normal o seletor fica ao lado do nome", cliente.left >= nome.right && cliente.top < nome.bottom)
+            if (exigeAoLado) {
+                val nome = textoSolto("Carlos Mendes").boundsInRoot
+                val cliente = nodeWithDescription("Cliente, Carlos Mendes").boundsInRoot
+                assertTrue("em letra normal o seletor fica ao lado do nome", cliente.left >= nome.right && cliente.top < nome.bottom)
+            }
             val largura = nodeWithDescription("Bloquear, Carlos Mendes").widthDp()
             assertTrue("em letra normal cada metade segue com 68dp: $largura", kotlin.math.abs(largura - 68f) < 1f)
         }

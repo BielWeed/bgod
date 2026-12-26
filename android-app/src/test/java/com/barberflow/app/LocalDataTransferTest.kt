@@ -4241,4 +4241,30 @@ class LocalDataTransferTest {
         sb.append(template, index + marker.length, template.length)
         return sb.toString()
     }
+
+    @Test fun `working hours and service boundary violations are rejected as corrupted data`() = withDatabase { db ->
+        seedBackup(db)
+        val original = LocalDataTransfer(db).exportJson()
+        val mutations = listOf<Triple<String, String, Any>>(
+            Triple("working_hours", "dayOfWeek", 0),
+            Triple("working_hours", "dayOfWeek", 8),
+            Triple("working_hours", "startMinute", -1),
+            Triple("working_hours", "startMinute", 1440),
+            Triple("working_hours", "endMinute", 0),
+            Triple("working_hours", "endMinute", 1441),
+            Triple("working_hours", "endMinute", 540),
+            Triple("services", "durationMinutes", 0),
+            Triple("services", "durationMinutes", 1441),
+            Triple("services", "priceCents", -1),
+        )
+        for ((table, field, value) in mutations) {
+            val mutated = JSONObject(original)
+            mutated.getJSONObject("tables").getJSONArray(table).getJSONObject(0).put(field, value)
+            val failure = runCatching {
+                LocalDataTransfer(db).validateBackupStream(ByteArrayInputStream(mutated.toString().toByteArray()))
+            }.exceptionOrNull()
+            assertTrue("esperava BackupValidationException(CORRUPTED_DATA) para $table.$field=$value; veio $failure", failure is BackupValidationException)
+            assertEquals(BackupValidationError.CORRUPTED_DATA, (failure as BackupValidationException).error)
+        }
+    }
 }

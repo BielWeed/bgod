@@ -618,19 +618,33 @@ internal fun buildDayTimeline(
                         }
                     }
                 }
+                val firstEncaixeMs = nowEpochMs + (60_000L - Math.floorMod(nowEpochMs, 60_000L))
                 gaps.mapIndexedNotNull { i, (gapStartMs, gapEndMs) ->
                     val startTime = Instant.ofEpochMilli(gapStartMs).atZone(zone).toLocalTime()
                     val endTime = Instant.ofEpochMilli(gapEndMs).atZone(zone).toLocalTime()
                     val firstGridSlot = firstGridSlotByGap[i]
-                    if (!permitirEncaixe && firstGridSlot == null) {
-                        null
-                    } else {
-                        AgendaTimelineRow.FreeSlot(
+                    when {
+                        !permitirEncaixe && firstGridSlot == null -> null
+                        firstGridSlot == null -> {
+                            val fallbackStartMs = maxOf(gapStartMs, firstEncaixeMs)
+                            if (gapEndMs - fallbackStartMs < shortestDurationMs) {
+                                null
+                            } else {
+                                AgendaTimelineRow.FreeSlot(
+                                    date = date,
+                                    time = startTime,
+                                    endTime = endTime,
+                                    professionalId = focusedProfessionalId,
+                                    bookingTime = Instant.ofEpochMilli(fallbackStartMs).atZone(zone).toLocalTime(),
+                                )
+                            }
+                        }
+                        else -> AgendaTimelineRow.FreeSlot(
                             date = date,
                             time = startTime,
                             endTime = endTime,
                             professionalId = focusedProfessionalId,
-                            bookingTime = firstGridSlot ?: startTime,
+                            bookingTime = firstGridSlot,
                         )
                     }
                 }

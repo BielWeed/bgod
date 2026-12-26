@@ -1193,11 +1193,16 @@ class LocalDataTransfer(
             }
         }
         stream.endObject()
+        val resolvedDuration = requireField(durationMinutes, "durationMinutes")
+        val resolvedPrice = requireField(priceCents, "priceCents")
+        if (resolvedDuration !in 1..1440 || resolvedPrice < 0L) {
+            throw BackupValidationException(BackupValidationError.CORRUPTED_DATA)
+        }
         return ServiceEntity(
             id = requireField(id, "id"),
             name = requireField(name, "name"),
-            durationMinutes = requireField(durationMinutes, "durationMinutes"),
-            priceCents = requireField(priceCents, "priceCents"),
+            durationMinutes = resolvedDuration,
+            priceCents = resolvedPrice,
             active = requireField(active, "active"),
         )
     }
@@ -1279,12 +1284,18 @@ class LocalDataTransfer(
             }
         }
         stream.endObject()
+        val resolvedDay = requireField(dayOfWeek, "dayOfWeek")
+        val resolvedStart = requireField(startMinute, "startMinute")
+        val resolvedEnd = requireField(endMinute, "endMinute")
+        if (resolvedDay !in 1..7 || resolvedStart !in 0..1439 || resolvedEnd !in 1..1440 || resolvedStart >= resolvedEnd) {
+            throw BackupValidationException(BackupValidationError.CORRUPTED_DATA)
+        }
         return WorkingHoursEntity(
             id = requireField(id, "id"),
             professionalId = requireField(professionalId, "professionalId"),
-            dayOfWeek = requireField(dayOfWeek, "dayOfWeek"),
-            startMinute = requireField(startMinute, "startMinute"),
-            endMinute = requireField(endMinute, "endMinute"),
+            dayOfWeek = resolvedDay,
+            startMinute = resolvedStart,
+            endMinute = resolvedEnd,
         )
     }
 

@@ -373,6 +373,8 @@ internal fun ContatosListaTela(
                 )
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
+                // Fora do when: girar passa por leitura == null (esqueleto), e o LazyListState precisa continuar vivo para guardar a posição.
+                val rolagem = key(filtro, busca) { rememberLazyListState() }
                 when {
                     leitura == null -> EsqueletoDaLista(anunciarLeitura = telaBaixa)
                     leitura is LeituraContatos.SemPermissao -> EstadoVazio(
@@ -414,9 +416,6 @@ internal fun ContatosListaTela(
                         )
                     }
                     else -> {
-                        // Outra aba ou outra busca começa do topo: senão a lista segurava a posição e "Marcar os N" ficava acima
-                        // da vista. A mesma aba depois de girar o aparelho continua onde estava.
-                        val rolagem = key(filtro, busca) { rememberLazyListState() }
                         LazyColumn(
                             state = rolagem,
                             modifier = Modifier.fillMaxSize(),
@@ -902,7 +901,6 @@ private fun ContatoLinha(
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp).semantics(mergeDescendants = true) {},
                     larguraMinima = larguraSecundaria,
-                    sempreAoLado = escala <= 1f,
                     vaoEmbaixo = 4.dp,
                 )
             }
@@ -926,7 +924,6 @@ private fun ContatoLinha(
                     lateral = { Seletor(item, marca, descricaoDoNumero, onTocar, Modifier, larguraTotal = false) },
                     modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
                     larguraMinima = larguraSecundaria,
-                    sempreAoLado = escala <= 1f,
                 )
             }
         }
@@ -1013,7 +1010,7 @@ private fun SegmentoDoSeletor(
     val traco: Color
     val tinta: Color
     when {
-        !habilitado -> { fundo = CinzaDoFundoDesligado; traco = cores.outlineVariant; tinta = BarberColors.DarkCardLabel }
+        !habilitado -> { fundo = CinzaDoFundoDesligado; traco = cores.outlineVariant; tinta = cores.onSurfaceVariant }
         selecionado && tipo == TipoEscolha.CLIENTE -> { fundo = BarberColors.ChipSelected; traco = BarberColors.ChipSelected; tinta = cores.onSecondary }
         bloquearMarcado -> { fundo = cores.errorContainer; traco = cores.error; tinta = cores.error }
         // O contorno do seletor solto é o do tema esmaecido: o desenho usa um cinza-areia que o tema não tem.

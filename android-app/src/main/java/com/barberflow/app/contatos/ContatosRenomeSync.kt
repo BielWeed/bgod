@@ -6,6 +6,7 @@ import com.barberflow.app.barbearia.phoneComparisonKey
 import com.barberflow.app.barbearia.phonesMatchForComparison
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.MessagingBindingEntity
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -150,10 +151,12 @@ internal class ContatosRenomeSync(
                 LeituraContatos.Falhou -> return@withContext ResultadoRenomeSync.Falhou
             }
             val indice = IndiceContatos(lidos.contatos)
-            db.withTransaction {
-                val atualizados = aprenderClientes(indice)
-                ResultadoRenomeSync.Concluido(atualizados, aprenderMarcadores(indice, lidos.truncado))
-            }
+            DataMaintenanceLock.withProcessingIfIdle {
+                db.withTransaction {
+                    val atualizados = aprenderClientes(indice)
+                    ResultadoRenomeSync.Concluido(atualizados, aprenderMarcadores(indice, lidos.truncado))
+                }
+            } ?: ResultadoRenomeSync.Falhou
         } catch (cancelado: CancellationException) {
             throw cancelado
         } catch (_: RuntimeException) {

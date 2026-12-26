@@ -30,6 +30,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.room.withTransaction
+import com.barberflow.app.agenda.AgendaDatePickerDialog
 import com.barberflow.app.agenda.AgendaTimePickerDialog
 import com.barberflow.app.agenda.agendaNowEpochMs
 import com.barberflow.app.data.*
@@ -412,7 +413,7 @@ fun TeamSchedulePanel(
     ScheduleSection("Jornada semanal", "Marque os dias e selecione os horários", workingExpanded, { workingExpanded = !workingExpanded }) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             dayNames.forEachIndexed { index, day ->
-                FilterChip(selected = dayMask and (1 shl index) != 0, enabled = !busy, modifier = Modifier.semantics { contentDescription = day },
+                FilterChip(selected = dayMask and (1 shl index) != 0, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = day },
                     onClick = { savingDraftSignature = null; dayMask = dayMask xor (1 shl index) }, label = { Text(day.substringBefore('-').take(3)) })
             }
         }
@@ -694,12 +695,17 @@ fun TeamSchedulePanel(
             }
         }
     }
-    if (dateDialog) ScheduleDate(LocalDate.parse(dateValue), { dateDialog = false }) { picked ->
-        savingBlockSignature = null
-        datePicked = picked != today
-        dateValue = picked.toString()
-        dateDialog = false
-    }
+    if (dateDialog) AgendaDatePickerDialog(
+        initialDate = LocalDate.parse(dateValue),
+        minDate = today,
+        onDismiss = { dateDialog = false },
+        onSelect = { picked ->
+            savingBlockSignature = null
+            datePicked = picked != today
+            dateValue = picked.toString()
+            dateDialog = false
+        },
+    )
     val activePending = pendingAction.takeIf { it.targetProfessionalId() == selected }
     if (activePending != null) {
         when (activePending) {
@@ -924,7 +930,7 @@ private fun ScheduleTimePair(
     OutlinedButton(
         enabled = enabled,
         onClick = { open = true },
-        modifier = if (compact) Modifier.heightIn(min = 48.dp) else Modifier,
+        modifier = Modifier.heightIn(min = 48.dp),
         contentPadding = if (compact) PaddingValues(horizontal = 16.dp, vertical = 10.dp) else ButtonDefaults.ContentPadding,
     ) {
         Column {
@@ -952,22 +958,6 @@ private fun ScheduleTimePair(
             },
             resultLabel = { clockLabel(minutesOf(it)) },
         )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun ScheduleDate(value: LocalDate, dismiss: () -> Unit, select: (LocalDate) -> Unit) {
-    val configuration = Configuration(LocalConfiguration.current).apply { setLocale(Locale.forLanguageTag("pt-BR")) }
-    CompositionLocalProvider(LocalConfiguration provides configuration) {
-    val state = rememberDatePickerState(initialSelectedDateMillis = value.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
-    DatePickerDialog(onDismissRequest = dismiss,
-        confirmButton = { TextButton(enabled = state.selectedDateMillis != null, onClick = { state.selectedDateMillis?.let { select(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) } }) { Text("Selecionar") } },
-        dismissButton = { TextButton(onClick = dismiss) { Text("Cancelar") } }) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            DatePicker(state = state, title = { Text("Selecione a data", Modifier.padding(16.dp)) },
-                headline = { Text(state.selectedDateMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().format(brazilDate) } ?: "Escolha uma data", Modifier.padding(16.dp)) }, showModeToggle = false)
-        }
-    }
     }
 }
 
