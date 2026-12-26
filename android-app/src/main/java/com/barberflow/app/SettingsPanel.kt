@@ -99,8 +99,9 @@ fun SettingsPanel(
     val scope = rememberCoroutineScope()
     val isOverlayActive = rememberOverlayMounted()
     val styleOptions = remember { stylePresetOptions() }
-    val executionState = LocalOperationalExecutionState.current
+    val executionState = LocalOperationalExecutionState.current.takeIf { hostExecute != null }
     val executionFailureSeq = executionState?.failureSeq ?: 0
+    val executionSuccessSeq = executionState?.successSeq ?: 0
 
     var preferences by remember(db) { mutableStateOf(ConversationPreferencesEntity()) }
     var metrics by remember(db) { mutableStateOf(emptyList<ConversationMetricsEntity>()) }
@@ -125,14 +126,16 @@ fun SettingsPanel(
 
     var businessNameTouched by rememberSaveable { mutableStateOf(false) }
     var businessName by rememberSaveable { mutableStateOf("") }
-    // Valores que ESTA tela mandou gravar: se girar no meio, limpa o marcador quando o valor salvo chegar do banco.
+    // Valores que ESTA tela mandou gravar: com executionState do host, o giro resolve via successSeq/failureSeq (sem falso positivo do Flow).
     var businessNameBeingSaved by rememberSaveable { mutableStateOf<String?>(null) }
     var businessNameSaveFailureSeq by rememberSaveable { mutableIntStateOf(0) }
+    var businessNameSaveSuccessSeq by rememberSaveable { mutableIntStateOf(0) }
 
     var presetTouched by rememberSaveable { mutableStateOf(false) }
     var stylePresetId by rememberSaveable { mutableStateOf(ConversationStyles.PADRAO) }
     var presetBeingSaved by rememberSaveable { mutableStateOf<String?>(null) }
     var presetSaveFailureSeq by rememberSaveable { mutableIntStateOf(0) }
+    var presetSaveSuccessSeq by rememberSaveable { mutableIntStateOf(0) }
     var exampleDialogOpen by rememberSaveable { mutableStateOf(false) }
 
     var paymentTouched by rememberSaveable { mutableStateOf(false) }
@@ -142,6 +145,7 @@ fun SettingsPanel(
     var paymentModeBeingSaved by rememberSaveable { mutableStateOf<String?>(null) }
     var pixKeyBeingSaved by rememberSaveable { mutableStateOf<String?>(null) }
     var paymentSaveFailureSeq by rememberSaveable { mutableIntStateOf(0) }
+    var paymentSaveSuccessSeq by rememberSaveable { mutableIntStateOf(0) }
 
     var moreOptionsOpen by rememberSaveable { mutableStateOf(false) }
     var timeoutTouched by rememberSaveable { mutableStateOf(false) }
@@ -149,11 +153,12 @@ fun SettingsPanel(
     var timeoutBeingSaved by rememberSaveable { mutableStateOf<Int?>(null) }
     var timeoutResetFromInput by rememberSaveable { mutableStateOf<String?>(null) }
     var timeoutSaveFailureSeq by rememberSaveable { mutableIntStateOf(0) }
+    var timeoutSaveSuccessSeq by rememberSaveable { mutableIntStateOf(0) }
     var confirmRevoke by rememberSaveable { mutableStateOf(false) }
     var confirmDiscardExit by rememberSaveable { mutableStateOf(false) }
     var allowExitWithoutSaving by remember { mutableStateOf(false) }
 
-    LaunchedEffect(db, refresh) {
+    LaunchedEffect(db, refresh, executionState) {
         loading = true
         readError = false
         try {
@@ -166,55 +171,73 @@ fun SettingsPanel(
                 preferences = configuration
                 metrics = counters
                 val savedBusinessName = businessNameOf(configuration.frameTitle)
-                if (businessNameBeingSaved != null && savedBusinessName == businessNameBeingSaved) {
-                    if (normalizeBusinessName(businessName) == savedBusinessName) {
-                        businessNameTouched = false
+                if (executionState == null) {
+                    if (businessNameBeingSaved != null && savedBusinessName == businessNameBeingSaved) {
+                        if (normalizeBusinessName(businessName) == savedBusinessName) {
+                            businessNameTouched = false
+                            businessName = savedBusinessName
+                        }
+                        businessNameBeingSaved = null
+                    } else if (!businessNameTouched) {
                         businessName = savedBusinessName
                     }
-                    businessNameBeingSaved = null
-                } else if (!businessNameTouched) {
+                } else if (businessNameBeingSaved == null && !businessNameTouched) {
                     businessName = savedBusinessName
                 }
                 val savedPreset = presetSelectionFor(configuration.stylePresetId).stylePresetId
-                if (presetBeingSaved != null && savedPreset == presetBeingSaved) {
-                    if (stylePresetId == savedPreset) {
-                        presetTouched = false
+                if (executionState == null) {
+                    if (presetBeingSaved != null && savedPreset == presetBeingSaved) {
+                        if (stylePresetId == savedPreset) {
+                            presetTouched = false
+                        }
+                        presetBeingSaved = null
+                    } else if (!presetTouched) {
+                        stylePresetId = savedPreset
                     }
-                    presetBeingSaved = null
-                } else if (!presetTouched) {
+                } else if (presetBeingSaved == null && !presetTouched) {
                     stylePresetId = savedPreset
                 }
-                if (paymentModeBeingSaved != null &&
-                    configuration.paymentMode == paymentModeBeingSaved &&
-                    configuration.pixKey == pixKeyBeingSaved
-                ) {
-                    val matchesCurrent = paymentMode == configuration.paymentMode && (
-                        paymentMode != "PIX" ||
-                            pixKey.trim() == configuration.pixKey ||
-                            normalizePixKey(pixKey) == configuration.pixKey
-                        )
-                    if (matchesCurrent) {
-                        paymentTouched = false
+                if (executionState == null) {
+                    if (paymentModeBeingSaved != null &&
+                        configuration.paymentMode == paymentModeBeingSaved &&
+                        configuration.pixKey == pixKeyBeingSaved
+                    ) {
+                        val matchesCurrent = paymentMode == configuration.paymentMode && (
+                            paymentMode != "PIX" ||
+                                pixKey.trim() == configuration.pixKey ||
+                                normalizePixKey(pixKey) == configuration.pixKey
+                            )
+                        if (matchesCurrent) {
+                            paymentTouched = false
+                            pixKey = configuration.pixKey
+                            pixKeyError = false
+                        }
+                        paymentModeBeingSaved = null
+                        pixKeyBeingSaved = null
+                    } else if (!paymentTouched) {
+                        paymentMode = configuration.paymentMode
                         pixKey = configuration.pixKey
                         pixKeyError = false
                     }
-                    paymentModeBeingSaved = null
-                    pixKeyBeingSaved = null
-                } else if (!paymentTouched) {
+                } else if (paymentModeBeingSaved == null && pixKeyBeingSaved == null && !paymentTouched) {
                     paymentMode = configuration.paymentMode
                     pixKey = configuration.pixKey
                     pixKeyError = false
                 }
-                if (timeoutBeingSaved != null && configuration.timeoutMinutes == timeoutBeingSaved) {
-                    val matchesCurrent = timeout.trim().toIntOrNull() == timeoutBeingSaved ||
-                        (timeoutResetFromInput != null && timeout == timeoutResetFromInput)
-                    if (matchesCurrent) {
-                        timeoutTouched = false
+                if (executionState == null) {
+                    if (timeoutBeingSaved != null && configuration.timeoutMinutes == timeoutBeingSaved) {
+                        val matchesCurrent = timeout.trim().toIntOrNull() == timeoutBeingSaved ||
+                            (timeoutResetFromInput != null && timeout == timeoutResetFromInput)
+                        if (matchesCurrent) {
+                            timeoutTouched = false
+                            timeout = configuration.timeoutMinutes.toString()
+                        }
+                        timeoutBeingSaved = null
+                        timeoutResetFromInput = null
+                    } else if (!timeoutTouched) {
                         timeout = configuration.timeoutMinutes.toString()
                     }
-                    timeoutBeingSaved = null
-                    timeoutResetFromInput = null
-                } else if (!timeoutTouched) {
+                } else if (timeoutBeingSaved == null && timeoutResetFromInput == null && !timeoutTouched) {
                     timeout = configuration.timeoutMinutes.toString()
                 }
                 loading = false
@@ -230,6 +253,7 @@ fun SettingsPanel(
 
     LaunchedEffect(
         busy,
+        executionState,
         executionFailureSeq,
         businessNameBeingSaved,
         businessNameSaveFailureSeq,
@@ -242,10 +266,11 @@ fun SettingsPanel(
         timeoutResetFromInput,
         timeoutSaveFailureSeq,
     ) {
-        if (busy) return@LaunchedEffect
+        if (executionState == null || busy) return@LaunchedEffect
         if (businessNameBeingSaved != null) {
             if (executionFailureSeq < businessNameSaveFailureSeq) {
                 businessNameSaveFailureSeq = executionFailureSeq
+                businessNameBeingSaved = null
             } else if (executionFailureSeq != businessNameSaveFailureSeq) {
                 businessNameBeingSaved = null
             }
@@ -253,6 +278,7 @@ fun SettingsPanel(
         if (presetBeingSaved != null) {
             if (executionFailureSeq < presetSaveFailureSeq) {
                 presetSaveFailureSeq = executionFailureSeq
+                presetBeingSaved = null
             } else if (executionFailureSeq != presetSaveFailureSeq) {
                 presetBeingSaved = null
             }
@@ -260,6 +286,8 @@ fun SettingsPanel(
         if (paymentModeBeingSaved != null || pixKeyBeingSaved != null) {
             if (executionFailureSeq < paymentSaveFailureSeq) {
                 paymentSaveFailureSeq = executionFailureSeq
+                paymentModeBeingSaved = null
+                pixKeyBeingSaved = null
             } else if (executionFailureSeq != paymentSaveFailureSeq) {
                 paymentModeBeingSaved = null
                 pixKeyBeingSaved = null
@@ -268,7 +296,114 @@ fun SettingsPanel(
         if (timeoutBeingSaved != null || timeoutResetFromInput != null) {
             if (executionFailureSeq < timeoutSaveFailureSeq) {
                 timeoutSaveFailureSeq = executionFailureSeq
+                timeoutBeingSaved = null
+                timeoutResetFromInput = null
             } else if (executionFailureSeq != timeoutSaveFailureSeq) {
+                timeoutBeingSaved = null
+                timeoutResetFromInput = null
+            }
+        }
+    }
+
+    LaunchedEffect(
+        busy,
+        executionState,
+        executionSuccessSeq,
+        executionFailureSeq,
+        businessNameBeingSaved,
+        businessNameSaveSuccessSeq,
+        businessNameSaveFailureSeq,
+        presetBeingSaved,
+        presetSaveSuccessSeq,
+        presetSaveFailureSeq,
+        paymentModeBeingSaved,
+        pixKeyBeingSaved,
+        paymentSaveSuccessSeq,
+        paymentSaveFailureSeq,
+        timeoutBeingSaved,
+        timeoutResetFromInput,
+        timeoutSaveSuccessSeq,
+        timeoutSaveFailureSeq,
+    ) {
+        if (executionState == null) return@LaunchedEffect
+        if (businessNameBeingSaved != null) {
+            val savedName = businessNameBeingSaved
+            if (executionSuccessSeq < businessNameSaveSuccessSeq) {
+                businessNameSaveSuccessSeq = executionSuccessSeq
+                if (!busy) businessNameBeingSaved = null
+            } else if (executionSuccessSeq > businessNameSaveSuccessSeq &&
+                executionFailureSeq == businessNameSaveFailureSeq &&
+                savedName != null
+            ) {
+                if (normalizeBusinessName(businessName) == savedName) {
+                    businessNameTouched = false
+                    businessName = savedName
+                }
+                businessNameBeingSaved = null
+            }
+        }
+        if (presetBeingSaved != null) {
+            val savedPreset = presetBeingSaved
+            if (executionSuccessSeq < presetSaveSuccessSeq) {
+                presetSaveSuccessSeq = executionSuccessSeq
+                if (!busy) presetBeingSaved = null
+            } else if (executionSuccessSeq > presetSaveSuccessSeq &&
+                executionFailureSeq == presetSaveFailureSeq &&
+                savedPreset != null
+            ) {
+                if (stylePresetId == savedPreset) {
+                    presetTouched = false
+                }
+                presetBeingSaved = null
+            }
+        }
+        if (paymentModeBeingSaved != null || pixKeyBeingSaved != null) {
+            val savedMode = paymentModeBeingSaved
+            val savedPixKey = pixKeyBeingSaved
+            if (executionSuccessSeq < paymentSaveSuccessSeq) {
+                paymentSaveSuccessSeq = executionSuccessSeq
+                if (!busy) {
+                    paymentModeBeingSaved = null
+                    pixKeyBeingSaved = null
+                }
+            } else if (executionSuccessSeq > paymentSaveSuccessSeq &&
+                executionFailureSeq == paymentSaveFailureSeq &&
+                savedMode != null &&
+                savedPixKey != null
+            ) {
+                val matchesCurrent = paymentMode == savedMode && (
+                    paymentMode != "PIX" ||
+                        pixKey.trim() == savedPixKey ||
+                        normalizePixKey(pixKey) == savedPixKey
+                    )
+                if (matchesCurrent) {
+                    paymentTouched = false
+                    pixKey = savedPixKey
+                    pixKeyError = false
+                }
+                paymentModeBeingSaved = null
+                pixKeyBeingSaved = null
+            }
+        }
+        if (timeoutBeingSaved != null || timeoutResetFromInput != null) {
+            val savedTimeout = timeoutBeingSaved
+            val resetFrom = timeoutResetFromInput
+            if (executionSuccessSeq < timeoutSaveSuccessSeq) {
+                timeoutSaveSuccessSeq = executionSuccessSeq
+                if (!busy) {
+                    timeoutBeingSaved = null
+                    timeoutResetFromInput = null
+                }
+            } else if (executionSuccessSeq > timeoutSaveSuccessSeq &&
+                executionFailureSeq == timeoutSaveFailureSeq &&
+                savedTimeout != null
+            ) {
+                val matchesCurrent = timeout.trim().toIntOrNull() == savedTimeout ||
+                    (resetFrom != null && timeout == resetFrom)
+                if (matchesCurrent) {
+                    timeoutTouched = false
+                    timeout = savedTimeout.toString()
+                }
                 timeoutBeingSaved = null
                 timeoutResetFromInput = null
             }
@@ -355,6 +490,7 @@ fun SettingsPanel(
                 } catch (_: Exception) {
                     throw FeedbackNotice("Não foi possível salvar agora. Tente novamente.")
                 }
+                executionState?.markCommitted()
                 if (
                     updateScreenAfterSave(isActive = isOverlayActive) {
                         onSuccess()
@@ -514,6 +650,7 @@ fun SettingsPanel(
                             }
                             businessNameBeingSaved = normalized
                             businessNameSaveFailureSeq = executionState?.failureSeq ?: 0
+                            businessNameSaveSuccessSeq = executionState?.successSeq ?: 0
                             execute(
                                 target = SettingsFeedbackTarget.BUSINESS_NAME,
                                 success = successMessage,
@@ -608,6 +745,7 @@ fun SettingsPanel(
                             val picked = presetSelectionFor(stylePresetId)
                             presetBeingSaved = picked.stylePresetId
                             presetSaveFailureSeq = executionState?.failureSeq ?: 0
+                            presetSaveSuccessSeq = executionState?.successSeq ?: 0
                             execute(
                                 target = SettingsFeedbackTarget.STYLE,
                                 success = "Jeito de falar salvo. Já vale para as próximas mensagens.",
@@ -757,6 +895,7 @@ fun SettingsPanel(
                                     paymentModeBeingSaved = "PIX"
                                     pixKeyBeingSaved = normalized
                                     paymentSaveFailureSeq = executionState?.failureSeq ?: 0
+                                    paymentSaveSuccessSeq = executionState?.successSeq ?: 0
                                     execute(
                                         target = SettingsFeedbackTarget.PAYMENT,
                                         success = "Pagamento salvo. Já vale para os próximos agendamentos.",
@@ -782,6 +921,7 @@ fun SettingsPanel(
                                 paymentModeBeingSaved = "BARBEARIA"
                                 pixKeyBeingSaved = savedPixKey
                                 paymentSaveFailureSeq = executionState?.failureSeq ?: 0
+                                paymentSaveSuccessSeq = executionState?.successSeq ?: 0
                                 execute(
                                     target = SettingsFeedbackTarget.PAYMENT,
                                     success = "Pagamento salvo. Já vale para os próximos agendamentos.",
@@ -873,6 +1013,7 @@ fun SettingsPanel(
                             timeoutBeingSaved = minutes
                             timeoutResetFromInput = null
                             timeoutSaveFailureSeq = executionState?.failureSeq ?: 0
+                            timeoutSaveSuccessSeq = executionState?.successSeq ?: 0
                             execute(
                                 target = SettingsFeedbackTarget.TIMEOUT_SAVE,
                                 success = "Tempo de espera salvo neste aparelho.",
@@ -913,6 +1054,7 @@ fun SettingsPanel(
                             timeoutBeingSaved = 30
                             timeoutResetFromInput = previousInput
                             timeoutSaveFailureSeq = executionState?.failureSeq ?: 0
+                            timeoutSaveSuccessSeq = executionState?.successSeq ?: 0
                             execute(
                                 target = SettingsFeedbackTarget.TIMEOUT_RESET,
                                 success = "Tempo de espera voltou para 30 minutos.",
@@ -1128,6 +1270,7 @@ fun SettingsPanel(
                 stylePresetId = picked.stylePresetId
                 presetBeingSaved = picked.stylePresetId
                 presetSaveFailureSeq = executionState?.failureSeq ?: 0
+                presetSaveSuccessSeq = executionState?.successSeq ?: 0
                 exampleDialogOpen = false
                 execute(
                     target = SettingsFeedbackTarget.STYLE,

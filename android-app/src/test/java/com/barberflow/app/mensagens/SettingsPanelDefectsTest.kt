@@ -6,9 +6,11 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
+import com.barberflow.app.OperationalExecutionState
 import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.data.LocalConversationSettings
 import com.barberflow.app.data.businessNameOf
+import com.barberflow.app.ui.FeedbackKind
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.ShellHarness
 import com.barberflow.app.ui.segura
@@ -745,5 +747,132 @@ class SettingsPanelDefectsTest : ShellHarness() {
 
         assertEquals("45", rotated.editableText("Minutos sem resposta"))
         rotated.shows("Alteração não salva")
+    }
+
+    @Test
+    fun `rotating while resetting timeout succeeds with database already at 30 clears draft and unsaved indicator`() {
+        runBlocking { LocalConversationSettings(db).save(30, "Olá!", "Não entendi.") }
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.click("Mais opções")
+        activity.shows("Minutos sem resposta", "Voltar para 30 minutos")
+        activity.setText("Minutos sem resposta", "45")
+        activity.shows("Alteração não salva")
+
+        val rotated: ShellTestActivity
+        val hold = CountDownLatch(1)
+        val holding = CountDownLatch(1)
+        val blocker = thread { db.runInTransaction { holding.countDown(); hold.segura() } }
+        try {
+            assertTrue(holding.await(10, TimeUnit.SECONDS))
+            activity.click("Voltar para 30 minutos")
+            Thread.sleep(100)
+            rotated = recreateActivity()
+        } finally {
+            hold.countDown()
+            blocker.join(10_000)
+        }
+
+        rotated.shows("Tempo de espera voltou para 30 minutos.")
+        rotated.awaitReloaded()
+        awaitCondition("Alteração não salva deve sumir e o campo voltar para 30 após o reset") {
+            texts(rotated).none { it == "Alteração não salva" } &&
+                rotated.editableText("Minutos sem resposta") == "30"
+        }
+        assertEquals(30, runBlocking { db.dao().conversationPreferences()?.timeoutMinutes })
+        rotated.onBackPressedDispatcher.onBackPressed()
+        settle()
+        rotated.shows("Para o robô funcionar", "Mensagens do robô")
+        rotated.doesNotShow("Sair sem salvar?")
+    }
+
+    @Test
+    fun `rotating while saving timeout with unnormalized value equal to saved db value fails and keeps user draft`() {
+        runBlocking { LocalConversationSettings(db).save(30, "Olá!", "Não entendi.") }
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.click("Mais opções")
+        activity.shows("Minutos sem resposta", "Salvar tempo")
+        activity.setText("Minutos sem resposta", "030")
+        activity.shows("Alteração não salva")
+
+        val rotated = failWhileRotating(activity) { it.click("Salvar tempo") }
+        assertEquals("030", rotated.editableText("Minutos sem resposta"))
+        rotated.shows("Alteração não salva")
+
+        runBlocking { LocalConversationSettings(db).save(30, "Olá!", "Não entendi.") }
+        waitForFlowDelivery()
+
+        assertEquals("030", rotated.editableText("Minutos sem resposta"))
+        rotated.shows("Alteração não salva")
+    }
+
+    @Test
+    fun `rotating while saving Pix payment with same saved key fails and keeps user draft`() {
+        runBlocking { LocalConversationSettings(db).savePayment("PIX", "+5534998765432") }
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.shows("Pagamento", "Sua chave Pix")
+        activity.setText("Sua chave Pix", "(34) 99876-5432")
+        activity.shows("Alteração não salva")
+
+        val rotated = failWhileRotating(activity) { it.clickLast("Salvar") }
+        assertEquals("(34) 99876-5432", rotated.editableText("Sua chave Pix"))
+        rotated.shows("Alteração não salva")
+
+        runBlocking { LocalConversationSettings(db).savePayment("PIX", "+5534998765432") }
+        waitForFlowDelivery()
+
+        assertEquals("(34) 99876-5432", rotated.editableText("Sua chave Pix"))
+        rotated.shows("Alteração não salva")
+    }
+
+    @Test
+    fun `OperationalExecutionState successSeq increments once per committed run and ignores empty success or failures`() {
+        val state = OperationalExecutionState()
+        val token = Any()
+
+        // 1) markCommitted() e deliverFeedback(SUCCESS) na mesma execução contam apenas uma vez.
+        state.onBusyChange(true)
+        state.markCommitted()
+        state.markCommitted()
+        state.deliverFeedback(token, "Salvo.", FeedbackKind.SUCCESS)
+        state.deliverFeedback(token, "", FeedbackKind.SUCCESS)
+        state.onBusyChange(false)
+        assertEquals(1, state.successSeq)
+        assertEquals(0, state.failureSeq)
+
+        // 2) Próxima execução reseta currentRunCommitted e deliverFeedback(SUCCESS) não vazio incrementa uma vez.
+        state.onBusyChange(true)
+        state.deliverFeedback(token, "Exportado.", FeedbackKind.SUCCESS)
+        state.deliverFeedback(token, "Exportado de novo.", FeedbackKind.SUCCESS)
+        state.onBusyChange(false)
+        assertEquals(2, state.successSeq)
+        assertEquals(0, state.failureSeq)
+
+        // 3) Vazio com SUCCESS (ex.: falha já tratada no overlay montado) não sobe successSeq nem failureSeq.
+        state.onBusyChange(true)
+        state.deliverFeedback(token, "", FeedbackKind.SUCCESS)
+        state.onBusyChange(false)
+        assertEquals(2, state.successSeq)
+        assertEquals(0, state.failureSeq)
+
+        // 4) WARNING/ERROR sobem apenas failureSeq (uma vez por execução).
+        state.onBusyChange(true)
+        state.deliverFeedback(token, "Aviso.", FeedbackKind.WARNING)
+        state.deliverFeedback(token, "Erro.", FeedbackKind.ERROR)
+        state.onBusyChange(false)
+        assertEquals(2, state.successSeq)
+        assertEquals(1, state.failureSeq)
+
+        // 5) Cancelamento antes de gravar sobe apenas failureSeq.
+        state.onBusyChange(true)
+        state.onBusyChange(false)
+        assertEquals(2, state.successSeq)
+        assertEquals(2, state.failureSeq)
+
+        // 6) Commit sem deliverFeedback ainda avança successSeq e impede failureSeq no encerramento.
+        state.onBusyChange(true)
+        state.markCommitted()
+        state.onBusyChange(false)
+        assertEquals(3, state.successSeq)
+        assertEquals(2, state.failureSeq)
     }
 }
