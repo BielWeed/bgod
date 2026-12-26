@@ -3,6 +3,7 @@ package com.barberflow.app.contatos
 import com.barberflow.app.conversation.normalizeUnicodeSpaces
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.messaging.hasVisibleContent
+import com.barberflow.app.messaging.safeGraphemeEnd
 import com.barberflow.app.messaging.stripInvisibleChars
 import java.security.MessageDigest
 import java.text.Normalizer
@@ -103,8 +104,12 @@ internal fun origemTrazidaDoContato(contato: ContatoCelular, nomeNoWhatsApp: Str
  */
 internal fun nomeParaOrigem(raw: String): String? = campoOrigem(raw)
 
-private fun campoOrigem(valor: String?): String? =
-    valor?.filterNot { it == SEPARADOR_ORIGEM }?.trim()?.take(NOME_MAX)?.trimEnd()?.takeIf { it.isNotEmpty() }
+private fun campoOrigem(valor: String?): String? {
+    val limpo = valor?.filterNot { it == SEPARADOR_ORIGEM }?.trim() ?: return null
+    return limpo.substring(0, safeGraphemeEnd(limpo, NOME_MAX))
+        .trimEnd { it.isWhitespace() || it == '\u200D' }
+        .takeIf { it.isNotEmpty() }
+}
 
 /**
  * O texto que vai em `clients.source`: `null`, "whatsapp", "contatos", "contatos⁣nome", "contatos⁣nome⁣apelido" ou, com a

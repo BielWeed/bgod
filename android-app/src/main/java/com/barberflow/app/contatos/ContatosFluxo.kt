@@ -227,12 +227,22 @@ private fun Context.componentActivityOuNulo(): ComponentActivity? {
 /** A Activity está sendo recriada por uma mudança de configuração (rotação, letra, idioma)? Então a tela VOLTA logo em seguida. */
 internal fun Context.activityEstaGirando(): Boolean = componentActivityOuNulo()?.isChangingConfigurations == true
 
+private val contatosFluxoFactory = object : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        if (modelClass == ContatosFluxo::class.java) {
+            return ContatosFluxo() as T
+        }
+        throw IllegalArgumentException("Unknown ViewModel class: $modelClass")
+    }
+}
+
 /** O [ContatosFluxo] da Activity: sobrevive à rotação. Sem uma Activity de verdade (pré-visualização), vale só para esta composição. */
 @Composable
 internal fun rememberContatosFluxo(): ContatosFluxo {
     val activity = LocalContext.current.componentActivityOuNulo()
     return remember(activity) {
-        if (activity != null) ViewModelProvider(activity)[ContatosFluxo::class.java] else ContatosFluxo()
+        if (activity != null) ViewModelProvider(activity, contatosFluxoFactory)[ContatosFluxo::class.java] else ContatosFluxo()
     }
 }
 

@@ -912,7 +912,7 @@ fun SettingsPanel(
                             }
                             if (paymentMode == "PIX") {
                                 // A chave já salva aparece no campo sem máscara; salvar de novo não pode recusá-la.
-                                val normalized = pixKey.trim().takeIf { it.isNotEmpty() && it == preferences.pixKey && !isUnpayableSavedPhone(it) }
+                                val normalized = pixKey.takeIf { it.isNotBlank() && it == preferences.pixKey && !isUnpayableSavedPhone(it) }?.trim()
                                     ?: normalizePixKey(pixKey)
                                 if (normalized == null) {
                                     pixKeyError = true
@@ -1287,7 +1287,7 @@ fun SettingsPanel(
     if (exampleDialogOpen) {
         val previewPixKey = if (paymentMode == "PIX") {
             // Mesma regra de salvar Pagamento: aceita a chave já salva sem máscara e normaliza a digitada agora.
-            (pixKey.trim().takeIf { it.isNotEmpty() && it == preferences.pixKey && !isUnpayableSavedPhone(it) }
+            (pixKey.takeIf { it.isNotBlank() && it == preferences.pixKey && !isUnpayableSavedPhone(it) }?.trim()
                 ?: normalizePixKey(pixKey)).orEmpty()
         } else {
             ""

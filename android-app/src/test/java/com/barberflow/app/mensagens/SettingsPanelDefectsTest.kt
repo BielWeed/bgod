@@ -999,4 +999,75 @@ class SettingsPanelDefectsTest : ShellHarness() {
             texts(activity).none { it.contains("Vai como Celular:") },
         )
     }
+
+    @Test
+    fun `saved ambiguous Pix key with trailing ASCII space is not treated as untouched on preview or save`() {
+        runBlocking {
+            db.dao().saveConversationPreferences(
+                ConversationPreferencesEntity(paymentMode = "PIX", pixKey = "34999990059"),
+            )
+        }
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.shows("Pagamento", "Sua chave Pix", "Vai como CPF: 34999990059")
+
+        // Intocada: Ver exemplo ainda mostra a chave salva.
+        activity.clickFirst("Ver exemplo")
+        activity.shows("Exemplo de conversa", "Fechar")
+        if (texts(activity).any { it == "Mostrar tudo" }) {
+            activity.click("Mostrar tudo")
+        }
+        activity.shows("Horário confirmado")
+        assertTrue("diálogo de exemplo deveria estar aberto", roots(activity).size >= 2)
+        val intactDialogTexts = roots(activity).last().walk().toList()
+            .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { text -> text.text } }
+        assertTrue(
+            "chave salva intocada deveria aparecer no exemplo; dialog=$intactDialogTexts",
+            intactDialogTexts.any { it.contains("34999990059") },
+        )
+        activity.click("Fechar")
+        activity.doesNotShow("Exemplo de conversa")
+
+        // Com espaço ASCII no fim: campo, Ver exemplo e Salvar precisam concordar (não é mais a chave intocada).
+        val paymentTopBeforeScroll = activity.findNodeWithText("Pagamento").positionInRoot.y
+        activity.scrollVerticallyBy((paymentTopBeforeScroll - 80f).coerceAtLeast(500f))
+        activity.setText("Sua chave Pix", "34999990059 ")
+        assertTrue(
+            "chave com espaço nas pontas não pode ser lida como a chave salva intocada",
+            texts(activity).none { it.contains("Vai como CPF:") },
+        )
+
+        activity.clickFirst("Ver exemplo")
+        activity.shows("Exemplo de conversa", "Fechar")
+        if (texts(activity).any { it == "Mostrar tudo" }) {
+            activity.click("Mostrar tudo")
+        }
+        activity.shows("Horário confirmado")
+        assertTrue("diálogo de exemplo deveria estar aberto", roots(activity).size >= 2)
+        val spacedDialogTexts = roots(activity).last().walk().toList()
+            .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { text -> text.text } }
+        assertTrue(
+            "chave com espaço nas pontas não pode aparecer no exemplo como se fosse intocada; dialog=$spacedDialogTexts",
+            spacedDialogTexts.none { it.contains("34999990059") },
+        )
+        activity.click("Fechar")
+        activity.doesNotShow("Exemplo de conversa")
+
+        activity.clickLast("Salvar")
+        val errorText = "Chave Pix inválida ou com dois jeitos de ler. Digite o CPF com pontos (000.000.000-00), " +
+            "o CNPJ com pontos e barra, ou o celular com DDD entre parênteses ((34) 99999-1234)."
+        activity.shows(errorText)
+        val errorNode = activity.findNodeWithText(errorText)
+        assertEquals(LiveRegionMode.Assertive, errorNode.config.getOrNull(SemanticsProperties.LiveRegion))
+        assertTrue(
+            "chave ambígua com espaço nas pontas não pode salvar como intocada",
+            texts(activity).none { it == "Pagamento salvo. Já vale para os próximos agendamentos." },
+        )
+
+        // Sem o espaço: volta a ser reconhecida como a chave salva e pode ser salva de novo.
+        activity.setText("Sua chave Pix", "34999990059")
+        activity.shows("Vai como CPF: 34999990059")
+        activity.clickLast("Salvar")
+        activity.shows("Pagamento salvo. Já vale para os próximos agendamentos.")
+        assertEquals("34999990059", runBlocking { db.dao().conversationPreferences() }?.pixKey)
+    }
 }

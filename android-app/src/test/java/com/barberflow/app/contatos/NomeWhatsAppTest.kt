@@ -199,4 +199,29 @@ class NomeWhatsAppTest {
         assertEquals(contactNameKey(comZwj), contactNameKey("\u202Ajoão\u200B \uD83D\uDC68\u200D\uD83E\uDDB0\u202C"))
         assertEquals("joão \uD83D\uDC68\u200D\uD83E\uDDB0", contactNameKey(comZwj))
     }
+
+    @Test
+    fun `origin name truncation at 120 never splits surrogates, zwj or combining marks`() {
+        val emoji = "\uD83D\uDE00"
+        val zwj = "\uD83D\uDC68\u200D\uD83E\uDDB0"
+        val casos = listOf(
+            "a".repeat(119) + emoji to "a".repeat(119),
+            "b".repeat(118) + zwj to "b".repeat(118),
+            "c".repeat(115) + zwj to "c".repeat(115) + zwj,
+            "d".repeat(119) + "\u200Db" to "d".repeat(118),
+            "a" + "\u0301".repeat(121) to null,
+            "a".repeat(119) + "\u2063" + emoji to "a".repeat(119),
+        )
+        for ((entrada, esperado) in casos) {
+            val obtido = nomeParaOrigem(entrada)
+            assertEquals("nomeParaOrigem incorreto para len=${entrada.length}", esperado, obtido)
+            assertEquals(
+                esperado,
+                (decodeOrigem(encodeOrigem(OrigemCliente.Contatos(nomeNoWhatsApp = entrada))) as OrigemCliente.Contatos).nomeNoWhatsApp,
+            )
+            if (obtido != null) {
+                assertFalse("não pode terminar em high surrogate", obtido.last().isHighSurrogate())
+            }
+        }
+    }
 }

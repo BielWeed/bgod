@@ -351,8 +351,12 @@ internal class ContatosImportacao(
     /** A chave de um nome como ele fica GUARDADO em `clients.source` (cortado em 120), para comparar com o que está gravado. */
     private fun chaveGravada(nome: String): String = contactNameKey(nomeParaOrigem(nome) ?: nome)
 
-    /** O rótulo como o marcador de bloqueio é GRAVADO: o nome limpo e cortado em 120. */
-    private fun rotuloGravado(nome: String): String = contactDisplayName(nome).take(NOME_MAX)
+    /** O rótulo como o marcador de bloqueio é GRAVADO: o nome limpo e cortado em 120 sem partir grafema. */
+    private fun rotuloGravado(nome: String): String {
+        val cleaned = contactDisplayName(nome)
+        return cleaned.substring(0, safeGraphemeEnd(cleaned, NOME_MAX))
+            .trim { it.isWhitespace() || it == '\u200D' }
+    }
 
     /**
      * As chaves pelas quais o marcador de um contato pode ser reconhecido de volta: a do nome inteiro (a conversa que o robô cria

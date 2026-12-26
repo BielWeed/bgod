@@ -74,7 +74,7 @@ function Read-HttpRequest($client) {
         }
         $cabecalho = [System.Text.Encoding]::ASCII.GetString($bytes, 0, $headerEnd)
         if ([regex]::Matches($cabecalho, "(?im)^Content-Length:").Count -gt 1) { return $null }
-        if ($cabecalho -match "(?im)^Content-Length:\s*([^\r\n]*)") {
+        if ($cabecalho -match "(?im)^Content-Length:[ \t]*([^\r\n]*)") {
           $rawLen = $Matches[1].Trim()
           $parsedLen = 0L
           if ($rawLen -notmatch '^\d+$' -or -not [long]::TryParse($rawLen, [ref]$parsedLen) -or $parsedLen -lt 0 -or $parsedLen -gt $maxBodyBytes) {

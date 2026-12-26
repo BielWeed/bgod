@@ -1176,4 +1176,26 @@ class ClientesAcoesTest {
         assertFalse(settings.isConfirmationWarningRecorded("reply:ev-rel-rb"))
         assertEquals(listOf(expectedRogerio), settings.dismissedConfirmationWarnings.map { it.message })
     }
+
+    @Test
+    fun `pre-block label truncation at 120 never splits surrogates, zwj or combining marks`() = runBlocking {
+        val emoji = "\uD83D\uDE00"
+        val zwj = "\uD83D\uDC68\u200D\uD83E\uDDB0"
+        val casos = listOf(
+            Triple("c-pb-surrogate", "a".repeat(119) + emoji, "34996103501") to "a".repeat(119),
+            Triple("c-pb-zwj-edge", "b".repeat(118) + zwj, "34996103502") to "b".repeat(118),
+            Triple("c-pb-zwj-fit", "c".repeat(115) + zwj, "34996103503") to "c".repeat(115) + zwj,
+            Triple("c-pb-edge-zwj", "d".repeat(119) + "\u200Db", "34996103504") to "d".repeat(118),
+        )
+        for ((entrada, esperado) in casos) {
+            dao.saveClient(cliente(entrada.first, "Cliente ${entrada.first}", entrada.third, source = "contatos"))
+            assertTrue(acoes.preBloquearCliente(entrada.first, entrada.second, now))
+            val marcador = requireNotNull(dao.messagingBinding(preBlockId("cliente:${entrada.first}")))
+            assertEquals("rótulo incorreto para ${entrada.first}", esperado, marcador.displayLabel)
+            assertFalse("não pode terminar em high surrogate: ${entrada.first}", marcador.displayLabel.last().isHighSurrogate())
+        }
+        dao.saveClient(cliente("c-pb-comb", "Cliente combinante", "34996103505", source = "contatos"))
+        assertFalse(acoes.preBloquearCliente("c-pb-comb", "a" + "\u0301".repeat(121), now))
+        assertNull(dao.messagingBinding(preBlockId("cliente:c-pb-comb")))
+    }
 }

@@ -5142,4 +5142,38 @@ class ContatosImportacaoTest {
             assertFalse("não pode terminar em high surrogate: ${entrada.first}", salvo.name.last().isHighSurrogate())
         }
     }
+
+    @Test
+    fun `blocking contacts with long emoji names never splits marker labels and still undoes cleanly`() {
+        val emoji = "\uD83D\uDE00"
+        val zwj = "\uD83D\uDC68\u200D\uD83E\uDDB0"
+        val aceitos = listOf(
+            Triple("k-rot-surrogate", "a".repeat(119) + emoji, "(34) 99610-3401") to "a".repeat(119),
+            Triple("k-rot-zwj-edge", "b".repeat(118) + zwj, "(34) 99610-3402") to "b".repeat(118),
+            Triple("k-rot-zwj-fit", "c".repeat(115) + zwj, "(34) 99610-3403") to "c".repeat(115) + zwj,
+            Triple("k-rot-edge-zwj", "d".repeat(119) + "\u200Db", "(34) 99610-3404") to "d".repeat(118),
+        )
+        val combinante = contato("k-rot-comb", "a" + "\u0301".repeat(121), "(34) 99610-3405")
+        val agenda = aceitos.map { (entrada, _) -> contato(entrada.first, entrada.second, entrada.third) } + combinante
+        val marcas = agenda.map { cliqueBloquear(it) }.toTypedArray()
+
+        val gravado = recibo(gravar(daTela(agenda, *marcas), agenda))
+        assertEquals(aceitos.size, gravado.bloqueados)
+        assertEquals(listOf(combinante.nome to MotivoPulo.NOME_NAO_SERVE), pulados(gravado).map { it.nome to it.motivo })
+
+        for ((entrada, esperado) in aceitos) {
+            val marcador = requireNotNull(runBlocking { dao.messagingBinding(preBlockId(entrada.first)) })
+            assertEquals("rótulo incorreto para ${entrada.first}", esperado, marcador.displayLabel)
+            assertFalse("não pode terminar em high surrogate: ${entrada.first}", marcador.displayLabel.last().isHighSurrogate())
+        }
+
+        val previsao = runBlocking { importacao.preverDesfazer(gravado) }
+        val efeito = desfazer(gravado)
+        assertEquals(previsao, efeito)
+        assertEquals(aceitos.map { it.first.second }.toSet(), efeito.desbloqueados.toSet())
+        assertTrue(efeito.seguemBloqueados.isEmpty())
+        for ((entrada, _) in aceitos) {
+            assertNull("o marcador deve sumir: ${entrada.first}", runBlocking { dao.messagingBinding(preBlockId(entrada.first)) })
+        }
+    }
 }
