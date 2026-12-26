@@ -1399,7 +1399,7 @@ class UpdateRuntimeTest {
 
         assertEquals(listOf(88), abandoned)
         assertFalse("sem nova operação, o APK deve ser apagado", cachedApk.exists())
-        assertNull(store.readCachedVersionCode())
+        assertEquals(-1, store.readCachedVersionCode())
         assertEquals(
             UpdateCheckState.InstallFailed(UpdateFailureReason.INSTALL_BLOCKED, update),
             UpdateRuntime.state.value,
