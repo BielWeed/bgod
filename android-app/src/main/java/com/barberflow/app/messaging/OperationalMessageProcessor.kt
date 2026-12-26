@@ -812,8 +812,10 @@ class OperationalMessageProcessor(
             val activeBinding = if (initialBinding.clientId == null) {
                 val provisionalId = UUID.randomUUID().toString()
                 val provisionalName = run {
-                    val visible = stripInvisibleChars(normalizeUnicodeSpaces(batch.displayLabel), keepZwj = true)
-                        .trim { it.isWhitespace() || it == '\u200D' }
+                    val visible = stripInvisibleChars(
+                        normalizeUnicodeSpaces(batch.displayLabel).replace('\u0085', ' '),
+                        keepZwj = true,
+                    ).trim { it.isWhitespace() || it == '\u200D' }
                     if (!hasVisibleContent(visible)) {
                         "Cliente WhatsApp"
                     } else {

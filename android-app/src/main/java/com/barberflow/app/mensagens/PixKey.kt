@@ -33,12 +33,19 @@ private val AREA_CODES = (
         listOf(71, 73, 74, 75, 77, 79) + (81..89) + (91..99)
     ).map { it.toString() }.toSet()
 
+private fun hasDisallowedPixKeyChar(raw: String): Boolean =
+    raw.any {
+        it == '\n' || it == '\r' || it.code < 32 ||
+            it == '\u202B' || it == '\u202D' || it == '\u202E' ||
+            it == '\u2067' || it == '\u2068'
+    }
+
 private fun cleanPixKeyInput(raw: String): String =
     stripInvisibleChars(normalizeUnicodeSpaces(raw)).trim()
 
 /** Devolve a chave pronta para salvar, ou `null` quando inválida ou com mais de uma leitura possível. */
 internal fun normalizePixKey(raw: String): String? {
-    if (raw.any { it == '\n' || it == '\r' || it.code < 32 }) return null
+    if (hasDisallowedPixKeyChar(raw)) return null
     val trimmed = cleanPixKeyInput(raw)
     if (trimmed.isEmpty() || trimmed.length > 77) return null
 
@@ -91,7 +98,7 @@ private fun brazilianPhone(raw: String): String? {
 
 /** Telefone fixo: o Pix só aceita chave de CELULAR, então o cliente nunca conseguiria pagar para ele. Só serve para explicar a recusa. */
 internal fun isLandlinePixKey(raw: String): Boolean {
-    if (raw.any { it == '\n' || it == '\r' || it.code < 32 }) return false
+    if (hasDisallowedPixKeyChar(raw)) return false
     val (areaInParens, bareArea) = LANDLINE.matchEntire(cleanPixKeyInput(raw))?.destructured ?: return false
     return areaInParens + bareArea in AREA_CODES
 }

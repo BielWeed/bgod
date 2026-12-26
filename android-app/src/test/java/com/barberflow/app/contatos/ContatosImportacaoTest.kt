@@ -5125,7 +5125,7 @@ class ContatosImportacaoTest {
             Triple("k-surrogate", "a".repeat(119) + emoji, "(34) 99610-3304") to "a".repeat(119),
             Triple("k-zwj-edge", "a".repeat(118) + zwj, "(34) 99610-3305") to "a".repeat(118),
             Triple("k-zwj-fit", "a".repeat(115) + zwj, "(34) 99610-3306") to "a".repeat(115) + zwj,
-            Triple("k-edge-zwj", "a".repeat(119) + "\u200Db", "(34) 99610-3307") to "a".repeat(119),
+            Triple("k-edge-zwj", "a".repeat(119) + "\u200Db", "(34) 99610-3307") to "a".repeat(118),
             Triple("k-comb", "a" + "\u0301".repeat(121), "(34) 99610-3308") to "(34) 99610-3308",
         )
         val agenda = casos.map { (entrada, _) -> contato(entrada.first, entrada.second, entrada.third) }

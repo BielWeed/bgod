@@ -243,5 +243,27 @@ class PixKeyTest {
 
         listOf("(34)\n3214-5678", "(34)\r3214-5678", "(34)\t3214-5678")
             .forEach { assertFalse(it, isLandlinePixKey(it)) }
+
+        // Controles bidi reversores/first-strong devem falhar fechado (nunca ser removidos em silêncio).
+        listOf(
+            "\u202Emoc.ortuo@xip.oaoj\u202C",
+            "\u202B(34) 99999-1234\u202C",
+            "\u202D(34) 99999-1234\u202C",
+            "\u2067loja@barbearia.com\u2069",
+            "\u2068loja@barbearia.com\u2069",
+        ).forEach { assertNull(it, normalizePixKey(it)) }
+
+        listOf(
+            "\u202E(34) 3214-5678\u202C",
+            "\u202B(34) 3214-5678\u202C",
+            "\u202D(34) 3214-5678\u202C",
+            "\u2067(34) 3214-5678\u2069",
+            "\u2068(34) 3214-5678\u2069",
+        ).forEach { assertFalse(it, isLandlinePixKey(it)) }
+
+        // LRE/PDF e LRM/RLM continuam sendo limpos normalmente.
+        assertEquals("+5534999991234", normalizePixKey("\u202A(34) 99999-1234\u202C"))
+        assertEquals("+5534999991234", normalizePixKey("\u200F(34) 99999-1234"))
+        assertTrue(isLandlinePixKey("\u202A(34) 3214-5678\u202C"))
     }
 }
