@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -356,11 +357,20 @@ private fun LinhaDeBeneficio(beneficio: Beneficio) {
 private fun LinhaDePasso(numero: Int, texto: String) {
     val cores = MaterialTheme.colorScheme
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(32.dp).clip(CircleShape).background(cores.primaryContainer), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .sizeIn(minWidth = 32.dp, minHeight = 32.dp)
+                .clip(CircleShape)
+                .background(cores.primaryContainer)
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             Text(
                 text = numero.toString(),
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold),
                 color = cores.onPrimaryContainer,
+                maxLines = 1,
+                softWrap = false,
             )
         }
         Text(

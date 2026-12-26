@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -812,15 +813,18 @@ private fun ConversationsAttentionCard(model: ConversationsAttentionModel, onCli
                 is ConversationsAttentionModel.Pending -> {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .sizeIn(minWidth = 36.dp, minHeight = 36.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = model.count.toString(),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, lineHeight = 18.sp),
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                     Spacer(Modifier.width(12.dp))
@@ -1247,7 +1251,6 @@ private fun UpcomingAppointmentCard(item: UpcomingAppointmentCardModel, onClick:
                             text = item.priceLabel,
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
                         )
                     }
                 }
@@ -1307,7 +1310,6 @@ private fun UpcomingAppointmentCard(item: UpcomingAppointmentCardModel, onClick:
                                     text = item.priceLabel,
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 2,
                                 )
                             }
                         }

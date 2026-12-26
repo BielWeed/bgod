@@ -15,11 +15,12 @@ for volta in 1 2 3 4; do
 done
 if [ "$PLUGINS" != sim ]; then exit 1; fi
 # As bibliotecas tambem: o Maven recusa (429) quando varias maquinas pedem o mesmo arquivo juntas, e a rodada caia no meio.
-# Se nao der, a compilacao tenta de novo sozinha e mostra o erro: este passo nao derruba nada.
+# Se nao der em 5 voltas, o passo falha explicitamente (com o erro ja mostrado pelo Gradle) em vez de cair depois sem retry.
 for volta in 1 2 3 4 5; do
-  if ./gradlew -I scripts/baixar-bibliotecas.init.gradle :android-app:baixarBibliotecas -q --console=plain; then
+  if ./gradlew -I scripts/baixar-bibliotecas.init.gradle baixarBibliotecas -q --console=plain; then
     echo "bibliotecas ok (volta $volta)"; exit 0
   fi
   if [ "$volta" -lt 5 ]; then echo "volta $volta das bibliotecas falhou, tentando de novo"; sleep $((volta * 15 + RANDOM % 20)); fi
 done
-echo "bibliotecas: nao deu em 5 voltas; a compilacao vai tentar"
+echo "bibliotecas: nao deu em 5 voltas" >&2
+exit 1

@@ -101,7 +101,6 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.TabHeader
-import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -596,13 +595,13 @@ private fun AgendaDayChipCard(
     val numberColor = when {
         chip.isSelected -> MaterialTheme.colorScheme.onPrimary
         chip.isToday -> MaterialTheme.colorScheme.primary
-        chip.isPast && !chip.hasAppointments -> BarberColors.DarkCardLabel
+        chip.isPast && !chip.hasAppointments -> MaterialTheme.colorScheme.onSurfaceVariant
         else -> MaterialTheme.colorScheme.onSurface
     }
     val dotColor = when {
         !chip.hasAppointments -> Color.Transparent
         chip.isSelected -> MaterialTheme.colorScheme.onPrimary
-        chip.isPast -> BarberColors.DarkCardLabel
+        chip.isPast -> MaterialTheme.colorScheme.onSurfaceVariant
         else -> MaterialTheme.colorScheme.primary
     }
     val shape = MaterialTheme.shapes.small

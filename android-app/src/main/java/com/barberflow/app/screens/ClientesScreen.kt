@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -1096,12 +1097,16 @@ private fun WaitingForBarberRow(
     fun Identity(modifier: Modifier) {
         Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(
-                modifier = Modifier.size(40.dp).clip(CircleShape).background(BarberColors.WaitingAvatar),
+                modifier = Modifier
+                    .sizeIn(minWidth = 40.dp, minHeight = 40.dp)
+                    .clip(CircleShape)
+                    .background(BarberColors.WaitingAvatar)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = initials,
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium),
                     color = BarberColors.WaitingTitle,
                     maxLines = 1,
                     softWrap = false,
@@ -1135,7 +1140,7 @@ private fun WaitingForBarberRow(
                 .semantics { contentDescription = "$WAITING_RETURN_LABEL: ${request.name}" },
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = Color.White),
         ) {
-            Text(WAITING_RETURN_LABEL, maxLines = 2, textAlign = TextAlign.Center)
+            Text(WAITING_RETURN_LABEL, textAlign = TextAlign.Center)
         }
     }
     if (stackButton) {
