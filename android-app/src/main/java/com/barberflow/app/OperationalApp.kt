@@ -940,9 +940,6 @@ private data class LoadedBotSettings(
 internal fun isBackBlocked(busy: Boolean, destination: Destination): Boolean =
     busy && (
         destination == Destination.InstalacaoItem(InstallItem.COPIA) ||
-            destination == Destination.InstalacaoItem(InstallItem.MENSAGENS) ||
-            destination == Destination.InstalacaoItem(InstallItem.HISTORICO) ||
-            destination == Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO) ||
             destination is Destination.NovoAgendamento
         )
 

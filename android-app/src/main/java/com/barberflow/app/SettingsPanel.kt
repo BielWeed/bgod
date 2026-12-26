@@ -383,7 +383,7 @@ fun SettingsPanel(
     val hasUnsavedChanges = hasUnsavedBusinessName || hasUnsavedPreset || hasUnsavedPayment || hasUnsavedTimeout
 
     val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-    BackHandler(enabled = hasUnsavedChanges && !allowExitWithoutSaving && !busy) {
+    BackHandler(enabled = hasUnsavedChanges && !allowExitWithoutSaving) {
         confirmDiscardExit = true
     }
     LaunchedEffect(allowExitWithoutSaving) {
