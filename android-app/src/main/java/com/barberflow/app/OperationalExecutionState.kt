@@ -36,6 +36,15 @@ internal class OperationalExecutionState {
     var failureSeq: Int by mutableIntStateOf(0)
         private set
 
+    /**
+     * Sobe uma única vez por execução quando a gravação conclui com sucesso (sem depender de re-emissão do Flow).
+     * Chamadores de [com.barberflow.app.ui.runInsideOverlay] que retornam `""` em sucesso real (já comitado) devem
+     * chamar [markCommitted] antes, pois `deliverFeedback(..., "", FeedbackKind.SUCCESS)` não incrementa este contador
+     * (vazio com `SUCCESS` também sinaliza erro local tratado pelo overlay ou limpeza do aviso).
+     */
+    var successSeq: Int by mutableIntStateOf(0)
+        private set
+
     /** Erro que a folha ou o diálogo aberto assumiu: o aviso geral fica atrás dele e não deve repeti-lo. */
     var claimedFailure: String? by mutableStateOf(null)
         private set
@@ -82,10 +91,13 @@ internal class OperationalExecutionState {
         }
     }
 
-    /** Marca que a gravação já concluiu no banco, para o giro não soltar o marcador antes de o Flow chegar. */
+    /** Marca que a gravação já concluiu no banco, para o giro não soltar o marcador antes de o Flow chegar, e sobe [successSeq] uma vez. */
     fun markCommitted() {
         synchronized(lock) {
-            currentRunCommitted = true
+            if (!currentRunCommitted) {
+                currentRunCommitted = true
+                successSeq += 1
+            }
         }
     }
 
@@ -97,6 +109,10 @@ internal class OperationalExecutionState {
                     failureSeq += 1
                 }
             } else {
+                // Vazio com SUCCESS também ocorre quando folha/painel já tratou um erro local: não conta como sucesso.
+                if (message.isNotEmpty() && !currentRunCommitted) {
+                    successSeq += 1
+                }
                 currentRunCommitted = true
             }
             val currentSink = if (activeToken === originToken) activeFeedbackSink else null
