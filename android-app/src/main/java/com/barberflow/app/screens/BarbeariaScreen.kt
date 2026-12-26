@@ -364,7 +364,7 @@ internal fun BarbeariaScreen(
     val hasUnsavedNewProChanges = newProSheetOpen && newProName.isNotBlank()
 
     val rawSelectedProfessional = selectedProfessionalId?.let { id -> professionals.find { it.id == id } }
-    // Um nome que esta tela está gravando não conta como alteração não salva. Só enquanto grava: se falhar com giro no meio, a marca sobra.
+    // Enquanto grava (sem falha registrada), o nome em gravação não conta como alteração não salva; após falha ou cancelamento é limpo, e se host.busy terminar sem novo failureSeq é ignorado aqui até o banco emitir ou a tela fechar/regravar.
     val effectiveSavedProName =
         proNameBeingSaved?.takeIf { host.busy && executionFailureSeq == proNameSaveFailureSeq }
             ?: lastSavedProName
@@ -896,9 +896,11 @@ internal fun BarbeariaScreen(
             )
 
             if (services.isEmpty()) {
-                EmptySectionCard(
-                    message = "Nenhum serviço cadastrado ainda. Toque em + Adicionar para começar.",
-                )
+                if (data.servicesLoaded) {
+                    EmptySectionCard(
+                        message = "Nenhum serviço cadastrado ainda. Toque em + Adicionar para começar.",
+                    )
+                }
             } else {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -961,9 +963,11 @@ internal fun BarbeariaScreen(
             )
 
             if (professionals.isEmpty()) {
-                EmptySectionCard(
-                    message = "Nenhum profissional cadastrado ainda. Toque em + Adicionar para começar.",
-                )
+                if (data.professionalsLoaded) {
+                    EmptySectionCard(
+                        message = "Nenhum profissional cadastrado ainda. Toque em + Adicionar para começar.",
+                    )
+                }
             } else {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),

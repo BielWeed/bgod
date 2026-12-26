@@ -59,6 +59,45 @@ fun buildTodaySummary(
     today: LocalDate,
     now: LocalTime,
     zone: ZoneId = DEFAULT_BUSINESS_ZONE,
+): TodaySummary = computeTodaySummary(
+    appointments = appointments,
+    services = services,
+    clients = clients,
+    professionals = professionals,
+    today = today,
+    nowEpochMs = today.atTime(now).atZone(zone).toInstant().toEpochMilli(),
+    zone = zone,
+)
+
+/**
+ * Variante de [buildTodaySummary] que recebe o instante exato ([nowInstant]) para evitar
+ * ambiguidade em horas locais repetidas durante transicoes de horario de verao.
+ */
+fun buildTodaySummary(
+    appointments: List<AppointmentEntity>,
+    services: List<ServiceEntity>,
+    clients: List<ClientEntity>,
+    professionals: List<ProfessionalEntity>,
+    nowInstant: Instant,
+    zone: ZoneId = DEFAULT_BUSINESS_ZONE,
+): TodaySummary = computeTodaySummary(
+    appointments = appointments,
+    services = services,
+    clients = clients,
+    professionals = professionals,
+    today = nowInstant.atZone(zone).toLocalDate(),
+    nowEpochMs = nowInstant.toEpochMilli(),
+    zone = zone,
+)
+
+private fun computeTodaySummary(
+    appointments: List<AppointmentEntity>,
+    services: List<ServiceEntity>,
+    clients: List<ClientEntity>,
+    professionals: List<ProfessionalEntity>,
+    today: LocalDate,
+    nowEpochMs: Long,
+    zone: ZoneId,
 ): TodaySummary {
     val servicesById = services.associateBy { it.id }
     val clientsById = clients.associateBy { it.id }
@@ -84,7 +123,6 @@ fun buildTodaySummary(
         .sortedWith(compareBy<DayEntry>({ it.appointment.startsAtEpochMs }, { it.appointment.id }))
 
     val activeEntries = dayEntries.filter { !it.item.isCancelled }
-    val nowEpochMs = today.atTime(now).atZone(zone).toInstant().toEpochMilli()
     val nextAppointment = activeEntries
         .firstOrNull { it.appointment.startsAtEpochMs >= nowEpochMs }
         ?.item

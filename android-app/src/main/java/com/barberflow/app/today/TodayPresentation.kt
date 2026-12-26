@@ -186,15 +186,15 @@ internal fun buildTodayPresentation(
     val zonedNow = Instant.ofEpochMilli(nowEpochMs).atZone(zone)
     val today = zonedNow.toLocalDate()
     val nowTime = zonedNow.toLocalTime().truncatedTo(ChronoUnit.MINUTES)
-    val nowMinuteEpochMs = today.atTime(nowTime).atZone(zone).toInstant().toEpochMilli()
+    val nowMinuteInstant = zonedNow.truncatedTo(ChronoUnit.MINUTES).toInstant()
+    val nowMinuteEpochMs = nowMinuteInstant.toEpochMilli()
 
     val summary = buildTodaySummary(
         appointments = appointments,
         services = services,
         clients = clients,
         professionals = professionals,
-        today = today,
-        now = nowTime,
+        nowInstant = nowMinuteInstant,
         zone = zone,
     )
 
