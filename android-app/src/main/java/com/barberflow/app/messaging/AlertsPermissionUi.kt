@@ -58,15 +58,23 @@ internal fun openAppNotificationSettings(context: Context): Boolean {
 /**
  * Pede a permissão de notificação pela janela do Android, contando o pedido (o Android só pergunta duas vezes).
  * O resultado ([onAnswered]) chega depois, seja qual for a resposta da dona.
+ * Devolve `false` se o celular recusar abrir a janela, sem contar o pedido.
  */
 @Composable
-internal fun rememberAskAlertsPermission(onAnswered: () -> Unit = {}): () -> Unit {
+internal fun rememberAskAlertsPermission(onAnswered: () -> Unit = {}): () -> Boolean {
     val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onAnswered() }
     return remember(context, launcher) {
         {
-            RobotWatchState(context).let { it.permissionRequests = it.permissionRequests + 1 }
-            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            try {
+                launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                RobotWatchState(context).let { it.permissionRequests = it.permissionRequests + 1 }
+                true
+            } catch (_: ActivityNotFoundException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
         }
     }
 }
@@ -79,8 +87,8 @@ internal fun rememberEnableAlerts(onAnswered: () -> Unit = {}): () -> Unit {
     return remember(context, ask) {
         {
             when (currentAlertsAction(context, alertsEnabled = false)) {
-                AlertsAction.ASK -> ask()
-                AlertsAction.OPEN_SETTINGS -> openAppNotificationSettings(context)
+                AlertsAction.ASK -> { ask(); Unit }
+                AlertsAction.OPEN_SETTINGS -> { openAppNotificationSettings(context); Unit }
                 AlertsAction.NONE -> Unit
             }
         }

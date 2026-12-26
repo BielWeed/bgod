@@ -97,6 +97,8 @@ fun SettingsPanel(
     val settings = remember(db) { LocalConversationSettings(db) }
     val scope = rememberCoroutineScope()
     val styleOptions = remember { stylePresetOptions() }
+    val executionState = LocalOperationalExecutionState.current
+    val executionFailureSeq = executionState?.failureSeq ?: 0
 
     var preferences by remember(db) { mutableStateOf(ConversationPreferencesEntity()) }
     var metrics by remember(db) { mutableStateOf(emptyList<ConversationMetricsEntity>()) }
@@ -123,10 +125,12 @@ fun SettingsPanel(
     var businessName by rememberSaveable { mutableStateOf("") }
     // Valores que ESTA tela mandou gravar: se girar no meio, limpa o marcador quando o valor salvo chegar do banco.
     var businessNameBeingSaved by rememberSaveable { mutableStateOf<String?>(null) }
+    var businessNameSaveFailureSeq by rememberSaveable { mutableIntStateOf(0) }
 
     var presetTouched by rememberSaveable { mutableStateOf(false) }
     var stylePresetId by rememberSaveable { mutableStateOf(ConversationStyles.PADRAO) }
     var presetBeingSaved by rememberSaveable { mutableStateOf<String?>(null) }
+    var presetSaveFailureSeq by rememberSaveable { mutableIntStateOf(0) }
     var exampleDialogOpen by rememberSaveable { mutableStateOf(false) }
 
     var paymentTouched by rememberSaveable { mutableStateOf(false) }
@@ -135,12 +139,14 @@ fun SettingsPanel(
     var pixKeyError by rememberSaveable { mutableStateOf(false) }
     var paymentModeBeingSaved by rememberSaveable { mutableStateOf<String?>(null) }
     var pixKeyBeingSaved by rememberSaveable { mutableStateOf<String?>(null) }
+    var paymentSaveFailureSeq by rememberSaveable { mutableIntStateOf(0) }
 
     var moreOptionsOpen by rememberSaveable { mutableStateOf(false) }
     var timeoutTouched by rememberSaveable { mutableStateOf(false) }
     var timeout by rememberSaveable { mutableStateOf("30") }
     var timeoutBeingSaved by rememberSaveable { mutableStateOf<Int?>(null) }
     var timeoutResetFromInput by rememberSaveable { mutableStateOf<String?>(null) }
+    var timeoutSaveFailureSeq by rememberSaveable { mutableIntStateOf(0) }
     var confirmRevoke by rememberSaveable { mutableStateOf(false) }
     var confirmDiscardExit by rememberSaveable { mutableStateOf(false) }
     var allowExitWithoutSaving by remember { mutableStateOf(false) }
@@ -217,6 +223,37 @@ fun SettingsPanel(
         } catch (_: Exception) {
             readError = true
             loading = false
+        }
+    }
+
+    LaunchedEffect(
+        busy,
+        executionFailureSeq,
+        businessNameBeingSaved,
+        businessNameSaveFailureSeq,
+        presetBeingSaved,
+        presetSaveFailureSeq,
+        paymentModeBeingSaved,
+        pixKeyBeingSaved,
+        paymentSaveFailureSeq,
+        timeoutBeingSaved,
+        timeoutResetFromInput,
+        timeoutSaveFailureSeq,
+    ) {
+        if (busy) return@LaunchedEffect
+        if (businessNameBeingSaved != null && executionFailureSeq != businessNameSaveFailureSeq) {
+            businessNameBeingSaved = null
+        }
+        if (presetBeingSaved != null && executionFailureSeq != presetSaveFailureSeq) {
+            presetBeingSaved = null
+        }
+        if ((paymentModeBeingSaved != null || pixKeyBeingSaved != null) && executionFailureSeq != paymentSaveFailureSeq) {
+            paymentModeBeingSaved = null
+            pixKeyBeingSaved = null
+        }
+        if ((timeoutBeingSaved != null || timeoutResetFromInput != null) && executionFailureSeq != timeoutSaveFailureSeq) {
+            timeoutBeingSaved = null
+            timeoutResetFromInput = null
         }
     }
 
@@ -457,6 +494,7 @@ fun SettingsPanel(
                                 "Nome da barbearia salvo. Já vale para as próximas mensagens."
                             }
                             businessNameBeingSaved = normalized
+                            businessNameSaveFailureSeq = executionState?.failureSeq ?: 0
                             execute(
                                 target = SettingsFeedbackTarget.BUSINESS_NAME,
                                 success = successMessage,
@@ -550,6 +588,7 @@ fun SettingsPanel(
                         onClick = {
                             val picked = presetSelectionFor(stylePresetId)
                             presetBeingSaved = picked.stylePresetId
+                            presetSaveFailureSeq = executionState?.failureSeq ?: 0
                             execute(
                                 target = SettingsFeedbackTarget.STYLE,
                                 success = "Jeito de falar salvo. Já vale para as próximas mensagens.",
@@ -698,6 +737,7 @@ fun SettingsPanel(
                                     pixKeyError = false
                                     paymentModeBeingSaved = "PIX"
                                     pixKeyBeingSaved = normalized
+                                    paymentSaveFailureSeq = executionState?.failureSeq ?: 0
                                     execute(
                                         target = SettingsFeedbackTarget.PAYMENT,
                                         success = "Pagamento salvo. Já vale para os próximos agendamentos.",
@@ -722,6 +762,7 @@ fun SettingsPanel(
                                 val savedPixKey = preferences.pixKey
                                 paymentModeBeingSaved = "BARBEARIA"
                                 pixKeyBeingSaved = savedPixKey
+                                paymentSaveFailureSeq = executionState?.failureSeq ?: 0
                                 execute(
                                     target = SettingsFeedbackTarget.PAYMENT,
                                     success = "Pagamento salvo. Já vale para os próximos agendamentos.",
@@ -812,6 +853,7 @@ fun SettingsPanel(
                             val currentInvalidInput = preferences.invalidInput
                             timeoutBeingSaved = minutes
                             timeoutResetFromInput = null
+                            timeoutSaveFailureSeq = executionState?.failureSeq ?: 0
                             execute(
                                 target = SettingsFeedbackTarget.TIMEOUT_SAVE,
                                 success = "Tempo de espera salvo neste aparelho.",
@@ -851,6 +893,7 @@ fun SettingsPanel(
                             val previousInput = timeout
                             timeoutBeingSaved = 30
                             timeoutResetFromInput = previousInput
+                            timeoutSaveFailureSeq = executionState?.failureSeq ?: 0
                             execute(
                                 target = SettingsFeedbackTarget.TIMEOUT_RESET,
                                 success = "Tempo de espera voltou para 30 minutos.",
@@ -1065,6 +1108,7 @@ fun SettingsPanel(
                 presetTouched = true
                 stylePresetId = picked.stylePresetId
                 presetBeingSaved = picked.stylePresetId
+                presetSaveFailureSeq = executionState?.failureSeq ?: 0
                 exampleDialogOpen = false
                 execute(
                     target = SettingsFeedbackTarget.STYLE,

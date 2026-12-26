@@ -84,13 +84,28 @@ internal object BancoDanificado {
         return estado
     }
 
+    internal enum class ResultadoAoTirar {
+        TIROU,
+        NAO_ERA_VISTA,
+        FALHOU_AO_GRAVAR,
+    }
+
     /** Tira a marca só se ainda for a que a dona viu: um dano novo no meio do caminho fica. */
-    fun tirar(context: Context, vista: DanoNoBanco, antesDeReabrir: () -> Unit = {}) = synchronized(trava) {
-        if (ler(context) == vista && gravar(context, null)) {
-            RobotAlerts(context).cancelDataDamaged()
-            antesDeReabrir()
-            if (trocadoEmUso) runCatching { reabrirApp(context) }
-            estado.value = null
+    fun tirar(
+        context: Context,
+        vista: DanoNoBanco,
+        antesDeReabrir: () -> Unit = {},
+    ): ResultadoAoTirar = synchronized(trava) {
+        when {
+            ler(context) != vista -> ResultadoAoTirar.NAO_ERA_VISTA
+            !gravar(context, null) -> ResultadoAoTirar.FALHOU_AO_GRAVAR
+            else -> {
+                RobotAlerts(context).cancelDataDamaged()
+                antesDeReabrir()
+                if (trocadoEmUso) runCatching { reabrirApp(context) }
+                estado.value = null
+                ResultadoAoTirar.TIROU
+            }
         }
     }
 

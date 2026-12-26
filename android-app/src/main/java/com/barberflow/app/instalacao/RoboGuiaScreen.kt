@@ -617,7 +617,11 @@ fun RoboGuiaScreen(
                                         // O celular vai perguntar. Liga o robô qualquer que seja a resposta (veja `perguntarAvisos`).
                                         aguardandoAvisos = true
                                         perguntandoAvisos = true
-                                        perguntarAvisos()
+                                        if (!perguntarAvisos()) {
+                                            perguntandoAvisos = false
+                                            aguardandoAvisos = false
+                                            ligarRobo()
+                                        }
                                     } else {
                                         ligarRobo()
                                     }

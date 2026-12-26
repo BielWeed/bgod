@@ -125,6 +125,14 @@ internal class ContatosPermissaoControle(
         pedindo = true
         try {
             pedir()
+        } catch (_: ActivityNotFoundException) {
+            pedindo = false
+            pedido.negouUmaVez = false
+            tela = ContatosPermissaoTela.NEGOU_DE_VEZ
+        } catch (_: SecurityException) {
+            pedindo = false
+            pedido.negouUmaVez = false
+            tela = ContatosPermissaoTela.NEGOU_DE_VEZ
         } catch (falha: Throwable) {
             pedindo = false
             throw falha
