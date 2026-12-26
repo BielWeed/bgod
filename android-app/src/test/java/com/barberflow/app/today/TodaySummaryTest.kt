@@ -13,6 +13,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZonedDateTime
 
 class TodaySummaryTest {
     private val zone = ZoneId.of("America/Sao_Paulo")
@@ -309,5 +310,66 @@ class TodaySummaryTest {
 
         assertEquals(4, summary.totalAppointments)
         assertEquals(3500L + 5000L + 4000L + 5000L, summary.expectedRevenueCents)
+    }
+
+    @Test
+    fun `buildTodaySummary with Instant preserves exact DST fall-back occurrence and seconds`() {
+        val dstZone = ZoneId.of("America/New_York")
+        val dstDay = LocalDate.of(2026, 11, 1)
+        val first0145 = ZonedDateTime.of(dstDay, LocalTime.of(1, 45), dstZone).withEarlierOffsetAtOverlap()
+        val second0130 = ZonedDateTime.of(dstDay, LocalTime.of(1, 30), dstZone).withLaterOffsetAtOverlap()
+        val second0145 = ZonedDateTime.of(dstDay, LocalTime.of(1, 45), dstZone).withLaterOffsetAtOverlap()
+        val first0130 = ZonedDateTime.of(dstDay, LocalTime.of(1, 30), dstZone).withEarlierOffsetAtOverlap()
+
+        fun dstAppointment(id: String, start: ZonedDateTime): AppointmentEntity {
+            val startMs = start.toInstant().toEpochMilli()
+            return AppointmentEntity(
+                id = id,
+                clientId = maria.id,
+                professionalId = joao.id,
+                serviceId = haircut.id,
+                startsAtEpochMs = startMs,
+                endsAtEpochMs = startMs + 15 * 60_000L,
+                status = APPOINTMENT_STATUS_CONFIRMED,
+            )
+        }
+
+        val entries = listOf(
+            dstAppointment("first-0145", first0145),
+            dstAppointment("second-0145", second0145),
+        )
+        val laterSummary = buildTodaySummary(
+            appointments = entries,
+            services = defaultServices,
+            clients = defaultClients,
+            professionals = defaultProfessionals,
+            nowInstant = second0130.toInstant(),
+            zone = dstZone,
+        )
+        assertEquals(2, laterSummary.totalAppointments)
+        assertEquals("second-0145", laterSummary.nextAppointment?.appointmentId)
+
+        val earlierSummary = buildTodaySummary(
+            appointments = entries,
+            services = defaultServices,
+            clients = defaultClients,
+            professionals = defaultProfessionals,
+            nowInstant = first0130.toInstant(),
+            zone = dstZone,
+        )
+        assertEquals("first-0145", earlierSummary.nextAppointment?.appointmentId)
+
+        val oneSecondPast = buildTodaySummary(
+            appointments = listOf(
+                dstAppointment("second-0130", second0130),
+                dstAppointment("second-0145", second0145),
+            ),
+            services = defaultServices,
+            clients = defaultClients,
+            professionals = defaultProfessionals,
+            nowInstant = second0130.plusSeconds(1).toInstant(),
+            zone = dstZone,
+        )
+        assertEquals("second-0145", oneSecondPast.nextAppointment?.appointmentId)
     }
 }

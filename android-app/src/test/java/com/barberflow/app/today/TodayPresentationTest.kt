@@ -13,6 +13,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZonedDateTime
 
 class TodayPresentationTest {
     private val zone = ZoneId.of("America/Sao_Paulo")
@@ -379,5 +380,80 @@ class TodayPresentationTest {
         assertEquals("R$ 35", view.upcoming[1].priceLabel)
         assertEquals("R$ 50", view.upcoming[2].priceLabel)
         assertEquals("R$ 42", view.upcoming[3].priceLabel)
+    }
+
+    @Test
+    fun `buildTodayPresentation preserves exact DST fall-back occurrence for repeated local hour`() {
+        val dstZone = ZoneId.of("America/New_York")
+        val dstDay = LocalDate.of(2026, 11, 1)
+        val first0130 = ZonedDateTime.of(dstDay, LocalTime.of(1, 30), dstZone).withEarlierOffsetAtOverlap()
+        val first0145 = ZonedDateTime.of(dstDay, LocalTime.of(1, 45), dstZone).withEarlierOffsetAtOverlap()
+        val second0130 = ZonedDateTime.of(dstDay, LocalTime.of(1, 30), dstZone).withLaterOffsetAtOverlap()
+        val second0145 = ZonedDateTime.of(dstDay, LocalTime.of(1, 45), dstZone).withLaterOffsetAtOverlap()
+
+        fun dstAppointment(id: String, start: ZonedDateTime): AppointmentEntity {
+            val startMs = start.toInstant().toEpochMilli()
+            return AppointmentEntity(
+                id = id,
+                clientId = joao.id,
+                professionalId = rafael.id,
+                serviceId = cut.id,
+                startsAtEpochMs = startMs,
+                endsAtEpochMs = startMs + 15 * 60_000L,
+                status = APPOINTMENT_STATUS_CONFIRMED,
+            )
+        }
+
+        val laterView = buildTodayPresentation(
+            appointments = listOf(
+                dstAppointment("first-0145", first0145),
+                dstAppointment("second-0145", second0145),
+            ),
+            services = services,
+            clients = clients,
+            professionals = professionals,
+            nowEpochMs = second0130.plusSeconds(45).toInstant().toEpochMilli(),
+            zone = dstZone,
+        )
+        assertEquals(listOf("second-0145"), laterView.upcoming.map { it.appointmentId })
+        assertTrue(laterView.upcoming.single().isNext)
+        assertEquals("em 15 min", laterView.upcoming.single().countdownLabel)
+        assertEquals(1, laterView.progress.pastCount)
+        assertEquals(1, laterView.progress.upcomingCount)
+
+        val sameRepeatedMinute = buildTodayPresentation(
+            appointments = listOf(
+                dstAppointment("first-0130", first0130),
+                dstAppointment("second-0130", second0130),
+            ),
+            services = services,
+            clients = clients,
+            professionals = professionals,
+            nowEpochMs = second0130.plusSeconds(45).toInstant().toEpochMilli(),
+            zone = dstZone,
+        )
+        assertEquals(listOf("second-0130"), sameRepeatedMinute.upcoming.map { it.appointmentId })
+        assertTrue(sameRepeatedMinute.upcoming.single().isNext)
+        assertEquals("agora", sameRepeatedMinute.upcoming.single().countdownLabel)
+        assertEquals(1, sameRepeatedMinute.progress.pastCount)
+        assertEquals(1, sameRepeatedMinute.progress.upcomingCount)
+
+        val earlierView = buildTodayPresentation(
+            appointments = listOf(
+                dstAppointment("first-0130", first0130),
+                dstAppointment("first-0145", first0145),
+                dstAppointment("second-0130", second0130),
+            ),
+            services = services,
+            clients = clients,
+            professionals = professionals,
+            nowEpochMs = first0130.plusSeconds(45).toInstant().toEpochMilli(),
+            zone = dstZone,
+        )
+        assertEquals(listOf("first-0130", "first-0145", "second-0130"), earlierView.upcoming.map { it.appointmentId })
+        assertTrue(earlierView.upcoming.first().isNext)
+        assertEquals("agora", earlierView.upcoming.first().countdownLabel)
+        assertEquals(0, earlierView.progress.pastCount)
+        assertEquals(3, earlierView.progress.upcomingCount)
     }
 }
