@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -55,6 +57,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
@@ -69,7 +72,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.room.withTransaction
@@ -1911,16 +1913,7 @@ private fun ServiceRow(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    text = service.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = primaryColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!service.active) {
-                    StatusBadge("Inativo")
-                }
+                NomeComEtiqueta(service.name, primaryColor, if (service.active) null else "Inativo")
                 Text(
                     text = formatDuration(service.durationMinutes),
                     style = MaterialTheme.typography.bodySmall,
@@ -1942,22 +1935,7 @@ private fun ServiceRow(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = service.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = primaryColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (!service.active) {
-                            StatusBadge("Inativo")
-                        }
-                    }
+                    NomeComEtiqueta(service.name, primaryColor, if (service.active) null else "Inativo")
                     Text(
                         text = formatDuration(service.durationMinutes),
                         style = MaterialTheme.typography.bodySmall,
@@ -1984,7 +1962,6 @@ private fun ProfessionalRow(
     scheduleSummary: String,
     onClick: () -> Unit,
 ) {
-    val fontScale = LocalDensity.current.fontScale
     val nameColor = if (professional.active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = Modifier
@@ -2010,46 +1987,16 @@ private fun ProfessionalRow(
             }
         }
 
-        BoxWithConstraints(modifier = Modifier.weight(1f)) {
-            // Em letra grande a etiqueta "Pausado" desce para não esmagar o nome na coluna estreita.
-            val stackBadge = !professional.active && (maxWidth.value / fontScale.coerceAtLeast(1f) < 130f)
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(if (stackBadge) 4.dp else 2.dp),
-            ) {
-                if (stackBadge) {
-                    Text(
-                        text = professional.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = nameColor,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    StatusBadge("Pausado")
-                } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = professional.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = nameColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (!professional.active) {
-                            StatusBadge("Pausado")
-                        }
-                    }
-                }
-                Text(
-                    text = scheduleSummary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            NomeComEtiqueta(professional.name, nameColor, if (professional.active) null else "Pausado")
+            Text(
+                text = scheduleSummary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         Icon(
@@ -2057,6 +2004,28 @@ private fun ProfessionalRow(
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** Nome inteiro, em quantas linhas precisar; a etiqueta fica ao lado e só desce quando não cabe. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NomeComEtiqueta(nome: String, cor: Color, etiqueta: String?) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = nome,
+            style = MaterialTheme.typography.titleMedium,
+            color = cor,
+            modifier = Modifier.align(Alignment.CenterVertically),
+        )
+        if (etiqueta != null) {
+            Box(modifier = Modifier.align(Alignment.CenterVertically)) {
+                StatusBadge(etiqueta)
+            }
+        }
     }
 }
 

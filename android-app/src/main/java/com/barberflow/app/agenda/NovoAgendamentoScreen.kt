@@ -778,6 +778,7 @@ internal fun NovoAgendamentoScreen(
                         activeProfessionals.forEach { professional ->
                             SelectableChip(
                                 label = professional.name,
+                                maxLines = Int.MAX_VALUE,
                                 selected = professional.id == professionalId,
                                 enabled = !host.busy,
                                 onClick = {
@@ -1289,7 +1290,7 @@ private fun SelectedClientCard(
                             text = displayName,
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = if (LocalDensity.current.fontScale > 1f) 2 else 1,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (formattedPhone.isNotEmpty()) {
@@ -1512,7 +1513,7 @@ private fun ClientPickerRow(
                 text = displayName,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
             if (formattedPhone.isNotEmpty()) {
@@ -1520,8 +1521,6 @@ private fun ClientPickerRow(
                     text = formattedPhone,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
