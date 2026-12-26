@@ -19,7 +19,7 @@ else
   printf 'warning: ANDROID_HOME/ANDROID_SDK_ROOT does not identify an installed SDK\n' >&2
 fi
 
-gradle_cmd >/dev/null || missing=1
+(gradle_cmd >/dev/null) || missing=1
 for optional in adb; do
   command -v "$optional" >/dev/null 2>&1 && note "$optional: available" || printf 'optional: %s not found\n' "$optional"
 done

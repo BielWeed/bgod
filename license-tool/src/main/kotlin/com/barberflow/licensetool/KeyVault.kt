@@ -3,6 +3,7 @@ package com.barberflow.licensetool
 import java.io.File
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
@@ -20,7 +21,23 @@ import java.util.UUID
  * A chave privada fica somente no arquivo `chave-venda.pk8` dentro da pasta informada e nunca é
  * exibida nem registrada em mensagens de erro.
  */
-class KeyVault(private val dir: File) {
+class KeyVault internal constructor(
+    private val dir: File,
+    private val kidWriter: (Path, String) -> Unit,
+) {
+    constructor(dir: File) : this(
+        dir = dir,
+        kidWriter = { path, content ->
+            Files.writeString(
+                path,
+                content,
+                Charsets.UTF_8,
+                StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE,
+            )
+        },
+    )
+
     private val privateKeyFile = File(dir, PRIVATE_KEY_FILE)
     private val kidFile = File(dir, KID_FILE)
     private val registerFile = File(dir, REGISTER_FILE)
@@ -29,7 +46,9 @@ class KeyVault(private val dir: File) {
      * Gera um novo par EC P-256, grava a chave privada em PKCS#8 (`chave-venda.pk8`) e o
      * identificador em `chave-venda.kid`, e devolve a chave pública em SPKI Base64.
      *
-     * Lança [IllegalStateException] se `chave-venda.pk8` já existir (nunca sobrescreve).
+     * Lança [IllegalStateException] se `chave-venda.pk8` ou `chave-venda.kid` já existir (nunca
+     * sobrescreve). Se a escrita de `chave-venda.kid` falhar após gravar `chave-venda.pk8`, apaga
+     * a `.pk8` recém-criada para não deixar o cofre pela metade.
      */
     fun create(kid: String): String {
         require(
@@ -38,7 +57,7 @@ class KeyVault(private val dir: File) {
                 kid.none { it.isWhitespace() || it.code < 0x20 || it == '"' || it == '\\' },
         ) { "Identificador da chave (kid) inválido." }
 
-        if (privateKeyFile.exists()) {
+        if (privateKeyFile.exists() || kidFile.exists()) {
             throw IllegalStateException(
                 "Já existe uma chave de venda nesta pasta (${dir.absolutePath}). Por segurança, nada foi substituído.",
             )
@@ -50,9 +69,8 @@ class KeyVault(private val dir: File) {
             initialize(ECGenParameterSpec("secp256r1"))
         }.generateKeyPair()
 
-        // O kid vai primeiro: se algo falhar no meio, nunca sobra uma chave privada sem nome
-        // (que `create` se recusaria a substituir e `load` não conseguiria usar).
-        Files.writeString(kidFile.toPath(), kid, Charsets.UTF_8)
+        // A chave privada vai primeiro com CREATE_NEW: em caso de corrida, nunca sobrescreve um
+        // `.kid` já existente. Se gravar o `.kid` falhar depois, a `.pk8` recém-criada é removida.
         val privateBytes = pair.private.encoded
         try {
             Files.write(
@@ -67,6 +85,22 @@ class KeyVault(private val dir: File) {
             )
         } finally {
             privateBytes.fill(0.toByte())
+        }
+
+        try {
+            kidWriter(kidFile.toPath(), kid)
+        } catch (_: FileAlreadyExistsException) {
+            runCatching { Files.deleteIfExists(privateKeyFile.toPath()) }
+            throw IllegalStateException(
+                "Já existe uma chave de venda nesta pasta (${dir.absolutePath}). Por segurança, nada foi substituído.",
+            )
+        } catch (e: Throwable) {
+            try {
+                Files.deleteIfExists(privateKeyFile.toPath())
+            } catch (cleanupError: Throwable) {
+                e.addSuppressed(cleanupError)
+            }
+            throw e
         }
 
         return Base64.getEncoder().encodeToString(pair.public.encoded)

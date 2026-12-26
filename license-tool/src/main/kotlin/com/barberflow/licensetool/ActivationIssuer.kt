@@ -35,13 +35,23 @@ class ActivationIssuer(
      * Gera o token compacto `header.claims.signature` (Base64URL sem padding e assinatura JOSE r||s
      * de 64 bytes) preso ao `deviceId` informado.
      */
-    fun issue(deviceId: UUID): String = sign(
-        deviceId = deviceId,
-        plan = "lifetime",
-        status = "active",
-        issuedAt = clock(),
-        expiresAt = null,
-    )
+    fun issue(deviceId: UUID): String = issuePermanent(deviceId).token
+
+    /**
+     * Mesmo contrato de [issue], devolvendo também o `issuedAt` assinado no token para evitar
+     * consultar o relógio duas vezes ao gravar o registro local.
+     */
+    internal fun issuePermanent(deviceId: UUID): PermanentActivation {
+        val issuedAt = clock()
+        val token = sign(
+            deviceId = deviceId,
+            plan = "lifetime",
+            status = "active",
+            issuedAt = issuedAt,
+            expiresAt = null,
+        )
+        return PermanentActivation(token = token, issuedAt = issuedAt)
+    }
 
     /**
      * Gera o código de TESTE grátis: mesmo formato e mesma chave/kid do permanente, com `plan="trial"`,
@@ -200,6 +210,8 @@ internal fun requireP256(params: ECParameterSpec) {
             params.cofactor == p256.cofactor,
     ) { "A chave precisa usar a curva EC P-256 (secp256r1)." }
 }
+
+internal data class PermanentActivation(val token: String, val issuedAt: Instant)
 
 data class TrialActivation(val token: String, val issuedAt: Instant, val expiresAt: Instant)
 

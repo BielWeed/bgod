@@ -3,6 +3,7 @@ package com.barberflow.licensetool
 import com.barberflow.licensing.DeviceCode
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.PrintStream
 import com.sun.nio.file.ExtendedOpenOption
 import java.nio.file.Files
@@ -54,6 +55,62 @@ class KeyVaultTest {
 
         assertArrayEquals(originalHash, sha256(pkFile.readBytes()))
         assertEquals("bf-venda-test", Files.readString(kidFile.toPath(), Charsets.UTF_8))
+    }
+
+    @Test
+    fun vault_createDeletesPk8WhenWritingKidFails() {
+        val dir = File(tempFolder.root, "cofre-rollback-kid")
+        val vault = KeyVault(dir) { _, _ ->
+            throw IOException("Falha simulada ao gravar chave-venda.kid")
+        }
+
+        assertThrows(IOException::class.java) {
+            vault.create("bf-venda-rollback")
+        }
+
+        assertFalse(
+            "chave-venda.pk8 recém-criada deve ser apagada se a escrita do .kid falhar",
+            File(dir, KeyVault.PRIVATE_KEY_FILE).exists(),
+        )
+        assertFalse(File(dir, KeyVault.KID_FILE).exists())
+    }
+
+    @Test
+    fun vault_createRefusesWhenOnlyKidExistsWithoutOverwriting() {
+        val dir = File(tempFolder.root, "cofre-so-kid").apply { mkdirs() }
+        val existingKid = File(dir, KeyVault.KID_FILE).apply { writeText("bf-kid-existente", Charsets.UTF_8) }
+        val missingPk = File(dir, KeyVault.PRIVATE_KEY_FILE)
+
+        val err = assertThrows(IllegalStateException::class.java) {
+            KeyVault(dir).create("bf-kid-novo")
+        }
+
+        assertTrue(err.message!!.contains("Já existe", ignoreCase = true))
+        assertEquals("bf-kid-existente", existingKid.readText(Charsets.UTF_8))
+        assertFalse("não deve criar .pk8 quando .kid já existe", missingPk.exists())
+    }
+
+    @Test
+    fun vault_createPreservesExistingKidWhenKidAlreadyExistsDuringWrite() {
+        val dir = File(tempFolder.root, "cofre-kid-corrida")
+        val kidFile = File(dir, KeyVault.KID_FILE)
+        val vault = KeyVault(dir) { path, content ->
+            Files.writeString(path, "bf-kid-vencedor", Charsets.UTF_8)
+            Files.writeString(
+                path,
+                content,
+                Charsets.UTF_8,
+                StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE,
+            )
+        }
+
+        assertThrows(IllegalStateException::class.java) {
+            vault.create("bf-kid-perdedor")
+        }
+
+        assertEquals("bf-kid-vencedor", kidFile.readText(Charsets.UTF_8))
+        assertFalse(File(dir, KeyVault.PRIVATE_KEY_FILE).exists())
     }
 
     @Test
@@ -293,6 +350,51 @@ class KeyVaultTest {
         )
         assertEquals(1, code)
         assertFalse("nenhum registro gravado", File(dir, KeyVault.REGISTER_FILE).exists())
+    }
+
+    @Test
+    fun cli_pastaWithFlagAsValueIsRejected() {
+        val err = ByteArrayOutputStream()
+        val formatted = DeviceCode.format(UUID(1L, 2L))
+        val code = runCli(
+            args = arrayOf("gerar", formatted, "--pasta", "--cliente", "Barbearia X"),
+            out = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8),
+            err = PrintStream(err, true, Charsets.UTF_8),
+        )
+        assertEquals(1, code)
+        assertEquals("Faltou informar a pasta depois de --pasta.", err.toString(Charsets.UTF_8).trim())
+        assertFalse("não deve criar diretório literal '--cliente'", File("--cliente").exists())
+    }
+
+    @Test
+    fun cli_gerar_permanentQueriesClockOnceAndMatchesRecordTimestamp() {
+        val dir = File(tempFolder.root, "cofre-clock-unico")
+        KeyVault(dir).create("bf-venda-clock")
+        val formatted = DeviceCode.format(UUID(0x0040_0000_0000_0000L, 42L))
+        val firstInstant = Instant.parse("2026-12-20T10:15:30Z")
+        val secondInstant = Instant.parse("2026-12-20T10:20:45Z")
+        var calls = 0
+        val out = ByteArrayOutputStream()
+        val err = ByteArrayOutputStream()
+
+        val code = runCli(
+            args = arrayOf("gerar", formatted, "--pasta", dir.absolutePath),
+            out = PrintStream(out, true, Charsets.UTF_8),
+            err = PrintStream(err, true, Charsets.UTF_8),
+            clock = {
+                if (calls++ == 0) firstInstant else secondInstant
+            },
+        )
+
+        assertEquals("erro inesperado: ${err.toString(Charsets.UTF_8)}", 0, code)
+        assertEquals("emissão permanente deve consultar o relógio exatamente uma vez", 1, calls)
+        val token = out.toString(Charsets.UTF_8).trim()
+        val claims = SimpleJson.parseObject(String(Base64.getUrlDecoder().decode(token.split('.')[1]), Charsets.UTF_8))
+        assertEquals(firstInstant.toString(), claims["issuedAt"])
+        val rows = readCsv(File(dir, KeyVault.REGISTER_FILE))
+        assertEquals(2, rows.size)
+        assertEquals(firstInstant.toString(), rows[1][0])
+        assertEquals(token, rows[1][4])
     }
 
     private val registerLockedMessage =

@@ -1,4 +1,4 @@
-param(
+﻿param(
   [Parameter(Mandatory=$true)][string]$HtmlPath,
   [Parameter(Mandatory=$true)][string]$JsonPath,
   [int]$TimeoutMin = 15
@@ -18,9 +18,8 @@ while (-not $done -and $sw.Elapsed.TotalMinutes -lt $TimeoutMin) {
   $path = $ctx.Request.Url.AbsolutePath
   $resp = $ctx.Response
   if ($path -eq "/decidir") {
-    $op = [System.Uri]::UnescapeDataString($ctx.Request.QueryString["op"])
-    $seguro = ($op -replace '\\', '\\\\') -replace '"', '\"'
-    $json = '{"decisao": "' + $seguro + '", "hora": "' + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + '"}'
+    $op = [string]$ctx.Request.QueryString["op"]
+    $json = [ordered]@{ decisao = $op; hora = (Get-Date -Format "yyyy-MM-dd HH:mm:ss") } | ConvertTo-Json -Compress
     [System.IO.File]::WriteAllText($JsonPath, $json, $utf8)
     $msg = $utf8.GetBytes("<html><body style='font-family:system-ui,sans-serif;background:#0f1220;color:#7dd487;text-align:center;padding-top:20vh'><h1>Decisao registrada!</h1><p>Pode fechar esta aba.</p></body></html>")
     $resp.ContentType = "text/html; charset=utf-8"

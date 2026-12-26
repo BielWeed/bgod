@@ -11,21 +11,22 @@ TAG="${1:-posdeploy}"
 export PATH="$(dirname "$ADB"):$PATH"
 
 echo "[ciclo] limpando buffer de logcat..."
-"$ADB" logcat -c
+adbc logcat -c
 
 echo "[ciclo] gerando e instalando o APK debug (install -r)..."
 bash "$_ROOT/scripts/install-debug-apk.sh"
 
 echo "[ciclo] abrindo o app..."
-"$ADB" shell am start -n "$MAIN" >/dev/null
+adbc_sh am start -n "$MAIN" >/dev/null
 sleep 3
 
 echo "[ciclo] regra do listener (R9): verificando ServiceRecord..."
-sr=$("$ADB" shell dumpsys activity services "$PKG" | grep -c ServiceRecord || true)
+services_out="$(adbc_sh dumpsys activity services "$PKG")"
+sr="$(printf '%s\n' "$services_out" | grep -c ServiceRecord || true)"
 if [[ "${sr:-0}" -eq 0 ]]; then
   echo "[ciclo] 0 ServiceRecord → reativando listener (R7)..."
-  "$ADB" shell cmd notification disallow_listener "$LISTENER"; sleep 2
-  "$ADB" shell cmd notification allow_listener "$LISTENER"; sleep 2
+  adbc_sh cmd notification disallow_listener "$LISTENER"; sleep 2
+  adbc_sh cmd notification allow_listener "$LISTENER"; sleep 2
 fi
 
 echo "[ciclo] VER $TAG (screenshot + dump)..."
@@ -33,7 +34,7 @@ wait_stable || true
 ver "$TAG"
 
 echo "--- triagem de crash (AndroidRuntime) ---"
-"$ADB" logcat -d -t 400 AndroidRuntime:E CRASH:E "*:S" || true
+adbc logcat -d -t 400 AndroidRuntime:E CRASH:E "*:S" || true
 echo "--- erros do app / ANR ---"
-"$ADB" logcat -d -t 400 "*:E" | grep -iE "barberflow|ANR" || true
+adbc logcat -d -t 400 "*:E" | grep -iE "barberflow|ANR" || true
 echo "[ciclo] concluído. Examine $DIR_VER/$TAG.png e .txt e a triagem acima antes de qualquer nova ação."

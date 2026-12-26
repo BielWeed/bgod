@@ -95,7 +95,7 @@ internal fun runCli(
         val arg = args[index]
         when {
             arg == "--pasta" -> {
-                if (index + 1 >= args.size || args[index + 1].isBlank()) {
+                if (index + 1 >= args.size || args[index + 1].isBlank() || args[index + 1].startsWith("--")) {
                     err.println("Faltou informar a pasta depois de --pasta.")
                     return 1
                 }
@@ -492,8 +492,9 @@ private fun handleGenerate(
         expiresAt = paid.expiresAt
         recordType = paidRecordType(paidMonths)
     } else if (trialDays == null) {
-        issuedAt = clock()
-        token = issuer.issue(deviceId)
+        val permanent = issuer.issuePermanent(deviceId)
+        token = permanent.token
+        issuedAt = permanent.issuedAt
         recordType = KeyVault.TYPE_PERMANENT
     } else {
         // A conferência vem ANTES de gravar a linha nova, senão o teste de agora se acusaria a si mesmo.

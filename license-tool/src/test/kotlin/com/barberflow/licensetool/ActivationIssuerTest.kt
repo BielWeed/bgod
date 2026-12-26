@@ -171,6 +171,32 @@ class ActivationIssuerTest {
         }
     }
 
+    @Test
+    fun issuePermanent_matchesIssueAndQueriesClockOnce() {
+        val first = Instant.parse("2026-12-15T15:30:00Z")
+        val second = Instant.parse("2026-12-15T15:35:00Z")
+        val licenseId = UUID.fromString("30000000-0000-4000-8000-000000000009")
+        val deviceId = DeviceCode.deviceIdFor("aparelho-perm", "com.barberflow.app")
+        var calls = 0
+
+        val issuer = ActivationIssuer(
+            kid = "bf-venda-test",
+            privateKey = privateKey,
+            clock = { if (calls++ == 0) first else second },
+            ids = { licenseId },
+        )
+        val permanent = issuer.issuePermanent(deviceId)
+        assertEquals(1, calls)
+        assertEquals(first, permanent.issuedAt)
+
+        val claimsText = String(Base64.getUrlDecoder().decode(permanent.token.split('.')[1]), Charsets.UTF_8)
+        val claims = parseFlatJsonObject(claimsText)
+        assertEquals(first.toString(), claims["issuedAt"])
+        assertEquals("lifetime", claims["plan"])
+        assertEquals("active", claims["status"])
+        assertNull(claims["expiresAt"])
+    }
+
     /** ES256 do JOSE é ECDSA P-256 + SHA-256 com a assinatura crua r||s (64 bytes): P1363. */
     private fun verifyEs256(publicKey: PublicKey, signingInput: String, signature: ByteArray): Boolean =
         Signature.getInstance("SHA256withECDSAinP1363Format").run {

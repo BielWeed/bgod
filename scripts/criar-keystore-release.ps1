@@ -26,9 +26,16 @@ if (-not $keytool) {
   exit 1
 }
 
+if (-not [IO.Path]::IsPathRooted($Pasta)) {
+  $Pasta = [IO.Path]::GetFullPath((Join-Path $PWD.Path $Pasta))
+} else {
+  $Pasta = [IO.Path]::GetFullPath($Pasta)
+}
+
 $keystore = Join-Path $Pasta 'release.keystore'
 $props = Join-Path $Pasta 'keystore.properties'
-if ((Test-Path -LiteralPath $keystore) -or (Test-Path -LiteralPath $props)) {
+$keystoreExistiaAntes = Test-Path -LiteralPath $keystore
+if ($keystoreExistiaAntes -or (Test-Path -LiteralPath $props)) {
   Write-Host "Ja existe uma chave em $Pasta. Nao vou sobrescrever, senao voce perde a chave que assina o app."
   exit 1
 }
@@ -47,7 +54,7 @@ try {
   if ($codigo -ne 0 -or -not (Test-Path -LiteralPath $keystore)) {
     Write-Host 'Nao consegui criar a chave. Detalhe do keytool:'
     $saida | ForEach-Object { Write-Host $_ }
-    if (Test-Path -LiteralPath $keystore) { Remove-Item -LiteralPath $keystore -Force }
+    if (-not $keystoreExistiaAntes -and (Test-Path -LiteralPath $keystore)) { Remove-Item -LiteralPath $keystore -Force }
     exit 1
   }
   $linhas = @(
@@ -56,7 +63,14 @@ try {
     'keyAlias=barberflow',
     "keyPassword=$senha"
   )
-  [IO.File]::WriteAllLines($props, $linhas, (New-Object Text.UTF8Encoding($false)))
+  try {
+    [IO.File]::WriteAllLines($props, $linhas, (New-Object Text.UTF8Encoding($false)))
+  } catch {
+    if (-not $keystoreExistiaAntes -and (Test-Path -LiteralPath $keystore)) {
+      Remove-Item -LiteralPath $keystore -Force -ErrorAction SilentlyContinue
+    }
+    throw
+  }
 } finally {
   Remove-Item Env:\BARBER_FLOW_KS_PASS -ErrorAction SilentlyContinue
   $senha = $null

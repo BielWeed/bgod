@@ -9,10 +9,13 @@ TIMEOUT_MIN=10
 OPS=()
 while [[ $# -gt 0 ]]; do
   a="$1"
-  if [[ "$a" == "--timeout" ]]; then TIMEOUT_MIN="$2"; shift 2
+  if [[ "$a" == "--timeout" ]]; then
+    [[ $# -ge 2 ]] || { echo "ERRO: faltou o valor de --timeout." >&2; exit 1; }
+    TIMEOUT_MIN="$2"; shift 2
   elif [[ "$a" == --timeout=* ]]; then TIMEOUT_MIN="${a#--timeout=}"; shift
   else OPS+=("$a"); shift; fi
 done
+[[ "$TIMEOUT_MIN" =~ ^[1-9][0-9]*$ ]] || { echo "ERRO: --timeout deve ser um inteiro positivo (minutos)." >&2; exit 1; }
 [[ ${#OPS[@]} -ge 1 ]] || { echo "ERRO: informe ao menos uma opção." >&2; exit 1; }
 PS="C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 DIR="$_ROOT/.adb/painel"; mkdir -p "$DIR"; rm -f "$DIR/decisao.json"
@@ -32,19 +35,31 @@ PS1W="$(cygpath -w "$_ROOT/scripts/painel/servir-painel-tcp.ps1")"
 HTMLW="$(cygpath -w "$DIR/painel.html")"
 JSONW="$(cygpath -w "$DIR/decisao.json")"
 ENVW="$(cygpath -w "$_ROOT/.env")"
-"$PS" -NoProfile -Command "Start-Process -FilePath 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','$PS1W','-HtmlPath','$HTMLW','-JsonPath','$JSONW','-EnvPath','$ENVW','-TimeoutMin','$TIMEOUT_MIN'" >/dev/null 2>&1
+if [[ ! -f "$_ROOT/scripts/painel/servir-painel-tcp.ps1" ]]; then
+  echo "ERRO: servidor do painel não encontrado em $_ROOT/scripts/painel/servir-painel-tcp.ps1." >&2
+  exit 1
+fi
+PS_CMD='$ErrorActionPreference = '\''Stop'\''; function Q([string]$s) { [char]34 + $s.Replace([string][char]34, [string][char]92 + [char]34) + [char]34 }; $a = @('\''-NoProfile'\'', '\''-ExecutionPolicy'\'', '\''Bypass'\'', '\''-File'\'', (Q $env:BF_PS1), '\''-HtmlPath'\'', (Q $env:BF_HTML), '\''-JsonPath'\'', (Q $env:BF_JSON), '\''-EnvPath'\'', (Q $env:BF_ENV), '\''-TimeoutMin'\'', $env:BF_TIMEOUT); Start-Process -FilePath '\''C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'\'' -ArgumentList $a'
+if ! BF_PS1="$PS1W" BF_HTML="$HTMLW" BF_JSON="$JSONW" BF_ENV="$ENVW" BF_TIMEOUT="$TIMEOUT_MIN" \
+  "$PS" -NoProfile -Command "$PS_CMD" >/dev/null; then
+  echo "ERRO: falha ao iniciar o servidor do painel ($PS1W)." >&2
+  exit 1
+fi
 sleep 2
 # Abrir no CELULAR do Gabriel (padrão desde 20/09/2026): intent VIEW via ADB; fallback: navegador do PC.
 ADB="C:/Users/Gabriel/Documents/android_RN14/android/platform-tools/adb.exe"
 [[ -f "$ADB" ]] || ADB="$(command -v adb || echo adb)"
-PC_IP="$(ipconfig 2>/dev/null | grep -oE '192\.168\.[0-9]+\.[0-9]+' | head -1)"
+PC_IP="$(ipconfig 2>/dev/null | grep -oE '192\.168\.[0-9]+\.[0-9]+' | head -1 || true)"
 URL_PAINEL="http://${PC_IP:-127.0.0.1}:8777/"
-CELULAR="$("$ADB" devices | awk 'NR>1 && $2=="device" && $1 !~ /^emulator/ {print $1; exit}')"
+CELULAR=""
+if [[ -f "$ADB" ]] || command -v "$ADB" >/dev/null 2>&1; then
+  CELULAR="$("$ADB" devices 2>/dev/null | awk 'NR>1 && $2=="device" && $1 !~ /^emulator/ {print $1; exit}' || true)"
+fi
 if [[ -n "$CELULAR" ]]; then
   "$ADB" -s "$CELULAR" shell am start -a android.intent.action.VIEW -d "$URL_PAINEL" >/dev/null 2>&1 || \
-    "$PS" -NoProfile -Command "Start-Process '$URL_PAINEL'" >/dev/null 2>&1
+    BF_URL="$URL_PAINEL" "$PS" -NoProfile -Command '$ErrorActionPreference = '\''Stop'\''; Start-Process -FilePath $env:BF_URL' >/dev/null
 else
-  "$PS" -NoProfile -Command "Start-Process '$URL_PAINEL'" >/dev/null 2>&1
+  BF_URL="$URL_PAINEL" "$PS" -NoProfile -Command '$ErrorActionPreference = '\''Stop'\''; Start-Process -FilePath $env:BF_URL' >/dev/null
 fi
 for _ in $(seq 1 $((TIMEOUT_MIN*120))); do
   [[ -f "$DIR/decisao.json" ]] && break

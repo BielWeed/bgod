@@ -16,7 +16,13 @@ function Invoke-Gradle([string[]]$Arguments) {
 }
 
 switch ($Task) {
-  'prerequisites' { java --version; git --version; Invoke-Gradle @('--version') }
+  'prerequisites' {
+    java --version
+    if ($LASTEXITCODE -ne 0) { throw "java --version failed with exit code $LASTEXITCODE" }
+    git --version
+    if ($LASTEXITCODE -ne 0) { throw "git --version failed with exit code $LASTEXITCODE" }
+    Invoke-Gradle @('--version')
+  }
   'setup' { if (!(Test-Path (Join-Path $Root '.env'))) { Copy-Item (Join-Path $Root '.env.example') (Join-Path $Root '.env') } }
   'build' { Invoke-Gradle @(':android-app:assembleDebug') }
   'test' { Invoke-Gradle @(':licensing-core:test',':license-tool:test','testDebugUnitTest') }

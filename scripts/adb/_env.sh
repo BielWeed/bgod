@@ -44,10 +44,10 @@ wait_stable() { bash "$_ROOT/scripts/adb/wait-stable.sh"; }
 # tocar_idx N — toca o centro do elemento N do ÚLTIMO snapshot (.idx). Nunca cache antigo.
 tocar_idx() {
   local idx_file last n cx cy
-  last="$(ls -t "$DIR_VER"/*.idx 2>/dev/null | head -1)"
+  last="$(ls -t "$DIR_VER"/*.idx 2>/dev/null | head -1 || true)"
   [[ -n "$last" ]] || { echo "ERRO: nenhum snapshot .idx — rode ver <tag> antes." >&2; return 1; }
-  read -r n cx cy <<< "$(awk -F'|' -v alvo="$1" '$1==alvo {print $1"|"$5"|"$6; exit}' "$last")"
-  [[ -n "${cx:-}" ]] || { echo "ERRO: índice $1 não existe no snapshot $last" >&2; return 1; }
+  IFS=' ' read -r n cx cy <<< "$(awk -F'|' -v alvo="$1" '$1==alvo {print $1, $5, $6; exit}' "$last")" || true
+  [[ -n "${cx:-}" && -n "${cy:-}" ]] || { echo "ERRO: índice $1 não existe no snapshot $last" >&2; return 1; }
   adbc shell input tap "$cx" "$cy"
 }
 
