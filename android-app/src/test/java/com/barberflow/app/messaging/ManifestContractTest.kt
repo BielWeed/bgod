@@ -383,6 +383,81 @@ class ManifestContractTest {
         )
     }
 
+    @Test fun `manifest disables cloud backup and device transfer via dataExtractionRules`() {
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val mainDoc = factory.newDocumentBuilder().parse(File(moduleDir, "src/main/AndroidManifest.xml"))
+        val application = mainDoc.getElementsByTagName("application").item(0) as? Element
+            ?: error("<application> não está no manifesto")
+        assertEquals("false", application.getAttributeNS(ANDROID_NS, "allowBackup"))
+        assertEquals("@xml/data_extraction_rules", application.getAttributeNS(ANDROID_NS, "dataExtractionRules"))
+
+        val rulesFile = File(moduleDir, "src/main/res/xml/data_extraction_rules.xml")
+        assertTrue("falta android-app/src/main/res/xml/data_extraction_rules.xml", rulesFile.isFile)
+        val rulesDoc = factory.newDocumentBuilder().parse(rulesFile)
+        assertEquals("data-extraction-rules", rulesDoc.documentElement.tagName)
+
+        fun childElements(parent: Element): List<Element> =
+            (0 until parent.childNodes.length).map { parent.childNodes.item(it) }.filterIsInstance<Element>()
+
+        val expectedExcluded = setOf("database", "sharedpref", "file", "root", "external")
+        val topSections = childElements(rulesDoc.documentElement)
+        for (sectionName in listOf("cloud-backup", "device-transfer")) {
+            val matching = topSections.filter { it.tagName == sectionName }
+            assertEquals("seção <$sectionName> deve aparecer uma vez", 1, matching.size)
+            val entries = childElements(matching.single())
+            assertTrue("seção <$sectionName> não deve conter <include>", entries.none { it.tagName == "include" })
+            val excluded = entries
+                .filter { it.tagName == "exclude" && it.getAttribute("path") == "." }
+                .map { it.getAttribute("domain") }
+                .toSet()
+            assertEquals(
+                "seção <$sectionName> deve excluir todos os domínios com path=\".\"",
+                expectedExcluded,
+                excluded,
+            )
+        }
+    }
+
+    @Test fun `manifest blocks cleartext traffic explicitly via networkSecurityConfig`() {
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val mainDoc = factory.newDocumentBuilder().parse(File(moduleDir, "src/main/AndroidManifest.xml"))
+        val application = mainDoc.getElementsByTagName("application").item(0) as? Element
+            ?: error("<application> não está no manifesto")
+        assertEquals("@xml/network_security_config", application.getAttributeNS(ANDROID_NS, "networkSecurityConfig"))
+
+        val configFile = File(moduleDir, "src/main/res/xml/network_security_config.xml")
+        assertTrue("falta android-app/src/main/res/xml/network_security_config.xml", configFile.isFile)
+        val configDoc = factory.newDocumentBuilder().parse(configFile)
+        assertEquals("network-security-config", configDoc.documentElement.tagName)
+
+        val baseConfigs = configDoc.getElementsByTagName("base-config")
+        assertEquals("<base-config> deve aparecer uma vez", 1, baseConfigs.length)
+        assertEquals(
+            "false",
+            (baseConfigs.item(0) as Element).getAttribute("cleartextTrafficPermitted"),
+        )
+        val domainConfigs = configDoc.getElementsByTagName("domain-config")
+        for (i in 0 until domainConfigs.length) {
+            val elem = domainConfigs.item(i) as Element
+            assertFalse(
+                "nenhum <domain-config> pode liberar tráfego em texto puro",
+                elem.getAttribute("cleartextTrafficPermitted").equals("true", ignoreCase = true),
+            )
+        }
+    }
+
+    @Test fun `release signing guard catches aggregate assemble bundle and build tasks`() {
+        val gradle = File(moduleDir, "build.gradle.kts").readText()
+        assertTrue(
+            "wantsReleaseBuild deve cobrir assemble, bundle e build agregados",
+            gradle.contains("""name in setOf("assemble", "bundle", "build")"""),
+        )
+        assertTrue(
+            "wantsReleaseBuild deve continuar cobrindo assemble/bundle/package *release*",
+            gradle.contains("""((name.startsWith("assemble") || name.startsWith("bundle") || name.startsWith("package")) && name.contains("release"))"""),
+        )
+    }
+
     companion object {
         private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
         private const val TOOLS_NS = "http://schemas.android.com/tools"

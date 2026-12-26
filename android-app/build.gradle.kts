@@ -119,7 +119,8 @@ val hasReleaseSigning = releaseProps != null && releaseDir!!.resolve(
 ).isFile
 val wantsReleaseBuild = gradle.startParameter.taskNames.any { task ->
     val name = task.substringAfterLast(':').lowercase()
-    (name.startsWith("assemble") || name.startsWith("bundle") || name.startsWith("package")) && name.contains("release")
+    name in setOf("assemble", "bundle", "build") ||
+        ((name.startsWith("assemble") || name.startsWith("bundle") || name.startsWith("package")) && name.contains("release"))
 }
 if (wantsReleaseBuild && !hasReleaseSigning) {
     throw GradleException("Para gerar o APK de venda, defina BARBER_FLOW_RELEASE_DIR com a pasta que tem release.keystore e keystore.properties.")
