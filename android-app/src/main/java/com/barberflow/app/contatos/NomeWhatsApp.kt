@@ -1,6 +1,9 @@
 package com.barberflow.app.contatos
 
+import com.barberflow.app.conversation.normalizeUnicodeSpaces
 import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.messaging.hasVisibleContent
+import com.barberflow.app.messaging.stripInvisibleChars
 import java.security.MessageDigest
 import java.text.Normalizer
 import java.util.Locale
@@ -13,21 +16,18 @@ private const val ORIGEM_ROBO = "whatsapp"
 private const val ORIGEM_CONTATOS = "contatos"
 private const val NOME_MAX = 120
 
-/** Marcas que o WhatsApp e o Android põem em volta de um nome e que ninguém enxerga (direção do texto, BOM). */
-private fun marcaInvisivel(c: Char): Boolean =
-    c == '\u200E' || c == '\u200F' || c in '\u202A'..'\u202E' || c in '\u2066'..'\u2069' || c == '\uFEFF'
-
 /**
- * O nome como o WhatsApp o mostra, sem as marcas invisíveis, com qualquer espaço (inclusive o sem quebra) virando um só
- * e sem espaço nas pontas. Mantém maiúsculas e acentos, para poder ser mostrado ao dono.
+ * O nome como o WhatsApp o mostra, sem as marcas invisíveis (preservando `\u200D` interno em emojis compostos),
+ * com qualquer espaço (inclusive o sem quebra e separadores Unicode) virando um só e sem espaço/`\u200D` nas pontas.
+ * Mantém maiúsculas e acentos, para poder ser mostrado ao dono.
  */
 internal fun contactDisplayName(raw: String): String {
-    val out = StringBuilder(raw.length)
+    val visible = stripInvisibleChars(normalizeUnicodeSpaces(raw), keepZwj = true)
+    val out = StringBuilder(visible.length)
     var espacoPendente = false
-    for (c in raw) {
+    for (c in visible) {
         when {
-            marcaInvisivel(c) -> Unit
-            c.isWhitespace() -> espacoPendente = out.isNotEmpty()
+            c.isWhitespace() || c == '\u0085' -> espacoPendente = out.isNotEmpty()
             else -> {
                 if (espacoPendente) out.append(' ')
                 espacoPendente = false
@@ -35,7 +35,9 @@ internal fun contactDisplayName(raw: String): String {
             }
         }
     }
-    return Normalizer.normalize(out, Normalizer.Form.NFC)
+    val cleaned = Normalizer.normalize(out, Normalizer.Form.NFC)
+        .trim { it.isWhitespace() || it == '\u200D' }
+    return if (hasVisibleContent(cleaned)) cleaned else ""
 }
 
 /**
@@ -60,7 +62,7 @@ internal fun pareceRotuloDeTelefone(raw: String): Boolean = textoPareceTelefone(
  */
 internal fun isMatchableLabel(raw: String): Boolean {
     val shown = contactDisplayName(raw)
-    if (shown.isEmpty() || shown.startsWith("~")) return false
+    if (shown.isEmpty() || !hasVisibleContent(shown) || shown.startsWith("~")) return false
     if (shown.lowercase(CONTATOS_LOCALE) == "conversa") return false
     return !textoPareceTelefone(shown)
 }

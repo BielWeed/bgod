@@ -38,13 +38,21 @@ data class OperationalBatch(
 
 // Caracteres invisíveis fora de Char.isWhitespace() que podem mascarar mensagens vazias ou marcadores.
 internal fun isInvisibleChar(ch: Char): Boolean =
-    ch in '\u200B'..'\u200F' || ch == '\u2060' || ch in '\uFE00'..'\uFE0F' || ch == '\uFEFF'
+    ch in '\u200B'..'\u200F' || ch in '\u202A'..'\u202E' || ch == '\u2060' ||
+        ch in '\u2066'..'\u2069' || ch in '\uFE00'..'\uFE0F' || ch == '\uFEFF'
 
 internal fun hasVisibleContent(text: String): Boolean =
     text.any { !it.isWhitespace() && !isInvisibleChar(it) }
 
-internal fun stripInvisibleChars(text: String, keepZwj: Boolean = false): String =
-    text.filterNot { isInvisibleChar(it) && (!keepZwj || it != '\u200D') }
+internal fun stripInvisibleChars(
+    text: String,
+    keepZwj: Boolean = false,
+    keepVariationSelectors: Boolean = false,
+): String = text.filterNot { ch ->
+    isInvisibleChar(ch) &&
+        (!keepZwj || ch != '\u200D') &&
+        (!keepVariationSelectors || ch !in '\uFE00'..'\uFE0F')
+}
 
 /** Corpos exatos que o WhatsApp usa para mídia ou mensagem apagada (em minúsculas, sem `\uFE0F` nem ponto final). */
 internal val WHATSAPP_NON_TEXT_EXACT_BODIES = setOf(

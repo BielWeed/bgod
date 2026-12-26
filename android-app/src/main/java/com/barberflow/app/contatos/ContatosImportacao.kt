@@ -15,6 +15,8 @@ import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.data.OutboxEntity
+import com.barberflow.app.messaging.hasVisibleContent
+import com.barberflow.app.messaging.safeGraphemeEnd
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicInteger
@@ -717,8 +719,13 @@ internal class ContatosImportacao(
             return dao.client(dono) == null
         }
 
-        private fun nomeDoCliente(nome: String, telefone: String): String =
-            contactDisplayName(nome).take(NOME_MAX).trimEnd().ifBlank { telefone }
+        private fun nomeDoCliente(nome: String, telefone: String): String {
+            val cleaned = contactDisplayName(nome)
+            if (!hasVisibleContent(cleaned)) return telefone
+            val cut = cleaned.substring(0, safeGraphemeEnd(cleaned, NOME_MAX))
+                .trim { it.isWhitespace() || it == '\u200D' }
+            return if (hasVisibleContent(cut)) cut else telefone
+        }
 
         // ---- Bloquear
 

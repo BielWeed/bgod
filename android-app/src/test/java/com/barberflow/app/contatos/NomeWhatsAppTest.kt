@@ -162,4 +162,41 @@ class NomeWhatsAppTest {
         assertFalse(isContactPreBlock(row(blocked = false, lastSeenAt = 0L)))
         assertFalse(isContactPreBlock(row(blocked = false, lastSeenAt = 1_000L)))
     }
+
+    @Test
+    fun `display name and matchable label strip invisibles keep internal zwj trim edge zwj and reject invisible-only labels`() {
+        val invisiveis = listOf(
+            "\u200B",
+            "\u200C",
+            "\u200D",
+            "\u2060",
+            "\uFE0F",
+            "\uFEFF",
+            "\u202A\u202E",
+            "\u2066\u2069",
+            " \u200B\u00A0\u200D ",
+        )
+        for (raw in invisiveis) {
+            assertEquals("invisível deve virar vazio: $raw", "", contactDisplayName(raw))
+            assertFalse("invisível não pode casar: $raw", isMatchableLabel(raw))
+        }
+        assertFalse(isMatchableLabel("\u200B~Thiago"))
+        assertFalse(isMatchableLabel("\u200D~Thiago"))
+        assertFalse(isMatchableLabel("\u2060Conversa"))
+        assertFalse(isMatchableLabel("C\uFE0Fonversa"))
+        assertFalse(isMatchableLabel("\u200B+55 34 99877-1203"))
+
+        val comZwj = "João \uD83D\uDC68\u200D\uD83E\uDDB0"
+        assertEquals("João Silva", contactDisplayName("João\u200B Silva"))
+        assertEquals("João Silva", contactDisplayName("João\u200B\u00A0\u2028Silva"))
+        assertEquals("João Silva", contactDisplayName("João\u0085Silva"))
+        assertEquals("João", contactDisplayName("\u200D".repeat(120) + "João" + "\u200D".repeat(10)))
+        assertEquals("João", contactDisplayName("  \u200D  João  \u200D  "))
+        assertEquals(comZwj, contactDisplayName(comZwj))
+        assertTrue(isMatchableLabel(comZwj))
+        assertEquals(contactNameKey("João Silva"), contactNameKey("João\u200B Silva"))
+        assertEquals(contactNameKey("João"), contactNameKey("João\uFE0F"))
+        assertEquals(contactNameKey(comZwj), contactNameKey("\u202Ajoão\u200B \uD83D\uDC68\u200D\uD83E\uDDB0\u202C"))
+        assertEquals("joão \uD83D\uDC68\u200D\uD83E\uDDB0", contactNameKey(comZwj))
+    }
 }

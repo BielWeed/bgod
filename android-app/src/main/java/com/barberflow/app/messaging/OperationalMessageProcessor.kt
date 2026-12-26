@@ -9,6 +9,7 @@ import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.conversation.OutboxDispatcher
 import com.barberflow.app.conversation.PersistentConversationCoordinator
 import com.barberflow.app.conversation.menuOptionNumber
+import com.barberflow.app.conversation.normalizeUnicodeSpaces
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.InboundEventEntity
@@ -810,7 +811,18 @@ class OperationalMessageProcessor(
             recordIgnoredInbound(ignoredInbound, currentTime)
             val activeBinding = if (initialBinding.clientId == null) {
                 val provisionalId = UUID.randomUUID().toString()
-                val provisionalName = batch.displayLabel.trim().take(40).ifBlank { "Cliente WhatsApp" }
+                val provisionalName = run {
+                    val visible = stripInvisibleChars(normalizeUnicodeSpaces(batch.displayLabel), keepZwj = true)
+                        .trim { it.isWhitespace() || it == '\u200D' }
+                    if (!hasVisibleContent(visible)) {
+                        "Cliente WhatsApp"
+                    } else {
+                        visible.substring(0, safeGraphemeEnd(visible, 40))
+                            .trim { it.isWhitespace() || it == '\u200D' }
+                            .takeIf(::hasVisibleContent)
+                            ?: "Cliente WhatsApp"
+                    }
+                }
                 dao.saveClient(
                     ClientEntity(
                         id = provisionalId,

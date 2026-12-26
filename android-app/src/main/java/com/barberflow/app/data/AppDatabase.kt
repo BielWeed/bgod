@@ -12,7 +12,10 @@ import java.util.Locale
 import java.util.UUID
 import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.conversation.ConversationMenuDao
+import com.barberflow.app.conversation.normalizeUnicodeSpaces
+import com.barberflow.app.messaging.hasVisibleContent
 import com.barberflow.app.messaging.safeGraphemeEnd
+import com.barberflow.app.messaging.stripInvisibleChars
 
 @Entity(
     tableName = "appointments",
@@ -462,14 +465,20 @@ internal val OutboxEntity.podeTerChegado: Boolean
 const val BUSINESS_NAME_MAX_LENGTH = 59
 /** U+2063 (separador invisível): distingue o nome salvo na tela nova do título da moldura antiga. */
 const val BUSINESS_NAME_MARK = '\u2063'
-private val BUSINESS_NAME_WHITESPACE = Regex("[\\s\\u00A0]+")
+private val BUSINESS_NAME_WHITESPACE = Regex("[\\s\\u00A0\\u0085\\u2028\\u2029]+")
 
-fun normalizeBusinessName(raw: String): String = raw
-    .filterNot { it == '*' || it == '_' || it == '~' || it == '`' || it == BUSINESS_NAME_MARK }
-    .replace(BUSINESS_NAME_WHITESPACE, " ")
-    .trim()
-    .let { cleaned -> cleaned.substring(0, safeGraphemeEnd(cleaned, BUSINESS_NAME_MAX_LENGTH)) }
-    .trimEnd()
+fun normalizeBusinessName(raw: String): String {
+    val cleaned = stripInvisibleChars(raw, keepZwj = true, keepVariationSelectors = true)
+        .filterNot { it == '*' || it == '_' || it == '~' || it == '`' || it == BUSINESS_NAME_MARK }
+        .let(::normalizeUnicodeSpaces)
+        .replace(BUSINESS_NAME_WHITESPACE, " ")
+        .trimStart { it.isWhitespace() || it == '\u200D' || it in '\uFE00'..'\uFE0F' }
+        .trimEnd { it.isWhitespace() || it == '\u200D' }
+    if (!hasVisibleContent(cleaned)) return ""
+    val truncated = cleaned.substring(0, safeGraphemeEnd(cleaned, BUSINESS_NAME_MAX_LENGTH))
+        .trimEnd { it.isWhitespace() || it == '\u200D' }
+    return if (hasVisibleContent(truncated)) truncated else ""
+}
 
 /** Nome da barbearia guardado em frameTitle; vazio quando a coluna traz título de moldura antigo (sem a marca). */
 fun businessNameOf(frameTitle: String): String =

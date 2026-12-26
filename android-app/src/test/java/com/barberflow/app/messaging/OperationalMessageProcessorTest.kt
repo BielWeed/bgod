@@ -4651,4 +4651,34 @@ class OperationalMessageProcessorTest {
         assertNull(db.dao().outboxMessage("reply:skew-blk-2"))
         assertTrue(hasInboundEvent("skew-blk-2"))
     }
+
+    @Test fun `provisional client name sanitizes invisibles trims zwj and preserves emojis at the 40 char cap`() = runBlocking {
+        val emoji = "\uD83D\uDE00"
+        val zwj = "\uD83D\uDC68\u200D\uD83E\uDDB0"
+        val casos = listOf(
+            "\u200B" to "Cliente WhatsApp",
+            "\u200C" to "Cliente WhatsApp",
+            "\u200D" to "Cliente WhatsApp",
+            "\u2060" to "Cliente WhatsApp",
+            "\uFE0F" to "Cliente WhatsApp",
+            "\u202A\u202E\u2066\u2069" to "Cliente WhatsApp",
+            " \u200B\u00A0\u2028 " to "Cliente WhatsApp",
+            "\u200D".repeat(50) + "Ana" to "Ana",
+            "João\u200B Silva" to "João Silva",
+            "João $zwj" to "João $zwj",
+            "A".repeat(39) + emoji to "A".repeat(39),
+            "A".repeat(37) + zwj to "A".repeat(37),
+            "A".repeat(35) + zwj to "A".repeat(35) + zwj,
+            "a" + "\u0301".repeat(40) to "Cliente WhatsApp",
+        )
+        casos.forEachIndexed { index, (label, esperado) ->
+            val chatId = "wa:" + "%02x".format(0xb0 + index).repeat(32)
+            val result = processor().process(batchWithLabel(chatId, label, event("prov-sanit-$index", "oi")))
+            assertEquals(SendResult.Sent, result)
+            val clientId = requireNotNull(bindings.get(chatId)?.clientId)
+            val provisional = requireNotNull(db.dao().client(clientId))
+            assertEquals("nome provisório incorreto para caso $index", esperado, provisional.name)
+            assertFalse("não pode terminar em high surrogate no caso $index", provisional.name.last().isHighSurrogate())
+        }
+    }
 }

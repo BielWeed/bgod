@@ -5113,4 +5113,33 @@ class ContatosImportacaoTest {
         assertEquals("a conversa do 2º número permanece ligada ao provisório", prov.id, conversaN2.clientId)
         assertTrue("o novo cliente não recebe nenhuma conversa", runBlocking { clientes.bindingsOfClientAll(criado.id) }.isEmpty())
     }
+
+    @Test
+    fun `importing contact with invisible name falls back to phone and long emoji names never split graphemes`() {
+        val emoji = "\uD83D\uDE00"
+        val zwj = "\uD83D\uDC68\u200D\uD83E\uDDB0"
+        val casos = listOf(
+            Triple("k-inv", "\u200B\u200C\u200D\u2060\uFE0F", "(34) 99610-3301") to "(34) 99610-3301",
+            Triple("k-zwsp", "João\u200B Silva", "(34) 99610-3302") to "João Silva",
+            Triple("k-zwj", "João $zwj", "(34) 99610-3303") to "João $zwj",
+            Triple("k-surrogate", "a".repeat(119) + emoji, "(34) 99610-3304") to "a".repeat(119),
+            Triple("k-zwj-edge", "a".repeat(118) + zwj, "(34) 99610-3305") to "a".repeat(118),
+            Triple("k-zwj-fit", "a".repeat(115) + zwj, "(34) 99610-3306") to "a".repeat(115) + zwj,
+            Triple("k-edge-zwj", "a".repeat(119) + "\u200Db", "(34) 99610-3307") to "a".repeat(119),
+            Triple("k-comb", "a" + "\u0301".repeat(121), "(34) 99610-3308") to "(34) 99610-3308",
+        )
+        val agenda = casos.map { (entrada, _) -> contato(entrada.first, entrada.second, entrada.third) }
+        val marcas = agenda.map { cliqueCliente(it) }.toTypedArray()
+
+        val gravado = recibo(gravar(daTela(agenda, *marcas), agenda))
+        assertEquals(casos.size, gravado.clientesNovos)
+        assertTrue(pulados(gravado).isEmpty())
+
+        val porTelefone = runBlocking { clientes.allClients() }.associateBy { it.phone }
+        for ((entrada, esperado) in casos) {
+            val salvo = requireNotNull(porTelefone[entrada.third])
+            assertEquals("nome incorreto para ${entrada.first}", esperado, salvo.name)
+            assertFalse("não pode terminar em high surrogate: ${entrada.first}", salvo.name.last().isHighSurrogate())
+        }
+    }
 }
