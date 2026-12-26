@@ -54,8 +54,9 @@ internal val WHATSAPP_NON_TEXT_EXACT_BODIES = setOf(
     "apagou esta mensagem",
 )
 
-/** O WhatsApp varia a frase ("apagada pelo admin Bia", "Bia apagou esta mensagem"): basta falar de apagar. */
+/** O WhatsApp varia a frase ("apagada pelo admin Bia", "Bia apagou esta mensagem"): basta falar de apagar E de mensagem. */
 private val SPEAKS_OF_DELETING = Regex("""\b(?:apagad\w*|apagou|deleted|eliminad\w*|eliminaste|eliminó)""")
+private val SPEAKS_OF_MESSAGE = Regex("""\b(?:mensage\w*|message|mensaje)""")
 
 object OperationalNotificationParser {
     private const val PACKAGE = "com.whatsapp.w4b"
@@ -196,11 +197,11 @@ object OperationalNotificationParser {
         return OperationalBatch(conversation, source, label, events)
     }
 
-    /** "🚫 hoje não consigo ir" é recado do cliente. Só é mensagem apagada o 🚫 sozinho ou com uma frase que fala de apagar. */
+    /** "🚫 hoje não consigo ir" é recado do cliente. Só é mensagem apagada o 🚫 sozinho ou com uma frase que fala de apagar mensagem. */
     private fun isTypedForbiddenSign(trimmed: String): Boolean {
         if (!trimmed.startsWith(DELETED_PREFIX)) return false
         val rest = trimmed.removePrefix(DELETED_PREFIX).replace("\uFE0F", "").trim().lowercase(Locale.ROOT)
-        return rest.any { it.isLetterOrDigit() } && !SPEAKS_OF_DELETING.containsMatchIn(rest)
+        return rest.any { it.isLetterOrDigit() } && !(SPEAKS_OF_DELETING.containsMatchIn(rest) && SPEAKS_OF_MESSAGE.containsMatchIn(rest))
     }
 
     private fun isNonTextBody(body: String, own: Boolean): Boolean {

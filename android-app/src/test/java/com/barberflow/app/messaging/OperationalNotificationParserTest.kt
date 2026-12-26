@@ -403,7 +403,8 @@ class OperationalNotificationParserTest {
     }
 
     @Test fun `client text starting with the forbidden sign is text while deleted markers and own messages stay non text`() {
-        val typed = listOf("🚫 hoje não consigo ir", "🚫\uFE0F hoje não consigo ir", "🚫cancela o meu horário", "🚫 1")
+        val typed = listOf("🚫 hoje não consigo ir", "🚫\uFE0F hoje não consigo ir", "🚫cancela o meu horário", "🚫 1",
+            "🚫 a moça apagou meu horário, preciso remarcar", "🚫 meu horário foi apagado")
         typed.forEachIndexed { idx, text ->
             val event = requireBatch(notification(listOf(message(text, 6200L + idx)))).events.single()
             assertFalse("'$text' é recado do cliente", event.media)
