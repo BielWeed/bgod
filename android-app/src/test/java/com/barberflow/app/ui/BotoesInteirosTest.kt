@@ -318,9 +318,11 @@ class BotoesInteirosTest : ClientesHarness() {
         val maiorLinha = linhas.maxOf { layout.getLineRight(it) - layout.getLineLeft(it) }
         val reticencias = linhas.any { layout.isLineEllipsized(it) }
         val fimUltima = layout.getLineEnd(layout.lineCount - 1)
+        // didOverflowWidth não serve de régua aqui: vem verdadeiro até em texto que cabe ("09:00" de 90 px em caixa de 96).
+        val larguraCaixa = minOf(layout.size.width, no.size.width)
         assertFalse(
-            "$onde: '$texto' estourou largura (didOverflowWidth=${layout.didOverflowWidth}, caixa=${layout.size}, maiorLinha=$maiorLinha)",
-            layout.didOverflowWidth || maiorLinha > layout.size.width + 1f,
+            "$onde: '$texto' estourou largura (caixa=$larguraCaixa, maiorLinha=$maiorLinha)",
+            maiorLinha > larguraCaixa + 1f,
         )
         assertFalse(
             "$onde: '$texto' estourou altura (didOverflowHeight=${layout.didOverflowHeight}, caixa=${layout.size}, linhas=${layout.lineCount})",
