@@ -665,6 +665,7 @@ internal fun NovoAgendamentoScreen(
                         filteredClients = filteredClients,
                         searchQuery = clientSearch,
                         showAll = showAllClients,
+                        clientsLoaded = data.clientsLoaded,
                         enabled = !host.busy,
                         onSearchChange = { clientSearch = it },
                         onToggleShowAll = { showAllClients = true },
@@ -708,7 +709,9 @@ internal fun NovoAgendamentoScreen(
             ) {
                 AgendaSectionLabel("Serviço")
                 if (activeServices.isEmpty()) {
-                    EmptySelectionHint("Nenhum serviço ativo cadastrado. Cadastre em Barbearia.")
+                    if (data.servicesLoaded) {
+                        EmptySelectionHint("Nenhum serviço ativo cadastrado. Cadastre em Barbearia.")
+                    }
                 } else {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -769,7 +772,9 @@ internal fun NovoAgendamentoScreen(
             ) {
                 AgendaSectionLabel("Com quem")
                 if (activeProfessionals.isEmpty()) {
-                    EmptySelectionHint("Nenhum profissional ativo cadastrado. Cadastre em Barbearia.")
+                    if (data.professionalsLoaded) {
+                        EmptySelectionHint("Nenhum profissional ativo cadastrado. Cadastre em Barbearia.")
+                    }
                 } else {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -1331,6 +1336,7 @@ private fun ClientPickerSection(
     filteredClients: List<ClientEntity>,
     searchQuery: String,
     showAll: Boolean,
+    clientsLoaded: Boolean,
     enabled: Boolean,
     onSearchChange: (String) -> Unit,
     onToggleShowAll: () -> Unit,
@@ -1448,7 +1454,7 @@ private fun ClientPickerSection(
             }
         } else if (totalClients > 0) {
             EmptySelectionHint("Nenhum cliente encontrado para \"$searchQuery\".")
-        } else {
+        } else if (clientsLoaded) {
             EmptySelectionHint("Nenhum cliente cadastrado ainda.")
         }
 

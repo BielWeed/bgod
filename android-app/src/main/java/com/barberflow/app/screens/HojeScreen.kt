@@ -228,13 +228,15 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 }
             }
 
-            item(key = "summary") {
-                Spacer(Modifier.height(8.dp))
-                SummaryDarkCard(
-                    totalAppointments = view.totalAppointments,
-                    expectedRevenueLabel = view.expectedRevenueLabel,
-                    progress = view.progress,
-                )
+            if (data.appointmentsLoaded) {
+                item(key = "summary") {
+                    Spacer(Modifier.height(8.dp))
+                    SummaryDarkCard(
+                        totalAppointments = view.totalAppointments,
+                        expectedRevenueLabel = view.expectedRevenueLabel,
+                        progress = view.progress,
+                    )
+                }
             }
 
             item(key = "upcoming-header") {
@@ -245,8 +247,10 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             }
 
             if (view.upcoming.isEmpty()) {
-                item(key = "empty") {
-                    EmptyUpcomingCard(hasAppointmentsToday = view.totalAppointments > 0)
+                if (data.appointmentsLoaded) {
+                    item(key = "empty") {
+                        EmptyUpcomingCard(hasAppointmentsToday = view.totalAppointments > 0)
+                    }
                 }
             } else {
                 items(items = view.upcoming, key = { it.appointmentId }) { appointment ->
