@@ -907,4 +907,88 @@ class FeedbackTest {
         assertEquals(listOf("" to FeedbackKind.SUCCESS), shownAlive)
         assertTrue(askedAlivePanel)
     }
+
+    @Test fun `runInsideOverlay rethrows to host without calling onError when shouldShowInHost becomes true`() = runBlocking {
+        // 1) FeedbackNotice com isActive=true e shouldShowInHost passando para true durante o IO chega ao host como WARNING.
+        val startedNotice = CompletableDeferred<Unit>()
+        val releaseNotice = CountDownLatch(1)
+        val showInHostNotice = AtomicBoolean(false)
+        val overlayNoticeErrors = mutableListOf<String>()
+        val shownNotice = mutableListOf<Pair<String, FeedbackKind>>()
+        val jobNotice = Job()
+        val executeNotice = operationalExecute(
+            scope = CoroutineScope(coroutineContext + jobNotice),
+            dispatcher = Dispatchers.IO,
+            onBusyChange = {},
+            onFeedback = { text, kind -> shownNotice += text to kind },
+        )
+        executeNotice {
+            runInsideOverlay(
+                onError = { overlayNoticeErrors += it },
+                mainDispatcher = Dispatchers.Default,
+                isActive = { true },
+                shouldShowInHost = { showInHostNotice.get() },
+            ) {
+                startedNotice.complete(Unit)
+                check(releaseNotice.await(10, TimeUnit.SECONDS))
+                throw FeedbackNotice("Aviso de notificação.")
+            }
+        }
+        startedNotice.await()
+        showInHostNotice.set(true)
+        releaseNotice.countDown()
+        jobNotice.complete()
+        jobNotice.join()
+        assertTrue("com shouldShowInHost=true, onError local não deve ser chamado", overlayNoticeErrors.isEmpty())
+        assertEquals(listOf("Aviso de notificação." to FeedbackKind.WARNING), shownNotice)
+
+        // 2) Exceção genérica com isActive=true e shouldShowInHost passando para true durante o IO chega ao host como ERROR.
+        val startedError = CompletableDeferred<Unit>()
+        val releaseError = CountDownLatch(1)
+        val showInHostError = AtomicBoolean(false)
+        val overlayGenericErrors = mutableListOf<String>()
+        val shownError = mutableListOf<Pair<String, FeedbackKind>>()
+        val jobError = Job()
+        val executeError = operationalExecute(
+            scope = CoroutineScope(coroutineContext + jobError),
+            dispatcher = Dispatchers.IO,
+            onBusyChange = {},
+            onFeedback = { text, kind -> shownError += text to kind },
+        )
+        executeError {
+            runInsideOverlay(
+                onError = { overlayGenericErrors += it },
+                mainDispatcher = Dispatchers.Default,
+                isActive = { true },
+                shouldShowInHost = { showInHostError.get() },
+            ) {
+                startedError.complete(Unit)
+                check(releaseError.await(10, TimeUnit.SECONDS))
+                throw IllegalStateException("falha durante notificação")
+            }
+        }
+        startedError.await()
+        showInHostError.set(true)
+        releaseError.countDown()
+        jobError.complete()
+        jobError.join()
+        assertTrue("com shouldShowInHost=true, onError local não deve ser chamado", overlayGenericErrors.isEmpty())
+        assertEquals(
+            listOf("Não foi possível salvar. Seus dados anteriores foram preservados." to FeedbackKind.ERROR),
+            shownError,
+        )
+
+        // 3) Controle: enquanto isActive=true e shouldShowInHost=false, o erro fica na folha e retorna vazio.
+        val controlErrors = mutableListOf<String>()
+        val controlResult = runInsideOverlay(
+            onError = { controlErrors += it },
+            mainDispatcher = Dispatchers.Unconfined,
+            isActive = { true },
+            shouldShowInHost = { false },
+        ) {
+            throw FeedbackNotice("Erro local.")
+        }
+        assertEquals("", controlResult)
+        assertEquals(listOf("Erro local."), controlErrors)
+    }
 }

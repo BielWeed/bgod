@@ -44,6 +44,7 @@ import kotlinx.coroutines.delay
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.UUID
 
 private const val CLOCK_REFRESH_MS = 30_000L
 private const val DEFAULT_SCHEDULE_START = 540
@@ -209,6 +210,9 @@ fun TeamSchedulePanel(
     onUnsavedChangesChange: (Boolean) -> Unit = {},
 ) {
     val isOverlayActive = rememberOverlayMounted()
+    val executionState = LocalOperationalExecutionState.current
+    val executionFailureSeq = executionState?.failureSeq ?: 0
+    val executionSuccessSeq = executionState?.successSeq ?: 0
     val readRetryState = remember(db) { mutableIntStateOf(0) }
     var readFailedAttempt by remember(db) { mutableIntStateOf(-1) }
     val readRetry = readRetryState.intValue
@@ -279,9 +283,25 @@ fun TeamSchedulePanel(
     var dateDialog by rememberSaveable { mutableStateOf(false) }
     // Assinaturas do que ESTA tela mandou gravar: se girar no meio, limpa o rascunho assim que o dado chegar do banco.
     var savingDraftSignature by rememberSaveable { mutableStateOf<String?>(null) }
+    var savingDraftAttemptId by rememberSaveable { mutableStateOf<String?>(null) }
+    var savingDraftFailureSeq by rememberSaveable { mutableIntStateOf(0) }
+    var savingDraftSuccessSeq by rememberSaveable { mutableIntStateOf(0) }
     var savingBlockSignature by rememberSaveable { mutableStateOf<String?>(null) }
+    var savingBlockAttemptId by rememberSaveable { mutableStateOf<String?>(null) }
+    var savingBlockFailureSeq by rememberSaveable { mutableIntStateOf(0) }
+    var savingBlockSuccessSeq by rememberSaveable { mutableIntStateOf(0) }
     var pendingAction by rememberSaveable(stateSaver = PendingScheduleActionSaver) {
         mutableStateOf<PendingScheduleAction>(PendingScheduleAction.None)
+    }
+    fun clearDraftSaveMarker() {
+        savingDraftAttemptId?.let { executionState?.consumeOverlaySaveAborted(it) }
+        savingDraftSignature = null
+        savingDraftAttemptId = null
+    }
+    fun clearBlockSaveMarker() {
+        savingBlockAttemptId?.let { executionState?.consumeOverlaySaveAborted(it) }
+        savingBlockSignature = null
+        savingBlockAttemptId = null
     }
     fun resetWorkingDraft() {
         editing = null
@@ -292,7 +312,7 @@ fun TeamSchedulePanel(
         lunch = baseLunch
         lunchStart = baseLunchStart
         lunchEnd = baseLunchEnd
-        savingDraftSignature = null
+        clearDraftSaveMarker()
     }
     fun workingDraftSaved() {
         baseStart = start
@@ -308,7 +328,7 @@ fun TeamSchedulePanel(
         allDay = true
         blockStart = DEFAULT_BLOCK_START
         blockEnd = DEFAULT_BLOCK_END
-        savingBlockSignature = null
+        clearBlockSaveMarker()
     }
     LaunchedEffect(professionals.map { it.id }, initialProfessionalId) {
         if (professionals.none { it.id == selected }) {
@@ -340,7 +360,7 @@ fun TeamSchedulePanel(
                 lunch = false
                 lunchStart = DEFAULT_LUNCH_START
                 lunchEnd = DEFAULT_LUNCH_END
-                savingDraftSignature = null
+                clearDraftSaveMarker()
                 editingSavedSnapshot = currentSnapshot
                 if ((pendingAction as? PendingScheduleAction.SaveDraft)?.replacingId == editingId) {
                     pendingAction = PendingScheduleAction.None
@@ -348,18 +368,69 @@ fun TeamSchedulePanel(
             }
         }
     }
-    LaunchedEffect(hoursLoaded, busy, selected, savingDraftSignature, hours) {
+    LaunchedEffect(
+        hoursLoaded,
+        busy,
+        selected,
+        savingDraftSignature,
+        hours,
+        savingDraftAttemptId,
+        savingDraftFailureSeq,
+        savingDraftSuccessSeq,
+        executionFailureSeq,
+        executionSuccessSeq,
+    ) {
         val signature = savingDraftSignature ?: return@LaunchedEffect
-        if (!hoursLoaded || busy || selected.isEmpty()) return@LaunchedEffect
+        if (busy) return@LaunchedEffect
+        if (executionState != null) {
+            val aborted = savingDraftAttemptId?.let { executionState.consumeOverlaySaveAborted(it) } == true
+            if (aborted) {
+                clearDraftSaveMarker()
+                return@LaunchedEffect
+            }
+            if (executionFailureSeq < savingDraftFailureSeq || executionSuccessSeq < savingDraftSuccessSeq) {
+                savingDraftFailureSeq = executionFailureSeq
+                savingDraftSuccessSeq = executionSuccessSeq
+            } else if (executionFailureSeq != savingDraftFailureSeq && executionSuccessSeq == savingDraftSuccessSeq) {
+                clearDraftSaveMarker()
+                return@LaunchedEffect
+            }
+        }
+        if (!hoursLoaded || selected.isEmpty()) return@LaunchedEffect
         val expected = signature.split('|').filter { it.isNotEmpty() }
         val existingSnapshots = hours.mapTo(HashSet()) { workingHoursSnapshot(it) }
         if (expected.isNotEmpty() && expected.all { it in existingSnapshots }) {
             workingDraftSaved()
         }
     }
-    LaunchedEffect(busy, selected, savingBlockSignature, blocks) {
+    LaunchedEffect(
+        busy,
+        selected,
+        savingBlockSignature,
+        blocks,
+        savingBlockAttemptId,
+        savingBlockFailureSeq,
+        savingBlockSuccessSeq,
+        executionFailureSeq,
+        executionSuccessSeq,
+    ) {
         val signature = savingBlockSignature ?: return@LaunchedEffect
-        if (busy || selected.isEmpty()) return@LaunchedEffect
+        if (busy) return@LaunchedEffect
+        if (executionState != null) {
+            val aborted = savingBlockAttemptId?.let { executionState.consumeOverlaySaveAborted(it) } == true
+            if (aborted) {
+                clearBlockSaveMarker()
+                return@LaunchedEffect
+            }
+            if (executionFailureSeq < savingBlockFailureSeq || executionSuccessSeq < savingBlockSuccessSeq) {
+                savingBlockFailureSeq = executionFailureSeq
+                savingBlockSuccessSeq = executionSuccessSeq
+            } else if (executionFailureSeq != savingBlockFailureSeq && executionSuccessSeq == savingBlockSuccessSeq) {
+                clearBlockSaveMarker()
+                return@LaunchedEffect
+            }
+        }
+        if (selected.isEmpty()) return@LaunchedEffect
         if (blocks.any { "${it.professionalId}:${it.startsAtEpochMs}:${it.endsAtEpochMs}" == signature }) {
             resetBlockDraft()
         }
@@ -419,12 +490,12 @@ fun TeamSchedulePanel(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             dayNames.forEachIndexed { index, day ->
                 FilterChip(selected = dayMask and (1 shl index) != 0, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = day },
-                    onClick = { savingDraftSignature = null; dayMask = dayMask xor (1 shl index) }, label = { Text(day.substringBefore('-').take(3)) })
+                    onClick = { clearDraftSaveMarker(); dayMask = dayMask xor (1 shl index) }, label = { Text(day.substringBefore('-').take(3)) })
             }
         }
         ScheduleTimePair(
-            first = { ScheduleTime("Abertura", start, !busy) { savingDraftSignature = null; start = it } },
-            second = { ScheduleTime("Fechamento", end, !busy, allowEndOfDay = true) { savingDraftSignature = null; end = it } },
+            first = { ScheduleTime("Abertura", start, !busy) { clearDraftSaveMarker(); start = it } },
+            second = { ScheduleTime("Fechamento", end, !busy, allowEndOfDay = true) { clearDraftSaveMarker(); end = it } },
         )
         Row(
             modifier = Modifier
@@ -434,7 +505,7 @@ fun TeamSchedulePanel(
                     value = lunch,
                     enabled = !busy,
                     role = Role.Checkbox,
-                    onValueChange = { savingDraftSignature = null; lunch = it },
+                    onValueChange = { clearDraftSaveMarker(); lunch = it },
                 ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -443,8 +514,8 @@ fun TeamSchedulePanel(
             Text("Tem intervalo?")
         }
         if (lunch) ScheduleTimePair(
-            first = { ScheduleTime("Início do intervalo", lunchStart, !busy) { savingDraftSignature = null; lunchStart = it } },
-            second = { ScheduleTime("Fim do intervalo", lunchEnd, !busy) { savingDraftSignature = null; lunchEnd = it } },
+            first = { ScheduleTime("Início do intervalo", lunchStart, !busy) { clearDraftSaveMarker(); lunchStart = it } },
+            second = { ScheduleTime("Fim do intervalo", lunchEnd, !busy) { clearDraftSaveMarker(); lunchEnd = it } },
         )
         val jornadaFalta = when {
             selected.isEmpty() -> if (professionals.isEmpty()) {
@@ -466,6 +537,7 @@ fun TeamSchedulePanel(
             enabled = !busy && selected.isNotEmpty() && dayMask != 0,
             modifier = Modifier.semantics { jornadaFalta?.let { stateDescription = it } },
             onClick = {
+            if (busy || executionState?.inFlight?.get() == true) return@Button
             val person = selected
             val replace = editing
             val mask = dayMask
@@ -482,7 +554,16 @@ fun TeamSchedulePanel(
             } else {
                 null
             }
+            val draftAttemptId = if (expectedDraftSignature != null && executionState != null) {
+                UUID.randomUUID().toString()
+            } else {
+                null
+            }
+            clearDraftSaveMarker()
             savingDraftSignature = expectedDraftSignature
+            savingDraftAttemptId = draftAttemptId
+            savingDraftFailureSeq = executionState?.failureSeq ?: 0
+            savingDraftSuccessSeq = executionState?.successSeq ?: 0
             execute {
                 val result = try {
                     // Sobrevive ao giro enquanto grava; na tela recriada, o rascunho limpa quando a jornada chegar do banco.
@@ -499,9 +580,11 @@ fun TeamSchedulePanel(
                     }
                 } catch (error: Exception) {
                     if (error !is CancellationException) {
+                        draftAttemptId?.let { executionState?.markOverlaySaveAborted(it) }
                         updateScreenAfterSave(isActive = isOverlayActive) {
-                            if (savingDraftSignature == expectedDraftSignature) {
-                                savingDraftSignature = null
+                            if (draftAttemptId != null) executionState?.consumeOverlaySaveAborted(draftAttemptId)
+                            if (savingDraftSignature == expectedDraftSignature && savingDraftAttemptId == draftAttemptId) {
+                                clearDraftSaveMarker()
                             }
                         }
                     }
@@ -509,22 +592,31 @@ fun TeamSchedulePanel(
                 }
                 when (result) {
                     is ScheduleSaveResult.NeedsConfirmation -> {
-                        askOnScreen(isActive = isOverlayActive) {
-                            savingDraftSignature = null
-                            pendingAction = PendingScheduleAction.SaveDraft(
-                                professionalId = person,
-                                replacingId = replace,
-                                dayMask = mask,
-                                start = from,
-                                end = until,
-                                breakStart = breakFrom,
-                                breakEnd = breakUntil,
-                                affectedCount = result.affectedCount,
-                            )
+                        var asked = false
+                        try {
+                            askOnScreen(isActive = isOverlayActive) {
+                                clearDraftSaveMarker()
+                                pendingAction = PendingScheduleAction.SaveDraft(
+                                    professionalId = person,
+                                    replacingId = replace,
+                                    dayMask = mask,
+                                    start = from,
+                                    end = until,
+                                    breakStart = breakFrom,
+                                    breakEnd = breakUntil,
+                                    affectedCount = result.affectedCount,
+                                )
+                                asked = true
+                            }
+                        } finally {
+                            if (!asked) {
+                                draftAttemptId?.let { executionState?.markOverlaySaveAborted(it) }
+                            }
                         }
                         ""
                     }
                     ScheduleSaveResult.Saved -> {
+                        executionState?.markCommitted()
                         updateScreenAfterSave(isActive = isOverlayActive) {
                             workingDraftSaved()
                         }
@@ -546,7 +638,7 @@ fun TeamSchedulePanel(
                                 Text("${clockLabel(row.startMinute)}–${clockLabel(row.endMinute)}")
                                 FlowRow {
                                     TextButton(enabled = !busy, onClick = {
-                                        editing = row.id; editingSavedSnapshot = workingHoursSnapshot(row); dayMask = 1 shl (day-1); start = row.startMinute; end = row.endMinute; lunch = false; lunchStart = DEFAULT_LUNCH_START; lunchEnd = DEFAULT_LUNCH_END; savingDraftSignature = null; workingExpanded = true
+                                        editing = row.id; editingSavedSnapshot = workingHoursSnapshot(row); dayMask = 1 shl (day-1); start = row.startMinute; end = row.endMinute; lunch = false; lunchStart = DEFAULT_LUNCH_START; lunchEnd = DEFAULT_LUNCH_END; clearDraftSaveMarker(); workingExpanded = true
                                     }) { Text("Editar horário") }
                                     TextButton(
                                         enabled = !busy,
@@ -593,7 +685,7 @@ fun TeamSchedulePanel(
                     value = allDay,
                     enabled = !busy,
                     role = Role.Checkbox,
-                    onValueChange = { savingBlockSignature = null; allDay = it },
+                    onValueChange = { clearBlockSaveMarker(); allDay = it },
                 ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -602,8 +694,8 @@ fun TeamSchedulePanel(
             Text("Dia inteiro")
         }
         if (!allDay) ScheduleTimePair(
-            first = { ScheduleTime("Início", blockStart, !busy) { savingBlockSignature = null; blockStart = it } },
-            second = { ScheduleTime("Fim", blockEnd, !busy, allowEndOfDay = true) { savingBlockSignature = null; blockEnd = it } },
+            first = { ScheduleTime("Início", blockStart, !busy) { clearBlockSaveMarker(); blockStart = it } },
+            second = { ScheduleTime("Fim", blockEnd, !busy, allowEndOfDay = true) { clearBlockSaveMarker(); blockEnd = it } },
         )
         Text("Agendamentos já marcados não são cancelados. Confira a agenda ao criar uma folga.")
         val bloqueioFalta = when {
@@ -622,6 +714,7 @@ fun TeamSchedulePanel(
             enabled = !busy && selected.isNotEmpty(),
             modifier = Modifier.semantics { bloqueioFalta?.let { stateDescription = it } },
             onClick = {
+            if (busy || executionState?.inFlight?.get() == true) return@Button
             val person = selected
             val date = LocalDate.parse(dateValue)
             val full = allDay
@@ -634,7 +727,16 @@ fun TeamSchedulePanel(
                 ?.takeIf { sig ->
                     blocks.none { "${it.professionalId}:${it.startsAtEpochMs}:${it.endsAtEpochMs}" == sig }
                 }
+            val blockAttemptId = if (expectedBlockSignature != null && executionState != null) {
+                UUID.randomUUID().toString()
+            } else {
+                null
+            }
+            clearBlockSaveMarker()
             savingBlockSignature = expectedBlockSignature
+            savingBlockAttemptId = blockAttemptId
+            savingBlockFailureSeq = executionState?.failureSeq ?: 0
+            savingBlockSuccessSeq = executionState?.successSeq ?: 0
             execute {
                 val (result, range) = try {
                     val computedRange = scheduleBlockRange(date, zone, full, from, to)
@@ -653,9 +755,11 @@ fun TeamSchedulePanel(
                     saveResult to computedRange
                 } catch (error: Exception) {
                     if (error !is CancellationException) {
+                        blockAttemptId?.let { executionState?.markOverlaySaveAborted(it) }
                         updateScreenAfterSave(isActive = isOverlayActive) {
-                            if (savingBlockSignature == expectedBlockSignature) {
-                                savingBlockSignature = null
+                            if (blockAttemptId != null) executionState?.consumeOverlaySaveAborted(blockAttemptId)
+                            if (savingBlockSignature == expectedBlockSignature && savingBlockAttemptId == blockAttemptId) {
+                                clearBlockSaveMarker()
                             }
                         }
                     }
@@ -663,19 +767,28 @@ fun TeamSchedulePanel(
                 }
                 when (result) {
                     is ScheduleSaveResult.NeedsConfirmation -> {
-                        askOnScreen(isActive = isOverlayActive) {
-                            savingBlockSignature = null
-                            pendingAction = PendingScheduleAction.SaveBlock(
-                                professionalId = person,
-                                startsAtEpochMs = range.first,
-                                endsAtEpochMs = range.second,
-                                reason = reason,
-                                affectedCount = result.affectedCount,
-                            )
+                        var asked = false
+                        try {
+                            askOnScreen(isActive = isOverlayActive) {
+                                clearBlockSaveMarker()
+                                pendingAction = PendingScheduleAction.SaveBlock(
+                                    professionalId = person,
+                                    startsAtEpochMs = range.first,
+                                    endsAtEpochMs = range.second,
+                                    reason = reason,
+                                    affectedCount = result.affectedCount,
+                                )
+                                asked = true
+                            }
+                        } finally {
+                            if (!asked) {
+                                blockAttemptId?.let { executionState?.markOverlaySaveAborted(it) }
+                            }
                         }
                         ""
                     }
                     ScheduleSaveResult.Saved -> {
+                        executionState?.markCommitted()
                         updateScreenAfterSave(isActive = isOverlayActive) {
                             resetBlockDraft()
                         }
@@ -705,7 +818,7 @@ fun TeamSchedulePanel(
         minDate = today,
         onDismiss = { dateDialog = false },
         onSelect = { picked ->
-            savingBlockSignature = null
+            clearBlockSaveMarker()
             datePicked = picked != today
             dateValue = picked.toString()
             dateDialog = false
@@ -838,13 +951,23 @@ fun TeamSchedulePanel(
                     TextButton(
                         enabled = !busy,
                         onClick = {
+                            if (busy || executionState?.inFlight?.get() == true) return@TextButton
                             pendingAction = PendingScheduleAction.None
                             val expectedBlockSignature =
                                 "${activePending.professionalId}:${activePending.startsAtEpochMs}:${activePending.endsAtEpochMs}"
                                     .takeIf { sig ->
                                         blocks.none { "${it.professionalId}:${it.startsAtEpochMs}:${it.endsAtEpochMs}" == sig }
                                     }
+                            val blockAttemptId = if (expectedBlockSignature != null && executionState != null) {
+                                UUID.randomUUID().toString()
+                            } else {
+                                null
+                            }
+                            clearBlockSaveMarker()
                             savingBlockSignature = expectedBlockSignature
+                            savingBlockAttemptId = blockAttemptId
+                            savingBlockFailureSeq = executionState?.failureSeq ?: 0
+                            savingBlockSuccessSeq = executionState?.successSeq ?: 0
                             execute {
                                 try {
                                     finishDespiteRotation {
@@ -860,14 +983,17 @@ fun TeamSchedulePanel(
                                     }
                                 } catch (error: Exception) {
                                     if (error !is CancellationException) {
+                                        blockAttemptId?.let { executionState?.markOverlaySaveAborted(it) }
                                         updateScreenAfterSave(isActive = isOverlayActive) {
-                                            if (savingBlockSignature == expectedBlockSignature) {
-                                                savingBlockSignature = null
+                                            if (blockAttemptId != null) executionState?.consumeOverlaySaveAborted(blockAttemptId)
+                                            if (savingBlockSignature == expectedBlockSignature && savingBlockAttemptId == blockAttemptId) {
+                                                clearBlockSaveMarker()
                                             }
                                         }
                                     }
                                     throw error
                                 }
+                                executionState?.markCommitted()
                                 updateScreenAfterSave(isActive = isOverlayActive) {
                                     resetBlockDraft()
                                 }

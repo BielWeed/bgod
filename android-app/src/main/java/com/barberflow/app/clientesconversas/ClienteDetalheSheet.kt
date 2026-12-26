@@ -91,6 +91,7 @@ import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.ajustarEstiloParaNaoPartirPalavra
 import com.barberflow.app.ui.larguraMaiorPalavraPx
 import com.barberflow.app.ui.rememberFechamentoDaFolha
+import com.barberflow.app.ui.rememberOverlayMounted
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.updateScreenAfterSave
@@ -419,6 +420,7 @@ internal fun ClienteDetalheSheet(
 ) {
     val ocupadoAgora by rememberUpdatedState(host.busy)
     val executionState = LocalOperationalExecutionState.current
+    val isOverlayActive = rememberOverlayMounted()
     val pendingNotificationNavigationNow by rememberUpdatedState(LocalPendingNotificationNavigation.current)
     val executionFailureSeq = executionState?.failureSeq ?: 0
     var corrigindo by rememberSaveable { mutableStateOf<String?>(null) }
@@ -507,6 +509,8 @@ internal fun ClienteDetalheSheet(
                     acaoAlvos = null
                     erro = it
                 },
+                isActive = isOverlayActive,
+                shouldShowInHost = { pendingNotificationNavigationNow },
                 block = bloco,
             )
         }
@@ -519,7 +523,7 @@ internal fun ClienteDetalheSheet(
             }
             acoes.marcadorQueFicou(ids)
         }
-        updateScreenAfterSave {
+        updateScreenAfterSave(isActive = isOverlayActive) {
             acaoEmCurso = null
             acaoAlvos = null
             onFechar()
@@ -575,7 +579,7 @@ internal fun ClienteDetalheSheet(
                         rodar("devolver", listOf(id)) {
                             when (finishDespiteRotation { bindings.returnToRobot(id) }) {
                                 ReturnToRobotResult.RETURNED -> {
-                                    updateScreenAfterSave {
+                                    updateScreenAfterSave(isActive = isOverlayActive) {
                                         acaoEmCurso = null
                                         acaoAlvos = null
                                         onFechar()
@@ -658,7 +662,7 @@ internal fun ClienteDetalheSheet(
                             }
                             when {
                                 religou -> {
-                                    updateScreenAfterSave {
+                                    updateScreenAfterSave(isActive = isOverlayActive) {
                                         acaoEmCurso = null
                                         acaoAlvos = null
                                         onFechar()
@@ -691,7 +695,7 @@ internal fun ClienteDetalheSheet(
                     // Foto e bloqueio numa transação só: uma mensagem entre os dois não pode sumir no Desfazer.
                     val fotos = finishDespiteRotation { acoes.bloquearComFotos(ids) }
                     if (fotos.isEmpty()) throw FeedbackNotice(ClientesTextos.CONVERSA_NAO_ENCONTRADA)
-                    val mostrouFaixa = updateScreenAfterSave {
+                    val mostrouFaixa = updateScreenAfterSave(isActive = isOverlayActive) {
                         acaoEmCurso = null
                         acaoAlvos = null
                         onBloqueou(avisoTexto, fotos)
@@ -734,7 +738,7 @@ internal fun ClienteDetalheSheet(
                     if (!finishDespiteRotation { bindings.separate(idParaSeparar, clientesNowEpochMs()) }) {
                         throw FeedbackNotice(ClientesTextos.SEPARAR_FALHOU)
                     }
-                    updateScreenAfterSave {
+                    updateScreenAfterSave(isActive = isOverlayActive) {
                         acaoEmCurso = null
                         acaoAlvos = null
                         onFechar()

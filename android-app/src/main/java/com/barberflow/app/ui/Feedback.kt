@@ -107,21 +107,24 @@ internal fun rememberOverlayMounted(): () -> Boolean {
  * Executa uma ação iniciada dentro de folha inferior ou diálogo: em caso de falha, entrega a mensagem
  * de erro para aparecer na própria folha ([onError], na thread principal) e devolve vazio para o aviso
  * geral não aparecer atrás da janela aberta. Se o giro ou a desmontagem descartaram a folha antes de ela
- * receber o erro, relança a exceção original para que o aviso geral mostre que não salvou, uma vez só.
+ * receber o erro, ou se [shouldShowInHost] retornar `true` (por exemplo, notificação pendente que vai
+ * fechar a folha e navegar para outra tela), relança a exceção original para que o aviso geral mostre
+ * que não salvou, uma vez só.
  */
 internal suspend fun runInsideOverlay(
     onError: (String) -> Unit,
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
     isActive: () -> Boolean = { true },
+    shouldShowInHost: () -> Boolean = { false },
     block: suspend () -> String,
 ): String = try {
     block()
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (notice: FeedbackNotice) {
-    deliverOverlayErrorOrRethrow(notice, notice.message.orEmpty(), onError, mainDispatcher, isActive)
+    deliverOverlayErrorOrRethrow(notice, notice.message.orEmpty(), onError, mainDispatcher, isActive, shouldShowInHost)
 } catch (error: Exception) {
-    deliverOverlayErrorOrRethrow(error, feedbackErrorMessage(error), onError, mainDispatcher, isActive)
+    deliverOverlayErrorOrRethrow(error, feedbackErrorMessage(error), onError, mainDispatcher, isActive, shouldShowInHost)
 }
 
 private suspend fun deliverOverlayErrorOrRethrow(
@@ -130,11 +133,12 @@ private suspend fun deliverOverlayErrorOrRethrow(
     onError: (String) -> Unit,
     mainDispatcher: CoroutineDispatcher,
     isActive: () -> Boolean,
+    shouldShowInHost: () -> Boolean,
 ): String {
     var delivered = false
     val showInHost = try {
         withContext(mainDispatcher) {
-            if (isActive()) {
+            if (isActive() && !shouldShowInHost()) {
                 onError(message)
                 delivered = true
             }
