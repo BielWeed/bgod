@@ -389,6 +389,9 @@ class MessagingSettings(
      */
     internal fun pauseForSafety(): Boolean = synchronized(operationalLock) {
         if (isMaintenancePauseActive()) {
+            if (preferences.getString(KEY_MAINTENANCE_PHASE, null) == MAINTENANCE_PHASE_AFTER_COMMIT) {
+                return@synchronized false
+            }
             val snapshot = readMaintenanceSnapshot()
             if (snapshot != null) {
                 val wasRunning = snapshot.wasRunningOrHourly
@@ -397,6 +400,9 @@ class MessagingSettings(
                 writePaused(true, safetyStop = wasRunning || wasSafetyStopped, failureSnapshot = restoreFailures)
                 return@synchronized wasRunning
             }
+            val operational = preferences.getBoolean("operational", false)
+            writePaused(true, safetyStop = operational)
+            return@synchronized operational
         }
         val wasRunning = !paused || isPausedForGlobalHourlyLimit()
         val wasSafetyStopped = isPausedForFailures() || preferences.getBoolean(KEY_SAFETY_STOPPED, false)
@@ -426,18 +432,22 @@ class MessagingSettings(
             wasFailurePaused = isPausedForFailures(),
         )
         try {
-            paused = true
-            // Depois do setter (que apaga a marca): a pausa agora e a da manutencao e so ela pode ser desfeita.
-            check(
-                preferences.edit()
-                    .putBoolean(KEY_MAINTENANCE_PAUSE, true)
-                    .putString(KEY_MAINTENANCE_SNAPSHOT, before.toJson())
-                    .putString(KEY_MAINTENANCE_PHASE, MAINTENANCE_PHASE_BEFORE_COMMIT)
-                    .commit(),
-            )
+            // Um unico commit atomico (sem encadear, para decorators de Editor nos testes interceptarem todas as chamadas):
+            // falha aqui nunca deixa `paused = true` sem a marca nem limpa `op_failures`.
+            val editor = preferences.edit()
+            editor.putBoolean("paused", true)
+            editor.putBoolean(KEY_SAFETY_STOPPED, false)
+            editor.putBoolean(KEY_HOURLY_LIMIT_PAUSED, false)
+            editor.remove(KEY_HOURLY_LIMIT_RESUME_AT)
+            editor.remove(KEY_ALERT_SIGNAL)
+            editor.remove(KEY_FAILURE_PAUSED)
+            editor.putInt("op_failures", 0)
+            editor.putBoolean(KEY_MAINTENANCE_PAUSE, true)
+            editor.putString(KEY_MAINTENANCE_SNAPSHOT, before.toJson())
+            editor.putString(KEY_MAINTENANCE_PHASE, MAINTENANCE_PHASE_BEFORE_COMMIT)
+            check(editor.commit())
         } catch (failure: Throwable) {
-            // A pausa falhou no MEIO (o robo ja pode estar pausado, sem a marca): ninguem recebe o "desfazer", entao devolve aqui,
-            // sem depender da marca. Estamos dentro da trava de manutencao, ninguem mais mexe nestas chaves.
+            // Se algum armazenamento nao-atomico tiver gravado parte antes de lancar, devolve o estado anterior.
             try {
                 applyMaintenanceSnapshot(before)
             } catch (undoFailure: Throwable) {
@@ -632,7 +642,14 @@ class MessagingSettings(
     }
 
     internal fun recordOperationalResult(result: SendResult) = synchronized(operationalLock) {
-        val maintenanceSnapshot = if (isMaintenancePauseActive()) readMaintenanceSnapshot() else null
+        val maintenanceActive = isMaintenancePauseActive()
+        if (maintenanceActive && preferences.getString(KEY_MAINTENANCE_PHASE, null) == MAINTENANCE_PHASE_AFTER_COMMIT) {
+            return@synchronized
+        }
+        val maintenanceSnapshot = if (maintenanceActive) readMaintenanceSnapshot() else null
+        if (maintenanceActive && maintenanceSnapshot == null) {
+            return@synchronized
+        }
         if (result is SendResult.Unavailable &&
             (isPausedForGlobalHourlyLimit() || isPausedForFailures() ||
                 maintenanceSnapshot?.wasHourlyLimit == true || maintenanceSnapshot?.wasFailurePaused == true)

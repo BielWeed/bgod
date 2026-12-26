@@ -361,12 +361,13 @@ internal fun OperationalApp(
     LaunchedEffect(context, hostStarted) {
         if (!hostStarted) return@LaunchedEffect
         val appContext = context.applicationContext ?: context
-        val pending = withContext(Dispatchers.IO) { consumePendingCleanupNotice(appContext) }
+        val pending = withContext(Dispatchers.IO) { readPendingCleanupNotice(appContext) }
         if (!pending.isNullOrEmpty()) {
             if (hasPendingNotificationNavigation() && deferredNotificationFeedbackSeq < 0) {
                 deferredNotificationFeedbackSeq = feedbackSeq
             }
             currentShowFeedback(pending, FeedbackKind.WARNING)
+            withContext(NonCancellable + Dispatchers.IO) { clearPendingCleanupNotice(appContext, pending) }
         }
     }
     // A folha recriada pode assumir o erro depois de ele já ter saído aqui, atrás dela.

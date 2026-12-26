@@ -2,6 +2,7 @@ package com.barberflow.app
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -186,17 +187,26 @@ private const val PENDING_CLEANUP_NOTICE_PREFS = "dados_danificados_aviso"
 private const val KEY_PENDING_CLEANUP_NOTICE = "aviso"
 
 internal fun savePendingCleanupNotice(context: Context, message: String) {
-    runCatching {
+    val committed = runCatching {
         val prefs = (context.applicationContext ?: context)
             .getSharedPreferences(PENDING_CLEANUP_NOTICE_PREFS, Context.MODE_PRIVATE)
         prefs.edit().putString(KEY_PENDING_CLEANUP_NOTICE, message).commit()
+    }.getOrDefault(false)
+    if (!committed) {
+        Log.w("DadosDanificados", "pending_cleanup_notice_commit_failed")
     }
 }
 
-internal fun consumePendingCleanupNotice(context: Context): String? {
+internal fun readPendingCleanupNotice(context: Context): String? {
     val prefs = (context.applicationContext ?: context)
         .getSharedPreferences(PENDING_CLEANUP_NOTICE_PREFS, Context.MODE_PRIVATE)
-    val message = prefs.getString(KEY_PENDING_CLEANUP_NOTICE, null) ?: return null
-    runCatching { prefs.edit().remove(KEY_PENDING_CLEANUP_NOTICE).commit() }
-    return message
+    return prefs.getString(KEY_PENDING_CLEANUP_NOTICE, null)
+}
+
+internal fun clearPendingCleanupNotice(context: Context, expected: String) {
+    val prefs = (context.applicationContext ?: context)
+        .getSharedPreferences(PENDING_CLEANUP_NOTICE_PREFS, Context.MODE_PRIVATE)
+    if (prefs.getString(KEY_PENDING_CLEANUP_NOTICE, null) == expected) {
+        runCatching { prefs.edit().remove(KEY_PENDING_CLEANUP_NOTICE).commit() }
+    }
 }

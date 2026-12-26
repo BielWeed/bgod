@@ -513,4 +513,160 @@ class BackupRobotStateTest {
             assertEquals("after_commit", phaseAtClear)
         } finally { messaging.clearLocalData() }
     }
+
+    @Test fun `pauseForSafety during maintenance after commit leaves maintenance keys intact and returns false`() {
+        val messaging = freshMessaging()
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        try {
+            messaging.pauseForMaintenance()
+            prefs.edit().putString("op_maintenance_phase", "after_commit").commit()
+
+            assertFalse(messaging.pauseForSafety())
+            assertTrue(prefs.getBoolean("op_maintenance_pause", false))
+            assertEquals("after_commit", prefs.getString("op_maintenance_phase", null))
+            assertTrue(prefs.contains("op_maintenance_snapshot"))
+            assertFalse(messaging.stoppedForSafety())
+        } finally { messaging.clearLocalData() }
+    }
+
+    @Test fun `recordOperationalResult during maintenance after commit leaves maintenance keys intact`() {
+        val messaging = freshMessaging()
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        try {
+            repeat(2) { messaging.recordOperationalResult(SendResult.Failed("erro-$it")) }
+            messaging.pauseForMaintenance()
+            prefs.edit().putString("op_maintenance_phase", "after_commit").commit()
+
+            messaging.recordOperationalResult(SendResult.Failed("erro-3"))
+
+            assertTrue(prefs.getBoolean("op_maintenance_pause", false))
+            assertEquals("after_commit", prefs.getString("op_maintenance_phase", null))
+            assertTrue(prefs.contains("op_maintenance_snapshot"))
+            assertNull(messaging.takeAlertSignal())
+            assertFalse(prefs.getBoolean("op_failure_paused", false))
+            assertEquals(0, prefs.getInt("op_failures", 0))
+        } finally { messaging.clearLocalData() }
+    }
+
+    @Test fun `pauseForSafety during legacy maintenance pause without snapshot marks safety stop and returns operational`() {
+        val messaging = freshMessaging()
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        try {
+            prefs.edit()
+                .putBoolean("paused", true)
+                .putBoolean("op_maintenance_pause", true)
+                .remove("op_maintenance_snapshot")
+                .remove("op_maintenance_phase")
+                .commit()
+
+            assertTrue(messaging.pauseForSafety())
+            assertTrue(messaging.paused)
+            assertTrue(messaging.stoppedForSafety())
+            assertFalse(prefs.getBoolean("op_maintenance_pause", false))
+
+            // Quando operationalEnabled é falso, não sinaliza parada nem retorna true.
+            messaging.operationalEnabled = false
+            prefs.edit()
+                .putBoolean("paused", true)
+                .putBoolean("op_maintenance_pause", true)
+                .remove("op_maintenance_snapshot")
+                .remove("op_maintenance_phase")
+                .commit()
+
+            assertFalse(messaging.pauseForSafety())
+            assertFalse(messaging.stoppedForSafety())
+            assertFalse(prefs.getBoolean("op_maintenance_pause", false))
+        } finally { messaging.clearLocalData() }
+    }
+
+    @Test fun `pauseForSafety during maintenance pause with corrupted snapshot marks safety stop and returns operational`() {
+        val messaging = freshMessaging()
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        try {
+            prefs.edit()
+                .putBoolean("paused", true)
+                .putBoolean("op_maintenance_pause", true)
+                .putString("op_maintenance_snapshot", "{invalido")
+                .putString("op_maintenance_phase", "before_commit")
+                .commit()
+
+            assertTrue(messaging.pauseForSafety())
+            assertTrue(messaging.paused)
+            assertTrue(messaging.stoppedForSafety())
+            assertFalse(prefs.getBoolean("op_maintenance_pause", false))
+            assertFalse(prefs.contains("op_maintenance_snapshot"))
+            assertFalse(prefs.contains("op_maintenance_phase"))
+        } finally { messaging.clearLocalData() }
+    }
+
+    @Test fun `recordOperationalResult during maintenance pause without snapshot leaves maintenance keys untouched`() {
+        val messaging = freshMessaging()
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        try {
+            prefs.edit()
+                .putBoolean("paused", true)
+                .putBoolean("op_maintenance_pause", true)
+                .putInt("op_failures", 2)
+                .remove("op_maintenance_snapshot")
+                .remove("op_maintenance_phase")
+                .commit()
+
+            messaging.recordOperationalResult(SendResult.Failed("erro-tardio"))
+
+            assertTrue(prefs.getBoolean("op_maintenance_pause", false))
+            assertEquals(2, prefs.getInt("op_failures", 0))
+            assertFalse(prefs.getBoolean("op_failure_paused", false))
+            assertNull(messaging.takeAlertSignal())
+        } finally { messaging.clearLocalData() }
+    }
+
+    @Test fun `pauseForMaintenance commit failure is atomic and never clears failure pause or leaves robot paused`() {
+        val realPrefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        var blockAllCommits = false
+        val failingPrefs = object : SharedPreferences by realPrefs {
+            override fun edit(): SharedPreferences.Editor {
+                val realEditor = realPrefs.edit()
+                return object : SharedPreferences.Editor {
+                    override fun putString(key: String?, value: String?) = apply { realEditor.putString(key, value) }
+                    override fun putStringSet(key: String?, values: MutableSet<String>?) = apply { realEditor.putStringSet(key, values) }
+                    override fun putInt(key: String?, value: Int) = apply { realEditor.putInt(key, value) }
+                    override fun putLong(key: String?, value: Long) = apply { realEditor.putLong(key, value) }
+                    override fun putFloat(key: String?, value: Float) = apply { realEditor.putFloat(key, value) }
+                    override fun putBoolean(key: String?, value: Boolean) = apply { realEditor.putBoolean(key, value) }
+                    override fun remove(key: String?) = apply { realEditor.remove(key) }
+                    override fun clear() = apply { realEditor.clear() }
+                    override fun commit(): Boolean = if (blockAllCommits) false else realEditor.commit()
+                    override fun apply() { if (!blockAllCommits) realEditor.apply() }
+                }
+            }
+        }
+        val messaging = MessagingSettings(safetyPrefsContext { failingPrefs })
+        messaging.clearLocalData()
+        try {
+            messaging.operationalEnabled = true
+            messaging.paused = false
+            repeat(3) { messaging.recordOperationalResult(SendResult.Failed("erro-$it")) }
+            assertTrue(realPrefs.getBoolean("op_failure_paused", false))
+            assertEquals(3, realPrefs.getInt("op_failures", 0))
+
+            blockAllCommits = true
+            val failureFromPaused = runCatching { messaging.pauseForMaintenance() }.exceptionOrNull()
+            assertTrue(failureFromPaused is IllegalStateException)
+            assertTrue("sem rollback, op_failure_paused nunca pode ter sido apagado", realPrefs.getBoolean("op_failure_paused", false))
+            assertEquals("sem rollback, op_failures nunca pode ter sido zerado", 3, realPrefs.getInt("op_failures", 0))
+            assertFalse(realPrefs.getBoolean("op_maintenance_pause", false))
+
+            blockAllCommits = false
+            messaging.paused = false
+            assertFalse(messaging.paused)
+            blockAllCommits = true
+            val failureFromRunning = runCatching { messaging.pauseForMaintenance() }.exceptionOrNull()
+            assertTrue(failureFromRunning is IllegalStateException)
+            assertFalse("sem rollback, paused=true nunca pode ter sido gravado", realPrefs.getBoolean("paused", true))
+            assertFalse(realPrefs.getBoolean("op_maintenance_pause", false))
+        } finally {
+            blockAllCommits = false
+            messaging.clearLocalData()
+        }
+    }
 }

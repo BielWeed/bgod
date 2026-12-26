@@ -653,7 +653,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
         true
     }
 
-    private fun clearListenerConnectedIfCurrent(): Boolean = synchronized(activeInstanceLock) {
+    private fun clearListenerConnectedIfCurrent(skipIfDestroyed: Boolean = false): Boolean = synchronized(activeInstanceLock) {
+        if (skipIfDestroyed && serviceDestroyed) return false
         if (activeInstance != null && activeInstance !== this) return false
         activeInstance = null
         settings.setListenerConnected(false)
@@ -1065,10 +1066,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
     }
     override fun onListenerDisconnected() {
         if (serviceDestroyed) return
-        val cleared = synchronized(activeInstanceLock) {
-            if (serviceDestroyed) return
-            clearListenerConnectedIfCurrent()
-        }
+        val cleared = clearListenerConnectedIfCurrent(skipIfDestroyed = true)
         cancelTraySweep()
         if (!cleared || serviceDestroyed) return
         recordAliveSignal(force = true)
