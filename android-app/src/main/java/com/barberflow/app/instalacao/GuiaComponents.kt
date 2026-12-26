@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -45,6 +46,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.barberflow.app.ui.theme.BarberColors
@@ -96,28 +98,61 @@ internal fun GuiaProgressHeader(
     val total = states.size
     val allDone = states.isNotEmpty() && states.all { it == EstadoPasso.FEITO }
     val resolvedLabel = label ?: if (currentStep == null) "$total de $total feitos" else "Passo $currentStep de $total"
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            states.forEach { state ->
-                val dashColor = when (state) {
-                    EstadoPasso.FEITO -> BarberColors.Ok
-                    EstadoPasso.ATUAL -> MaterialTheme.colorScheme.primary
-                    EstadoPasso.FUTURO -> GuiaProgressFutureColor
+    Layout(
+        contents = listOf(
+            {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    states.forEach { state ->
+                        val dashColor = when (state) {
+                            EstadoPasso.FEITO -> BarberColors.Ok
+                            EstadoPasso.ATUAL -> MaterialTheme.colorScheme.primary
+                            EstadoPasso.FUTURO -> GuiaProgressFutureColor
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(width = 28.dp, height = 4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(dashColor),
+                        )
+                    }
                 }
-                Box(
-                    modifier = Modifier
-                        .size(width = 28.dp, height = 4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(dashColor),
+            },
+            {
+                Text(
+                    text = resolvedLabel,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                    color = if (allDone) BarberColors.OkText else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            },
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) { (tracosLista, rotuloLista), limites ->
+        val solto = limites.copy(minWidth = 0, minHeight = 0)
+        val tracos = tracosLista.first().measure(solto)
+        val rotuloMedivel = rotuloLista.first()
+        val vao = 12.dp.roundToPx()
+        val largura = limites.maxWidth
+        val sobra = if (largura == Constraints.Infinity) {
+            Constraints.Infinity
+        } else {
+            (largura - tracos.width - vao).coerceAtLeast(0)
+        }
+        if (largura == Constraints.Infinity || rotuloMedivel.minIntrinsicWidth(Constraints.Infinity) <= sobra) {
+            val rotulo = rotuloMedivel.measure(solto.copy(maxWidth = sobra))
+            val larguraTotal = if (largura == Constraints.Infinity) tracos.width + vao + rotulo.width else largura
+            val altura = maxOf(tracos.height, rotulo.height)
+            layout(larguraTotal, altura) {
+                tracos.placeRelative(0, (altura - tracos.height) / 2)
+                rotulo.placeRelative(tracos.width + vao, (altura - rotulo.height) / 2)
+            }
+        } else {
+            val rotulo = rotuloMedivel.measure(solto.copy(maxWidth = largura))
+            val vaoEmbaixo = 6.dp.roundToPx()
+            layout(largura, tracos.height + vaoEmbaixo + rotulo.height) {
+                tracos.placeRelative(0, 0)
+                rotulo.placeRelative(0, tracos.height + vaoEmbaixo)
             }
         }
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = resolvedLabel,
-            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-            color = if (allDone) BarberColors.OkText else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 

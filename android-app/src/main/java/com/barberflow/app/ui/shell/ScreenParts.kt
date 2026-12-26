@@ -3,6 +3,7 @@ package com.barberflow.app.ui.shell
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -29,6 +30,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.barberflow.app.ui.AoLadoOuEmbaixo
+import com.barberflow.app.ui.ajustarEstiloParaNaoPartirPalavra
 
 /** Margem lateral das telas do desenho. */
 private val ScreenMargin = 24.dp
@@ -89,14 +91,22 @@ fun SubHeader(
         IconButton(onClick = { if (backEnabled) onBack() }, enabled = backEnabled) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar")
         }
-        AoLadoOuEmbaixo(
-            principal = {
-                Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-            },
-            lateral = trailing,
-            modifier = Modifier.weight(1f),
-            vao = 8.dp,
-        )
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val estiloTitulo = ajustarEstiloParaNaoPartirPalavra(
+                texto = title,
+                estiloBase = MaterialTheme.typography.headlineSmall,
+                larguraMaxPx = constraints.maxWidth,
+                minSp = 16f,
+            )
+            AoLadoOuEmbaixo(
+                principal = {
+                    Text(title, style = estiloTitulo, modifier = Modifier.semantics { heading() })
+                },
+                lateral = trailing,
+                modifier = Modifier.fillMaxWidth(),
+                vao = 8.dp,
+            )
+        }
     }
 }
 

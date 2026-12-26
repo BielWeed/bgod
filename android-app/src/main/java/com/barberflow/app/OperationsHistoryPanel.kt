@@ -98,6 +98,7 @@ import com.barberflow.app.instalacao.GuiaCardDoneBackground
 import com.barberflow.app.instalacao.GuiaCardFutureBackground
 import com.barberflow.app.instalacao.GuiaCardShape
 import com.barberflow.app.instalacao.GuiaPrimaryStepButton
+import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.operationalExecute
@@ -1195,40 +1196,38 @@ private fun CollapsibleHistoryCard(
                                     color = MaterialTheme.colorScheme.surfaceVariant,
                                 )
                             }
-                            Row(
+                            AoLadoOuEmbaixo(
+                                principal = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = event.title,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        event.clientName?.let { name ->
+                                            Text(
+                                                text = name,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                },
+                                lateral = {
+                                    Text(
+                                        text = event.dateTimeLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = event.title,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    event.clientName?.let { name ->
-                                        Text(
-                                            text = name,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = event.dateTimeLabel,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
+                                vao = 12.dp,
+                                vaoEmbaixo = 2.dp,
+                            )
                         }
                         if (hasMoreEvents) {
                             Text(

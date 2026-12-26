@@ -4,9 +4,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
  * [principal] à esquerda e [lateral] à direita, centrados na altura, como uma Row em que o principal tem o peso. Quando o que
@@ -28,9 +32,11 @@ internal fun AoLadoOuEmbaixo(
 ) {
     Layout(contents = listOf(principal, lateral), modifier = modifier) { (principais, laterais), limites ->
         val solto = limites.copy(minWidth = 0, minHeight = 0)
-        val lado = laterais.firstOrNull()?.measure(solto)
         val meio = principais.first()
         val largura = limites.maxWidth
+        val recuo = recuoEmbaixo.roundToPx()
+        // O lateral que desce recuado não pode passar da borda direita: a largura dele já desconta o recuo.
+        val lado = laterais.firstOrNull()?.measure(solto.copy(maxWidth = (largura - recuo.coerceAtLeast(0)).coerceAtLeast(0)))
         val sobra = (largura - (lado?.let { it.width + vao.roundToPx() } ?: 0)).coerceAtLeast(0)
         if (lado == null || sempreAoLado || maxOf(meio.minIntrinsicWidth(Constraints.Infinity), larguraMinima) <= sobra) {
             val corpo = meio.measure(solto.copy(minWidth = sobra, maxWidth = sobra))
@@ -44,8 +50,58 @@ internal fun AoLadoOuEmbaixo(
             val espaco = vaoEmbaixo.roundToPx()
             layout(largura, corpo.height + espaco + lado.height) {
                 corpo.placeRelative(0, 0)
-                lado.placeRelative(recuoEmbaixo.roundToPx(), corpo.height + espaco)
+                lado.placeRelative(recuo, corpo.height + espaco)
             }
         }
     }
+}
+
+/**
+ * Mantém [estiloBase] intacto sempre que todas as palavras de [texto] cabem em [larguraMaxPx].
+ * Só reduz o tamanho da fonte (até [minSp]) quando uma palavra única (ex.: "Funcionamento" em 320 dp a 2x)
+ * seria obrigada a quebrar no meio por ser mais larga que o próprio espaço disponível.
+ */
+@Composable
+internal fun ajustarEstiloParaNaoPartirPalavra(
+    texto: String,
+    estiloBase: TextStyle,
+    larguraMaxPx: Int,
+    minSp: Float = 12f,
+): TextStyle {
+    if (larguraMaxPx <= 0 || larguraMaxPx == Constraints.Infinity || !estiloBase.fontSize.isSp) {
+        return estiloBase
+    }
+    val palavras = texto.split(Regex("\\s+")).filter { it.isNotEmpty() }.distinct()
+    if (palavras.isEmpty()) return estiloBase
+    val medidor = rememberTextMeasurer()
+    val densidade = LocalDensity.current
+    fun cabe(estilo: TextStyle): Boolean = palavras.all { palavra ->
+        val res = medidor.measure(
+            text = palavra,
+            style = estilo,
+            softWrap = false,
+            maxLines = 1,
+            density = densidade,
+        )
+        val linha = if (res.lineCount > 0) res.getLineRight(0) - res.getLineLeft(0) else res.size.width.toFloat()
+        maxOf(res.size.width.toFloat(), linha) <= larguraMaxPx - 2f
+    }
+    if (cabe(estiloBase)) return estiloBase
+    val baseSp = estiloBase.fontSize.value
+    var sp = baseSp - 1f
+    while (sp > minSp) {
+        val candidato = escalarFonte(estiloBase, sp)
+        if (cabe(candidato)) return candidato
+        sp -= 1f
+    }
+    return escalarFonte(estiloBase, minSp)
+}
+
+private fun escalarFonte(base: TextStyle, alvoSp: Float): TextStyle {
+    val altura = if (base.lineHeight.isSp && base.fontSize.isSp && base.fontSize.value > 0f) {
+        (base.lineHeight.value * (alvoSp / base.fontSize.value)).sp
+    } else {
+        base.lineHeight
+    }
+    return base.copy(fontSize = alvoSp.sp, lineHeight = altura)
 }

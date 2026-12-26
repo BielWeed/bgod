@@ -82,6 +82,7 @@ import com.barberflow.app.messaging.sharedClientIds
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.screens.canDismissClientesSheet
 import com.barberflow.app.screens.clientesNowEpochMs
+import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
@@ -735,19 +736,24 @@ private fun DetalheConteudo(
     onCorrigir: (String) -> Unit,
 ) {
     val cores = MaterialTheme.colorScheme
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-        Text(
-            text = detalhe.nome,
-            style = MaterialTheme.typography.headlineSmall,
-            color = cores.onSurface,
-            maxLines = 3,
-            modifier = Modifier.weight(1f).semantics { heading() },
-        )
-        if (detalhe.podeEditar) {
-            Spacer(Modifier.width(12.dp))
-            BotaoEditar(enabled = !ocupado, onClick = onEditar)
-        }
-    }
+    AoLadoOuEmbaixo(
+        principal = {
+            Text(
+                text = detalhe.nome,
+                style = MaterialTheme.typography.headlineSmall,
+                color = cores.onSurface,
+                modifier = Modifier.semantics { heading() },
+            )
+        },
+        lateral = {
+            if (detalhe.podeEditar) {
+                BotaoEditar(enabled = !ocupado, onClick = onEditar)
+            }
+        },
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        vao = 12.dp,
+        vaoEmbaixo = 8.dp,
+    )
     Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         detalhe.subtitulos.forEach {
             Text(text = it, style = MaterialTheme.typography.bodyMedium, color = cores.onSurfaceVariant)

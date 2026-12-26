@@ -1793,7 +1793,32 @@ private fun ProfessionalDetailView(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
 
-                    Row(
+                    AoLadoOuEmbaixo(
+                        principal = {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Aceita novas reservas",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = if (professional.active) {
+                                        "Disponível para novos agendamentos."
+                                    } else {
+                                        "Pausado para novos agendamentos. Os já marcados continuam valendo."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                        lateral = {
+                            Switch(
+                                checked = professional.active,
+                                enabled = !host.busy,
+                                onCheckedChange = null,
+                            )
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
@@ -1803,31 +1828,9 @@ private fun ProfessionalDetailView(
                                 role = Role.Switch,
                                 onValueChange = onToggleActive,
                             ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Aceita novas reservas",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = if (professional.active) {
-                                    "Disponível para novos agendamentos."
-                                } else {
-                                    "Pausado para novos agendamentos. Os já marcados continuam valendo."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = professional.active,
-                            enabled = !host.busy,
-                            onCheckedChange = null,
-                        )
-                    }
+                        vao = 12.dp,
+                        vaoEmbaixo = 8.dp,
+                    )
                 }
             }
 

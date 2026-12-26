@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -84,6 +85,7 @@ internal fun ClienteLinha(
 ) {
     val cores = MaterialTheme.colorScheme
     val densidade = LocalDensity.current
+    val telaEstreita = LocalConfiguration.current.screenWidthDp < 360
     val estiloDoNome = MaterialTheme.typography.titleMedium.copy(lineHeight = LINHA_NOME)
     val estiloDaData = estiloDaData(linha)
     val medidor = rememberTextMeasurer()
@@ -94,7 +96,7 @@ internal fun ClienteLinha(
         val dataEmbaixo = linha.data != null && (
             densidade.fontScale >= ESCALA_DATA_EMBAIXO ||
                 (
-                    (densidade.fontScale > 1f || ehTelefone) &&
+                    (densidade.fontScale > 1f || ehTelefone || telaEstreita) &&
                         medidor.measure(linha.nome, estiloDoNome).size.width +
                         medidor.measure(linha.data, estiloDaData).size.width +
                         with(densidade) { 12.dp.roundToPx() } > coluna
@@ -102,6 +104,7 @@ internal fun ClienteLinha(
             )
         // Embaixo de "Volta sozinho às 10:06" uma hora solta confunde: ali ela diz o que é.
         val data = if (dataEmbaixo && linha.terceiraLinha != null) linha.data?.let(ClientesTextos::ultimaMensagem) else linha.data
+        val dataAoLado = !dataEmbaixo && data != null
         val descricao = listOfNotNull(linha.nome, linha.segundaLinha, linha.terceiraLinha, data).joinToString(", ")
         Row(
             modifier = Modifier
@@ -121,14 +124,14 @@ internal fun ClienteLinha(
                         style = estiloDoNome,
                         color = cores.onSurface,
                         maxLines = when {
-                            !dataEmbaixo -> 1
-                            ehTelefone -> Int.MAX_VALUE
+                            dataAoLado -> 1
+                            ehTelefone || densidade.fontScale >= ESCALA_DATA_EMBAIXO || telaEstreita -> Int.MAX_VALUE
                             else -> 2
                         },
-                        overflow = TextOverflow.Ellipsis,
+                        overflow = if (dataAoLado) TextOverflow.Ellipsis else TextOverflow.Clip,
                         modifier = Modifier.weight(1f),
                     )
-                    if (!dataEmbaixo && data != null) {
+                    if (dataAoLado && data != null) {
                         Spacer(Modifier.width(12.dp))
                         Data(linha, data)
                     }
@@ -140,8 +143,6 @@ internal fun ClienteLinha(
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = LINHA_PEQUENA, letterSpacing = 0.sp),
                         // "Só volta quando você devolver" é o único estado sem prazo: ganha o tom forte.
                         color = if (terceira == ClientesTextos.SO_VOLTA_QUANDO_DEVOLVER) cores.onSurface else cores.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (dataEmbaixo && data != null) Data(linha, data, Modifier.padding(top = 3.dp))

@@ -1178,7 +1178,7 @@ private fun UpcomingAppointmentCard(item: UpcomingAppointmentCardModel, onClick:
             contentAlignment = Alignment.CenterStart,
         ) {
             val cardWidth = maxWidth
-            val stackTrailing = cardWidth.value / fontScale.coerceAtLeast(1f) < 210f
+            val stackTrailing = cardWidth.value / fontScale.coerceAtLeast(1f) < 245f
             val timeMaxWidth = (cardWidth * if (stackTrailing) 0.45f else 0.35f).coerceAtLeast(52.dp)
             val trailingMaxWidth = (cardWidth * 0.35f).coerceAtLeast(64.dp)
 
@@ -1220,16 +1220,12 @@ private fun UpcomingAppointmentCard(item: UpcomingAppointmentCardModel, onClick:
                         text = item.clientName,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = if (stackTrailing) 2 else 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = item.subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = if (stackTrailing) 2 else 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                     if (stackTrailing) {
                         if (item.isNext && item.countdownLabel != null) {
