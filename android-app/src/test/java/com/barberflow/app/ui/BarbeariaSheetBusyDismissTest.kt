@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.ComponentDialog
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,6 +25,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.LocalOperationalExecutionState
+import com.barberflow.app.OperationalExecutionState
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
@@ -668,5 +671,34 @@ class BarbeariaSheetBusyDismissTest {
         settle()
         activity.shows("Salvar nome")
         activity.doesNotShow("Sair sem salvar?", "Serviços")
+    }
+
+    @Test
+    fun `BarbeariaScreen does not close unchanged service sheet or call execute when inFlight is already true`() {
+        val data = sampleData()
+        val executionState = OperationalExecutionState().apply { inFlight.set(true) }
+        var executed = 0
+        val activity = launch {
+            CompositionLocalProvider(LocalOperationalExecutionState provides executionState) {
+                BarbeariaScreen(
+                    db = db,
+                    data = data,
+                    host = ScreenHost(
+                        busy = false,
+                        execute = { executed += 1 },
+                        navigate = {},
+                        onOpenAppointment = {},
+                    ),
+                )
+            }
+        }
+        activity.shows("Serviços", "Corte")
+        activity.click("Corte")
+        activity.shows("Editar serviço", "Salvar serviço")
+        activity.click("Salvar serviço")
+        executionState.inFlight.set(false)
+        settle()
+        assertEquals("com inFlight=true não deve chamar host.execute", 0, executed)
+        activity.shows("Editar serviço", "Salvar serviço")
     }
 }

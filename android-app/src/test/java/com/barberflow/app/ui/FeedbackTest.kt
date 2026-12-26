@@ -609,4 +609,104 @@ class FeedbackTest {
         assertTrue("erro já entregue à folha não pode duplicar no host; mostrou: $shown", shown.isEmpty())
         assertEquals(listOf(true, false), busyLog)
     }
+
+    @Test fun `execute delivers FeedbackNotice and Exception when scope is cancelled while block runs`() = runBlocking {
+        val noticeShown = mutableListOf<Pair<String, FeedbackKind>>()
+        val noticeBusy = mutableListOf<Boolean>()
+        val noticeStarted = CompletableDeferred<Unit>()
+        val noticeRelease = CountDownLatch(1)
+        val noticeThrown = CountDownLatch(1)
+        val noticeChildDone = CompletableDeferred<Unit>()
+        val noticeScopeJob = Job()
+        val executeNotice = operationalExecute(
+            scope = CoroutineScope(coroutineContext + noticeScopeJob),
+            dispatcher = Dispatchers.IO,
+            onBusyChange = { noticeBusy += it },
+            onFeedback = { text, kind -> noticeShown += text to kind },
+        )
+        executeNotice {
+            CoroutineScope(currentCoroutineContext()).launch(start = CoroutineStart.UNDISPATCHED) {
+                withContext(NonCancellable) {
+                    noticeChildDone.await()
+                }
+            }
+            noticeStarted.complete(Unit)
+            check(noticeRelease.await(10, TimeUnit.SECONDS))
+            try {
+                throw FeedbackNotice("Aviso na rotação.")
+            } finally {
+                noticeThrown.countDown()
+            }
+        }
+        noticeStarted.await()
+        noticeScopeJob.cancel()
+        noticeRelease.countDown()
+        check(noticeThrown.await(10, TimeUnit.SECONDS))
+        noticeChildDone.complete(Unit)
+        noticeScopeJob.join()
+        assertEquals(listOf("Aviso na rotação." to FeedbackKind.WARNING), noticeShown)
+        assertEquals(listOf(true, false), noticeBusy)
+
+        val errorShown = mutableListOf<Pair<String, FeedbackKind>>()
+        val errorBusy = mutableListOf<Boolean>()
+        val errorStarted = CompletableDeferred<Unit>()
+        val errorRelease = CountDownLatch(1)
+        val errorThrown = CountDownLatch(1)
+        val errorChildDone = CompletableDeferred<Unit>()
+        val errorScopeJob = Job()
+        val executeError = operationalExecute(
+            scope = CoroutineScope(coroutineContext + errorScopeJob),
+            dispatcher = Dispatchers.IO,
+            onBusyChange = { errorBusy += it },
+            onFeedback = { text, kind -> errorShown += text to kind },
+        )
+        executeError {
+            CoroutineScope(currentCoroutineContext()).launch(start = CoroutineStart.UNDISPATCHED) {
+                withContext(NonCancellable) {
+                    errorChildDone.await()
+                }
+            }
+            errorStarted.complete(Unit)
+            check(errorRelease.await(10, TimeUnit.SECONDS))
+            try {
+                throw IllegalStateException("falha na rotação")
+            } finally {
+                errorThrown.countDown()
+            }
+        }
+        errorStarted.await()
+        errorScopeJob.cancel()
+        errorRelease.countDown()
+        check(errorThrown.await(10, TimeUnit.SECONDS))
+        errorChildDone.complete(Unit)
+        errorScopeJob.join()
+        assertEquals(
+            listOf("Não foi possível salvar. Seus dados anteriores foram preservados." to FeedbackKind.ERROR),
+            errorShown,
+        )
+        assertEquals(listOf(true, false), errorBusy)
+
+        val cancelShown = mutableListOf<Pair<String, FeedbackKind>>()
+        val cancelBusy = mutableListOf<Boolean>()
+        val cancelStarted = CompletableDeferred<Unit>()
+        val cancelRelease = CountDownLatch(1)
+        val cancelScopeJob = Job()
+        val executeCancel = operationalExecute(
+            scope = CoroutineScope(coroutineContext + cancelScopeJob),
+            dispatcher = Dispatchers.IO,
+            onBusyChange = { cancelBusy += it },
+            onFeedback = { text, kind -> cancelShown += text to kind },
+        )
+        executeCancel {
+            cancelStarted.complete(Unit)
+            check(cancelRelease.await(10, TimeUnit.SECONDS))
+            throw CancellationException("cancelado")
+        }
+        cancelStarted.await()
+        cancelScopeJob.cancel()
+        cancelRelease.countDown()
+        cancelScopeJob.join()
+        assertTrue(cancelShown.isEmpty())
+        assertEquals(listOf(true, false), cancelBusy)
+    }
 }

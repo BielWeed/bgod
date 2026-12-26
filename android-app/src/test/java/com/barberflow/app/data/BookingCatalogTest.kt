@@ -88,7 +88,7 @@ class BookingCatalogTest {
         assertTrue(store.reserve(booking()))
         assertTrue(store.reschedule("a", start + halfHour, start + 2 * halfHour, "first"))
         assertTrue(store.reschedule("a", start + 2 * halfHour, start + 3 * halfHour, "second"))
-        assertTrue(store.reschedule("a", start + halfHour, start + 2 * halfHour, "first"))
+        assertFalse(store.reschedule("a", start + halfHour, start + 2 * halfHour, "first"))
         assertEquals(start + 2 * halfHour, db.dao().appointment("a")!!.startsAtEpochMs)
         assertFalse(store.reschedule("a", start, start + halfHour, "first"))
     }

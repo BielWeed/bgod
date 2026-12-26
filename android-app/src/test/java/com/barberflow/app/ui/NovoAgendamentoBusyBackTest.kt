@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -26,9 +27,11 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.AppStartup
+import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.MainActivity
 import com.barberflow.app.OperationalApp
 import com.barberflow.app.OperationalDataFlows
+import com.barberflow.app.OperationalExecutionState
 import com.barberflow.app.agenda.NovoAgendamentoScreen
 import com.barberflow.app.agenda.agendaNowEpochMs
 import com.barberflow.app.data.AppDatabase
@@ -49,6 +52,10 @@ import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.MainTab
 import com.barberflow.app.ui.theme.BarberTheme
 import com.barberflow.app.update.UpdateRuntime
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onStart
@@ -1653,6 +1660,77 @@ class NovoAgendamentoBusyBackTest {
             shadowOf(Looper.getMainLooper()).idle()
             controller = null
             dbLocal.close()
+        }
+    }
+
+    @Test
+    fun `NovoAgendamentoScreen does not call execute when inFlight is already true`() {
+        val data = sampleData()
+        val executionState = OperationalExecutionState().apply { inFlight.set(true) }
+        var executed = 0
+        val activity = launch {
+            CompositionLocalProvider(LocalOperationalExecutionState provides executionState) {
+                NovoAgendamentoScreen(
+                    db = db,
+                    data = data,
+                    host = ScreenHost(
+                        busy = false,
+                        execute = { executed += 1 },
+                        navigate = {},
+                        onOpenAppointment = {},
+                    ),
+                    args = Destination.NovoAgendamento(date = day.toString()),
+                    onBack = {},
+                )
+            }
+        }
+        activity.shows("Novo agendamento", "Maria", "10:00", "Confirmar agendamento")
+        activity.click("Maria")
+        activity.click("10:00")
+        activity.click("Confirmar agendamento")
+        assertEquals("com inFlight=true não deve chamar host.execute", 0, executed)
+    }
+
+    @Test
+    fun `NovoAgendamentoScreen lets BookingStore reserve read service priceCents transactionally`() {
+        val staleData = sampleData()
+        runBlocking {
+            db.dao().saveClient(staleData.clients.single())
+            db.dao().saveProfessional(staleData.professionals.single())
+            db.dao().saveService(staleData.services.single())
+            db.dao().saveWorkingHours(staleData.workingHours.single())
+            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L, active = true))
+        }
+        var busy by mutableStateOf(false)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val execute = operationalExecute(
+            scope = scope,
+            onBusyChange = { busy = it },
+            onFeedback = { _, _ -> },
+        )
+        try {
+            val activity = launch {
+                NovoAgendamentoScreen(
+                    db = db,
+                    data = staleData,
+                    host = ScreenHost(
+                        busy = busy,
+                        execute = execute,
+                        navigate = {},
+                        onOpenAppointment = {},
+                    ),
+                    args = Destination.NovoAgendamento(date = day.toString()),
+                    onBack = {},
+                )
+            }
+            activity.shows("Novo agendamento", "Maria", "10:00", "Confirmar agendamento")
+            activity.click("Maria")
+            activity.click("10:00")
+            activity.click("Confirmar agendamento")
+            val saved = awaitDb({ db.dao().appointments().first() }, { it.size == 1 })
+            assertEquals(5_000L, saved.single().priceCents)
+        } finally {
+            scope.cancel()
         }
     }
 }
