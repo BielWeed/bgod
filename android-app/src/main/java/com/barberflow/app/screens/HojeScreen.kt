@@ -548,6 +548,7 @@ private fun RobotStatusBanner(
                             modifier = Modifier.fillMaxWidth(),
                             vao = 12.dp,
                             vaoEmbaixo = 8.dp,
+                            recuoEmbaixo = 18.dp,
                         )
                     }
                     val alertsOffText = model.alertsOffText
@@ -625,6 +626,7 @@ private fun RobotStatusBanner(
                         modifier = Modifier.fillMaxWidth(),
                         vao = 12.dp,
                         vaoEmbaixo = 8.dp,
+                        recuoEmbaixo = 18.dp,
                     )
                 }
             }
@@ -673,6 +675,7 @@ private fun RobotStatusBanner(
                         modifier = Modifier.fillMaxWidth(),
                         vao = 12.dp,
                         vaoEmbaixo = 8.dp,
+                        recuoEmbaixo = 18.dp,
                     )
                 }
             }
@@ -721,6 +724,7 @@ private fun RobotStatusBanner(
                         modifier = Modifier.fillMaxWidth(),
                         vao = 12.dp,
                         vaoEmbaixo = 8.dp,
+                        recuoEmbaixo = 18.dp,
                     )
                 }
             }
