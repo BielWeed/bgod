@@ -255,23 +255,30 @@ fun SettingsPanel(
         busy,
         executionState,
         executionFailureSeq,
+        executionSuccessSeq,
         businessNameBeingSaved,
         businessNameSaveFailureSeq,
+        businessNameSaveSuccessSeq,
         presetBeingSaved,
         presetSaveFailureSeq,
+        presetSaveSuccessSeq,
         paymentModeBeingSaved,
         pixKeyBeingSaved,
         paymentSaveFailureSeq,
+        paymentSaveSuccessSeq,
         timeoutBeingSaved,
         timeoutResetFromInput,
         timeoutSaveFailureSeq,
+        timeoutSaveSuccessSeq,
     ) {
-        if (executionState == null || busy) return@LaunchedEffect
+        if (executionState == null || busy || executionState.inFlight.get()) return@LaunchedEffect
         if (businessNameBeingSaved != null) {
             if (executionFailureSeq < businessNameSaveFailureSeq) {
                 businessNameSaveFailureSeq = executionFailureSeq
                 businessNameBeingSaved = null
-            } else if (executionFailureSeq != businessNameSaveFailureSeq) {
+            } else if (executionFailureSeq != businessNameSaveFailureSeq ||
+                executionSuccessSeq == businessNameSaveSuccessSeq
+            ) {
                 businessNameBeingSaved = null
             }
         }
@@ -279,7 +286,9 @@ fun SettingsPanel(
             if (executionFailureSeq < presetSaveFailureSeq) {
                 presetSaveFailureSeq = executionFailureSeq
                 presetBeingSaved = null
-            } else if (executionFailureSeq != presetSaveFailureSeq) {
+            } else if (executionFailureSeq != presetSaveFailureSeq ||
+                executionSuccessSeq == presetSaveSuccessSeq
+            ) {
                 presetBeingSaved = null
             }
         }
@@ -288,7 +297,9 @@ fun SettingsPanel(
                 paymentSaveFailureSeq = executionFailureSeq
                 paymentModeBeingSaved = null
                 pixKeyBeingSaved = null
-            } else if (executionFailureSeq != paymentSaveFailureSeq) {
+            } else if (executionFailureSeq != paymentSaveFailureSeq ||
+                executionSuccessSeq == paymentSaveSuccessSeq
+            ) {
                 paymentModeBeingSaved = null
                 pixKeyBeingSaved = null
             }
@@ -298,7 +309,9 @@ fun SettingsPanel(
                 timeoutSaveFailureSeq = executionFailureSeq
                 timeoutBeingSaved = null
                 timeoutResetFromInput = null
-            } else if (executionFailureSeq != timeoutSaveFailureSeq) {
+            } else if (executionFailureSeq != timeoutSaveFailureSeq ||
+                executionSuccessSeq == timeoutSaveSuccessSeq
+            ) {
                 timeoutBeingSaved = null
                 timeoutResetFromInput = null
             }
@@ -330,7 +343,7 @@ fun SettingsPanel(
             val savedName = businessNameBeingSaved
             if (executionSuccessSeq < businessNameSaveSuccessSeq) {
                 businessNameSaveSuccessSeq = executionSuccessSeq
-                if (!busy) businessNameBeingSaved = null
+                if (!busy && !executionState.inFlight.get()) businessNameBeingSaved = null
             } else if (executionSuccessSeq > businessNameSaveSuccessSeq &&
                 executionFailureSeq == businessNameSaveFailureSeq &&
                 savedName != null
@@ -346,7 +359,7 @@ fun SettingsPanel(
             val savedPreset = presetBeingSaved
             if (executionSuccessSeq < presetSaveSuccessSeq) {
                 presetSaveSuccessSeq = executionSuccessSeq
-                if (!busy) presetBeingSaved = null
+                if (!busy && !executionState.inFlight.get()) presetBeingSaved = null
             } else if (executionSuccessSeq > presetSaveSuccessSeq &&
                 executionFailureSeq == presetSaveFailureSeq &&
                 savedPreset != null
@@ -362,7 +375,7 @@ fun SettingsPanel(
             val savedPixKey = pixKeyBeingSaved
             if (executionSuccessSeq < paymentSaveSuccessSeq) {
                 paymentSaveSuccessSeq = executionSuccessSeq
-                if (!busy) {
+                if (!busy && !executionState.inFlight.get()) {
                     paymentModeBeingSaved = null
                     pixKeyBeingSaved = null
                 }
@@ -390,7 +403,7 @@ fun SettingsPanel(
             val resetFrom = timeoutResetFromInput
             if (executionSuccessSeq < timeoutSaveSuccessSeq) {
                 timeoutSaveSuccessSeq = executionSuccessSeq
-                if (!busy) {
+                if (!busy && !executionState.inFlight.get()) {
                     timeoutBeingSaved = null
                     timeoutResetFromInput = null
                 }
@@ -471,7 +484,7 @@ fun SettingsPanel(
         onError: () -> Unit = {},
         action: suspend () -> Unit,
     ) {
-        if (busy) return
+        if (busy || executionState?.inFlight?.get() == true || executeInFlight.get()) return
         clearAllFeedback()
         runner {
             runInsideOverlay(
@@ -642,6 +655,9 @@ fun SettingsPanel(
                         label = "Salvar nome",
                         enabled = canEdit,
                         onClick = {
+                            if (busy || executionState?.inFlight?.get() == true || executeInFlight.get()) {
+                                return@GuiaPrimaryStepButton
+                            }
                             val normalized = normalizeBusinessName(businessName)
                             val successMessage = if (normalized.isEmpty()) {
                                 "Nome da barbearia removido. Não aparece mais nas boas-vindas."
@@ -742,6 +758,9 @@ fun SettingsPanel(
                         label = "Salvar",
                         enabled = canEdit,
                         onClick = {
+                            if (busy || executionState?.inFlight?.get() == true || executeInFlight.get()) {
+                                return@GuiaPrimaryStepButton
+                            }
                             val picked = presetSelectionFor(stylePresetId)
                             presetBeingSaved = picked.stylePresetId
                             presetSaveFailureSeq = executionState?.failureSeq ?: 0
@@ -883,6 +902,9 @@ fun SettingsPanel(
                         label = "Salvar",
                         enabled = canEdit,
                         onClick = {
+                            if (busy || executionState?.inFlight?.get() == true || executeInFlight.get()) {
+                                return@GuiaPrimaryStepButton
+                            }
                             if (paymentMode == "PIX") {
                                 // A chave já salva aparece no campo sem máscara; salvar de novo não pode recusá-la.
                                 val normalized = pixKey.trim().takeIf { it.isNotEmpty() && it == preferences.pixKey && !isUnpayableSavedPhone(it) }
@@ -1007,6 +1029,9 @@ fun SettingsPanel(
                         label = "Salvar tempo",
                         enabled = canEdit && timeoutValid,
                         onClick = {
+                            if (busy || executionState?.inFlight?.get() == true || executeInFlight.get()) {
+                                return@GuiaPrimaryStepButton
+                            }
                             val minutes = timeout.trim().toIntOrNull() ?: return@GuiaPrimaryStepButton
                             val currentGreeting = preferences.greeting
                             val currentInvalidInput = preferences.invalidInput
@@ -1048,6 +1073,9 @@ fun SettingsPanel(
                         label = "Voltar para 30 minutos",
                         enabled = canEdit,
                         onClick = {
+                            if (busy || executionState?.inFlight?.get() == true || executeInFlight.get()) {
+                                return@MensagensSecondaryButton
+                            }
                             val currentGreeting = preferences.greeting
                             val currentInvalidInput = preferences.invalidInput
                             val previousInput = timeout
@@ -1265,6 +1293,9 @@ fun SettingsPanel(
             businessName = businessName,
             pixKey = previewPixKey,
             onUseStyle = { chosen ->
+                if (busy || executionState?.inFlight?.get() == true || executeInFlight.get()) {
+                    return@ExemploConversaDialog
+                }
                 val picked = presetSelectionFor(chosen.stylePresetId)
                 presetTouched = true
                 stylePresetId = picked.stylePresetId

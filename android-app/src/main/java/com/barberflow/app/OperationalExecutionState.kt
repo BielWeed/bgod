@@ -36,7 +36,12 @@ internal class OperationalExecutionState {
     var failureSeq: Int by mutableIntStateOf(0)
         private set
 
-    /** Sobe uma única vez por execução quando a gravação conclui com sucesso (sem depender de re-emissão do Flow). */
+    /**
+     * Sobe uma única vez por execução quando a gravação conclui com sucesso (sem depender de re-emissão do Flow).
+     * Chamadores de [com.barberflow.app.ui.runInsideOverlay] que retornam `""` em sucesso real (já comitado) devem
+     * chamar [markCommitted] antes, pois `deliverFeedback(..., "", FeedbackKind.SUCCESS)` não incrementa este contador
+     * (vazio com `SUCCESS` também sinaliza erro local tratado pelo overlay ou limpeza do aviso).
+     */
     var successSeq: Int by mutableIntStateOf(0)
         private set
 

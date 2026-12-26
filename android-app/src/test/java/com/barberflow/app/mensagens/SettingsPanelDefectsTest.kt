@@ -1,12 +1,22 @@
 package com.barberflow.app.mensagens
 
+import android.os.Bundle
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
+import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.OperationalExecutionState
+import com.barberflow.app.SettingsPanel
 import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.data.LocalConversationSettings
 import com.barberflow.app.data.businessNameOf
@@ -18,12 +28,14 @@ import com.barberflow.app.ui.ShellTestActivity
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
+import com.barberflow.app.ui.theme.BarberTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -874,5 +886,93 @@ class SettingsPanelDefectsTest : ShellHarness() {
         state.onBusyChange(false)
         assertEquals(3, state.successSeq)
         assertEquals(2, state.failureSeq)
+    }
+
+    @Test
+    fun `clicking reset timeout while inFlight is true and hostBusy is still false does not arm marker or clear draft`() {
+        runBlocking { LocalConversationSettings(db).save(30, "Olá!", "Não entendi.") }
+        val executionState = OperationalExecutionState().apply { inFlight.set(true) }
+        var executed = 0
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.setContent {
+            BarberTheme {
+                CompositionLocalProvider(LocalOperationalExecutionState provides executionState) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        SettingsPanel(
+                            db = db,
+                            hostBusy = false,
+                            hostExecute = { executed += 1 },
+                        )
+                    }
+                }
+            }
+        }
+        settle()
+        activity.click("Mais opções")
+        activity.shows("Minutos sem resposta", "Voltar para 30 minutos")
+        activity.setText("Minutos sem resposta", "45")
+        activity.shows("Alteração não salva")
+
+        activity.click("Voltar para 30 minutos")
+        assertEquals("com inFlight=true não deve chamar hostExecute", 0, executed)
+
+        // Simula o commit da 1ª ação em voo: como o 2º clique não armou marcador, o rascunho "45" fica intacto.
+        executionState.markCommitted()
+        executionState.inFlight.set(false)
+        repeat(4) { settle() }
+
+        assertEquals("45", activity.editableText("Minutos sem resposta"))
+        activity.shows("Alteração não salva")
+    }
+
+    @Test
+    fun `reopening after process death during first timeout reset clears orphan marker before later save`() {
+        runBlocking { LocalConversationSettings(db).save(30, "Olá!", "Não entendi.") }
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.click("Mais opções")
+        activity.shows("Minutos sem resposta", "Voltar para 30 minutos")
+        activity.setText("Minutos sem resposta", "45")
+        activity.shows("Alteração não salva")
+
+        val salvo = Bundle()
+        val hold = CountDownLatch(1)
+        val holding = CountDownLatch(1)
+        blockTableWrites("conversation_preferences")
+        try {
+            val blocker = thread { db.runInTransaction { holding.countDown(); hold.segura() } }
+            try {
+                assertTrue(holding.await(10, TimeUnit.SECONDS))
+                activity.click("Voltar para 30 minutos")
+                Thread.sleep(100)
+                // Simula morte de processo exatamente no 1º salvamento (failureSeq=0, successSeq=0).
+                requireNotNull(controller).pause().stop().saveInstanceState(salvo).destroy()
+                controller = null
+            } finally {
+                hold.countDown()
+                blocker.join(10_000)
+            }
+            Thread.sleep(100)
+            settle()
+        } finally {
+            unblockTableWrites("conversation_preferences")
+        }
+
+        // Novo processo/ViewModel começa em failureSeq=0, successSeq=0, busy=false, inFlight=false.
+        ShellTestActivity.initial = null
+        val reopened = Robolectric.buildActivity(ShellTestActivity::class.java).setup(salvo)
+        controller = reopened
+        settle()
+        reopened.get().shows("Sua barbearia", "Minutos sem resposta", "Alteração não salva")
+        reopened.get().awaitReloaded()
+
+        // Salvar outro cartão sobe successSeq (0 -> 1): não pode consumir o marcador órfão do timeout.
+        reopened.get().setText("Nome da barbearia", "Barbearia do Zé")
+        reopened.get().click("Salvar nome")
+        reopened.get().shows("Nome da barbearia salvo. Já vale para as próximas mensagens.")
+        reopened.get().awaitReloaded()
+        waitForFlowDelivery()
+
+        assertEquals("45", reopened.get().editableText("Minutos sem resposta"))
+        reopened.get().shows("Alteração não salva")
     }
 }
