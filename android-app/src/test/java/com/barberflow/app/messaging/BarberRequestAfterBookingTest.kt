@@ -493,4 +493,46 @@ class BarberRequestAfterBookingTest : BarberWaitingTestBase() {
         assertTrue(notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString().startsWith("O robô não entendeu as últimas mensagens e parou."))
         assertTrue(db.dao().pendingOutboxForConversation(chat).isEmpty())
     }
+
+    @Test fun `failure cancelling the partner row rolls back the notice row atomically`() = runBlocking {
+        seedPair("a")
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_cancel_partner BEFORE UPDATE ON outbox " +
+                "WHEN NEW.id = 'reply:a' AND NEW.state = 'CANCELLED' " +
+                "BEGIN SELECT RAISE(ABORT, 'falha injetada'); END",
+        )
+        try {
+            var checks = 0
+            val failure = runCatching {
+                OutboxDispatcher(db, fake, pauseGate = { ++checks > 1 }, now = { t })
+                    .dispatch("reply:n", listOf("reply:a"))
+            }.exceptionOrNull()
+            assertTrue("a exceção da 2ª escrita deve subir", failure != null)
+            assertEquals("aviso e parceiro precisam desfazer juntos na mesma transação", "UNCERTAIN", db.dao().outboxMessage("reply:n")?.state)
+            assertEquals("parceiro continua UNCERTAIN após rollback", "UNCERTAIN", db.dao().outboxMessage("reply:a")?.state)
+        } finally {
+            db.openHelper.writableDatabase.execSQL("DROP TRIGGER IF EXISTS fail_cancel_partner")
+        }
+    }
+
+    @Test fun `failure unclaiming the partner row rolls back the notice row atomically`() = runBlocking {
+        seedPair("a")
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_unclaim_partner BEFORE UPDATE ON outbox " +
+                "WHEN NEW.id = 'reply:a' AND NEW.state = 'PENDING' AND OLD.state = 'UNCERTAIN' " +
+                "BEGIN SELECT RAISE(ABORT, 'falha injetada'); END",
+        )
+        try {
+            var deferChecks = 0
+            val failure = runCatching {
+                OutboxDispatcher(db, fake, pauseGate = { false }, deferGate = { ++deferChecks > 1 }, now = { t })
+                    .dispatch("reply:n", listOf("reply:a"))
+            }.exceptionOrNull()
+            assertTrue("a exceção da 2ª escrita deve subir", failure != null)
+            assertEquals("aviso e parceiro precisam desfazer juntos na mesma transação", "UNCERTAIN", db.dao().outboxMessage("reply:n")?.state)
+            assertEquals("parceiro continua UNCERTAIN após rollback", "UNCERTAIN", db.dao().outboxMessage("reply:a")?.state)
+        } finally {
+            db.openHelper.writableDatabase.execSQL("DROP TRIGGER IF EXISTS fail_unclaim_partner")
+        }
+    }
 }
