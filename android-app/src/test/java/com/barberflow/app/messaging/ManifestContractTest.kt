@@ -216,9 +216,140 @@ class ManifestContractTest {
         assertEquals("nenhum outro código pode depender do serviço", emptyList<String>(), offenders)
     }
 
-    @Test fun `the build flag is only read inside KeepAlive`() {
-        val flagReaders = sources.filter { "KEEP_ALIVE_FGS" in it.readText() }.map { it.name }
-        assertEquals(listOf("KeepAlive.kt"), flagReaders)
+    private data class PlayTestRequirement(val pattern: String, val group: String = "comum")
+
+    private data class DistributionFlagContract(
+        val flags: Set<String>,
+        val requiredPlayTests: Set<PlayTestRequirement>,
+    )
+
+    private data class PlayCiStep(val group: String?, val patterns: Set<String>, val isPlayBuild: Boolean)
+
+    @Test fun `distribution build flags are only read in allowed files covered by the play ci job`() {
+        val distributionFlags = listOf(
+            "PLAY_DISTRIBUTION",
+            "KEEP_ALIVE_FGS",
+            "SELF_UPDATE_ENABLED",
+            "DIRECT_BATTERY_EXEMPTION",
+        )
+        val expectedContracts = mapOf(
+            "com/barberflow/app/AppStartup.kt" to DistributionFlagContract(
+                flags = setOf("PLAY_DISTRIBUTION"),
+                requiredPlayTests = setOf(
+                    PlayTestRequirement(
+                        "com.barberflow.app.AppStartupRecoveryTest.performRebindListener skips WRITE_SECURE_SETTINGS toggle in play distribution",
+                    ),
+                ),
+            ),
+            "com/barberflow/app/activation/ActivationPanel.kt" to DistributionFlagContract(
+                flags = setOf("PLAY_DISTRIBUTION"),
+                requiredPlayTests = setOf(PlayTestRequirement("com.barberflow.app.activation.*")),
+            ),
+            "com/barberflow/app/activation/ActivationRuntime.kt" to DistributionFlagContract(
+                flags = setOf("PLAY_DISTRIBUTION"),
+                requiredPlayTests = setOf(PlayTestRequirement("com.barberflow.app.activation.*")),
+            ),
+            "com/barberflow/app/instalacao/BateriaScreen.kt" to DistributionFlagContract(
+                flags = setOf("DIRECT_BATTERY_EXEMPTION"),
+                requiredPlayTests = setOf(PlayTestRequirement("com.barberflow.app.ui.BateriaScreenTest")),
+            ),
+            "com/barberflow/app/messaging/KeepAlive.kt" to DistributionFlagContract(
+                flags = setOf("KEEP_ALIVE_FGS"),
+                requiredPlayTests = setOf(PlayTestRequirement("com.barberflow.app.messaging.RobotWithoutKeepAliveTest")),
+            ),
+            // Apenas imprime o nome da distribuição ("play"/"apk") no dump() de diagnóstico; sem teste unitário próprio.
+            "com/barberflow/app/messaging/WhatsAppNotificationService.kt" to DistributionFlagContract(
+                flags = setOf("PLAY_DISTRIBUTION"),
+                requiredPlayTests = emptySet(),
+            ),
+            "com/barberflow/app/screens/HojeScreen.kt" to DistributionFlagContract(
+                flags = setOf("PLAY_DISTRIBUTION"),
+                requiredPlayTests = setOf(
+                    PlayTestRequirement("com.barberflow.app.activation.*"),
+                    PlayTestRequirement("com.barberflow.app.ui.BotoesInteirosTest", group = "nativo"),
+                ),
+            ),
+            "com/barberflow/app/update/UpdatePanel.kt" to DistributionFlagContract(
+                flags = setOf("SELF_UPDATE_ENABLED"),
+                requiredPlayTests = setOf(PlayTestRequirement("com.barberflow.app.activation.*")),
+            ),
+            "com/barberflow/app/update/UpdatePresentation.kt" to DistributionFlagContract(
+                flags = setOf("PLAY_DISTRIBUTION"),
+                requiredPlayTests = setOf(
+                    PlayTestRequirement("com.barberflow.app.activation.*"),
+                    PlayTestRequirement("com.barberflow.app.update.UpdatePresentationTest"),
+                ),
+            ),
+            "com/barberflow/app/update/UpdateRuntime.kt" to DistributionFlagContract(
+                flags = setOf("SELF_UPDATE_ENABLED"),
+                requiredPlayTests = setOf(
+                    PlayTestRequirement("com.barberflow.app.update.UpdateRuntimeTest.when SELF_UPDATE_ENABLED is false*"),
+                ),
+            ),
+        )
+
+        val javaRoot = File(moduleDir, "src/main/java")
+        val actualFlagsByFile = buildMap<String, Set<String>> {
+            for (file in sources) {
+                val text = file.readText()
+                val used = distributionFlags.filterTo(linkedSetOf()) { it in text }
+                if (used.isNotEmpty()) {
+                    put(file.relativeTo(javaRoot).invariantSeparatorsPath, used)
+                }
+            }
+        }
+        assertEquals(
+            "arquivos que leem flags de distribuição mudaram; revise o contrato e o job play do ci.yml",
+            expectedContracts.mapValues { it.value.flags },
+            actualFlagsByFile,
+        )
+
+        val ciFile = File(moduleDir.canonicalFile.parentFile, ".github/workflows/ci.yml")
+        assertTrue("falta .github/workflows/ci.yml em ${ciFile.path}", ciFile.isFile)
+        val ciLines = ciFile.readLines()
+        val playStart = ciLines.indexOfFirst { it == "  play:" }
+        assertTrue("job play: não encontrado em .github/workflows/ci.yml", playStart >= 0)
+        val nextJobHeader = Regex("""^  [A-Za-z0-9_-]+:\s*$""")
+        val playEnd = ciLines.drop(playStart + 1).indexOfFirst { nextJobHeader.matches(it) }
+            .let { if (it < 0) ciLines.size else playStart + 1 + it }
+        val playLines = ciLines.subList(playStart + 1, playEnd)
+
+        val stepStart = Regex("""^      - """)
+        val groupLine = Regex("""^\s*TEST_GRUPO:\s*['"]?([A-Za-z0-9_-]+)['"]?\s*$""")
+        val testArg = Regex("""--tests\s+(?:'([^']+)'|"([^"]+)"|(\S+))""")
+        val playSteps = mutableListOf<PlayCiStep>()
+        var i = 0
+        while (i < playLines.size) {
+            if (!stepStart.containsMatchIn(playLines[i])) {
+                i++
+                continue
+            }
+            val start = i++
+            while (i < playLines.size && !stepStart.containsMatchIn(playLines[i])) {
+                i++
+            }
+            val active = playLines.subList(start, i).filterNot { it.trimStart().startsWith("#") }
+            val group = active.firstNotNullOfOrNull { groupLine.find(it)?.groupValues?.get(1) }
+            val patterns = linkedSetOf<String>()
+            for (line in active) {
+                for (match in testArg.findAll(line)) {
+                    patterns += match.groupValues[1].ifEmpty { match.groupValues[2].ifEmpty { match.groupValues[3] } }
+                }
+            }
+            if (patterns.isNotEmpty()) {
+                playSteps += PlayCiStep(group = group, patterns = patterns, isPlayBuild = active.any { "-Pdistribuicao=play" in it })
+            }
+        }
+        assertTrue("nenhum step com --tests encontrado no job play: do ci.yml", playSteps.isNotEmpty())
+
+        for ((filePath, contract) in expectedContracts) {
+            for (req in contract.requiredPlayTests) {
+                assertTrue(
+                    "job play: do ci.yml não roda '${req.pattern}' com -Pdistribuicao=play e TEST_GRUPO=${req.group} (exigido por $filePath)",
+                    playSteps.any { it.isPlayBuild && it.group == req.group && req.pattern in it.patterns },
+                )
+            }
+        }
     }
 
     @Test fun `manifest asks to read contacts and never to write them`() {

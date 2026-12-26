@@ -1,5 +1,6 @@
 package com.barberflow.app.update
 
+import com.barberflow.app.BuildConfig
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,7 +23,7 @@ class UpdatePresentationTest {
         val view = presentUpdateState(UpdateCheckState.NotConfigured, installedVersionName = "0.4.0")
         assertEquals("0.4.0", view.versionLabel)
         assertEquals(
-            "As atualizações automáticas ainda não foram ligadas neste aparelho. Quando houver versão nova, o suporte te envia.",
+            if (BuildConfig.PLAY_DISTRIBUTION) UPDATE_FROM_PLAY_MESSAGE else UPDATE_NOT_CONFIGURED_MESSAGE,
             view.statusMessage,
         )
         assertEquals(UpdateStatusTone.GRAY, view.statusTone)

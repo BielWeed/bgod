@@ -137,13 +137,15 @@ jobs:
       - name: Conferir que a uniao das fatias e a suite inteira
         run: |
           python3 - <<'PY'
-          import glob, re, sys
+          import glob, os, re, sys, xml.etree.ElementTree as ET
           arquivos = sorted(glob.glob("fatias/**/testDebugUnitTest-*-fatia-*-de-*.txt", recursive=True))
           if not arquivos:
               sys.exit("nenhuma lista encontrada")
           grupos, totais, onde = {"comum": {}, "nativo": {}}, {}, {}
+          xmls_por_pasta = {}
           for a in arquivos:
-              linhas = open(a, encoding="utf-8").read().splitlines()
+              with open(a, encoding="utf-8") as f:
+                  linhas = f.read().splitlines()
               m = re.fullmatch(r"grupo=(\w+) fatia=(\d+) de=(\d+) classes=(\d+) testes=(\d+)", linhas[0])
               if not m:
                   sys.exit(f"cabecalho invalido em {a}: {linhas[0]!r}")
@@ -157,6 +159,11 @@ jobs:
                   sys.exit(f"{a}: de={de}, mas outra fatia do grupo {grupo} diz de={totais[grupo]}")
               if fatia in grupos[grupo]:
                   sys.exit(f"fatia {fatia} do grupo {grupo} aparece duas vezes")
+              pasta_fatia = os.path.join("fatias", os.path.relpath(a, "fatias").split(os.sep)[0])
+              if pasta_fatia not in xmls_por_pasta:
+                  xmls_por_pasta[pasta_fatia] = sorted(glob.glob(os.path.join(pasta_fatia, "**", "TEST-*.xml"), recursive=True))
+                  if not xmls_por_pasta[pasta_fatia]:
+                      sys.exit(f"{pasta_fatia}: nenhum XML JUnit (TEST-*.xml) encontrado")
               grupos[grupo][fatia] = (classes, testes)
               for c in linhas[1:]:
                   if c in onde:
@@ -168,6 +175,67 @@ jobs:
                   sys.exit(f"fatias do grupo {grupo} presentes {sorted(fatias)}, esperadas 0..{total - 1}")
               print(f"grupo {grupo}: {total} fatias, {sum(c for c, _ in fatias.values())} classes, {sum(t for _, t in fatias.values())} testes")
           print(f"{len(onde)} classes, nenhuma repetida")
+
+          xmls = sorted(glob.glob("fatias/**/TEST-*.xml", recursive=True))
+          if not xmls:
+              sys.exit("nenhum XML JUnit (TEST-*.xml) encontrado em fatias/")
+
+          # Allowlist minima de testes que podem aparecer como <skipped> nas fatias APK (android-tests / android-tests-nativos).
+          # CacaHTest NAO entra aqui: em d00eb389 nao ha nenhuma anotacao @Ignore restante (so import e comentario antigos).
+          # BotoesInteirosTest NAO entra aqui: assumeFalse so pula quando PLAY_DISTRIBUTION=true (job play, fora deste check).
+          ALLOWLIST_CAPTURAS_BF = {
+              "com.barberflow.app.ui.ClienteSheetsLetraGrandeTest",
+              "com.barberflow.app.ui.ClientesScreenLetraGrandeTest",
+          }
+          ALLOWLIST_EXATOS = {
+              # remover apos caca-0573-flaky (Assume de meia-noite em ShellInteractionTest)
+              (
+                  "com.barberflow.app.ui.ShellInteractionTest",
+                  "the next appointment of today shows up on Hoje and a tap on it opens cancel and reschedule",
+              ),
+              # remover apos caca-0573-flaky (Assume de meia-noite em ShellInteractionTest)
+              (
+                  "com.barberflow.app.ui.ShellInteractionTest",
+                  "agenda with single active barber shows free gap and hides empty day message",
+              ),
+              # remover apos caca-0573-flaky (Assume de meia-noite em ShellInteractionTest)
+              (
+                  "com.barberflow.app.ui.ShellInteractionTest",
+                  "agenda under Todos hides free gaps with two active barbers and shows empty day message when no free gap exists",
+              ),
+          }
+
+          def skipped_permitido(classe, nome, motivo):
+              # Gradle pode emitir <skipped/> sem atributo message/texto em Assume.assumeTrue: se houver motivo, confere a palavra-chave.
+              if (classe, nome) in ALLOWLIST_EXATOS:
+                  return not motivo or "meia-noite" in motivo
+              if classe in ALLOWLIST_CAPTURAS_BF:
+                  return nome.startswith("foto ") and (not motivo or "BF_CAPTURAS" in motivo)
+              return False
+
+          total_skipped = 0
+          inesperados = []
+          for x in xmls:
+              root = ET.parse(x).getroot()
+              suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+              if not suites:
+                  sys.exit(f"{x}: XML JUnit sem elemento <testsuite>")
+              skipped_attr_total = sum(int(s.get("skipped", "0") or "0") for s in suites)
+              skipped_cases = [tc for tc in root.iter("testcase") if tc.find("skipped") is not None]
+              if skipped_attr_total != len(skipped_cases):
+                  sys.exit(f"{x}: atributo skipped={skipped_attr_total} diverge de {len(skipped_cases)} <testcase> com <skipped>")
+              for tc in skipped_cases:
+                  total_skipped += 1
+                  classe = (tc.get("classname") or "").strip()
+                  nome = (tc.get("name") or "").strip()
+                  sk = tc.find("skipped")
+                  motivo = ((sk.get("message") or "") + " " + (sk.text or "")).strip()
+                  if not skipped_permitido(classe, nome, motivo):
+                      inesperados.append((classe, nome, x, motivo))
+          if inesperados:
+              linhas_erro = "\n".join(f"  - {c}#{n} ({a}) {m}".rstrip() for c, n, a, m in inesperados)
+              sys.exit(f"testes SKIPPED fora da allowlist ({len(inesperados)}):\n{linhas_erro}")
+          print(f"{len(xmls)} XMLs JUnit verificados: {total_skipped} SKIPPED permitidos, 0 inesperados")
           PY
 
   # Lint e APK debug (sem os testes do app, que rodam nas fatias acima) + os testes dos outros modulos e de contrato.
@@ -237,19 +305,41 @@ jobs:
       - name: Play build, distribution tests and lint
         # So os testes escritos para as duas distribuicoes: os do atualizador e do religar por WRITE_SECURE_SETTINGS
         # descrevem o APK de venda (na Play eles nao existem) e rodam nos jobs android-tests (fatias) e android-tests-nativos.
+        # BotoesInteirosTest (@GraphicsMode(NATIVE)) roda separado abaixo com TEST_GRUPO=nativo (1 JVM por vez).
+        env:
+          TEST_GRUPO: comum
         run: |
           chmod +x gradlew
+          bash scripts/memoria-ci.sh &
+          MEM_PID=$!
+          trap 'kill "$MEM_PID" 2>/dev/null || true' EXIT
           ./gradlew --console=plain --continue -Pdistribuicao=play \
             :android-app:testDebugUnitTest \
               --tests 'com.barberflow.app.DistributionFlagsTest' \
               --tests 'com.barberflow.app.messaging.ManifestContractTest' \
+              --tests 'com.barberflow.app.messaging.RobotWithoutKeepAliveTest' \
               --tests 'com.barberflow.app.AppStartupTest' \
               --tests 'com.barberflow.app.AppStartupRecoveryTest.performRebindListener skips WRITE_SECURE_SETTINGS toggle in play distribution' \
               --tests 'com.barberflow.app.MainActivityTest' \
               --tests 'com.barberflow.app.activation.*' \
+              --tests 'com.barberflow.app.update.UpdatePresentationTest' \
               --tests 'com.barberflow.app.update.UpdateRuntimeTest.when SELF_UPDATE_ENABLED is false*' \
               --tests 'com.barberflow.app.ui.BateriaScreenTest' \
             :android-app:lintDebug :android-app:assembleDebug
+          if [ -d android-app/build/test-results/testDebugUnitTest ]; then
+            rm -rf android-app/build/test-results/play-comum
+            cp -r android-app/build/test-results/testDebugUnitTest android-app/build/test-results/play-comum
+          fi
+      - name: Play native UI distribution test
+        env:
+          TEST_GRUPO: nativo
+        run: |
+          bash scripts/memoria-ci.sh &
+          MEM_PID=$!
+          trap 'kill "$MEM_PID" 2>/dev/null || true' EXIT
+          ./gradlew --console=plain -Pdistribuicao=play \
+            :android-app:testDebugUnitTest \
+              --tests 'com.barberflow.app.ui.BotoesInteirosTest'
       - name: Play merged manifest has no forbidden permission or component
         run: |
           m=$(find android-app/build/intermediates -path '*debug*' -name AndroidManifest.xml -path '*merged_manifest*' | head -1)
