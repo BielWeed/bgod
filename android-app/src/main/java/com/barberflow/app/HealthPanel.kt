@@ -17,7 +17,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.core.app.NotificationManagerCompat
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.DataMaintenanceLock
@@ -30,6 +29,7 @@ import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.RobotDiary
 import com.barberflow.app.messaging.RobotWatchState
 import com.barberflow.app.messaging.UNSUPPORTED_ANDROID_ROBOT_MESSAGE
+import com.barberflow.app.messaging.hasNotificationListenerAccess
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.operationalExecute
@@ -76,7 +76,7 @@ fun HealthPanel(
         val activation = ActivationRuntime.get(context).also { it.initialize() }
         DiagnosticReport.capture(db, DiagnosticSafetySnapshot(settings.paused, settings.operationalEnabled,
             settings.testRepliesEnabled, settings.listenerConnected,
-            NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName),
+            hasNotificationListenerAccess(context) == true,
             activation.view().automationAllowed, Build.VERSION.SDK_INT, BuildConfig.VERSION_CODE))
     }
     LaunchedEffect(refresh, externalRefreshKey) {
@@ -87,7 +87,14 @@ fun HealthPanel(
                 MessagingSettings(context).dismissedConfirmationWarnings
             }
             diagnosticNowMs = System.currentTimeMillis()
-            unrestrictedBattery = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
+            unrestrictedBattery = withContext(Dispatchers.IO) {
+                try {
+                    context.getSystemService(PowerManager::class.java)
+                        ?.isIgnoringBatteryOptimizations(context.packageName)
+                } catch (_: Exception) {
+                    null
+                }
+            }
             diaryLines = withContext(Dispatchers.IO) { RobotDiary(context).report(RobotWatchState(context)) }
             feedback = "Estado atualizado localmente."
             feedbackIsError = false

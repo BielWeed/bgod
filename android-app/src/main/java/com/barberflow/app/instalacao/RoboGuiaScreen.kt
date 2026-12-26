@@ -55,7 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -71,6 +70,7 @@ import com.barberflow.app.messaging.currentAlertsAction
 import com.barberflow.app.messaging.rememberAskAlertsPermission
 import com.barberflow.app.messaging.setPausedByOwner
 import com.barberflow.app.messaging.UNSUPPORTED_ANDROID_ROBOT_MESSAGE
+import com.barberflow.app.messaging.hasNotificationListenerAccess
 import com.barberflow.app.messaging.isAndroidSupportedForRobot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -132,17 +132,18 @@ fun RoboGuiaScreen(
     val settings = remember(context) { MessagingSettings(context) }
 
     var termoAceito by remember(context) { mutableStateOf(settings.operationalEnabled) }
-    var notificacoesLiberadas by remember(context) { mutableStateOf(lerNotificacoesLiberadas(context)) }
+    var notificacoesLiberadas by remember(context) { mutableStateOf(false) }
     var servicoConectado by remember(context) { mutableStateOf(settings.listenerConnected) }
     // Último valor gravado, sem o getter: `settings.paused` pode soltar uma pausa vencida (dois commit() síncronos), e aqui é a thread
     // principal. A leitura de verdade vem logo depois, fora dela, em `atualizarEstados` (caça K3e).
     var pausado by remember(context) { mutableStateOf(settings.pausedAsStored) }
     var licencaAtiva by remember(context) { mutableStateOf<Boolean?>(null) }
-    var whatsappBusinessInstalado by remember(context) { mutableStateOf(isWhatsAppBusinessInstalled(context)) }
-    var avisosLigados by remember(context) { mutableStateOf(RobotAlerts.areAlertsEnabled(context)) }
+    var whatsappBusinessInstalado by remember(context) { mutableStateOf(true) }
+    var avisosLigados by remember(context) { mutableStateOf(true) }
     // O que um toque em "Ligar o robô agora" faz com os avisos. Lido uma vez no primeiro quadro (como está gravado) e depois só em
     // `atualizarEstados`, fora da thread principal: antes era recalculado a cada recomposição e lia o SharedPreferences toda vez (K4i).
     var acaoAvisos by remember(context) { mutableStateOf(currentAlertsAction(context, avisosLigados)) }
+    var estadosLidos by remember(context) { mutableStateOf(false) }
     var salvandoTermo by remember { mutableStateOf(false) }
     var ligandoRobo by remember { mutableStateOf(false) }
     var demorandoConectar by remember { mutableStateOf(false) }
@@ -156,15 +157,22 @@ fun RoboGuiaScreen(
 
     val atualizarEstados: suspend () -> Unit = {
         val pausadoAgora = lerPausadoForaDaThreadPrincipal { settings.paused }
-        val avisosAgora = RobotAlerts.areAlertsEnabled(context)
+        val (notificacoesAgora, whatsappAgora, avisosAgora) = lerForaDaThreadPrincipal {
+            Triple(
+                lerNotificacoesLiberadas(context),
+                isWhatsAppBusinessInstalled(context),
+                RobotAlerts.areAlertsEnabled(context),
+            )
+        }
         val (termoAgora, acaoAgora) = lerForaDaThreadPrincipal { settings.operationalEnabled to currentAlertsAction(context, avisosAgora) }
         termoAceito = termoAgora
-        notificacoesLiberadas = lerNotificacoesLiberadas(context)
+        notificacoesLiberadas = notificacoesAgora
         servicoConectado = settings.listenerConnected
         pausado = pausadoAgora
-        whatsappBusinessInstalado = isWhatsAppBusinessInstalled(context)
+        whatsappBusinessInstalado = whatsappAgora
         avisosLigados = avisosAgora
         acaoAvisos = acaoAgora
+        estadosLidos = true
     }
 
     DisposableEffect(lifecycleOwner, context) {
@@ -600,7 +608,7 @@ fun RoboGuiaScreen(
                                 explicacao = "Os 3 passos estão prontos, mas o robô ainda está pausado. Toque abaixo para começar a responder quem escrever no WhatsApp Business.",
                                 erro = erroLigar,
                                 rotuloBotao = "Ligar o robô agora",
-                                botaoHabilitado = !ligandoRobo && !perguntandoAvisos,
+                                botaoHabilitado = estadosLidos && !ligandoRobo && !perguntandoAvisos,
                                 avisoAntesDoBotao = if (acaoAvisos == AlertsAction.ASK) AVISO_PERGUNTA_NOTIFICACAO else null,
                                 onClick = {
                                     if (perguntandoAvisos) {
@@ -873,7 +881,7 @@ private fun NumeroBarbeariaCard(
 }
 
 private fun lerNotificacoesLiberadas(context: Context): Boolean =
-    NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+    hasNotificationListenerAccess(context) == true
 
 internal fun isWhatsAppBusinessInstalled(context: Context): Boolean =
     com.barberflow.app.messaging.isWhatsAppBusinessInstalled(context)

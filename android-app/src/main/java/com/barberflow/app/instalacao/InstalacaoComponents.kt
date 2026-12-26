@@ -55,7 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -66,6 +65,7 @@ import com.barberflow.app.diagnostics.DiagnosticOutboxCounts
 import com.barberflow.app.diagnostics.DiagnosticReport
 import com.barberflow.app.diagnostics.DiagnosticSafetySnapshot
 import com.barberflow.app.messaging.MessagingSettings
+import com.barberflow.app.messaging.hasNotificationListenerAccess
 import com.barberflow.app.messaging.isAndroidSupportedForRobot
 import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.ajustarEstiloParaNaoPartirPalavra
@@ -100,14 +100,18 @@ internal suspend fun readInstallationHealth(context: Context, db: AppDatabase): 
             operationalConsent = settings.operationalEnabled,
             testConsent = settings.testRepliesEnabled,
             listenerConnected = settings.listenerConnected,
-            notificationPermission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName),
+            notificationPermission = hasNotificationListenerAccess(context) == true,
             licenseAllowed = activation.view().automationAllowed,
             androidApi = Build.VERSION.SDK_INT,
             appVersionCode = BuildConfig.VERSION_CODE,
         )
         val report = DiagnosticReport.capture(db, safety)
-        val powerManager = context.getSystemService(PowerManager::class.java)
-        val unrestrictedBattery = powerManager?.isIgnoringBatteryOptimizations(context.packageName)
+        val unrestrictedBattery = try {
+            context.getSystemService(PowerManager::class.java)
+                ?.isIgnoringBatteryOptimizations(context.packageName)
+        } catch (_: Exception) {
+            null
+        }
         InstallationHealth(
             outbox = report.outbox,
             batteryRestricted = unrestrictedBattery?.not(),
@@ -125,8 +129,7 @@ internal suspend fun readEtapasPendentes(context: Context): List<EtapaInstalacao
         val settings = MessagingSettings(context)
         val activation = ActivationRuntime.get(context).also { it.initialize() }
         val licensed = activation.view().automationAllowed
-        val notificationPermission = NotificationManagerCompat.getEnabledListenerPackages(context)
-            .contains(context.packageName)
+        val notificationPermission = hasNotificationListenerAccess(context) == true
         val roboPronto = settings.operationalEnabled &&
             notificationPermission &&
             settings.listenerConnected &&

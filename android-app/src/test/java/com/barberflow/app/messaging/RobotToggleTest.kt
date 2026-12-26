@@ -3,7 +3,9 @@ package com.barberflow.app.messaging
 import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationManager
+import android.content.ContentResolver
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -328,5 +330,20 @@ class RobotToggleTest {
             BatteryReminder.cancel(context)
             reminderPrefs.edit().clear().commit()
         }
+    }
+
+    @Test fun `ligarRobo refuses safely without crashing when listener permission throws SecurityException`() {
+        tudoPronto()
+        val throwingResolver = object : ContextWrapper(context) {
+            override fun getContentResolver(): ContentResolver =
+                throw SecurityException("OEM bloqueou enabled_notification_listeners")
+        }
+
+        val resultado = runBlocking { ligarRobo(throwingResolver) }
+
+        assertEquals(ResultadoRobo("Termine o passo a passo “Ligar o robô”.", aviso = true), resultado)
+        assertTrue("sem confirmar permissão, o robô permanece pausado", settings.paused)
+        assertTrue("sem confirmar permissão, não deve armar vigia", alarmes().isEmpty())
+        assertTrue("sem confirmar permissão, não deve iniciar serviço", pedidosDeServico.isEmpty())
     }
 }

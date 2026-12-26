@@ -1,5 +1,6 @@
 package com.barberflow.app.messaging
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.ForegroundServiceTypeException
 import android.app.Notification
 import android.app.NotificationChannel
@@ -85,12 +86,20 @@ class RoboLigadoService : Service() {
             foregroundStarter(this, NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             return null
         } catch (first: Exception) {
+            // No Android 14+ o tipo MANIFEST não é válido (lança InvalidForegroundServiceTypeException/IllegalArgumentException),
+            // e em recusa por segundo plano (Android 12+) trocar o tipo também não resolve.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && first is ForegroundServiceStartNotAllowedException)
+            ) {
+                return failed(first, canRetry = !isPermanent(first))
+            }
             // Tipo recusado (aparelho 10 a 13 que não conhece "specialUse"): tenta uma vez com o tipo do manifesto.
             try {
                 foregroundStarter(this, NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST)
                 return null
-            } catch (second: Exception) {
-                return failed(first, canRetry = !isPermanent(second))
+            } catch (_: Exception) {
+                // Avalia a exceção original: falha de tipo no fallback MANIFEST não pode zerar keepAliveStartRefused.
+                return failed(first, canRetry = !isPermanent(first))
             }
         }
     }

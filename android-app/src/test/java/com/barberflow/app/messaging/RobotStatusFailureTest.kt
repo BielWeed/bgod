@@ -1,6 +1,8 @@
 package com.barberflow.app.messaging
 
+import android.content.ContentResolver
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.provider.Settings
@@ -149,5 +151,22 @@ class RobotStatusFailureTest {
         val status = readRobotStatus(context, db)
         assertFalse(status.whatsappBusinessInstalled)
         assertFalse(status.isActive)
+    }
+
+    @Test
+    fun `readRobotStatus survives listener permission SecurityException without claiming permission granted`() = runBlocking {
+        val throwingResolver = object : ContextWrapper(context) {
+            override fun getContentResolver(): ContentResolver =
+                throw SecurityException("OEM bloqueou enabled_notification_listeners")
+        }
+
+        val status = readRobotStatus(throwingResolver, db)
+
+        assertTrue(status.licensed)
+        assertTrue(status.operationalConsent)
+        assertTrue(status.listenerConnected)
+        assertFalse(status.paused)
+        assertFalse("erro ao ler permissão não pode afirmar permissão concedida", status.notificationPermission)
+        assertFalse("sem confirmar permissão, robô não pode constar como ativo", status.isActive)
     }
 }
