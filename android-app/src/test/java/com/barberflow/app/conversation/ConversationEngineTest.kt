@@ -122,11 +122,14 @@ class ConversationEngineTest {
             assertNull(parseStrictDate("31/04", today.year, today))
         }
         assertEquals(LocalDate.of(2028, 2, 29), parseStrictDate("29/02", 2028, LocalDate.of(2028, 2, 1)))
+        assertEquals(LocalDate.of(2028, 2, 29), parseStrictDate("29/02", 2027, LocalDate.of(2027, 12, 30)))
         assertNull(parseStrictDate("29/02", 2028, LocalDate.of(2028, 3, 1)))
         assertEquals(LocalDate.of(2028, 2, 29), parseStrictDate("29/02", 2028, today = null))
 
         val yearEndEngine = ConversationEngine(referenceYear = 2026, referenceDate = LocalDate.of(2026, 12, 30))
         assertEquals(Step.TIME, yearEndEngine.handle(Session(Step.DATE), "02/01").session.step)
+        val preLeapEngine = ConversationEngine(referenceYear = 2027, referenceDate = LocalDate.of(2027, 12, 30))
+        assertEquals(Step.TIME, preLeapEngine.handle(Session(Step.DATE), "29/02").session.step)
         val postLeapEngine = ConversationEngine(referenceYear = 2028, referenceDate = LocalDate.of(2028, 3, 1))
         assertEquals(Step.DATE, postLeapEngine.handle(Session(Step.DATE), "29/02").session.step)
     }

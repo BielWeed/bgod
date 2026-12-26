@@ -119,16 +119,18 @@ internal fun parseStrictDate(
     val parsed = try {
         java.time.LocalDate.parse(complete, STRICT_DATE_FORMATTER)
     } catch (_: java.time.DateTimeException) {
-        return null
+        null
     }
-    if (parsed.year < 1) return null
-    if (!hasYear && today != null && parsed < today) {
+    if (parsed != null && parsed.year >= 1 && (hasYear || today == null || parsed >= today)) {
+        return parsed
+    }
+    if (!hasYear && today != null) {
         val nextYear = try {
             java.time.LocalDate.parse("$input/${referenceYear + 1}", STRICT_DATE_FORMATTER)
         } catch (_: java.time.DateTimeException) {
             return null
         }
-        return nextYear.takeIf { it.year >= 1 }
+        return nextYear.takeIf { it.year >= 1 && it >= today }
     }
-    return parsed
+    return null
 }

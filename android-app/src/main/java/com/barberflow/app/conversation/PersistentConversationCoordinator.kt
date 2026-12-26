@@ -123,6 +123,9 @@ private val INTRO_NAME_PHRASES: List<List<String>> = listOf(
     listOf("sou"),
 )
 
+private val GREETING_INTRO_PHRASES: List<List<String>> =
+    INTRO_NAME_PHRASES.filterNot { it == listOf("e", "o") || it == listOf("e", "a") }
+
 private fun isEdgeNoiseCodePoint(cp: Int): Boolean {
     if (Character.isWhitespace(cp) || Character.isSpaceChar(cp)) return true
     if (cp == '!'.code || cp == '.'.code || cp == ','.code || cp == ';'.code ||
@@ -194,7 +197,7 @@ private fun stripIntroPhrase(text: String): String {
         while (introStart < tokens.size && tokens[introStart].all { it in ":,-;.!" }) {
             introStart += 1
         }
-        for (phrase in INTRO_NAME_PHRASES) {
+        for (phrase in GREETING_INTRO_PHRASES) {
             val introLen = matchPhrasePrefix(tokens, introStart, phrase, ":,-;.")
             if (introLen != null) {
                 return trimEdgeNoise(tokens.drop(introStart + introLen).joinToString(" "))
@@ -228,8 +231,10 @@ internal fun parseClientName(raw: String): String? {
     if (cleaned.none { it.isLetter() } || cleaned.any { it.isDigit() }) return null
     val rawWords = cleaned.split(" ")
     if (rawWords.size > 4) return null
+    var hasAllowedDottedWord = false
     val words = rawWords.mapIndexed { idx, rawWord ->
         if (isAllowedDottedWord(rawWord, idx == rawWords.lastIndex)) {
+            hasAllowedDottedWord = true
             rawWord
         } else {
             rawWord.trim { it == '-' || it == '\'' }
@@ -243,6 +248,7 @@ internal fun parseClientName(raw: String): String? {
         }
     }
     if (hasInvalidWord) return null
+    if (hasAllowedDottedWord && words.none { !it.endsWith('.') && it.count(Char::isLetter) >= 2 }) return null
     val joined = words.joinToString(" ")
     if (joined.length !in 2..40) return null
     val normalized = stripAccentsLower(joined).trimStart { !it.isLetter() }

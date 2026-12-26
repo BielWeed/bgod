@@ -580,6 +580,7 @@ class AutoNameAndBookingLimitTest {
             "Oi, sou o",
             "Oi, meu nome é quero cortar",
             "Bom dia, sou cliente",
+            "Oi, é a primeira vez",
         ).forEach { rejected ->
             assertNull("Saudação sem nome válido deve ser recusada: '$rejected'", parseClientName(rejected))
         }
@@ -604,6 +605,12 @@ class AutoNameAndBookingLimitTest {
             "Menu. Carlos",
             "Carlos -A. Silva",
             "A.",
+            "a. b",
+            "a. b. c",
+            "A. O.",
+            "dr. x",
+            "sim. quero",
+            "ok. obrigado",
         ).forEach { rejected ->
             assertNull("Pontuação arbitrária não deve ser aceita: '$rejected'", parseClientName(rejected))
         }
