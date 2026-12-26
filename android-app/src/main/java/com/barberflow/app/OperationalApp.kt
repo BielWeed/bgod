@@ -67,7 +67,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -532,38 +531,57 @@ internal fun OperationalApp(
             },
         )
     }
-    var finishingOnboarding by remember { mutableStateOf(false) }
     var finishOnboardingPending by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(finishOnboardingPending, nav.showOnboarding) {
-        if (!finishOnboardingPending) return@LaunchedEffect
-        if (!nav.showOnboarding) {
-            finishOnboardingPending = false
+    val finishOnboardingState = executionState.finishOnboardingState
+    LaunchedEffect(finishOnboardingPending, nav.showOnboarding, finishOnboardingState) {
+        if (!finishOnboardingPending) {
+            if (finishOnboardingState == OperationalExecutionState.FinishOnboardingState.SUCCEEDED ||
+                finishOnboardingState == OperationalExecutionState.FinishOnboardingState.FAILED
+            ) {
+                executionState.consumeFinishOnboardingResult()
+            }
             return@LaunchedEffect
         }
-        if (finishingOnboarding) return@LaunchedEffect
-        val changes = Channel<Unit>(Channel.CONFLATED)
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == "completed" || key == null) changes.trySend(Unit)
+        if (!nav.showOnboarding) {
+            finishOnboardingPending = false
+            if (finishOnboardingState != OperationalExecutionState.FinishOnboardingState.IN_PROGRESS) {
+                executionState.consumeFinishOnboardingResult()
+            }
+            return@LaunchedEffect
         }
-        onboardingPreferences.registerOnSharedPreferenceChangeListener(listener)
-        try {
-            while (finishOnboardingPending && nav.showOnboarding) {
+        when (finishOnboardingState) {
+            OperationalExecutionState.FinishOnboardingState.IN_PROGRESS -> Unit
+            OperationalExecutionState.FinishOnboardingState.SUCCEEDED -> {
+                if (executionState.consumeFinishOnboardingResult() ==
+                    OperationalExecutionState.FinishOnboardingState.SUCCEEDED
+                ) {
+                    onboardingCompleted = true
+                    finishOnboardingPending = false
+                    go(nav.navigate(Destination.Tab(MainTab.HOJE)))
+                }
+            }
+            OperationalExecutionState.FinishOnboardingState.FAILED -> {
+                if (executionState.consumeFinishOnboardingResult() ==
+                    OperationalExecutionState.FinishOnboardingState.FAILED
+                ) {
+                    finishOnboardingPending = false
+                    showFeedback("Não foi possível salvar a conclusão. Você pode continuar usando as abas.", FeedbackKind.ERROR)
+                }
+            }
+            OperationalExecutionState.FinishOnboardingState.IDLE -> {
                 val completed = withContext(Dispatchers.IO) {
                     onboardingPreferences.getBoolean("completed", false)
                 }
-                if (completed) {
-                    if (finishOnboardingPending && nav.showOnboarding) {
+                if (finishOnboardingPending && nav.showOnboarding &&
+                    executionState.finishOnboardingState == OperationalExecutionState.FinishOnboardingState.IDLE
+                ) {
+                    finishOnboardingPending = false
+                    if (completed) {
                         onboardingCompleted = true
-                        finishOnboardingPending = false
                         go(nav.navigate(Destination.Tab(MainTab.HOJE)))
                     }
-                    break
                 }
-                changes.receive()
             }
-        } finally {
-            onboardingPreferences.unregisterOnSharedPreferenceChangeListener(listener)
-            changes.close()
         }
     }
     val finishOnboarding: () -> Unit = {
@@ -571,32 +589,20 @@ internal fun OperationalApp(
             onboardingCompleted = true
             finishOnboardingPending = false
             go(nav.navigate(Destination.Tab(MainTab.HOJE)))
-        } else if (!finishingOnboarding) {
-            val startedFrom = nav
-            finishingOnboarding = true
+        } else if (executionState.beginFinishOnboarding()) {
             finishOnboardingPending = true
-            scope.launch {
-                try {
-                    val saved = withContext(Dispatchers.IO) {
-                        onboardingPreferences.edit().putBoolean("completed", true).commit()
-                    }
-                    if (saved) {
-                        onboardingCompleted = true
-                        finishOnboardingPending = false
-                        if (nav == startedFrom) {
-                            go(nav.navigate(Destination.Tab(MainTab.HOJE)))
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                finishDespiteRotation {
+                    val saved = try {
+                        withContext(Dispatchers.IO) {
+                            onboardingPreferences.edit().putBoolean("completed", true).commit()
                         }
-                    } else {
-                        finishOnboardingPending = false
-                        showFeedback("Não foi possível salvar a conclusão. Você pode continuar usando as abas.", FeedbackKind.ERROR)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        false
                     }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    finishOnboardingPending = false
-                    throw error
-                } finally {
-                    finishingOnboarding = false
+                    executionState.finishOnboardingResult(saved)
                 }
             }
         }

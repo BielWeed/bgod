@@ -1195,7 +1195,13 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 settings.diagnostic("Pausado: fila de eventos indisponível ou cheia.")
             }
         } catch (_: RuntimeException) {
-            clearListenerConnectedIfCurrent()
+            try {
+                clearListenerConnectedIfCurrent()
+            } catch (_: RuntimeException) {
+                synchronized(activeInstanceLock) {
+                    if (activeInstance === this) activeInstance = null
+                }
+            }
         }
     }
 

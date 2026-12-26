@@ -132,7 +132,9 @@ class MessagingSettings(
     internal fun setListenerConnected(value: Boolean) {
         connected = value
         // A marca "estava conectado" sobrevive a processo morto: e o que o contador "parou sem avisar" le na proxima abertura.
-        RobotWatchState(appContext).lastKnownConnected = value
+        try {
+            RobotWatchState(appContext).lastKnownConnected = value
+        } catch (_: RuntimeException) { }
     }
 
     internal fun activeOwnSpeechCutoff(at: Long): Long =
@@ -458,7 +460,7 @@ class MessagingSettings(
         return@synchronized { synchronized(operationalLock) { restoreAfterFailedMaintenance(before) } }
     }
 
-    internal enum class StaleMaintenanceOutcome { NONE, AFTER_COMMIT_PENDING_CLEAR, RECONCILED_TO_SAFETY_STOP }
+    internal enum class StaleMaintenanceOutcome { NONE, AFTER_COMMIT_PENDING_CLEAR, RECONCILED_TO_SAFETY_STOP, RECONCILED_KEEP_PAUSED }
 
     internal fun hasPendingMaintenancePause(): Boolean = preferences.getBoolean(KEY_MAINTENANCE_PAUSE, false)
 
@@ -501,7 +503,11 @@ class MessagingSettings(
             editor.putString(KEY_ALERT_SIGNAL, SIGNAL_FAILURES)
         }
         check(editor.commit())
-        StaleMaintenanceOutcome.RECONCILED_TO_SAFETY_STOP
+        if (shouldRaiseSafetyStop) {
+            StaleMaintenanceOutcome.RECONCILED_TO_SAFETY_STOP
+        } else {
+            StaleMaintenanceOutcome.RECONCILED_KEEP_PAUSED
+        }
     }
 
     private class MaintenanceSnapshot(

@@ -23,8 +23,23 @@ import org.robolectric.annotation.Config
  */
 class FailingSafetyPrefsApp : Application() {
     override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences {
+        if (name == "messaging_safety" && failGetSafetyPrefs) {
+            throw IllegalStateException("falha simulada ao abrir messaging_safety")
+        }
         val delegate = super.getSharedPreferences(name, mode)
-        return if (name == "messaging_safety") ControllableSafetyPreferences(delegate) else delegate
+        return when (name) {
+            "messaging_safety" -> ControllableSafetyPreferences(delegate)
+            "robot_watch" -> if (failRobotWatchEdit) FailingEditPreferences(delegate) else delegate
+            else -> delegate
+        }
+    }
+
+    private class FailingEditPreferences(
+        private val delegate: SharedPreferences,
+    ) : SharedPreferences by delegate {
+        override fun edit(): SharedPreferences.Editor {
+            throw IllegalStateException("falha simulada em robot_watch")
+        }
     }
 
     private class ControllableSafetyPreferences(
@@ -82,11 +97,15 @@ class FailingSafetyPrefsApp : Application() {
         @Volatile var failCommits: Boolean = false
         @Volatile var failDiagnosticPut: Boolean = false
         @Volatile var failOperationalRead: Boolean = false
+        @Volatile var failRobotWatchEdit: Boolean = false
+        @Volatile var failGetSafetyPrefs: Boolean = false
 
         fun resetFlags() {
             failCommits = false
             failDiagnosticPut = false
             failOperationalRead = false
+            failRobotWatchEdit = false
+            failGetSafetyPrefs = false
         }
     }
 }
@@ -207,6 +226,43 @@ class WhatsAppNotificationServiceFailureTest {
             service.onNotificationPosted(sbn(13, "oi", System.currentTimeMillis()))
 
             assertFalse("falha ao ler operationalEnabled deve limpar listenerConnected", settings.listenerConnected)
+        } finally {
+            FailingSafetyPrefsApp.resetFlags()
+            controller.destroy()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `robot_watch failure while clearing listener in handlePosted catch does not crash main thread`() {
+        val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        try {
+            val service = controller.get()
+            service.profileSerialProvider = { 7L }
+            service.closeOperationalDispatcherForTest()
+            FailingSafetyPrefsApp.failCommits = true
+            FailingSafetyPrefsApp.failRobotWatchEdit = true
+
+            service.onNotificationPosted(sbn(14, "oi", System.currentTimeMillis()))
+
+            assertFalse("mesmo com falha em robot_watch, connected em memória deve virar false", settings.listenerConnected)
+            assertFalse(WhatsAppNotificationService.isLiveListenerConnected())
+        } finally {
+            FailingSafetyPrefsApp.resetFlags()
+            controller.destroy()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `lazy settings initialization failure in handlePosted does not crash main thread`() {
+        val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        try {
+            val service = controller.get()
+            service.profileSerialProvider = { 7L }
+            FailingSafetyPrefsApp.failGetSafetyPrefs = true
+
+            service.onNotificationPosted(sbn(15, "oi", System.currentTimeMillis()))
+
+            assertFalse(WhatsAppNotificationService.isLiveListenerConnected())
         } finally {
             FailingSafetyPrefsApp.resetFlags()
             controller.destroy()

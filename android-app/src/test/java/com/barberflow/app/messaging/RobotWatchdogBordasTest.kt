@@ -377,6 +377,13 @@ class RobotWatchdogBordasTest {
         assertFalse("pausa manual antes da manutenção não deve virar parada de segurança", settings.stoppedForSafety())
         assertNull("pausa manual antes da manutenção não deve gerar sinal de falha", prefs.getString("op_alert_signal", null))
         assertNull("pausa manual antes da manutenção não deve levantar alerta", alert())
+
+        // Confirma também o retorno direto do enum para pausa manual.
+        settings.pauseForMaintenance()
+        assertEquals(
+            MessagingSettings.StaleMaintenanceOutcome.RECONCILED_KEEP_PAUSED,
+            settings.reconcileStaleMaintenancePauseIfIdle(),
+        )
     }
 
     @Test fun `watchdog reconciles stale before_commit maintenance pause after manual pause with two failures without alert`() {
@@ -410,6 +417,15 @@ class RobotWatchdogBordasTest {
         assertTrue(settings.stoppedForSafety())
         val raised = requireNotNull(alert())
         assertEquals(RobotAlerts.TEXT_FALHAS, raised.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+
+        // Confirma também o retorno direto do enum para pausa do limite da hora.
+        settings.paused = false
+        settings.pauseForGlobalHourlyLimit()
+        settings.pauseForMaintenance()
+        assertEquals(
+            MessagingSettings.StaleMaintenanceOutcome.RECONCILED_TO_SAFETY_STOP,
+            settings.reconcileStaleMaintenancePauseIfIdle(),
+        )
     }
 
     @Test fun `watchdog reconciles stale before_commit maintenance pause after prior safety stop preserving safety stop and alert`() {
@@ -427,6 +443,15 @@ class RobotWatchdogBordasTest {
         assertTrue(settings.stoppedForSafety())
         val raised = requireNotNull(alert())
         assertEquals(RobotAlerts.TEXT_FALHAS, raised.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+
+        // Confirma também o retorno direto do enum para parada de segurança anterior.
+        settings.paused = true
+        prefs.edit().putBoolean("op_safety_stopped", true).commit()
+        settings.pauseForMaintenance()
+        assertEquals(
+            MessagingSettings.StaleMaintenanceOutcome.RECONCILED_TO_SAFETY_STOP,
+            settings.reconcileStaleMaintenancePauseIfIdle(),
+        )
     }
 
     @Test fun `watchdog reconciles stale before_commit maintenance pause with missing snapshot according to operational flag`() {

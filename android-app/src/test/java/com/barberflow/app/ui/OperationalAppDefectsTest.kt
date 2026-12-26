@@ -291,6 +291,7 @@ class OperationalAppDefectsTest {
         private val commitStarted: CountDownLatch,
         private val allowCommit: CountDownLatch,
         private val commitDone: CountDownLatch,
+        private val commitResult: Boolean = true,
     ) : SharedPreferences by delegate {
         override fun edit(): SharedPreferences.Editor = BlockingEditor(delegate.edit())
 
@@ -310,6 +311,10 @@ class OperationalAppDefectsTest {
                 if (shouldBlock) {
                     commitStarted.countDown()
                     allowCommit.await(10, TimeUnit.SECONDS)
+                    if (!commitResult) {
+                        commitDone.countDown()
+                        return false
+                    }
                 }
                 return delegate.commit().also {
                     if (shouldBlock) commitDone.countDown()
@@ -427,12 +432,7 @@ class OperationalAppDefectsTest {
             activity.click("Ir para a agenda")
             assertTrue("esperava commit de finishOnboarding iniciar em IO", commitStarted.await(5, TimeUnit.SECONDS))
 
-            val savedState = Bundle()
-            requireNotNull(controller).pause().stop().saveInstanceState(savedState).destroy()
-            controller = null
-
-            val recreated = Robolectric.buildActivity(OperationalAppDefectsActivity::class.java).setup(savedState)
-            controller = recreated
+            val recreated = requireNotNull(controller).also { it.recreate() }
             settle()
             recreated.get().shows("Vamos preparar sua barbearia", "Ir para a agenda")
 
@@ -442,6 +442,62 @@ class OperationalAppDefectsTest {
 
             recreated.get().awaitNotShowing("Vamos preparar sua barbearia")
             assertTrue("Hoje precisa estar selecionado após commit tardio", recreated.get().isTabSelected("Hoje"))
+        } finally {
+            allowCommit.countDown()
+        }
+    }
+
+    @Test
+    fun `rotating while finishOnboarding commit returns false clears pending flag and does not hijack later completion`() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val realPrefs = appContext.getSharedPreferences("onboarding", Context.MODE_PRIVATE)
+        realPrefs.edit().putBoolean("completed", false).commit()
+        val blockOnce = AtomicBoolean(true)
+        val commitStarted = CountDownLatch(1)
+        val allowCommit = CountDownLatch(1)
+        val commitDone = CountDownLatch(1)
+
+        try {
+            val activity = launch { baseActivity ->
+                val wrappedContext = object : ContextWrapper(baseActivity) {
+                    override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences =
+                        if (name == "onboarding") {
+                            BlockingCommitPreferences(
+                                super.getSharedPreferences(name, mode),
+                                blockOnce,
+                                commitStarted,
+                                allowCommit,
+                                commitDone,
+                                commitResult = false,
+                            )
+                        } else {
+                            super.getSharedPreferences(name, mode)
+                        }
+                }
+                CompositionLocalProvider(LocalContext provides wrappedContext) {
+                    OperationalApp(db = db, initialState = null)
+                }
+            }
+            activity.shows("Vamos preparar sua barbearia", "Ir para a agenda")
+            activity.click("Ir para a agenda")
+            assertTrue("esperava commit de finishOnboarding iniciar em IO", commitStarted.await(5, TimeUnit.SECONDS))
+
+            val recreated = requireNotNull(controller).also { it.recreate() }
+            settle()
+            recreated.get().shows("Vamos preparar sua barbearia", "Ir para a agenda")
+
+            allowCommit.countDown()
+            assertTrue("esperava commit falho de finishOnboarding concluir", commitDone.await(5, TimeUnit.SECONDS))
+            assertFalse(realPrefs.getBoolean("completed", false))
+
+            recreated.get().shows("Não foi possível salvar a conclusão. Você pode continuar usando as abas.")
+            recreated.get().shows("Vamos preparar sua barbearia", "Ir para a agenda")
+
+            // Se o 5o passo concluir depois, o onboarding nao pode ser fechado a forca por uma pendencia velha.
+            realPrefs.edit().putBoolean("completed", true).commit()
+            Thread.sleep(100)
+            settle()
+            recreated.get().shows("Vamos preparar sua barbearia", "Ir para a agenda")
         } finally {
             allowCommit.countDown()
         }
