@@ -187,23 +187,7 @@ jobs:
               "com.barberflow.app.ui.ClienteSheetsLetraGrandeTest",
               "com.barberflow.app.ui.ClientesScreenLetraGrandeTest",
           }
-          ALLOWLIST_EXATOS = {
-              # remover apos caca-0573-flaky (Assume de meia-noite em ShellInteractionTest)
-              (
-                  "com.barberflow.app.ui.ShellInteractionTest",
-                  "the next appointment of today shows up on Hoje and a tap on it opens cancel and reschedule",
-              ),
-              # remover apos caca-0573-flaky (Assume de meia-noite em ShellInteractionTest)
-              (
-                  "com.barberflow.app.ui.ShellInteractionTest",
-                  "agenda with single active barber shows free gap and hides empty day message",
-              ),
-              # remover apos caca-0573-flaky (Assume de meia-noite em ShellInteractionTest)
-              (
-                  "com.barberflow.app.ui.ShellInteractionTest",
-                  "agenda under Todos hides free gaps with two active barbers and shows empty day message when no free gap exists",
-              ),
-          }
+          ALLOWLIST_EXATOS = set()
 
           def skipped_permitido(classe, nome, motivo):
               # Gradle pode emitir <skipped/> sem atributo message/texto em Assume.assumeTrue: se houver motivo, confere a palavra-chave.
