@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.data.*
 import com.barberflow.app.messaging.AlertSignal
 import com.barberflow.app.messaging.MessagingSettings
+import com.barberflow.app.messaging.SendResult
 import com.barberflow.app.messaging.setPausedByOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -341,6 +342,175 @@ class BackupRobotStateTest {
             assertTrue(failure is IllegalStateException)
             assertTrue("a dona já tinha pausado: continua pausado", messaging.paused)
             assertFalse(messaging.pausedOnlyForHourlyLimit())
+        } finally { messaging.clearLocalData() }
+    }
+
+    // --- Corrida entre parada de segurança / 3a falha e manutenção antes do commit ---
+
+    @Test fun `pauseForSafety during maintenance of a running robot marks safety stop and prevents undo from resuming`() = runBlocking {
+        val messaging = freshMessaging()
+        try {
+            val undo = messaging.pauseForMaintenance()
+            assertTrue(messaging.pauseForSafety())
+            assertTrue(messaging.stoppedForSafety())
+
+            undo()
+
+            assertTrue("undo não pode religar o robô após parada de segurança", messaging.paused)
+            assertTrue(messaging.stoppedForSafety())
+        } finally { messaging.clearLocalData() }
+    }
+
+    @Test fun `pauseForSafety during maintenance of an hourly pause marks safety stop and prevents undo from restoring silent pause`() = runBlocking {
+        val messaging = freshMessaging()
+        try {
+            messaging.pauseForGlobalHourlyLimit()
+            val undo = messaging.pauseForMaintenance()
+            assertTrue(messaging.pauseForSafety())
+            assertTrue(messaging.stoppedForSafety())
+
+            undo()
+
+            assertTrue(messaging.paused)
+            assertFalse("undo não pode restaurar pausa da hora após parada de segurança", messaging.pausedOnlyForHourlyLimit())
+            assertTrue(messaging.stoppedForSafety())
+        } finally { messaging.clearLocalData() }
+    }
+
+    @Test fun `pauseForSafety during maintenance of a failure pause keeps safety stop and failure pause marked`() = runBlocking {
+        val messaging = freshMessaging()
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        try {
+            repeat(3) { messaging.recordOperationalResult(SendResult.Failed("erro-$it")) }
+            val undo = messaging.pauseForMaintenance()
+
+            assertFalse(messaging.pauseForSafety())
+            assertTrue(messaging.stoppedForSafety())
+            assertTrue(prefs.getBoolean("op_failure_paused", false))
+            assertEquals(3, prefs.getInt("op_failures", 0))
+
+            undo()
+            assertTrue(messaging.paused)
+            assertTrue(messaging.stoppedForSafety())
+        } finally { messaging.clearLocalData() }
+    }
+
+    @Test fun `third failure arriving during maintenance of a running robot signals alert and blocks undo`() = runBlocking {
+        val messaging = freshMessaging()
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        try {
+            repeat(2) { messaging.recordOperationalResult(SendResult.Failed("erro-$it")) }
+            val undo = messaging.pauseForMaintenance()
+
+            messaging.recordOperationalResult(SendResult.Failed("erro-3"))
+
+            assertEquals(AlertSignal.Failures, messaging.takeAlertSignal())
+            assertTrue(messaging.stoppedForSafety())
+            assertTrue(prefs.getBoolean("op_failure_paused", false))
+            assertEquals(3, prefs.getInt("op_failures", 0))
+
+            undo()
+
+            assertTrue("undo não pode religar o robô após a 3ª falha", messaging.paused)
+            assertTrue(messaging.stoppedForSafety())
+        } finally { messaging.clearLocalData() }
+    }
+
+    @Test fun `second failure arriving during maintenance of a running robot survives undo`() = runBlocking {
+        val messaging = freshMessaging()
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        try {
+            messaging.recordOperationalResult(SendResult.Failed("erro-1"))
+            val undo = messaging.pauseForMaintenance()
+
+            messaging.recordOperationalResult(SendResult.Failed("erro-2"))
+            undo()
+
+            assertFalse(messaging.paused)
+            assertEquals(2, prefs.getInt("op_failures", 0))
+            assertFalse(prefs.getBoolean("op_failure_paused", false))
+        } finally { messaging.clearLocalData() }
+    }
+
+    @Test fun `failure arriving during maintenance of an owner-paused robot does not count failures or alert`() = runBlocking {
+        val messaging = freshMessaging(paused = true)
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        try {
+            prefs.edit().putInt("op_failures", 2).commit()
+            val undo = messaging.pauseForMaintenance()
+
+            messaging.recordOperationalResult(SendResult.Failed("erro-tardio"))
+
+            assertNull(messaging.takeAlertSignal())
+            assertFalse(messaging.stoppedForSafety())
+            assertFalse(prefs.getBoolean("op_failure_paused", false))
+
+            undo()
+            assertTrue(messaging.paused)
+            assertFalse(messaging.stoppedForSafety())
+        } finally { messaging.clearLocalData() }
+    }
+
+    @Test fun `restore records after_commit phase before clearPreferences and leaves before_commit when failing before commit`() = withDatabase { db ->
+        seed(db)
+        val bytes = backupBytes(db)
+        val messaging = freshMessaging()
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        try {
+            var phaseAtFail: String? = null
+            runCatching {
+                restoreBackupFromUri(
+                    context = context,
+                    db = db,
+                    uri = uri,
+                    openInputStream = { _, _ -> ByteArrayInputStream(bytes) },
+                    restoreValidated = { validated ->
+                        LocalDataTransfer(db, context = context).restoreValidated(
+                            validated,
+                            beforeTransactionCommit = {
+                                phaseAtFail = prefs.getString("op_maintenance_phase", null)
+                                throw IllegalStateException("antes do commit")
+                            },
+                        )
+                    },
+                )
+            }
+            assertEquals("before_commit", phaseAtFail)
+
+            var phaseAtClear: String? = null
+            val completion = restoreBackupFromUri(
+                context = context,
+                db = db,
+                uri = uri,
+                openInputStream = { _, _ -> ByteArrayInputStream(bytes) },
+                clearPreferences = {
+                    phaseAtClear = prefs.getString("op_maintenance_phase", null)
+                    messaging.clearLocalData()
+                },
+            )
+            assertEquals(RestoreCompletion.COMPLETE, completion)
+            assertEquals("after_commit", phaseAtClear)
+        } finally { messaging.clearLocalData() }
+    }
+
+    @Test fun `erase records after_commit phase before clearPreferences`() = withDatabase { db ->
+        seed(db)
+        val messaging = freshMessaging()
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        try {
+            val pause = MaintenancePause(messaging)
+            var phaseAtClear: String? = null
+            val completion = eraseAllLocalData(
+                pauseBeforeWrite = pause::pause,
+                undoPauseOnFailure = pause::undo,
+                erase = { LocalDataTransfer(db).erase(context) },
+                clearPreferences = {
+                    phaseAtClear = prefs.getString("op_maintenance_phase", null)
+                    messaging.clearLocalData()
+                },
+            )
+            assertEquals(RestoreCompletion.COMPLETE, completion)
+            assertEquals("after_commit", phaseAtClear)
         } finally { messaging.clearLocalData() }
     }
 }
