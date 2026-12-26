@@ -362,4 +362,105 @@ class RobotWatchdogBordasTest {
         assertFalse(settings.operationalEnabled)
         assertEquals(0, started)
     }
+
+    @Test fun `watchdog reconciles stale before_commit maintenance pause after manual pause without safety stop or alert`() {
+        val settings = MessagingSettings(context)
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        settings.setListenerConnected(true)
+        settings.paused = true
+        settings.pauseForMaintenance()
+
+        RobotWatchdog.run(context)
+
+        assertFalse(prefs.getBoolean("op_maintenance_pause", false))
+        assertTrue(settings.paused)
+        assertFalse("pausa manual antes da manutenção não deve virar parada de segurança", settings.stoppedForSafety())
+        assertNull("pausa manual antes da manutenção não deve gerar sinal de falha", prefs.getString("op_alert_signal", null))
+        assertNull("pausa manual antes da manutenção não deve levantar alerta", alert())
+    }
+
+    @Test fun `watchdog reconciles stale before_commit maintenance pause after manual pause with two failures without alert`() {
+        val settings = MessagingSettings(context)
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        settings.setListenerConnected(true)
+        settings.paused = true
+        prefs.edit().putInt("op_failures", 2).commit()
+        settings.pauseForMaintenance()
+
+        RobotWatchdog.run(context)
+
+        assertFalse(prefs.getBoolean("op_maintenance_pause", false))
+        assertTrue(settings.paused)
+        assertFalse(settings.stoppedForSafety())
+        assertNull(prefs.getString("op_alert_signal", null))
+        assertNull(alert())
+    }
+
+    @Test fun `watchdog reconciles stale before_commit maintenance pause after hourly limit pause to safety stop and raises alert`() {
+        val settings = MessagingSettings(context)
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        settings.setListenerConnected(true)
+        settings.pauseForGlobalHourlyLimit()
+        settings.pauseForMaintenance()
+
+        RobotWatchdog.run(context)
+
+        assertFalse(prefs.getBoolean("op_maintenance_pause", false))
+        assertTrue(settings.paused)
+        assertTrue(settings.stoppedForSafety())
+        val raised = requireNotNull(alert())
+        assertEquals(RobotAlerts.TEXT_FALHAS, raised.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+    }
+
+    @Test fun `watchdog reconciles stale before_commit maintenance pause after prior safety stop preserving safety stop and alert`() {
+        val settings = MessagingSettings(context)
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        settings.setListenerConnected(true)
+        settings.paused = true
+        prefs.edit().putBoolean("op_safety_stopped", true).commit()
+        settings.pauseForMaintenance()
+
+        RobotWatchdog.run(context)
+
+        assertFalse(prefs.getBoolean("op_maintenance_pause", false))
+        assertTrue(settings.paused)
+        assertTrue(settings.stoppedForSafety())
+        val raised = requireNotNull(alert())
+        assertEquals(RobotAlerts.TEXT_FALHAS, raised.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+    }
+
+    @Test fun `watchdog reconciles stale before_commit maintenance pause with missing snapshot according to operational flag`() {
+        val settings = MessagingSettings(context)
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        settings.setListenerConnected(true)
+        prefs.edit()
+            .putBoolean("paused", true)
+            .putBoolean("op_maintenance_pause", true)
+            .remove("op_maintenance_snapshot")
+            .putString("op_maintenance_phase", "before_commit")
+            .commit()
+
+        RobotWatchdog.run(context)
+
+        assertFalse(prefs.getBoolean("op_maintenance_pause", false))
+        assertTrue(settings.stoppedForSafety())
+        assertEquals(RobotAlerts.TEXT_FALHAS, requireNotNull(alert()).extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+
+        notifications.cancelAll()
+        context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE).edit().clear().commit()
+        settings.operationalEnabled = false
+        prefs.edit()
+            .putBoolean("paused", true)
+            .putBoolean("op_maintenance_pause", true)
+            .remove("op_maintenance_snapshot")
+            .putString("op_maintenance_phase", "before_commit")
+            .commit()
+
+        RobotWatchdog.run(context)
+
+        assertFalse(prefs.getBoolean("op_maintenance_pause", false))
+        assertFalse(settings.stoppedForSafety())
+        assertNull(prefs.getString("op_alert_signal", null))
+        assertNull(alert())
+    }
 }
