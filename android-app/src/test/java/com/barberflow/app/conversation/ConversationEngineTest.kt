@@ -2,6 +2,7 @@ package com.barberflow.app.conversation
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.time.LocalDate
 
 class ConversationEngineTest {
     private val engine = ConversationEngine()
@@ -109,5 +110,24 @@ class ConversationEngineTest {
         assertEquals(Step.DATE, engine.handle(Session(Step.DATE), "31/04").session.step)
         assertEquals(Step.DATE, engine.handle(Session(Step.DATE), "20/09/26").session.step)
         assertEquals(Step.DATE, engine.handle(Session(Step.DATE), "1/9/2026").session.step)
+    }
+    @Test fun `parseStrictDate advances DD_MM without year to next year when earlier than store today`() {
+        for (day in 28..31) {
+            val today = LocalDate.of(2026, 12, day)
+            assertEquals(LocalDate.of(2027, 1, 2), parseStrictDate("02/01", today.year, today))
+            assertEquals(LocalDate.of(2026, 12, 31), parseStrictDate("31/12", today.year, today))
+            assertEquals(LocalDate.of(2026, 12, day), parseStrictDate("%02d/12".format(day), today.year, today))
+            assertEquals(LocalDate.of(2026, 1, 2), parseStrictDate("02/01/2026", today.year, today))
+            assertNull(parseStrictDate("29/02", today.year, today))
+            assertNull(parseStrictDate("31/04", today.year, today))
+        }
+        assertEquals(LocalDate.of(2028, 2, 29), parseStrictDate("29/02", 2028, LocalDate.of(2028, 2, 1)))
+        assertNull(parseStrictDate("29/02", 2028, LocalDate.of(2028, 3, 1)))
+        assertEquals(LocalDate.of(2028, 2, 29), parseStrictDate("29/02", 2028, today = null))
+
+        val yearEndEngine = ConversationEngine(referenceYear = 2026, referenceDate = LocalDate.of(2026, 12, 30))
+        assertEquals(Step.TIME, yearEndEngine.handle(Session(Step.DATE), "02/01").session.step)
+        val postLeapEngine = ConversationEngine(referenceYear = 2028, referenceDate = LocalDate.of(2028, 3, 1))
+        assertEquals(Step.DATE, postLeapEngine.handle(Session(Step.DATE), "29/02").session.step)
     }
 }

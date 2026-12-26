@@ -1317,4 +1317,65 @@ class ConversationRobotDefectsTest {
         assertFalse(profReply, profReply.contains("Boa escolha", ignoreCase = true))
         assertTrue(profReply, profReply.contains("2️⃣ Pedro"))
     }
+
+    @Test
+    fun `t7b - asterisks and line breaks in dynamic client service and professional values never break template bold`() = runBlocking {
+        assertEquals("João Silva", sanitizeTemplateValue("*João*\nSilva"))
+        assertEquals("Pedro Top Pro", sanitizeTemplateValue("Pedro *Top*\r\nPro"))
+        assertEquals("", sanitizeTemplateValue(" \n*\r* "))
+
+        // Saudação após cadastro com nome vindo do banco contendo asteriscos e quebra de linha.
+        db.dao().saveClient(ClientEntity("c-star", "*João*\nSilva", "", source = null, nameConfirmed = true))
+        val nameRegistered = ConversationReplyFormatter(db).format(
+            Transition(Session(step = Step.SERVICE), "", messageKey = "name_registered"),
+            "c-star",
+            ConversationPreferencesEntity(),
+        )
+        assertEquals("Prazer, *João Silva*! ✂️", nameRegistered)
+        val parsedName = parseWhatsAppMarkdown(nameRegistered)
+        assertFalse(parsedName.text.contains('*'))
+        assertFalse(parsedName.text.contains('\n'))
+
+        // Serviço e profissional com asteriscos e quebras de linha em reviewFor, confirm, rescheduled e cancelled.
+        db.dao().saveService(ServiceEntity("cut", "Corte *Especial*\nVIP", 30, 3500))
+        db.dao().saveProfessional(ProfessionalEntity("barber", "Pedro *Top*\r\nPro"))
+
+        listOf("oi", "1", "1", "1", "1").forEach { send(it, chat = "chat-t7b") }
+        val review = requireNotNull(send("1", chat = "chat-t7b").reply)
+        assertTrue("reviewFor deve sanitizar serviço:\n$review", review.contains("*Serviço:* Corte Especial VIP\n"))
+        assertTrue("reviewFor deve sanitizar profissional:\n$review", review.contains("*Profissional:* Pedro Top Pro\n"))
+        assertFalse(parseWhatsAppMarkdown(review).text.contains('*'))
+
+        val confirmed = requireNotNull(send("1", chat = "chat-t7b").reply)
+        assertTrue("confirm deve sanitizar serviço:\n$confirmed", confirmed.contains("*Serviço:* Corte Especial VIP\n"))
+        assertTrue("confirm deve sanitizar profissional:\n$confirmed", confirmed.contains("*Profissional:* Pedro Top Pro\n"))
+        assertFalse(parseWhatsAppMarkdown(confirmed).text.contains('*'))
+
+        listOf("0", "2", "1", "1", "1").forEach { send(it, chat = "chat-t7b") }
+        val reschedReview = requireNotNull(send("1", chat = "chat-t7b").reply)
+        assertTrue(reschedReview.contains("*Serviço:* Corte Especial VIP\n"))
+        assertTrue(reschedReview.contains("*Profissional:* Pedro Top Pro\n"))
+        assertFalse(parseWhatsAppMarkdown(reschedReview).text.contains('*'))
+
+        val rescheduled = requireNotNull(send("1", chat = "chat-t7b").reply)
+        assertTrue(rescheduled.contains("*Serviço:* Corte Especial VIP\n"))
+        assertTrue(rescheduled.contains("*Profissional:* Pedro Top Pro\n"))
+        assertFalse(parseWhatsAppMarkdown(rescheduled).text.contains('*'))
+
+        listOf("0", "2", "1", "2").forEach { send(it, chat = "chat-t7b") }
+        val cancelled = requireNotNull(send("1", chat = "chat-t7b").reply)
+        assertTrue(cancelled.contains("*Corte Especial VIP* com *Pedro Top Pro*, 16/09/2026 às 10:00."))
+        assertFalse(parseWhatsAppMarkdown(cancelled).text.contains('*'))
+
+        // Fallback seguro quando o nome só contém asteriscos e quebras de linha.
+        db.dao().saveService(ServiceEntity("cut", "***", 30, 3500))
+        db.dao().saveProfessional(ProfessionalEntity("barber", "\n*\r"))
+        listOf("oi", "1", "1", "1", "1").forEach { send(it, chat = "chat-t7b-empty") }
+        val fallbackReview = requireNotNull(send("1", chat = "chat-t7b-empty").reply)
+        assertTrue(fallbackReview.contains("*Serviço:* Serviço\n"))
+        assertTrue(fallbackReview.contains("*Profissional:* Profissional\n"))
+        val fallbackConfirmed = requireNotNull(send("1", chat = "chat-t7b-empty").reply)
+        assertTrue(fallbackConfirmed.contains("*Serviço:* Serviço\n"))
+        assertTrue(fallbackConfirmed.contains("*Profissional:* Profissional\n"))
+    }
 }

@@ -279,6 +279,16 @@ class ViradaDoAnoTest {
         assertTrue(db.dao().upcoming(CLIENTE_ID, relogioMs).isEmpty())
     }
 
+    @Test
+    fun `virada usa data da loja em America Sao Paulo mesmo quando UTC ja virou o ano`() {
+        val quaseMeiaNoiteSp = instante(2026, 12, 31, 23, 0) // 2027-01-01T02:00:00Z em UTC.
+        val hojeLoja = Instant.ofEpochMilli(quaseMeiaNoiteSp).atZone(zona).toLocalDate()
+        assertEquals(LocalDate.of(2026, 12, 31), hojeLoja)
+        assertEquals(LocalDate.of(2026, 12, 31), parseStrictDate("31/12", hojeLoja.year, hojeLoja))
+        assertEquals(LocalDate.of(2027, 1, 2), parseStrictDate("02/01", hojeLoja.year, hojeLoja))
+        assertEquals(LocalDate.of(2026, 1, 2), parseStrictDate("02/01/2026", hojeLoja.year, hojeLoja))
+    }
+
     companion object {
         private const val CHAT_ID = "chat-virada"
         private const val CLIENTE_ID = "cli-lucas"

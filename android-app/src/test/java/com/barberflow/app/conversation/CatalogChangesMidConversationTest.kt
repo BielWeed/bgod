@@ -867,4 +867,80 @@ class CatalogChangesMidConversationTest {
         assertEquals(Step.PROFESSIONAL, pickedAfterStale.session.step)
         assertEquals("cut", pickedAfterStale.session.service)
     }
+
+    @Test
+    fun `paginationStillValid rebuilds services professionals and appointments when adding an item changes hasMore`() = runBlocking {
+        // Caso A: SERVICES passa de 10 itens (hasMore = false) para 11 itens (hasMore = true).
+        for (i in 2..10) {
+            db.dao().saveService(ServiceEntity("svc-$i", "S%02d".format(i), 30, 3500L, active = true))
+        }
+        send("oi", chat = "pag-svc")
+        val initialSvc = send("1", chat = "pag-svc")
+        val initialSvcMenu = requireNotNull(MenuSnapshot.read(db.menus().get("pag-svc")))
+        assertEquals(10, initialSvcMenu.items.size)
+        assertFalse(initialSvcMenu.hasMore)
+        assertFalse(initialSvc.reply!!.contains("Ver mais"))
+
+        db.dao().saveService(ServiceEntity("svc-11", "Zzz", 30, 3500L, active = true))
+        val retrySvc = send("xyz", chat = "pag-svc")
+        assertEquals(Step.SERVICE, retrySvc.session.step)
+        assertTrue(retrySvc.unrecognizedInput)
+        val rebuiltSvcMenu = requireNotNull(MenuSnapshot.read(db.menus().get("pag-svc")))
+        assertEquals(9, rebuiltSvcMenu.items.size)
+        assertTrue(rebuiltSvcMenu.hasMore)
+        assertTrue(retrySvc.reply!!.contains("🔟 Ver mais"))
+
+        // Caso B: PROFESSIONALS (withBack = true) passa de 9 opções (8 profissionais + Qualquer, hasMore = false) para 10 (hasMore = true).
+        for (i in 2..8) {
+            db.dao().saveProfessional(ProfessionalEntity("pro-$i", "P%02d".format(i), active = true))
+            db.dao().saveWorkingHours(WorkingHoursEntity("wed-p$i", "pro-$i", 3, 9 * 60, 18 * 60))
+        }
+        send("oi", chat = "pag-prof")
+        send("1", chat = "pag-prof")
+        val initialProf = send("1", chat = "pag-prof")
+        val initialProfMenu = requireNotNull(MenuSnapshot.read(db.menus().get("pag-prof")))
+        assertEquals(9, initialProfMenu.items.size)
+        assertFalse(initialProfMenu.hasMore)
+        assertFalse(initialProf.reply!!.contains("Ver mais"))
+
+        db.dao().saveProfessional(ProfessionalEntity("pro-9", "Zzz", active = true))
+        db.dao().saveWorkingHours(WorkingHoursEntity("wed-p9", "pro-9", 3, 9 * 60, 18 * 60))
+        val retryProf = send("xyz", chat = "pag-prof")
+        assertEquals(Step.PROFESSIONAL, retryProf.session.step)
+        assertTrue(retryProf.unrecognizedInput)
+        val rebuiltProfMenu = requireNotNull(MenuSnapshot.read(db.menus().get("pag-prof")))
+        assertEquals(8, rebuiltProfMenu.items.size)
+        assertTrue(rebuiltProfMenu.hasMore)
+        assertTrue(retryProf.reply!!.contains("9️⃣ Ver mais"))
+        assertTrue(retryProf.reply!!.contains("🔟 Voltar"))
+
+        // Caso C: APPOINTMENTS passa de 10 agendamentos (hasMore = false) para 11 agendamentos (hasMore = true).
+        for (i in 0 until 10) {
+            val start = now + (60 + i * 30) * minute
+            assertTrue(
+                BookingStore(db).reserve(
+                    AppointmentEntity("pag-bk-$i", "client", "barber", "cut", start, start + 30 * minute, "CONFIRMED"),
+                ),
+            )
+        }
+        val initialAppts = send("agendamentos", chat = "pag-appts")
+        val initialApptsMenu = requireNotNull(MenuSnapshot.read(db.menus().get("pag-appts")))
+        assertEquals(10, initialApptsMenu.items.size)
+        assertFalse(initialApptsMenu.hasMore)
+        assertFalse(initialAppts.reply!!.contains("Ver mais"))
+
+        val eleventhStart = now + (60 + 10 * 30) * minute
+        assertTrue(
+            BookingStore(db).reserve(
+                AppointmentEntity("pag-bk-10", "client", "barber", "cut", eleventhStart, eleventhStart + 30 * minute, "CONFIRMED"),
+            ),
+        )
+        val retryAppts = send("xyz", chat = "pag-appts")
+        assertEquals(Step.SERVICE, retryAppts.session.step)
+        assertTrue(retryAppts.unrecognizedInput)
+        val rebuiltApptsMenu = requireNotNull(MenuSnapshot.read(db.menus().get("pag-appts")))
+        assertEquals(9, rebuiltApptsMenu.items.size)
+        assertTrue(rebuiltApptsMenu.hasMore)
+        assertTrue(retryAppts.reply!!.contains("🔟 Ver mais"))
+    }
 }

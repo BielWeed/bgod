@@ -9,9 +9,11 @@ import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
 import com.barberflow.app.data.WorkingHoursEntity
+import com.barberflow.app.data.normalizeBusinessName
 import com.barberflow.app.messaging.FakeMessagingAdapter
 import com.barberflow.app.messaging.MAX_OUTBOUND_BODY_LENGTH
 import com.barberflow.app.messaging.SendResult
+import com.barberflow.app.messaging.truncateWithEllipsis
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -409,5 +411,50 @@ class ServicePriceMessagingTest {
         } finally {
             db.close()
         }
+    }
+
+    @Test
+    fun `truncateWithEllipsis and normalizeBusinessName preserve grapheme clusters and handle cut zero safely`() {
+        val flag = "\uD83C\uDDE7\uD83C\uDDF7" // 🇧🇷 (4 chars UTF-16)
+        val zwj = "\uD83D\uDC68\u200D\uD83D\uDD27" // 👨‍🔧 (5 chars UTF-16)
+        val skin = "\uD83D\uDC4D\uD83C\uDFFD" // 👍🏽 (4 chars UTF-16)
+        val vs16 = "\u2702\uFE0F" // ✂️ (2 chars UTF-16)
+
+        // Bandeira, ZWJ, tom de pele e variação seletora não são partidos ao meio em truncateWithEllipsis.
+        assertEquals("A".repeat(5) + "…", truncateWithEllipsis("A".repeat(5) + flag + "XX", 9))
+        assertEquals("A".repeat(5) + flag + "…", truncateWithEllipsis("A".repeat(5) + flag + "XX", 10))
+        assertEquals("A".repeat(5) + "…", truncateWithEllipsis("A".repeat(5) + zwj + "XX", 10))
+        assertEquals("A".repeat(5) + zwj + "…", truncateWithEllipsis("A".repeat(5) + zwj + "XX", 11))
+        assertEquals("A".repeat(5) + "…", truncateWithEllipsis("A".repeat(5) + skin + "XX", 9))
+        assertEquals("A".repeat(5) + skin + "…", truncateWithEllipsis("A".repeat(5) + skin + "XX", 10))
+        assertEquals("A".repeat(5) + "…", truncateWithEllipsis("A".repeat(5) + vs16 + "XX", 7))
+        assertEquals("A".repeat(5) + vs16 + "…", truncateWithEllipsis("A".repeat(5) + vs16 + "XX", 8))
+
+        // Fallback seguro quando o primeiro grafema não cabe antes da reticência.
+        assertEquals("…", truncateWithEllipsis(flag + "a", 3))
+        assertEquals("…", truncateWithEllipsis(zwj + "a", 5))
+        assertEquals("…", truncateWithEllipsis("a\u0301b", 2))
+
+        // normalizeBusinessName preserva os mesmos grafemas no limite de 59 unidades UTF-16.
+        assertEquals("A".repeat(56), normalizeBusinessName("A".repeat(56) + flag))
+        assertEquals("A".repeat(56), normalizeBusinessName("A".repeat(56) + zwj))
+        assertEquals("A".repeat(56), normalizeBusinessName("A".repeat(56) + skin))
+        assertEquals("A".repeat(58), normalizeBusinessName("A".repeat(58) + vs16))
+        assertEquals("A".repeat(57) + vs16, normalizeBusinessName("A".repeat(57) + vs16))
+        assertEquals("", normalizeBusinessName("a" + "\u0301".repeat(60)))
+    }
+
+    @Test
+    fun `displayLabel backs up to word boundary within 60 percent while truncateWithEllipsis defaults to grapheme cut`() {
+        val phrase = "Corte degradê navalhado completo"
+        // maxLength = 22 (target = 21); espaço em 13 ("Corte degradê") >= 60% de 21 (13).
+        assertEquals("Corte degradê…", MenuChoice("c1", phrase, "r1").displayLabel(22))
+        // Default de truncateWithEllipsis não recua para o espaço.
+        assertEquals("Corte degradê navalha…", truncateWithEllipsis(phrase, 22))
+        // Quando o espaço está abaixo de 60% do limite, mantém o corte no limite.
+        val longWord = "Corte supermegahiperlongodabarbearia"
+        assertEquals("Corte supermegahipe…", MenuChoice("c2", longWord, "r1").displayLabel(20))
+        // Com detail, recua até o espaço antes de anexar o preço/duração.
+        assertEquals("Corte degradê… — R$ 35", MenuChoice("c3", phrase, "r1", "— R$ 35").displayLabel(30))
     }
 }

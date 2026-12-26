@@ -540,4 +540,142 @@ class AutoNameAndBookingLimitTest {
         }
         assertEquals("D'ávila", parseClientName("D\u2019Ávila"))
     }
+
+    @Test fun `parseClientName and extractFirstName handle invisible chars greeting plus intro abbreviations and new common phrases`() {
+        // Invisíveis do WhatsApp.
+        assertEquals("João", parseClientName("\u200EJoão"))
+        assertEquals("João", parseClientName("João\u200F"))
+        assertEquals("João", parseClientName("Jo\u200Bão"))
+        assertEquals("João", parseClientName("\u200EMeu nome é João"))
+        assertEquals("Lucas", parseClientName("😎\u200E Lucas"))
+        assertNull(parseClientName("\u200B\u2060"))
+        assertNull(parseClientName("Lu\uD83D\uDC68\u200D\uD83D\uDD27cas"))
+
+        assertEquals("João", extractFirstName("\u200EJoão Silva"))
+        assertEquals("Maria", extractFirstName("\u200BMaria"))
+        assertEquals("João", extractFirstName("João\u200E"))
+        assertNull(extractFirstName("\u200B\u2060\uFEFF"))
+        assertNull(extractFirstName("wa:\u200B123"))
+        assertNull(extractFirstName("9999\u200B"))
+
+        // Saudação inicial seguida de frase introdutória.
+        assertEquals("João", parseClientName("Oi, meu nome é João"))
+        assertEquals("Maria", parseClientName("Olá, sou a Maria"))
+        assertEquals("Pedro", parseClientName("Bom dia, me chamo Pedro"))
+        assertEquals("Lucas Silva", parseClientName("Boa tarde! Meu nome é Lucas Silva"))
+        assertEquals("Rafael", parseClientName("Boa noite, eu sou o Rafael"))
+        assertEquals("Bruno", parseClientName("Opa, aqui é o Bruno"))
+        assertEquals("Carlos", parseClientName("Eai, eu me chamo Carlos"))
+        assertEquals("Zé", parseClientName("E aí, pode me chamar de Zé"))
+        assertEquals("Pedro", parseClientName("Eae, meu nome é Pedro"))
+        assertEquals("Carlos", parseClientName("Salve, sou Carlos"))
+        assertEquals("Carlos", parseClientName("Oi! Sou Carlos"))
+        assertEquals("Dr. Carlos", parseClientName("Oi, meu nome é Dr. Carlos"))
+
+        listOf(
+            "Oi",
+            "Bom dia",
+            "Opa tudo bem",
+            "Oi, meu nome é",
+            "Oi, sou o",
+            "Oi, meu nome é quero cortar",
+            "Bom dia, sou cliente",
+        ).forEach { rejected ->
+            assertNull("Saudação sem nome válido deve ser recusada: '$rejected'", parseClientName(rejected))
+        }
+
+        // Abreviações e iniciais com ponto final no meio.
+        assertEquals("Dr. Carlos", parseClientName("Dr. Carlos"))
+        assertEquals("Dra. Ana", parseClientName("Dra. Ana"))
+        assertEquals("Sr. João", parseClientName("Sr. João"))
+        assertEquals("Sra. Maria", parseClientName("Sra. Maria"))
+        assertEquals("Prof. Carlos", parseClientName("Prof. Carlos"))
+        assertEquals("Carlos A. Silva", parseClientName("Carlos A. Silva"))
+        assertEquals("J. Pedro", parseClientName("J. Pedro"))
+        assertEquals("D. Maria", parseClientName("D. Maria"))
+        assertEquals("Lucas R. S. Oliveira", parseClientName("Lucas R. S. Oliveira"))
+
+        listOf(
+            "Carlos. Silva",
+            "Carlos.. Silva",
+            "A.. Silva",
+            "foo.bar",
+            "1. Carlos",
+            "Menu. Carlos",
+            "Carlos -A. Silva",
+            "A.",
+        ).forEach { rejected ->
+            assertNull("Pontuação arbitrária não deve ser aceita: '$rejected'", parseClientName(rejected))
+        }
+
+        // Novas frases e palavras comuns (IBGE = 0; tranquilo NÃO entra).
+        listOf(
+            "Só quero marcar",
+            "Só queria saber",
+            "Só gostaria",
+            "Só preciso cortar",
+            "Só precisava ver",
+            "Só vou olhar",
+            "Só vim cortar",
+            "Só olhando",
+            "Só vendo",
+            "Só perguntando",
+            "qualquer",
+            "qualquer hora",
+            "qualquer dia",
+            "qualquer horário",
+            "qualquer barbeiro",
+            "qualquer um",
+            "quais",
+            "quais horários",
+            "quais dias",
+            "quais barbeiros",
+            "eae",
+            "Eae!",
+            "flw",
+            "obg",
+            "obgd",
+            "tchau",
+            "desculpa",
+            "desculpa a demora",
+            "desculpe",
+            "perdão",
+            "combinado",
+            "fechado",
+            "fechado então",
+            "fechou",
+            "td certo",
+            "por favor",
+            "tanto faz",
+            "outro dia",
+            "semana que vem",
+            "boa semana",
+            "bom trabalho",
+        ).forEach { rejected ->
+            assertNull("Frase comum não deve ser aceita como nome: '$rejected'", parseClientName(rejected))
+        }
+
+        listOf("Só Pedro", "Só Zé", "Sô Zé", "Tranquilo", "Boa", "Quênia", "Quésia").forEach { accepted ->
+            assertEquals("Nome real deve continuar aceito: '$accepted'", accepted, parseClientName(accepted))
+        }
+    }
+
+    @Test fun `invisible characters in whatsapp replies advance menu without hitting human handoff`() = runBlocking {
+        assertEquals(Step.ASK_NAME, send("wa-inv", "wa-client", "oi").session.step)
+        val registered = send("wa-inv", "wa-client", "\u200EOi, meu nome é João")
+        assertEquals(Step.SERVICE, registered.session.step)
+        assertFalse(registered.unrecognizedInput)
+        assertEquals("João", db.dao().client("wa-client")?.name)
+        assertTrue(db.dao().client("wa-client")!!.nameConfirmed)
+
+        val services = send("wa-inv", "wa-client", "1\u200E")
+        assertEquals(Step.SERVICE, services.session.step)
+        assertEquals("SERVICES", db.menus().get("wa-inv")?.kind)
+        assertFalse(services.unrecognizedInput)
+
+        val professionals = send("wa-inv", "wa-client", "\u200B1")
+        assertEquals(Step.PROFESSIONAL, professionals.session.step)
+        assertEquals("PROFESSIONALS", db.menus().get("wa-inv")?.kind)
+        assertFalse(professionals.unrecognizedInput)
+    }
 }

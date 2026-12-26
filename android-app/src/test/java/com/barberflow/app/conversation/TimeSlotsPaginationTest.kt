@@ -597,4 +597,19 @@ class TimeSlotsPaginationTest {
             assertNull(it, menuOptionNumber(it))
         }
     }
+
+    @Test fun `menuOptionNumber strips whatsapp invisible characters without accepting malformed text`() {
+        assertEquals(1, menuOptionNumber("1\u200E"))
+        assertEquals(2, menuOptionNumber("\u200B2"))
+        assertEquals(1, menuOptionNumber("\u200F1️⃣"))
+        assertEquals(0, menuOptionNumber("\uFEFF0️⃣"))
+        assertEquals(1, menuOptionNumber("\u200Eopção\u200B 1\uFEFF."))
+        assertEquals(10, menuOptionNumber("\u200E\uD83D\uDD1F\u200F"))
+        assertEquals(1, menuOptionNumber("1 \u200E"))
+        assertEquals(10, menuOptionNumber("1\u200B0"))
+
+        listOf("\u200B\u2060", "\uFEFF", "1\u200B 2", "1\u200E hora", "\u200E00").forEach {
+            assertNull(it, menuOptionNumber(it))
+        }
+    }
 }
