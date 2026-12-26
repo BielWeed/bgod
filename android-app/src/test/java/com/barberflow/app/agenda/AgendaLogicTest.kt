@@ -1388,8 +1388,18 @@ class AgendaLogicTest {
 
         // Caso 1: 09:40..10:00 tem exatamente 20 min a partir de now (09:40:00), mas o primeiro encaixe futuro é 09:41 (19 min < 20 min).
         val bookingAt1000 = appointment("a-1000", start = LocalTime.of(10, 0), durationMinutes = 30)
+        val dayItems1000 = filterAgendaAppointments(
+            appointments = listOf(bookingAt1000),
+            clients = listOf(joao),
+            professionals = listOf(rafael),
+            services = listOf(beard, cut),
+            selectedDate = wednesday,
+            mode = AgendaViewMode.DAY,
+            zone = zone,
+            nowEpochMs = exactNowMs,
+        )
         val shortGapTimeline = buildDayTimeline(
-            dayAppointments = listOf(bookingAt1000),
+            dayAppointments = dayItems1000,
             date = wednesday,
             focusedProfessionalId = rafael.id,
             activeServiceDurationsMs = listOf(twentyMin),
@@ -1408,8 +1418,18 @@ class AgendaLogicTest {
 
         // Caso 2: 09:40..10:15 (35 min) não tem slot na grade de 30 min (10:00..10:30 não cabe); fallback vai para 09:41.
         val bookingAt1015 = appointment("a-1015", start = LocalTime.of(10, 15), durationMinutes = 45)
+        val dayItems1015 = filterAgendaAppointments(
+            appointments = listOf(bookingAt1015),
+            clients = listOf(joao),
+            professionals = listOf(rafael),
+            services = listOf(beard, cut),
+            selectedDate = wednesday,
+            mode = AgendaViewMode.DAY,
+            zone = zone,
+            nowEpochMs = exactNowMs,
+        )
         val validGapSlot = buildDayTimeline(
-            dayAppointments = listOf(bookingAt1015),
+            dayAppointments = dayItems1015,
             date = wednesday,
             focusedProfessionalId = rafael.id,
             activeServiceDurationsMs = listOf(thirtyMin),
