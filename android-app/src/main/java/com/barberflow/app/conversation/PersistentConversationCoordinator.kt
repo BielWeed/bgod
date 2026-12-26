@@ -55,7 +55,7 @@ private val REJECTED_NAME_PREFIXES = listOf(
 )
 
 /** Voto de festa na resposta à pergunta do nome ("Feliz ano novo!"). "Feliz" ou "Natal" sozinhos podem ser sobrenome. */
-private val HOLIDAY_WISH = Regex("""\b(?:feliz (?:ano|natal|pascoa|aniversario|dia)|boas (?:festas|entradas)|(?:bom|prospero) ano)\b""")
+private val HOLIDAY_WISH = Regex("""\b(?:feliz (?:ano|natal|pascoa|aniversario|dia)|boas (?:festas|entradas)|(?:bom|otimo|prospero) ano|boa virada)\b""")
 
 private val INTRO_NAME_PHRASES: List<List<String>> = listOf(
     listOf("pode", "me", "chamar", "de"),

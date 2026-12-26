@@ -282,6 +282,7 @@ class AutoNameAndBookingLimitTest {
         listOf(
             "Feliz ano novo!", "feliz ano novo 🎉", "FELIZ ANO NOVO", "Feliz Natal", "Feliz natal 🎄", "Boas festas!!", "boas entradas",
             "Próspero ano novo", "Bom ano novo", "Feliz Páscoa", "Feliz aniversário", "Feliz dia dos pais", "Carlos feliz ano novo",
+            "Um feliz ano novo", "Ótimo ano novo", "Boa virada!",
         ).forEach { assertNull("voto de festa não é nome: '$it'", parseClientName(it)) }
 
         assertEquals("Feliz", parseClientName("Feliz"))
