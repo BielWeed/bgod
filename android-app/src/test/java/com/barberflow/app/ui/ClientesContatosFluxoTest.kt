@@ -392,4 +392,26 @@ class ClientesContatosFluxoTest : ClientesTelaHarness() {
         mostra(ContatosTextos.NEGOU_TITULO, ContatosTextos.TENTAR_DE_NOVO)
         naoMostra(ContatosTextos.TRAZER_TITULO)
     }
+
+    @Test
+    fun `revoking permission while saving and granting it again preserves chosen contacts in the list`() {
+        abrirListaDeContatos()
+        marcar("Cliente", "Carlos Mendes")
+        mostra("1 cliente")
+
+        agenda.leitura = LeituraContatos.SemPermissao
+        clicar("Salvar escolhas")
+        esperar("voltou para a tela de permissão") { texts().contains(ContatosTextos.TRAZER_TITULO) }
+
+        // Girar na tela de permissão também não pode perder as escolhas guardadas.
+        recriar()
+        mostra(ContatosTextos.TRAZER_TITULO)
+
+        agenda.leitura = LeituraContatos.Lidos(listOf(carlos, diego, contatoThiago), truncado = false)
+        fluxoDaTela().permissaoLiberada()
+        settle()
+        esperar("a lista voltou") { texts().contains("Contatos do celular") && texts().contains("Carlos Mendes") }
+        mostra("1 cliente")
+        naoMostra("Nada escolhido ainda")
+    }
 }

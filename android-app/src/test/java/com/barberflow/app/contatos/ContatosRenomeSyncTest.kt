@@ -11,8 +11,12 @@ import com.barberflow.app.clientesconversas.ClientesAcoes
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
+import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.MessagingBindingEntity
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -901,5 +905,28 @@ class ContatosRenomeSyncTest {
         assertNull(dao.inboundEventAt(outraEventKey(velhoDiego, chatHomonimoDiego)))
         assertEquals(300L, dao.inboundEventAt(marcadoEventKey(novoDiego)))
         assertEquals("na fusão fica a hora mais nova de outra:", 300L, dao.inboundEventAt(outraEventKey(novoDiego, chatHomonimoDiego)))
+    }
+
+    @Test
+    fun `skips rename sync when data maintenance is active`() = runBlocking {
+        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99877-1203", nomeNoWhatsApp = "Carlos Mendes", chave = "k-carlos"))
+        val fonte = FonteFalsa(lidos(contato("k-carlos", "Carlos Mendes Filho", "(34) 99877-1203")))
+        val emManutencao = CompletableDeferred<Unit>()
+        val liberar = CompletableDeferred<Unit>()
+        val manutencao = launch(Dispatchers.IO) {
+            DataMaintenanceLock.withMaintenance {
+                emManutencao.complete(Unit)
+                liberar.await()
+            }
+        }
+        emManutencao.await()
+        try {
+            val resultado = ContatosRenomeSync(db, fonte, { true }).sincronizar()
+            assertEquals(ResultadoRenomeSync.Falhou, resultado)
+            assertEquals("Carlos Mendes", origemDe("c-carlos").nomeNoWhatsApp)
+        } finally {
+            liberar.complete(Unit)
+            manutencao.join()
+        }
     }
 }

@@ -104,6 +104,8 @@ internal fun ContatosResultadoTela(
                 throw cancelado
             } catch (_: RuntimeException) {
                 // No recibo também: a tela que nascer de um giro conta a mesma falha.
+                pergunta = null
+                recibo.perguntaAberta = false
                 recibo.desfazerFalhou = true
             } finally {
                 carregandoPrevisao = false

@@ -1,5 +1,6 @@
 package com.barberflow.app
 
+import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Context
 import android.content.SharedPreferences
@@ -428,15 +429,11 @@ internal fun OperationalApp(
     var onboardingCompleted by remember(onboardingPreferences) {
         mutableStateOf(onboardingPreferences.getBoolean("completed", false))
     }
-    val markOnboardingCompleted: () -> Boolean = {
-        if (onboardingPreferences.getBoolean("completed", false)) {
-            onboardingCompleted = true
-            true
-        } else {
-            onboardingPreferences.edit().putBoolean("completed", true).commit().also { saved ->
-                if (saved) onboardingCompleted = true
-            }
+    val markOnboardingCompleted: () -> Unit = {
+        if (!onboardingPreferences.getBoolean("completed", false)) {
+            onboardingPreferences.edit().putBoolean("completed", true).apply()
         }
+        onboardingCompleted = true
     }
     // Trocar de lugar limpa o aviso da tela anterior (como a troca de aba sempre fez); a orientação inicial fecha dentro do estado.
     val go: (AppNavigationState) -> Unit = { nav = it; clearFeedback() }
@@ -532,9 +529,32 @@ internal fun OperationalApp(
             },
         )
     }
-    val finishOnboarding = {
-        if (markOnboardingCompleted()) go(nav.navigate(Destination.Tab(MainTab.HOJE)))
-        else showFeedback("Não foi possível salvar a conclusão. Você pode continuar usando as abas.", FeedbackKind.ERROR)
+    var finishingOnboarding by remember { mutableStateOf(false) }
+    val finishOnboarding: () -> Unit = {
+        if (onboardingPreferences.getBoolean("completed", false)) {
+            onboardingCompleted = true
+            go(nav.navigate(Destination.Tab(MainTab.HOJE)))
+        } else if (!finishingOnboarding) {
+            val startedFrom = nav
+            finishingOnboarding = true
+            scope.launch {
+                try {
+                    val saved = withContext(Dispatchers.IO) {
+                        onboardingPreferences.edit().putBoolean("completed", true).commit()
+                    }
+                    if (saved) {
+                        onboardingCompleted = true
+                        if (nav == startedFrom) {
+                            go(nav.navigate(Destination.Tab(MainTab.HOJE)))
+                        }
+                    } else {
+                        showFeedback("Não foi possível salvar a conclusão. Você pode continuar usando as abas.", FeedbackKind.ERROR)
+                    }
+                } finally {
+                    finishingOnboarding = false
+                }
+            }
+        }
     }
     val onboardingCatalogLoaded = servicesOrNull != null &&
         professionalsOrNull != null &&
@@ -560,7 +580,7 @@ internal fun OperationalApp(
             messagingPrefs.registerOnSharedPreferenceChangeListener(listener)
             onDispose { messagingPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
         }
-        LaunchedEffect(context, lifecycleOwner, nav, onboardingProgress, onboardingStatusTick) {
+        LaunchedEffect(context, lifecycleOwner, onboardingProgress, onboardingStatusTick) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (!onboardingCompleted) {
                     val status = try {
@@ -609,8 +629,24 @@ internal fun OperationalApp(
     )
     val copia = CopiaActions(
         restoreUri = restoreUriText?.let { android.net.Uri.parse(it) },
-        onExport = { export.launch("barber-flow-dados.json") },
-        onPickBackup = { pickBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+        onExport = {
+            try {
+                export.launch("barber-flow-dados.json")
+            } catch (_: ActivityNotFoundException) {
+                showFeedback(EXPORT_ERROR_MESSAGE, FeedbackKind.ERROR)
+            } catch (_: SecurityException) {
+                showFeedback(EXPORT_ERROR_MESSAGE, FeedbackKind.ERROR)
+            }
+        },
+        onPickBackup = {
+            try {
+                pickBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+            } catch (_: ActivityNotFoundException) {
+                showFeedback(BackupValidationError.READ_FAILED.userMessage, FeedbackKind.ERROR)
+            } catch (_: SecurityException) {
+                showFeedback(BackupValidationError.READ_FAILED.userMessage, FeedbackKind.ERROR)
+            }
+        },
         onRestoreDismiss = { restoreUriText = null },
         onRestoreConfirm = { uri ->
             restoreUriText = null

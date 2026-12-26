@@ -12,6 +12,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -262,6 +264,16 @@ internal fun ContatosFluxoTela(
     criarImportacao: () -> ContatosImportacao,
     bancoCarregado: Boolean = true,
 ) {
+    // Mantém o estado da lista (escolhas, busca, filtro) ao ir para PERMISSAO e voltar na mesma abertura.
+    val listaStateHolder = rememberSaveableStateHolder()
+    var aberturaComEstado by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(fluxo.etapa, fluxo.abertura) {
+        val atual = if (fluxo.etapa == EtapaContatos.FECHADO) "" else fluxo.abertura
+        if (aberturaComEstado.isNotEmpty() && aberturaComEstado != atual) {
+            listaStateHolder.removeState("lista-$aberturaComEstado")
+        }
+        aberturaComEstado = atual
+    }
     if (fluxo.etapa == EtapaContatos.FECHADO) return
     val importacao = remember(db, fluxo) { fluxo.importacaoPara(db, criarImportacao) }
     when (fluxo.etapa) {
@@ -274,7 +286,7 @@ internal fun ContatosFluxoTela(
             )
         }
         EtapaContatos.LISTA -> {
-            key(fluxo.abertura) {
+            listaStateHolder.SaveableStateProvider("lista-${fluxo.abertura}") {
                 ContatosListaDialogo(
                     fonte = fonte,
                     clientes = clientes,

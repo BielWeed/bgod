@@ -324,6 +324,7 @@ internal fun BarbeariaScreen(
     var savingServiceDuration by rememberSaveable { mutableIntStateOf(0) }
     var savingServicePrice by rememberSaveable { mutableLongStateOf(-1L) }
     var savingServiceInFlight by rememberSaveable { mutableStateOf(false) }
+    var savingServiceUnchangedClose by rememberSaveable { mutableStateOf(false) }
     var savingServiceFailureSeq by rememberSaveable { mutableIntStateOf(0) }
     var togglingServiceId by rememberSaveable { mutableStateOf<String?>(null) }
     var togglingServiceFailureSeq by rememberSaveable { mutableIntStateOf(0) }
@@ -404,6 +405,7 @@ internal fun BarbeariaScreen(
                     serviceSheetOpen = false
                     savingServiceId = null
                     savingServiceInFlight = false
+                    savingServiceUnchangedClose = false
                     togglingServiceId = null
                     serviceSheetError = null
                     serviceSheetNotice = null
@@ -451,6 +453,7 @@ internal fun BarbeariaScreen(
         if (data.servicesLoaded && serviceSheetOpen && editingServiceId != null && editingService == null) {
             savingServiceId = null
             savingServiceInFlight = false
+            savingServiceUnchangedClose = false
             togglingServiceId = null
             serviceSheetOpen = false
             editingServiceId = null
@@ -473,6 +476,7 @@ internal fun BarbeariaScreen(
         if (matches) {
             savingServiceId = null
             savingServiceInFlight = false
+            savingServiceUnchangedClose = false
             togglingServiceId = null
             serviceSheetOpen = false
             editingServiceId = null
@@ -502,7 +506,7 @@ internal fun BarbeariaScreen(
             pendingSectionScrollOnDiscard = false
         }
     }
-    LaunchedEffect(data.servicesLoaded, host.busy, savingServiceInFlight, savingServiceFailureSeq, executionFailureSeq) {
+    LaunchedEffect(data.servicesLoaded, host.busy, savingServiceInFlight, savingServiceUnchangedClose, savingServiceFailureSeq, executionFailureSeq) {
         if (!savingServiceInFlight || host.busy) return@LaunchedEffect
         if (editingServiceId != null && !data.servicesLoaded) return@LaunchedEffect
         if (executionFailureSeq < savingServiceFailureSeq) {
@@ -535,6 +539,7 @@ internal fun BarbeariaScreen(
             savingServiceInFlight = false
             if (!committed) {
                 savingServiceId = null
+                savingServiceUnchangedClose = false
                 if (serviceSheetOpen && (editingServiceId == null || editingService != null) &&
                     !clearForSectionRequest && !pendingNotificationNavigationNow
                 ) {
@@ -544,6 +549,24 @@ internal fun BarbeariaScreen(
                     }
                 }
             }
+        } else if (savingServiceUnchangedClose) {
+            savingServiceId = null
+            savingServiceInFlight = false
+            savingServiceUnchangedClose = false
+            togglingServiceId = null
+            serviceSheetOpen = false
+            editingServiceId = null
+            serviceName = ""
+            serviceDuration = DEFAULT_NEW_SERVICE_DURATION
+            servicePrice = DEFAULT_NEW_SERVICE_PRICE
+            serviceNameError = null
+            serviceDurationError = false
+            servicePriceError = null
+            serviceSheetError = null
+            serviceSheetNotice = null
+            confirmDeactivateServiceId = null
+            confirmDiscardServiceSheet = false
+            pendingSectionScrollOnDiscard = false
         }
     }
     LaunchedEffect(data.servicesLoaded, host.busy, togglingServiceId, togglingServiceFailureSeq, executionFailureSeq) {
@@ -606,6 +629,7 @@ internal fun BarbeariaScreen(
         serviceSheetError = null
         serviceSheetNotice = null
         savingServiceInFlight = false
+        savingServiceUnchangedClose = false
         val draftEditingId = editingServiceId
         val draftName = serviceName
         val draftDuration = serviceDuration
@@ -709,6 +733,7 @@ internal fun BarbeariaScreen(
     }
 
     fun requestCloseProfessionalDetail() {
+        if (host.busy) return
         if (hasUnsavedProDetail) {
             confirmDiscardProDetail = true
         } else {
@@ -838,9 +863,11 @@ internal fun BarbeariaScreen(
             SectionHeader(
                 title = "Serviços",
                 actionLabel = "+ Adicionar",
+                enabled = !host.busy,
                 onAction = {
                     editingServiceId = null
                     savingServiceId = null
+                    savingServiceUnchangedClose = false
                     serviceName = ""
                     serviceDuration = DEFAULT_NEW_SERVICE_DURATION
                     servicePrice = DEFAULT_NEW_SERVICE_PRICE
@@ -876,9 +903,11 @@ internal fun BarbeariaScreen(
                             }
                             ServiceRow(
                                 service = item,
+                                enabled = !host.busy,
                                 onClick = {
                                     editingServiceId = item.id
                                     savingServiceId = null
+                                    savingServiceUnchangedClose = false
                                     serviceName = item.name
                                     serviceDuration = item.durationMinutes.toString()
                                     servicePrice = formatPriceInput(item.priceCents)
@@ -903,6 +932,7 @@ internal fun BarbeariaScreen(
             SectionHeader(
                 title = "Equipe",
                 actionLabel = "+ Adicionar",
+                enabled = !host.busy,
                 onAction = {
                     newProName = ""
                     savingNewProId = null
@@ -942,6 +972,7 @@ internal fun BarbeariaScreen(
                             ProfessionalRow(
                                 professional = person,
                                 scheduleSummary = scheduleSummary,
+                                enabled = !host.busy,
                                 onClick = {
                                     selectedProfessionalId = person.id
                                     editProName = person.name
@@ -1037,6 +1068,7 @@ internal fun BarbeariaScreen(
             if (canDismissBarbeariaSheet(busyNow)) {
                 savingServiceId = null
                 savingServiceInFlight = false
+                savingServiceUnchangedClose = false
                 togglingServiceId = null
                 serviceSheetOpen = false
                 serviceSheetError = null
@@ -1114,6 +1146,7 @@ internal fun BarbeariaScreen(
                     onValueChange = {
                         savingServiceId = null
                         savingServiceInFlight = false
+                        savingServiceUnchangedClose = false
                         togglingServiceId = null
                         serviceName = limitCatalogName(it)
                         if (serviceNameError != null) serviceNameError = null
@@ -1144,6 +1177,7 @@ internal fun BarbeariaScreen(
                     onValueChange = {
                         savingServiceId = null
                         savingServiceInFlight = false
+                        savingServiceUnchangedClose = false
                         togglingServiceId = null
                         serviceDuration = it
                         if (serviceDurationError && parseDurationMinutes(it) != null) serviceDurationError = false
@@ -1174,6 +1208,7 @@ internal fun BarbeariaScreen(
                     onValueChange = {
                         savingServiceId = null
                         savingServiceInFlight = false
+                        savingServiceUnchangedClose = false
                         togglingServiceId = null
                         servicePrice = it
                         if (servicePriceError != null) {
@@ -1294,8 +1329,10 @@ internal fun BarbeariaScreen(
                                 savingServiceName = trimmedName
                                 savingServiceDuration = parsedDuration
                                 savingServicePrice = parsedCents
+                                savingServiceUnchangedClose = false
                             } else {
                                 savingServiceId = null
+                                savingServiceUnchangedClose = true
                             }
                             togglingServiceId = null
                             savingServiceFailureSeq = executionState?.failureSeq ?: 0
@@ -1304,6 +1341,7 @@ internal fun BarbeariaScreen(
                                 var priceChangeNotice: String? = null
                                 val result = runInsideOverlay(onError = {
                                     savingServiceInFlight = false
+                                    savingServiceUnchangedClose = false
                                     savingServiceId = null
                                     serviceSheetNotice = null
                                     serviceSheetError = it
@@ -1341,6 +1379,7 @@ internal fun BarbeariaScreen(
                                     }
                                     updateScreenAfterSave {
                                         savingServiceInFlight = false
+                                        savingServiceUnchangedClose = false
                                         togglingServiceId = null
                                         savingServiceId = null
                                         serviceSheetOpen = false
@@ -1643,6 +1682,7 @@ internal fun BarbeariaScreen(
                     pendingSectionScrollOnDiscard = false
                     savingServiceId = null
                     savingServiceInFlight = false
+                    savingServiceUnchangedClose = false
                     togglingServiceId = null
                     confirmDiscardServiceSheet = false
                     serviceSheetOpen = false
@@ -1857,6 +1897,7 @@ private fun SectionHeader(
     actionLabel: String,
     onAction: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     // 16.dp acima + 24.dp do texto + 8.dp abaixo = 48.dp de alvo de toque, deixando exatamente 8.dp até o cartão.
     AoLadoOuEmbaixo(
@@ -1873,6 +1914,7 @@ private fun SectionHeader(
         lateral = {
             TextButton(
                 onClick = onAction,
+                enabled = enabled,
                 modifier = Modifier.heightIn(min = 48.dp),
                 contentPadding = PaddingValues(start = 12.dp, top = 16.dp, end = 0.dp, bottom = 8.dp),
             ) {
@@ -1893,6 +1935,7 @@ private fun SectionHeader(
 private fun ServiceRow(
     service: ServiceEntity,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
     val fontScale = LocalDensity.current.fontScale
     val primaryColor = if (service.active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
@@ -1903,7 +1946,7 @@ private fun ServiceRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -1950,7 +1993,6 @@ private fun ServiceRow(
                     text = priceText,
                     style = priceStyle,
                     color = primaryColor,
-                    maxLines = 2,
                     textAlign = TextAlign.End,
                     modifier = Modifier.widthIn(max = priceMaxWidth),
                 )
@@ -1964,13 +2006,14 @@ private fun ProfessionalRow(
     professional: ProfessionalEntity,
     scheduleSummary: String,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
     val nameColor = if (professional.active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 72.dp)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
