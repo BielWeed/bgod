@@ -316,13 +316,19 @@ internal object RobotWatchdog {
         val batteryFree = RobotDiary.readBatteryFree(app)
         // Bateria liberada: o lembrete sai da bandeja mesmo com o robô pausado ou o ouvinte desconectado.
         if (batteryFree == true) BatteryReminder.cancel(app)
+        // Confere pausa da hora vencida antes de drenar sinais e decidir se PAUSA_HORA segue valendo.
+        val pausedNow = settings.paused
+        val alerts = RobotAlerts(app)
         // Algum aviso que ficou gravado sem ninguém entregar (o processo morreu entre a pausa e o aviso).
-        RobotAlerts(app).drain(settings)
+        alerts.drain(settings)
         // Parado por segurança: o sinal do aviso é consumido uma vez só e a bandeja some no reinício do celular, então um
         // aviso que não saiu (permissão ou canal bloqueados na hora) ou que se perdeu fica sem ninguém para refazê-lo.
         // `raise` não reposta o aviso que já está ativo, então isto só age quando ele de fato falta.
         if (settings.stoppedForSafety()) {
-            RobotAlerts(app).raise(RobotAlertKind.FALHAS) { settings.alertStillApplies(RobotAlertKind.FALHAS) }
+            alerts.raise(RobotAlertKind.FALHAS) { settings.alertStillApplies(RobotAlertKind.FALHAS) }
+        }
+        if (pausedNow && settings.pausedOnlyForHourlyLimit() && !alerts.hasActiveAlert()) {
+            repostHourlyPauseIfDue(settings, alerts, state, onlyWhenMissing = true)
         }
         if (settings.listenerConnected) {
             state.disconnectedStrikes = 0
@@ -365,6 +371,22 @@ internal object RobotWatchdog {
         }
     }
 
+    private fun repostHourlyPauseIfDue(
+        settings: MessagingSettings,
+        alerts: RobotAlerts,
+        state: RobotWatchState,
+        onlyWhenMissing: Boolean,
+    ) {
+        val resumeAt = settings.hourlyLimitResumeAt() ?: return
+        if (resumeAt <= System.currentTimeMillis()) return
+        val needsPost = !alerts.hasActiveAlert() ||
+            (!onlyWhenMissing && state.activeAlertKind == RobotAlertKind.PAUSA_HORA.name && state.activeAlertResumeAt != resumeAt)
+        if (!needsPost) return
+        alerts.raise(RobotAlertKind.PAUSA_HORA, resumeAt) {
+            settings.alertStillApplies(RobotAlertKind.PAUSA_HORA, resumeAt)
+        }
+    }
+
     /**
      * A hora do celular mudou — um dos poucos momentos em que o Android deixa ligar o modo "robô ligado" com o app
      * fechado. Se o robô parou por licença vencida (ou há aviso de ativação na bandeja), roda o vigia inteiro para
@@ -377,8 +399,21 @@ internal object RobotWatchdog {
             val state = RobotWatchState(app)
             if (state.keepAliveStoppedForLicense || RobotAlerts.isActivationKind(state.activeAlertKind)) {
                 run(app, countsAsRound = false)
-            } else if (state.keepAliveStartRefused) {
-                val settings = MessagingSettings(app)
+                return
+            }
+            val settings = MessagingSettings(app)
+            if (state.activeAlertKind == RobotAlertKind.PAUSA_HORA.name || settings.pausedOnlyForHourlyLimit()) {
+                val pausedNow = settings.paused
+                val alerts = RobotAlerts(app)
+                alerts.drain(settings)
+                alerts.clearIfRunning(settings)
+                if (!pausedNow || !settings.pausedOnlyForHourlyLimit()) {
+                    alerts.clearHourlyPauseOnly()
+                } else {
+                    repostHourlyPauseIfDue(settings, alerts, state, onlyWhenMissing = false)
+                }
+            }
+            if (state.keepAliveStartRefused) {
                 if (!settings.operationalEnabled || !shouldStartKeepAlive(settings)) {
                     state.keepAliveStartRefused = false
                     return
@@ -417,7 +452,10 @@ internal object RobotWatchdog {
         }
         if (trayCleared) {
             try {
-                RobotAlerts(app).forgetAfterReboot()
+                if (!StoppedWithoutWarning.hasHandledTrayClear(app, packageReplaced)) {
+                    RobotAlerts(app).forgetAfterReboot()
+                    StoppedWithoutWarning.markTrayCleared(app, packageReplaced)
+                }
             } catch (error: Exception) {
                 Log.w(TAG, "não consegui esquecer o aviso de antes do boot: ${error.javaClass.simpleName}")
             }

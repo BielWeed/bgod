@@ -43,7 +43,7 @@ object NotificationParser {
         val latest = style.messages.lastOrNull() ?: return null
         val sender = latest.sender?.toString()?.trim().orEmpty()
         val body = latest.text?.toString()?.trim().orEmpty()
-        if (sender.isBlank() || body.isBlank() || latest.timestamp <= 0) return null
+        if (!hasVisibleContent(sender) || !hasVisibleContent(body) || latest.timestamp <= 0) return null
         if (sender == style.userDisplayName?.toString()) return null
         val conversation = notification.shortcutId?.takeIf { it.isNotBlank() } ?: key
         // Length prefixes make the encoding unambiguous even if a message includes separators.
@@ -78,7 +78,7 @@ object NotificationParser {
     fun replyAction(notification: Notification): Pair<Notification.Action, RemoteInput>? = notification.actions.orEmpty()
         .asSequence().filter { it.actionIntent != null }
         .flatMap { action -> action.remoteInputs.orEmpty().asSequence().map { action to it } }
-        .firstOrNull { (_, input) -> input.allowFreeFormInput }
+        .firstOrNull { (_, input) -> input.allowFreeFormInput && !input.resultKey.isNullOrBlank() }
 
     fun reply(context: Context, action: Notification.Action, input: RemoteInput, body: String): SendResult = try {
         val safeBody = truncateOutboundBody(body)

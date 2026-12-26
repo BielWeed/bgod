@@ -622,6 +622,14 @@ class MessagingSettings(
     /** Em pausa só pelo limite da hora, que volta sozinha: para efeito de aviso, o robô conta como ligado. */
     internal fun pausedOnlyForHourlyLimit(): Boolean = synchronized(operationalLock) { isPausedForGlobalHourlyLimit() }
 
+    // Hora de volta da pausa pelo limite global da hora, quando marcada explicitamente; null fora dela.
+    internal fun hourlyLimitResumeAt(): Long? = synchronized(operationalLock) {
+        if (!preferences.getBoolean("paused", false) || !preferences.getBoolean(KEY_HOURLY_LIMIT_PAUSED, false)) {
+            return@synchronized null
+        }
+        preferences.getLong(KEY_HOURLY_LIMIT_RESUME_AT, -1L).takeIf { it > 0L }
+    }
+
     /** O robô parou por segurança (3 falhas de envio, erro grave ou fila indisponível) e ninguém o religou? */
     internal fun stoppedForSafety(): Boolean = synchronized(operationalLock) {
         isPausedForFailures() || (preferences.getBoolean("paused", false) && preferences.getBoolean(KEY_SAFETY_STOPPED, false))

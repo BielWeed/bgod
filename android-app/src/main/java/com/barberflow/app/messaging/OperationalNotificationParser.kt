@@ -36,10 +36,22 @@ data class OperationalBatch(
     val events: List<OperationalEvent>,
 )
 
+// Caracteres invisíveis fora de Char.isWhitespace() que podem mascarar mensagens vazias ou marcadores.
+internal fun isInvisibleChar(ch: Char): Boolean =
+    ch in '\u200B'..'\u200F' || ch == '\u2060' || ch in '\uFE00'..'\uFE0F' || ch == '\uFEFF'
+
+internal fun hasVisibleContent(text: String): Boolean =
+    text.any { !it.isWhitespace() && !isInvisibleChar(it) }
+
+internal fun stripInvisibleChars(text: String, keepZwj: Boolean = false): String =
+    text.filterNot { isInvisibleChar(it) && (!keepZwj || it != '\u200D') }
+
 /** Corpos exatos que o WhatsApp usa para mídia ou mensagem apagada (em minúsculas, sem `\uFE0F` nem ponto final). */
 internal val WHATSAPP_NON_TEXT_EXACT_BODIES = setOf(
     "gif",
     "\uD83D\uDC7E gif", // 👾 GIF
+    "figurinha",
+    "sticker",
     "mensagem apagada",
     "esta mensagem foi apagada",
     "você apagou esta mensagem",
@@ -96,7 +108,7 @@ object OperationalNotificationParser {
     )
 
     /** O emoji da reação: nem letra, nem número, nem pontuação de quem digita ("Reagiu com ... a pomada" é o cliente falando). */
-    private const val REACTION_EMOJI = "[^\\p{L}\\p{N}\\s!-/:-@\\[-`\\{-~\u2013\u2014\u2026]+"
+    private const val REACTION_EMOJI = "(?:[0-9#*]\u20E3|[^\\p{L}\\p{N}\\s!-/:-@\\[-`\\{-~\u2013\u2014\u2026]+)"
 
     /** Reação a foto, vídeo ou áudio vem sem aspas: "Reagiu com 👍 a uma foto". */
     private val MEDIA_REACTION_PREFIX = Regex(
@@ -158,7 +170,7 @@ object OperationalNotificationParser {
                     peers += identity
                 }
                 if (peers.size > 1 || (anonymousName != null && peers.isNotEmpty())) return null
-                label = person?.name?.toString()?.take(160)?.takeIf { it.isNotBlank() } ?: "Conversa"
+                label = person?.name?.toString()?.take(160)?.takeIf(::hasVisibleContent) ?: "Conversa"
             }
             val fullBody = message.text?.toString()
             // Mensagem do cliente acima de MAX_BODY é ignorada sozinha, sem derrubar o lote nem as mensagens curtas dele.
@@ -166,7 +178,7 @@ object OperationalNotificationParser {
             // é o dono escrevendo. Ela segue cortada, para o robô reconhecer a fala do dono e se calar.
             if (fullBody != null && fullBody.length > MAX_BODY && !own) continue
             val rawBody = fullBody?.let { if (it.length > MAX_BODY) truncateWithEllipsis(it, MAX_BODY) else it }
-            val body = rawBody?.takeIf { it.isNotBlank() }
+            val body = rawBody?.takeIf(::hasVisibleContent)
                 ?: if (hasMediaData) {
                     (message.dataMimeType ?: rawMime)?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_BODY } ?: "media"
                 } else if (!own) {
@@ -200,19 +212,17 @@ object OperationalNotificationParser {
     /** "🚫 hoje não consigo ir" é recado do cliente. Só é mensagem apagada o 🚫 sozinho ou com uma frase que fala de apagar mensagem. */
     private fun isTypedForbiddenSign(trimmed: String): Boolean {
         if (!trimmed.startsWith(DELETED_PREFIX)) return false
-        val rest = trimmed.removePrefix(DELETED_PREFIX).replace("\uFE0F", "").trim().lowercase(Locale.ROOT)
+        val rest = stripInvisibleChars(trimmed.removePrefix(DELETED_PREFIX)).trim().lowercase(Locale.ROOT)
         return rest.any { it.isLetterOrDigit() } && !(SPEAKS_OF_DELETING.containsMatchIn(rest) && SPEAKS_OF_MESSAGE.containsMatchIn(rest))
     }
 
     private fun isNonTextBody(body: String, own: Boolean): Boolean {
-        val trimmed = body.trim {
-            it.isWhitespace() || it == '\uFE0F' || it == '\u200E' || it == '\u200F' || it == '\uFEFF'
-        }
+        val trimmed = body.trim { it.isWhitespace() || isInvisibleChar(it) }
         if (trimmed.isEmpty()) return false
         // A mensagem da própria barbearia fica como está: o eco do robô é reconhecido a partir dela.
         if (!own && isTypedForbiddenSign(trimmed)) return false
         if (NON_TEXT_PREFIXES.any { trimmed.startsWith(it) }) return true
-        val normalized = trimmed.replace("\uFE0F", "").trimEnd('.').lowercase(Locale.ROOT)
+        val normalized = stripInvisibleChars(trimmed).trimEnd('.').lowercase(Locale.ROOT)
         return normalized in WHATSAPP_NON_TEXT_EXACT_BODIES || REACTION_PREFIX.containsMatchIn(normalized) ||
             MEDIA_REACTION_PREFIX.containsMatchIn(normalized)
     }
@@ -250,7 +260,7 @@ object OperationalNotificationParser {
             val creator = pending.creatorUserHandle ?: continue
             val serial = try { profileSerialForUser(creator) } catch (_: RuntimeException) { continue }
             if (serial != profileSerial) continue
-            val input = action.remoteInputs.orEmpty().firstOrNull { it.allowFreeFormInput && it.resultKey.isNotBlank() } ?: continue
+            val input = action.remoteInputs.orEmpty().firstOrNull { it.allowFreeFormInput && !it.resultKey.isNullOrBlank() } ?: continue
             return action to input
         }
         return null
