@@ -290,11 +290,44 @@ internal fun clearLocalDataAndStopRobotExtras(context: Context, clearLocalData: 
 }
 
 /**
+ * Se o processo morreu durante restaurar/apagar e deixou `op_maintenance_pause` preso fora de qualquer
+ * manutenção viva ([DataMaintenanceLock]), reconcilia sem jamais religar o robô sobre dados alterados.
+ */
+internal fun reconcileStaleMaintenancePause(context: Context) {
+    val app = context.applicationContext ?: context
+    val settings = MessagingSettings(app)
+    if (!settings.hasPendingMaintenancePause()) return
+    if (DataMaintenanceLock.isMaintenanceActive) return
+    if (!DataMaintenanceLock.processingMutex.tryLock()) return
+    val outcome = try {
+        if (DataMaintenanceLock.isMaintenanceActive) return
+        settings.reconcileStaleMaintenancePauseIfIdle().also { result ->
+            if (result == MessagingSettings.StaleMaintenanceOutcome.AFTER_COMMIT_PENDING_CLEAR) {
+                clearLocalDataAndStopRobotExtras(app) { settings.clearLocalData() }
+            }
+        }
+    } catch (error: RuntimeException) {
+        Log.w("KeepAlive", "reconcile_maintenance_failed:${error.javaClass.simpleName}")
+        MessagingSettings.StaleMaintenanceOutcome.NONE
+    } finally {
+        DataMaintenanceLock.processingMutex.unlock()
+    }
+    if (outcome == MessagingSettings.StaleMaintenanceOutcome.RECONCILED_TO_SAFETY_STOP) {
+        try {
+            RobotAlerts(app).drain(settings)
+        } catch (error: RuntimeException) {
+            Log.w("KeepAlive", "reconcile_maintenance_alert_failed:${error.javaClass.simpleName}")
+        }
+    }
+}
+
+/**
  * Abrir o app ou voltar a ele (primeiro plano) é o momento certo para religar o modo "robô ligado" e garantir o alarme
  * do vigia. Lê a licença: chamar fora da thread principal. Nunca lança.
  */
 internal fun reconcileRobotExtras(context: Context) {
     val app = context.applicationContext
+    reconcileStaleMaintenancePause(app)
     try {
         KeepAlive.reconcile(app)
     } catch (error: RuntimeException) {

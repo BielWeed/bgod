@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -53,28 +54,49 @@ internal fun DadosDanificadosTela(
     val ocupado = SaidaDoDano.emCurso
     val aviso = SaidaDoDano.falha?.takeIf { it.first == dano }?.second.orEmpty()
     var confirmar by rememberSaveable { mutableStateOf(false) }
-    // [trabalho] devolve se terminou; a marca só sai se ainda for a que estava na tela quando a dona escolheu.
-    fun sair(trabalho: suspend () -> Boolean, falha: (Throwable?) -> String) {
+    // A marca sai para ambos COMPLETE e PREFERENCES_CLEANUP_PENDING, mas só se ainda for a vista na escolha.
+    fun sair(
+        trabalho: suspend () -> RestoreCompletion,
+        avisoPendente: String,
+        falha: (Throwable?) -> String,
+    ) {
         if (SaidaDoDano.emCurso) return
         SaidaDoDano.emCurso = true
         SaidaDoDano.falha = null
         val vista = dano
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withContext(NonCancellable + Dispatchers.IO) {
+            withContext(NonCancellable) {
+                var novaFalha: Pair<DanoNoBanco, String>? = null
                 try {
-                    if (trabalho()) BancoDanificado.tirar(context, vista) else SaidaDoDano.falha = vista to falha(null)
+                    withContext(Dispatchers.IO) {
+                        val resultado = trabalho()
+                        BancoDanificado.tirar(context, vista) {
+                            if (resultado == RestoreCompletion.PREFERENCES_CLEANUP_PENDING) {
+                                savePendingCleanupNotice(context, avisoPendente)
+                            }
+                        }
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (erro: Throwable) {
-                    SaidaDoDano.falha = vista to falha(erro)
+                    novaFalha = vista to falha(erro)
                 } finally {
-                    SaidaDoDano.emCurso = false
+                    Snapshot.withMutableSnapshot {
+                        SaidaDoDano.falha = novaFalha
+                        SaidaDoDano.emCurso = false
+                    }
                 }
             }
         }
     }
     val escolherCopia = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) sair({ restaurar(context, uri); true }, ::falhaAoRestaurar)
+        if (uri != null) {
+            sair(
+                trabalho = { restaurar(context, uri) },
+                avisoPendente = RESTORE_PREFERENCES_CLEANUP_NOTICE,
+                falha = ::falhaAoRestaurar,
+            )
+        }
     }
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -126,7 +148,11 @@ internal fun DadosDanificadosTela(
             confirmButton = {
                 TextButton(onClick = {
                     confirmar = false
-                    sair({ zerar(context) == RestoreCompletion.COMPLETE }) { "Não deu para começar do zero. Tente de novo." }
+                    sair(
+                        trabalho = { zerar(context) },
+                        avisoPendente = ERASE_PREFERENCES_CLEANUP_NOTICE,
+                        falha = { "Não deu para começar do zero. Tente de novo." },
+                    )
                 }) { Text("Sim, começar do zero") }
             },
             dismissButton = { TextButton(onClick = { confirmar = false }) { Text("Voltar") } },
@@ -154,4 +180,23 @@ private suspend fun comecarDoZero(context: Context, db: AppDatabase): RestoreCom
         clearPreferences = { clearLocalDataAndStopRobotExtras(context) { robo.clearLocalData() } },
         afterErase = { initializeStoreTimezoneIfEmpty(db) },
     )
+}
+
+private const val PENDING_CLEANUP_NOTICE_PREFS = "dados_danificados_aviso"
+private const val KEY_PENDING_CLEANUP_NOTICE = "aviso"
+
+internal fun savePendingCleanupNotice(context: Context, message: String) {
+    runCatching {
+        val prefs = (context.applicationContext ?: context)
+            .getSharedPreferences(PENDING_CLEANUP_NOTICE_PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_PENDING_CLEANUP_NOTICE, message).commit()
+    }
+}
+
+internal fun consumePendingCleanupNotice(context: Context): String? {
+    val prefs = (context.applicationContext ?: context)
+        .getSharedPreferences(PENDING_CLEANUP_NOTICE_PREFS, Context.MODE_PRIVATE)
+    val message = prefs.getString(KEY_PENDING_CLEANUP_NOTICE, null) ?: return null
+    runCatching { prefs.edit().remove(KEY_PENDING_CLEANUP_NOTICE).commit() }
+    return message
 }

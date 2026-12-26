@@ -85,9 +85,10 @@ internal object BancoDanificado {
     }
 
     /** Tira a marca só se ainda for a que a dona viu: um dano novo no meio do caminho fica. */
-    fun tirar(context: Context, vista: DanoNoBanco) = synchronized(trava) {
+    fun tirar(context: Context, vista: DanoNoBanco, antesDeReabrir: () -> Unit = {}) = synchronized(trava) {
         if (ler(context) == vista && gravar(context, null)) {
             RobotAlerts(context).cancelDataDamaged()
+            antesDeReabrir()
             if (trocadoEmUso) runCatching { reabrirApp(context) }
             estado.value = null
         }

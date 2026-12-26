@@ -170,6 +170,7 @@ internal object RobotWatchdog {
                 listenerUp = listenerUp,
             )
             watchState.clearBlindWindowIfExpired(currentTime)
+            reconcileStaleMaintenancePause(app)
             val settings = MessagingSettings(app)
             if (!settings.operationalEnabled) {
                 cancel(app)
@@ -422,6 +423,7 @@ internal object RobotWatchdog {
             }
         }
         try {
+            reconcileStaleMaintenancePause(app)
             val settings = MessagingSettings(app)
             if (!settings.operationalEnabled) {
                 RobotWatchState(app).keepAliveStartRefused = false
