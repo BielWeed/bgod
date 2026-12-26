@@ -847,11 +847,13 @@ fun SettingsPanel(
 
                     if (paymentMode == "PIX") {
                         // Antes de salvar também: um CPF só com números e um dígito trocado pode ser lido como celular.
-                        val untouchedKey = pixKey.trim().takeIf { it.isNotEmpty() && (!paymentTouched || it == preferences.pixKey) }
+                        // Não faz trim() antes de comparar com preferences.pixKey: um tab salvo escaparia de isUnpayableSavedPhone.
+                        val untouchedRaw = pixKey.takeIf { it.isNotBlank() && (!paymentTouched || it == preferences.pixKey) }
+                        val untouchedKey = untouchedRaw?.trim()
                         // Versões antigas salvavam telefone que não recebe Pix: avisa ao abrir, porque o cliente não consegue pagar.
-                        val savedPhoneRefused = untouchedKey != null && isUnpayableSavedPhone(untouchedKey)
+                        val savedPhoneRefused = untouchedRaw != null && isUnpayableSavedPhone(untouchedRaw)
                         val keyRefused = pixKeyError || savedPhoneRefused
-                        val savedPhoneDoubtful = untouchedKey != null && mayBeMissing55(untouchedKey)
+                        val savedPhoneDoubtful = untouchedRaw != null && mayBeMissing55(untouchedRaw)
                         val readKey = if (savedPhoneRefused) null else untouchedKey ?: normalizePixKey(pixKey)
                         OutlinedTextField(
                             value = pixKey,

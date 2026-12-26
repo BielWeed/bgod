@@ -178,7 +178,7 @@ internal class ContatosListaEstado(
     confirmarMarcar: Boolean = false,
     confirmarSair: Boolean = false,
     perguntarChave: String? = null,
-    perguntarIndice: Int? = null,
+    perguntarNumero: String? = null,
 ) {
     var filtro by mutableStateOf(filtro)
     var busca by mutableStateOf(busca)
@@ -186,7 +186,7 @@ internal class ContatosListaEstado(
     var confirmarMarcar by mutableStateOf(confirmarMarcar)
     var confirmarSair by mutableStateOf(confirmarSair)
     var perguntarChave by mutableStateOf(perguntarChave)
-    var perguntarIndice by mutableStateOf(perguntarIndice)
+    var perguntarNumero by mutableStateOf(perguntarNumero)
 
     fun marcar(chave: String, marca: MarcaContato?) {
         marcas = if (marca == null) marcas - chave else marcas + (chave to marca)
@@ -194,18 +194,18 @@ internal class ContatosListaEstado(
 
     fun abrirPerguntaNumero(chave: String) {
         perguntarChave = chave
-        perguntarIndice = null
+        perguntarNumero = null
     }
 
     fun fecharPerguntaNumero() {
         perguntarChave = null
-        perguntarIndice = null
+        perguntarNumero = null
     }
 
     companion object {
         val Saver: Saver<ContatosListaEstado, Any> = listSaver(
             save = { e ->
-                val indice = if (e.perguntarChave != null) e.perguntarIndice ?: -1 else -1
+                val numero = if (e.perguntarChave != null) e.perguntarNumero.orEmpty() else ""
                 listOf<Any>(
                     e.filtro.name,
                     e.busca,
@@ -213,14 +213,15 @@ internal class ContatosListaEstado(
                     e.confirmarSair,
                     e.perguntarChave.orEmpty(),
                     codificar(e.marcas),
-                    indice,
+                    numero,
                 )
             },
             restore = { l ->
                 runCatching {
                     @Suppress("UNCHECKED_CAST")
                     val pergunta = (l[4] as String).ifEmpty { null }
-                    val indice = (l.getOrNull(6) as? Int)?.takeIf { pergunta != null && it >= 0 }
+                    // Lista legada de 6 itens (sem slot 6) ou de 7 itens (slot 6 com Int): descarta o índice antigo.
+                    val numero = (l.getOrNull(6) as? String)?.ifEmpty { null }?.takeIf { pergunta != null }
                     ContatosListaEstado(
                         filtro = FiltroContatos.valueOf(l[0] as String),
                         busca = l[1] as String,
@@ -228,7 +229,7 @@ internal class ContatosListaEstado(
                         confirmarSair = l[3] as Boolean,
                         perguntarChave = pergunta,
                         marcas = decodificar(l[5] as ArrayList<String>),
-                        perguntarIndice = indice,
+                        perguntarNumero = numero,
                     )
                 }.getOrNull()
             },
@@ -582,8 +583,8 @@ internal fun ContatosListaTela(
                     estado.fecharPerguntaNumero()
                 },
                 onCancelar = { estado.fecharPerguntaNumero() },
-                escolhidoInicial = estado.perguntarIndice,
-                onEscolher = { estado.perguntarIndice = it },
+                escolhidoInicial = estado.perguntarNumero,
+                onEscolher = { estado.perguntarNumero = it },
             )
             else -> {
                 // O contato saiu da leitura, já virou cliente ou ficou com um número só: não há mais o que perguntar.

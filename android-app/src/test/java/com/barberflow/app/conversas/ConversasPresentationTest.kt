@@ -77,7 +77,7 @@ class ConversasPresentationTest {
 
     @Test
     fun `invisible-only labels fall back to Contato and visible names are cleaned preserving internal ZWJ`() {
-        listOf("\u200B", "\uFEFF", "\u200D", "\u200Ewa:123", "wa:\u200B123").forEach { raw ->
+        listOf("\u200B", "\uFEFF", "\u200D", "\u200Ewa:123", "wa:\u200B123", "wa\u200D:123", "w\u200Da:123").forEach { raw ->
             val binding = MessagingBindingEntity("wa:abc", raw, "c1", paused = false, lastSeenAt = 100)
             val invisibleClient = ClientEntity("c1", raw, "", nameConfirmed = true)
             assertEquals("safeConversationName($raw)", "Contato", safeConversationName(binding, invisibleClient))

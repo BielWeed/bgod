@@ -18,6 +18,7 @@ import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.OperationalExecutionState
 import com.barberflow.app.SettingsPanel
 import com.barberflow.app.conversation.ConversationStyles
+import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.data.LocalConversationSettings
 import com.barberflow.app.data.businessNameOf
 import com.barberflow.app.ui.FeedbackKind
@@ -974,5 +975,28 @@ class SettingsPanelDefectsTest : ShellHarness() {
 
         assertEquals("45", reopened.get().editableText("Minutos sem resposta"))
         reopened.get().shows("Alteração não salva")
+    }
+
+    @Test
+    fun `saved Pix key with trailing tab is flagged as unpayable on open just like InstalacaoScreen`() {
+        runBlocking {
+            db.dao().saveConversationPreferences(
+                ConversationPreferencesEntity(paymentMode = "PIX", pixKey = "+5534999991234\t"),
+            )
+        }
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.shows("Pagamento", "Sua chave Pix")
+        val paymentTopBeforeScroll = activity.findNodeWithText("Pagamento").positionInRoot.y
+        activity.scrollVerticallyBy((paymentTopBeforeScroll - 80f).coerceAtLeast(500f))
+
+        val errorText = "Chave Pix inválida ou com dois jeitos de ler. Digite o CPF com pontos (000.000.000-00), " +
+            "o CNPJ com pontos e barra, ou o celular com DDD entre parênteses ((34) 99999-1234)."
+        activity.shows(errorText)
+        val errorNode = activity.findNodeWithText(errorText)
+        assertEquals(LiveRegionMode.Assertive, errorNode.config.getOrNull(SemanticsProperties.LiveRegion))
+        assertTrue(
+            "chave salva com tab não pode ser exibida como celular válido",
+            texts(activity).none { it.contains("Vai como Celular:") },
+        )
     }
 }

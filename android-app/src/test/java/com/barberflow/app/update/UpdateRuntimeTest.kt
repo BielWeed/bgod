@@ -4,7 +4,9 @@ import android.app.AlarmManager
 import androidx.core.app.NotificationCompat
 import android.app.NotificationManager
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import androidx.test.core.app.ApplicationProvider
@@ -1268,5 +1270,139 @@ class UpdateRuntimeTest {
         assertNull(store.readPendingPermissionReturn())
         assertEquals(1, downloadCalls.get())
         assertEquals(1, installCalls.get())
+    }
+
+    private fun sendPendingConfirmBroadcast(sessionId: Int) {
+        val broadcast = Intent(UpdateInstaller.ACTION_INSTALL_RESULT).apply {
+            putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION)
+            putExtra(PackageInstaller.EXTRA_SESSION_ID, sessionId)
+            putExtra(Intent.EXTRA_INTENT, Intent("android.content.pm.action.CONFIRM_INSTALL"))
+        }
+        UpdateInstallReceiver().onReceive(app, broadcast)
+    }
+
+    private fun contextFailingStartActivity(
+        failure: RuntimeException,
+        beforeThrow: () -> Unit = {},
+    ): Context = object : ContextWrapper(app) {
+        override fun startActivity(intent: Intent) {
+            beforeThrow()
+            throw failure
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `onResumeInUpdatePanel preserves active download and cached apk when confirmation launch throws INSTALL_FAILED`() {
+        val (cachedApk, sha) = writeCachedApk(BuildConfig.VERSION_CODE + 1)
+        val update = sampleUpdate(versionCode = BuildConfig.VERSION_CODE + 1, versionName = "0.9.20", sha256 = sha)
+        val store = SharedPrefsUpdateCheckStore(app).apply { writeCachedUpdate(update, 1_000L) }
+        val releaseValidator = CountDownLatch(1)
+        UpdateRuntime.apkValidator = { _, _, _ ->
+            assertTrue(releaseValidator.await(5, TimeUnit.SECONDS))
+            ApkValidationResult.Valid
+        }
+        UpdateRuntime.apkInstaller = { _, _, _, _, onCreated ->
+            onCreated(99)
+            99
+        }
+        UpdateRuntime.setAwaitingInstallForTest(update, sessionId = 88)
+        sendPendingConfirmBroadcast(sessionId = 88)
+
+        val racingContext = contextFailingStartActivity(ActivityNotFoundException("sem instalador")) {
+            UpdateRuntime.startUpdate(app, update)
+        }
+        try {
+            UpdateRuntime.onResumeInUpdatePanel(racingContext)
+            assertTrue("APK do novo download não pode ser apagado", cachedApk.exists())
+            assertEquals(update.versionCode, store.readCachedVersionCode())
+            assertFalse(
+                "falha atrasada da confirmação antiga não pode virar InstallFailed",
+                UpdateRuntime.state.value is UpdateCheckState.InstallFailed,
+            )
+        } finally {
+            releaseValidator.countDown()
+            runBlocking { UpdateRuntime.awaitIdleForTest() }
+        }
+        assertTrue(cachedApk.exists())
+        assertEquals(UpdateCheckState.AwaitingConfirmation(update), UpdateRuntime.state.value)
+    }
+
+    @Test(timeout = 30_000)
+    fun `onResumeInUpdatePanel preserves active download and cached apk when confirmation launch throws INSTALL_BLOCKED`() {
+        val (cachedApk, sha) = writeCachedApk(BuildConfig.VERSION_CODE + 1)
+        val update = sampleUpdate(versionCode = BuildConfig.VERSION_CODE + 1, versionName = "0.9.21", sha256 = sha)
+        val store = SharedPrefsUpdateCheckStore(app).apply { writeCachedUpdate(update, 1_000L) }
+        val releaseValidator = CountDownLatch(1)
+        UpdateRuntime.apkValidator = { _, _, _ ->
+            assertTrue(releaseValidator.await(5, TimeUnit.SECONDS))
+            ApkValidationResult.Valid
+        }
+        UpdateRuntime.apkInstaller = { _, _, _, _, onCreated ->
+            onCreated(100)
+            100
+        }
+        UpdateRuntime.setAwaitingInstallForTest(update, sessionId = 88)
+        sendPendingConfirmBroadcast(sessionId = 88)
+
+        val racingContext = contextFailingStartActivity(SecurityException("bloqueado")) {
+            UpdateRuntime.startUpdate(app, update)
+        }
+        try {
+            UpdateRuntime.onResumeInUpdatePanel(racingContext)
+            assertTrue("APK do novo download não pode ser apagado", cachedApk.exists())
+            assertEquals(update.versionCode, store.readCachedVersionCode())
+            assertFalse(
+                "falha atrasada da confirmação antiga não pode virar InstallFailed",
+                UpdateRuntime.state.value is UpdateCheckState.InstallFailed,
+            )
+        } finally {
+            releaseValidator.countDown()
+            runBlocking { UpdateRuntime.awaitIdleForTest() }
+        }
+        assertTrue(cachedApk.exists())
+        assertEquals(UpdateCheckState.AwaitingConfirmation(update), UpdateRuntime.state.value)
+    }
+
+    @Test(timeout = 30_000)
+    fun `onResumeInUpdatePanel ignores stale confirmation failure when a newer session already reached awaiting confirmation`() {
+        val (cachedApk, sha) = writeCachedApk(BuildConfig.VERSION_CODE + 1)
+        val update = sampleUpdate(versionCode = BuildConfig.VERSION_CODE + 1, versionName = "0.9.22", sha256 = sha)
+        val store = SharedPrefsUpdateCheckStore(app).apply { writeCachedUpdate(update, 1_000L) }
+        val abandoned = mutableListOf<Int>()
+        UpdateRuntime.sessionAbandoner = { _, id -> abandoned += id }
+        UpdateRuntime.setAwaitingInstallForTest(update, sessionId = 88)
+        sendPendingConfirmBroadcast(sessionId = 88)
+
+        val racingContext = contextFailingStartActivity(ActivityNotFoundException("sem instalador")) {
+            UpdateRuntime.setAwaitingInstallForTest(update, sessionId = 89)
+        }
+        UpdateRuntime.onResumeInUpdatePanel(racingContext)
+
+        assertTrue("APK da nova sessão não pode ser apagado", cachedApk.exists())
+        assertEquals(update.versionCode, store.readCachedVersionCode())
+        assertTrue("nova sessão não pode ser abandonada: $abandoned", abandoned.isEmpty())
+        assertEquals(UpdateCheckState.AwaitingConfirmation(update), UpdateRuntime.state.value)
+    }
+
+    @Test(timeout = 30_000)
+    fun `onResumeInUpdatePanel enters install failed and deletes cached apk when confirmation launch fails without new operation`() {
+        val (cachedApk, sha) = writeCachedApk(BuildConfig.VERSION_CODE + 1)
+        val update = sampleUpdate(versionCode = BuildConfig.VERSION_CODE + 1, versionName = "0.9.23", sha256 = sha)
+        val store = SharedPrefsUpdateCheckStore(app).apply { writeCachedUpdate(update, 1_000L) }
+        val abandoned = mutableListOf<Int>()
+        UpdateRuntime.sessionAbandoner = { _, id -> abandoned += id }
+        UpdateRuntime.setAwaitingInstallForTest(update, sessionId = 88)
+        sendPendingConfirmBroadcast(sessionId = 88)
+
+        val failingContext = contextFailingStartActivity(SecurityException("bloqueado"))
+        UpdateRuntime.onResumeInUpdatePanel(failingContext)
+
+        assertEquals(listOf(88), abandoned)
+        assertFalse("sem nova operação, o APK deve ser apagado", cachedApk.exists())
+        assertEquals(-1, store.readCachedVersionCode())
+        assertEquals(
+            UpdateCheckState.InstallFailed(UpdateFailureReason.INSTALL_BLOCKED, update),
+            UpdateRuntime.state.value,
+        )
     }
 }

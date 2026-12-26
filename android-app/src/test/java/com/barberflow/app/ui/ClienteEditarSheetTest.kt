@@ -21,6 +21,12 @@ import com.barberflow.app.data.ReminderEntity
 import com.barberflow.app.data.scopedReminderRequestKey
 import com.barberflow.app.history.reminderRequestKey
 import com.barberflow.app.screens.ScreenHost
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,6 +40,11 @@ import org.robolectric.shadows.ShadowDialog
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 /**
  * A folha de cadastrar e editar cliente, com o "Remover cliente" no pé (telas 04g, 04h e 04i). Banco de verdade em memória:
@@ -411,5 +422,141 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         clicar("Salvar cliente")
         assertEquals("com inFlight=true não deve chamar host.execute", 0, executed)
         assertTrue("a folha continua aberta", aberta)
+    }
+
+    @Test
+    fun `ClienteEditarSheet rethrows save error to host when sheet is disposed during save`() {
+        semear(listOf(bruno))
+        aberta = true
+        val escopo = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val erroRelancado = AtomicReference<Throwable?>(null)
+        val terminou = AtomicBoolean(false)
+        val hold = CountDownLatch(1)
+        val holding = CountDownLatch(1)
+        val sqlDb = db.openHelper.writableDatabase
+        sqlDb.execSQL("CREATE TRIGGER fail_clients_update BEFORE UPDATE ON clients BEGIN SELECT RAISE(ABORT, 'falha simulada'); END")
+        try {
+            mostrar {
+                if (aberta) {
+                    ClienteEditarSheet(
+                        cliente = bruno,
+                        clientes = clientesNoBanco.toList(),
+                        nomeNoWhatsApp = null,
+                        conversasDoCliente = emptyList(),
+                        remocao = PodeRemover.Pode,
+                        zone = zone,
+                        db = db,
+                        acoes = acoes,
+                        host = ScreenHost(
+                            busy = false,
+                            execute = { bloco ->
+                                escopo.launch {
+                                    try {
+                                        mensagens += bloco()
+                                    } catch (erro: Throwable) {
+                                        erroRelancado.set(erro)
+                                    } finally {
+                                        terminou.set(true)
+                                    }
+                                }
+                            },
+                            navigate = {},
+                            onOpenAppointment = {},
+                        ),
+                        onFechar = { aberta = false },
+                        onUsarCliente = {},
+                    )
+                }
+            }
+            mostra("Editar cliente", "Salvar cliente")
+            digitar("Nome", "Bruno Atualizado")
+            val blocker = thread { db.runInTransaction { holding.countDown(); hold.await(10, TimeUnit.SECONDS) } }
+            try {
+                assertTrue(holding.await(10, TimeUnit.SECONDS))
+                clicar("Salvar cliente")
+                Thread.sleep(100)
+                aberta = false
+                Snapshot.sendApplyNotifications()
+                settle()
+            } finally {
+                hold.countDown()
+                blocker.join(10_000)
+            }
+            esperar("a falha do salvamento deve concluir após a folha desmontar") { terminou.get() }
+            val erro = erroRelancado.get()
+            assertTrue("com a folha desmontada, a falha deve ser relançada ao host (foi: $erro)", erro is Exception && erro !is CancellationException)
+            assertTrue("o aviso vazio da folha não deve ir para o host: $mensagens", mensagens.isEmpty())
+        } finally {
+            sqlDb.execSQL("DROP TRIGGER IF EXISTS fail_clients_update")
+            escopo.cancel()
+        }
+    }
+
+    @Test
+    fun `ClienteEditarSheet rethrows refusal notice to host when sheet is disposed during refused removal`() {
+        semear(listOf(gustavo))
+        aberta = true
+        val escopo = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val erroRelancado = AtomicReference<Throwable?>(null)
+        val terminou = AtomicBoolean(false)
+        val hold = CountDownLatch(1)
+        val holding = CountDownLatch(1)
+        try {
+            mostrar {
+                if (aberta) {
+                    ClienteEditarSheet(
+                        cliente = gustavo,
+                        clientes = clientesNoBanco.toList(),
+                        nomeNoWhatsApp = null,
+                        conversasDoCliente = emptyList(),
+                        remocao = PodeRemover.Pode,
+                        zone = zone,
+                        db = db,
+                        acoes = acoes,
+                        host = ScreenHost(
+                            busy = false,
+                            execute = { bloco ->
+                                escopo.launch {
+                                    try {
+                                        mensagens += bloco()
+                                    } catch (erro: Throwable) {
+                                        erroRelancado.set(erro)
+                                    } finally {
+                                        terminou.set(true)
+                                    }
+                                }
+                            },
+                            navigate = {},
+                            onOpenAppointment = {},
+                        ),
+                        onFechar = { aberta = false },
+                        onUsarCliente = {},
+                    )
+                }
+            }
+            mostra("Remover cliente")
+            runBlocking { db.dao().insertAppointment(horaDe(gustavo.id, "15:00", "2026-12-22")) }
+            clicar("Remover cliente")
+            val blocker = thread { db.runInTransaction { holding.countDown(); hold.await(10, TimeUnit.SECONDS) } }
+            try {
+                assertTrue(holding.await(10, TimeUnit.SECONDS))
+                clicar("Remover")
+                Thread.sleep(100)
+                aberta = false
+                Snapshot.sendApplyNotifications()
+                settle()
+            } finally {
+                hold.countDown()
+                blocker.join(10_000)
+            }
+            esperar("a recusa de remoção deve concluir após a folha desmontar") { terminou.get() }
+            val erro = erroRelancado.get()
+            assertTrue("com a folha desmontada, a recusa deve ser relançada como FeedbackNotice (foi: $erro)", erro is FeedbackNotice)
+            assertEquals("Tem horário em 22/12. Não dá para remover.", erro?.message)
+            assertTrue("não deve enviar mensagem vazia ao host: $mensagens", mensagens.isEmpty())
+            assertNotNull("o cliente continua cadastrado", clienteNoBanco(gustavo.id))
+        } finally {
+            escopo.cancel()
+        }
     }
 }

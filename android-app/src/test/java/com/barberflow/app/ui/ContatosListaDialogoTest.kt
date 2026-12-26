@@ -428,7 +428,7 @@ internal class ContatosListaDialogoTest : ContatosListaHarness() {
     }
 
     @Test
-    fun `shrinking phone list after slow reload clamps the picked number in qual numero`() {
+    fun `removing the picked number after slow reload falls back to the default mobile number`() {
         val pauloTres = contato(
             "k-paulo",
             "Paulo Freitas",
@@ -443,7 +443,7 @@ internal class ContatosListaDialogoTest : ContatosListaHarness() {
             num("(34) 3214-5566", tipo = 3),
         )
         val listaInicial = elenco.map { if (it === paulo) pauloTres else it }
-        val listaMenor = elenco.map { if (it === paulo) pauloDois else it }
+        val listaSemEscolhido = elenco.map { if (it === paulo) pauloDois else it }
         val fonte = FonteLenta().apply { proxima.complete(lidos(listaInicial)) }
         mostrar { ContatosListaDialogo(fonte, clientes, conversas, onSalvar = { salvos += it }, onFechar = { fechou++ }) }
         settle()
@@ -453,7 +453,41 @@ internal class ContatosListaDialogoTest : ContatosListaHarness() {
         val releitura = CompletableDeferred<LeituraContatos>()
         fonte.proxima = releitura
         girar()
-        releitura.complete(lidos(listaMenor))
+        releitura.complete(lidos(listaSemEscolhido))
+        settle()
+        mostra("Qual número é o do WhatsApp?")
+        clicar("Usar este número")
+        salvar()
+        assertEquals("(34) 99876-1122", salvos.single().escolhas.single().numero?.numero)
+    }
+
+    @Test
+    fun `removing a number before the picked one after slow reload keeps the picked number`() {
+        val pauloTres = contato(
+            "k-paulo",
+            "Paulo Freitas",
+            num("(34) 3214-1111", tipo = 3),
+            num("(34) 3214-5566", tipo = 3),
+            num("(34) 99876-1122", tipo = 2),
+        )
+        val pauloDois = contato(
+            "k-paulo",
+            "Paulo Freitas",
+            num("(34) 3214-5566", tipo = 3),
+            num("(34) 99876-1122", tipo = 2),
+        )
+        val listaInicial = elenco.map { if (it === paulo) pauloTres else it }
+        val listaSemAnterior = elenco.map { if (it === paulo) pauloDois else it }
+        val fonte = FonteLenta().apply { proxima.complete(lidos(listaInicial)) }
+        mostrar { ContatosListaDialogo(fonte, clientes, conversas, onSalvar = { salvos += it }, onFechar = { fechou++ }) }
+        settle()
+        marcar("Cliente", "Paulo Freitas")
+        clicar("(34) 3214-5566")
+
+        val releitura = CompletableDeferred<LeituraContatos>()
+        fonte.proxima = releitura
+        girar()
+        releitura.complete(lidos(listaSemAnterior))
         settle()
         mostra("Qual número é o do WhatsApp?")
         clicar("Usar este número")
@@ -462,35 +496,40 @@ internal class ContatosListaDialogoTest : ContatosListaHarness() {
     }
 
     @Test
-    fun `state saver preserves perguntarIndice, clears it when closed or without chave, and restores legacy list`() {
+    fun `state saver preserves perguntarNumero, clears it when closed or without chave, and restores legacy lists`() {
         val scope = SaverScope { true }
         val estado = ContatosListaEstado().apply {
             abrirPerguntaNumero("k-paulo")
-            perguntarIndice = 1
+            perguntarNumero = "(34) 3214-5566"
         }
         val salvo = requireNotNull(with(ContatosListaEstado.Saver) { scope.save(estado) })
         val restaurado = requireNotNull(ContatosListaEstado.Saver.restore(salvo))
         assertEquals("k-paulo", restaurado.perguntarChave)
-        assertEquals(1, restaurado.perguntarIndice)
+        assertEquals("(34) 3214-5566", restaurado.perguntarNumero)
 
         restaurado.abrirPerguntaNumero("k-outro")
         assertEquals("k-outro", restaurado.perguntarChave)
-        assertNull(restaurado.perguntarIndice)
+        assertNull(restaurado.perguntarNumero)
 
-        restaurado.perguntarIndice = 2
+        restaurado.perguntarNumero = "(34) 3214-9999"
         restaurado.fecharPerguntaNumero()
         assertNull(restaurado.perguntarChave)
-        assertNull(restaurado.perguntarIndice)
+        assertNull(restaurado.perguntarNumero)
 
-        val semChave = ContatosListaEstado(perguntarChave = null, perguntarIndice = 2)
+        val semChave = ContatosListaEstado(perguntarChave = null, perguntarNumero = "(34) 3214-9999")
         val salvoSemChave = requireNotNull(with(ContatosListaEstado.Saver) { scope.save(semChave) })
         val restauradoSemChave = requireNotNull(ContatosListaEstado.Saver.restore(salvoSemChave))
         assertNull(restauradoSemChave.perguntarChave)
-        assertNull(restauradoSemChave.perguntarIndice)
+        assertNull(restauradoSemChave.perguntarNumero)
 
-        val legado = listOf<Any>("TODOS", "", false, false, "k-paulo", ArrayList<String>())
-        val restauradoLegado = requireNotNull(ContatosListaEstado.Saver.restore(legado))
-        assertEquals("k-paulo", restauradoLegado.perguntarChave)
-        assertNull(restauradoLegado.perguntarIndice)
+        val legado6 = listOf<Any>("TODOS", "", false, false, "k-paulo", ArrayList<String>())
+        val restauradoLegado6 = requireNotNull(ContatosListaEstado.Saver.restore(legado6))
+        assertEquals("k-paulo", restauradoLegado6.perguntarChave)
+        assertNull(restauradoLegado6.perguntarNumero)
+
+        val legado7 = listOf<Any>("TODOS", "", false, false, "k-paulo", ArrayList<String>(), 1)
+        val restauradoLegado7 = requireNotNull(ContatosListaEstado.Saver.restore(legado7))
+        assertEquals("k-paulo", restauradoLegado7.perguntarChave)
+        assertNull(restauradoLegado7.perguntarNumero)
     }
 }

@@ -28,7 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +49,15 @@ private val TIPOS_DE_CELULAR = setOf(2, 17)
 internal fun indiceInicialDoNumero(contato: ContatoCelular): Int =
     contato.numeros.indexOfFirst { it.tipo in TIPOS_DE_CELULAR }.takeIf { it >= 0 } ?: 0
 
+/** Resolve o número lembrado pelo texto exato; se ele sumiu após releitura, cai em [indiceInicialDoNumero]. */
+internal fun indiceDoNumeroEscolhido(contato: ContatoCelular, numeroEscolhido: String?): Int {
+    val ultimoIndice = contato.numeros.lastIndex.coerceAtLeast(0)
+    val encontrado = numeroEscolhido?.let { escolhido ->
+        contato.numeros.indexOfFirst { it.numero == escolhido }.takeIf { it >= 0 }
+    }
+    return (encontrado ?: indiceInicialDoNumero(contato)).coerceIn(0, ultimoIndice)
+}
+
 /**
  * Tela 09g: "Qual número é o do WhatsApp?". Aparece ao marcar Cliente alguém com dois números; o app guarda só o escolhido.
  * [onUsar] recebe a posição do número em `contato.numeros`. Cancelar (ou fechar a folha) não escolhe nada.
@@ -59,15 +68,14 @@ internal fun QualNumeroSheet(
     contato: ContatoCelular,
     onUsar: (indice: Int) -> Unit,
     onCancelar: () -> Unit,
-    escolhidoInicial: Int? = null,
-    onEscolher: (indice: Int) -> Unit = {},
+    escolhidoInicial: String? = null,
+    onEscolher: (numero: String) -> Unit = {},
 ) {
     val cores = MaterialTheme.colorScheme
-    val ultimoIndice = contato.numeros.lastIndex.coerceAtLeast(0)
-    var escolhido by rememberSaveable(contato.chave) {
-        mutableIntStateOf((escolhidoInicial ?: indiceInicialDoNumero(contato)).coerceIn(0, ultimoIndice))
+    var escolhidoNumero by rememberSaveable(contato.chave) {
+        mutableStateOf(escolhidoInicial)
     }
-    val indiceSelecionado = escolhido.coerceIn(0, ultimoIndice)
+    val indiceSelecionado = indiceDoNumeroEscolhido(contato, escolhidoNumero)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onCancelar,
@@ -103,8 +111,8 @@ internal fun QualNumeroSheet(
                         numero = numero,
                         selecionada = i == indiceSelecionado,
                         onClick = {
-                            escolhido = i
-                            onEscolher(i)
+                            escolhidoNumero = numero.numero
+                            onEscolher(numero.numero)
                         },
                     )
                 }
