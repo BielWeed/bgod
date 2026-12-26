@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -76,8 +77,8 @@ private val WhatsAppClientBubbleBorder = Color(0xFFE0D9CE)
 private val WhatsAppBotBubbleColor = Color(0xFFDCF8C6)
 private val WhatsAppBotBubbleBorder = Color(0xFFC5E5AD)
 private val WhatsAppBubbleTextColor = Color(0xFF111B21)
-private val WhatsAppBubbleTimeColor = Color(0xFF667781)
-private val WhatsAppReadCheckBlue = Color(0xFF1FA2E3)
+private val WhatsAppBubbleTimeColor = Color(0xFF54656F)
+private val WhatsAppReadCheckBlue = Color(0xFF0E7AB2)
 private val WhatsAppNoticePillBackground = Color(0xFFFFF5C4)
 private val WhatsAppNoticePillText = Color(0xFF54656F)
 
@@ -485,6 +486,7 @@ private fun WhatsAppConversationBubble(balao: BalaoExemplo) {
                     if (isBot) {
                         Text(
                             text = "✓✓",
+                            modifier = Modifier.clearAndSetSemantics {},
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 11.sp,
                                 lineHeight = 13.sp,

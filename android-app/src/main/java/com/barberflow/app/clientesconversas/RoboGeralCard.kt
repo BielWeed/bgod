@@ -177,11 +177,14 @@ internal fun RoboGeralCard(
     }
     if (confirmando) {
         ConfirmarDesligarDialogo(
+            busy = busy,
             onConfirmar = {
-                confirmando = false
-                onDesligar()
+                if (!busy) {
+                    confirmando = false
+                    onDesligar()
+                }
             },
-            onCancelar = { confirmando = false },
+            onCancelar = { if (!busy) confirmando = false },
         )
     }
 }
@@ -386,12 +389,12 @@ private val LINHA_MOTIVO = 20.sp
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ConfirmarDesligarDialogo(onConfirmar: () -> Unit, onCancelar: () -> Unit) {
+private fun ConfirmarDesligarDialogo(busy: Boolean, onConfirmar: () -> Unit, onCancelar: () -> Unit) {
     val cores = MaterialTheme.colorScheme
     val medidor = rememberTextMeasurer()
     val estiloBotao = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium)
     BasicAlertDialog(
-        onDismissRequest = onCancelar,
+        onDismissRequest = { if (!busy) onCancelar() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
@@ -420,10 +423,10 @@ private fun ConfirmarDesligarDialogo(onConfirmar: () -> Unit, onCancelar: () -> 
                     }
                     val empilha = maiorRotulo > metade - 18.dp
                     val cancelar: @Composable (Modifier) -> Unit = { m ->
-                        BotaoPilula(ClientesTextos.CANCELAR, preenchido = false, onClick = onCancelar, modifier = m)
+                        BotaoPilula(ClientesTextos.CANCELAR, preenchido = false, enabled = !busy, onClick = onCancelar, modifier = m)
                     }
                     val confirmar: @Composable (Modifier) -> Unit = { m ->
-                        BotaoPilula(ClientesTextos.DESLIGAR_CONFIRMAR, preenchido = true, onClick = onConfirmar, modifier = m)
+                        BotaoPilula(ClientesTextos.DESLIGAR_CONFIRMAR, preenchido = true, enabled = !busy, onClick = onConfirmar, modifier = m)
                     }
                     if (empilha) {
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -443,20 +446,38 @@ private fun ConfirmarDesligarDialogo(onConfirmar: () -> Unit, onCancelar: () -> 
 }
 
 @Composable
-private fun BotaoPilula(rotulo: String, preenchido: Boolean, onClick: () -> Unit, modifier: Modifier) {
+private fun BotaoPilula(
+    rotulo: String,
+    preenchido: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier,
+) {
     val cores = MaterialTheme.colorScheme
+    val fundo = when {
+        !enabled && preenchido -> cores.surfaceVariant
+        preenchido -> cores.primary
+        else -> cores.surface
+    }
+    val tom = when {
+        !enabled -> cores.onSurfaceVariant
+        preenchido -> cores.onPrimary
+        else -> cores.onSurface
+    }
     Surface(
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(24.dp),
-        color = if (preenchido) cores.primary else cores.surface,
-        contentColor = if (preenchido) cores.onPrimary else cores.onSurface,
+        color = fundo,
+        contentColor = tom,
         border = if (preenchido) null else BorderStroke(1.dp, cores.outlineVariant),
     ) {
         Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
             Text(
                 text = rotulo,
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                color = tom,
                 textAlign = TextAlign.Center,
             )
         }

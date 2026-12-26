@@ -702,7 +702,7 @@ private fun TimezoneOptionCard(
                 enabled = enabled,
                 colors = RadioButtonDefaults.colors(
                     selectedColor = MaterialTheme.colorScheme.primary,
-                    unselectedColor = GuiaFutureCircleBorder,
+                    unselectedColor = MaterialTheme.colorScheme.outline,
                 ),
             )
             Spacer(Modifier.width(10.dp))

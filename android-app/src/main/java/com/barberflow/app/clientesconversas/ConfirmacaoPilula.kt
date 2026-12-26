@@ -129,14 +129,21 @@ private fun Pilula(
     tom: Color,
     borda: BorderStroke?,
 ) {
+    val cores = MaterialTheme.colorScheme
+    val fundoEfetivo = when {
+        habilitado -> fundo
+        borda == null -> cores.surfaceVariant
+        else -> cores.surface
+    }
+    val tomEfetivo = if (habilitado) tom else cores.onSurfaceVariant
     Surface(
         onClick = onClick,
         enabled = habilitado,
         modifier = modificador.heightIn(min = 48.dp),
         shape = RoundedCornerShape(24.dp),
-        color = fundo,
-        contentColor = tom,
-        border = borda,
+        color = fundoEfetivo,
+        contentColor = tomEfetivo,
+        border = if (habilitado) borda else borda?.let { BorderStroke(1.dp, cores.outlineVariant) },
     ) {
         Box(
             modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 10.dp),
@@ -145,7 +152,7 @@ private fun Pilula(
             Text(
                 text = rotulo,
                 style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
-                color = tom,
+                color = tomEfetivo,
                 textAlign = TextAlign.Center,
             )
         }

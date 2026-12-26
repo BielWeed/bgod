@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -424,8 +425,8 @@ internal fun RobotToggleRow(
 ) {
     val fixDestination = state.fixDestination
     val toggleEnabled = !busy && state.switchEnabled
-    val lockedWithFix = !state.switchEnabled && fixDestination != null
-    val rowModifier = if (lockedWithFix) {
+    val separateSwitchAndFix = fixDestination != null
+    val rowModifier = if (separateSwitchAndFix) {
         Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
@@ -445,7 +446,7 @@ internal fun RobotToggleRow(
         // Em tela estreita com letra 2x a chave desce em vez de partir "desconectado" no meio.
         AoLadoOuEmbaixo(
             principal = {
-                val labelSectionModifier = if (!state.switchEnabled && fixDestination != null) {
+                val labelSectionModifier = if (fixDestination != null) {
                     Modifier
                         .heightIn(min = 48.dp)
                         .clickable(enabled = !busy, role = Role.Button) { onFix(fixDestination) }
@@ -477,42 +478,27 @@ internal fun RobotToggleRow(
                             style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        if (state.switchEnabled && fixDestination != null) {
-                            Box(
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .clickable(enabled = !busy, role = Role.Button) { onFix(fixDestination) },
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                Text(
-                                    text = state.subtitle,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                )
-                            }
-                        } else {
-                            Text(
-                                text = state.subtitle,
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
-                                color = if (fixDestination != null) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
+                        Text(
+                            text = state.subtitle,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                            color = if (fixDestination != null) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
                     }
                 }
             },
             lateral = {
-                val switchBoxModifier = if (lockedWithFix) {
+                val switchBoxModifier = if (separateSwitchAndFix) {
                     Modifier
-                        .heightIn(min = 48.dp)
+                        .sizeIn(minWidth = 52.dp, minHeight = 48.dp)
                         .toggleable(
                             value = state.checked,
-                            enabled = false,
+                            enabled = toggleEnabled,
                             role = Role.Switch,
-                            onValueChange = {},
+                            onValueChange = onToggle,
                         )
                         .semantics { contentDescription = "Robô ligado" }
                 } else {
