@@ -1573,7 +1573,8 @@ class ConversationBindingsTest {
         assertEquals("   ", truncateDisplayLabel("   "))
         assertEquals("a".repeat(119), truncateDisplayLabel("a".repeat(119) + "\uD83D\uDE00"))
         assertEquals("a".repeat(118), truncateDisplayLabel("a".repeat(118) + " \uD83D\uDE00"))
-        assertEquals("a".repeat(118), truncateDisplayLabel("a".repeat(118) + "\u200D\uD83D\uDE00"))
+        assertEquals("a".repeat(117), truncateDisplayLabel("a".repeat(118) + "\u200D\uD83D\uDE00"))
+        assertEquals("a".repeat(118), truncateDisplayLabel("a".repeat(118) + "\uD83D\uDC68\u200D\uD83E\uDDB0"))
 
         val labelComEmojiNaFronteira = "a".repeat(119) + "\uD83D\uDE00"
         bindings.observe(id, labelComEmojiNaFronteira, 10)

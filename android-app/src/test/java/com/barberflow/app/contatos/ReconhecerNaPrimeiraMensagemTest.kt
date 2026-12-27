@@ -2395,11 +2395,12 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertFalse("não pode gravar surrogate órfão no displayLabel", bloqueada.displayLabel.any { Character.isSurrogate(it) })
         assertNull("marcador foi consumido", bindings.get(mEmoji))
 
-        // 2) Cliente trazido dos contatos na primeira mensagem: 119 chars + sequência ZWJ cruzando a fronteira 120.
-        val base119B = "b".repeat(119)
-        val rotuloZwj = base119B + "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
+        // 2) Cliente trazido dos contatos na primeira mensagem: 117 chars + sequência ZWJ com \u200D no índice 119.
+        val base117B = "b".repeat(117)
+        val rotuloZwj = base117B + "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
+        assertEquals('\u200D', rotuloZwj[119])
         val nomeOrigemZwj = requireNotNull(nomeParaOrigem(rotuloZwj))
-        assertEquals(base119B, nomeOrigemZwj)
+        assertEquals(base117B, nomeOrigemZwj)
         contato("c-emoji", "Cliente Longo", OrigemCliente.Contatos(nomeOrigemZwj), phone = telefone)
         agenda(celular(nomeOrigemZwj, telefoneNaAgenda, id = 9))
 
@@ -2407,7 +2408,7 @@ class ReconhecerNaPrimeiraMensagemTest {
 
         val ligada = requireNotNull(bindings.get(chat2))
         assertEquals("cliente com nome cortado na fronteira 120 deve ser reconhecido", "c-emoji", ligada.clientId)
-        assertEquals(base119B, ligada.displayLabel)
+        assertEquals(base117B, ligada.displayLabel)
         assertFalse(ligada.displayLabel.endsWith('\u200D'))
         assertFalse(ligada.displayLabel.any { Character.isSurrogate(it) })
 

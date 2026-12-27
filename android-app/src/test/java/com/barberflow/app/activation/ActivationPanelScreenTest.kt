@@ -31,6 +31,9 @@ import com.barberflow.app.messaging.RobotAlertKind
 import com.barberflow.app.messaging.RobotAlerts
 import com.barberflow.app.messaging.RobotWatchdog
 import com.barberflow.app.ui.FreshSandboxRunner
+import com.barberflow.app.ui.confereTrava
+import com.barberflow.app.ui.preparaTrava
+import com.barberflow.app.ui.segura
 import com.barberflow.app.ui.theme.BarberTheme
 import com.barberflow.licensing.DeviceCode
 import org.junit.After
@@ -80,6 +83,7 @@ class ActivationPanelScreenTest {
 
     @Before
     fun setUp() {
+        preparaTrava(ApplicationProvider.getApplicationContext())
         ActivationRuntime.resetForTest()
     }
 
@@ -88,6 +92,7 @@ class ActivationPanelScreenTest {
         controller?.let { runCatching { it.pause().stop().destroy() } }
         controller = null
         ActivationRuntime.resetForTest()
+        confereTrava()
     }
 
     private fun launch(): ActivationPanelTestActivity {
@@ -596,7 +601,7 @@ class ActivationPanelScreenTest {
                 override fun read(): String? = backing.read()
                 override fun write(value: String) {
                     writeStarted.countDown()
-                    assertTrue("liberação da escrita deveria chegar antes do timeout", allowWrite.await(5, TimeUnit.SECONDS))
+                    allowWrite.segura()
                     backing.write(value)
                 }
                 override fun clear() = backing.clear()
