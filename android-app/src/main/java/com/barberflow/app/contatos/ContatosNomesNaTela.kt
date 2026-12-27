@@ -20,7 +20,8 @@ internal fun SincronizarNomesAoEntrar(db: AppDatabase, fonte: ContatosFonte?, fl
     LaunchedEffect(db, fluxo) {
         if (fluxo.nomesAprendidosNestaVolta) return@LaunchedEffect
         if (!temPermissaoDeContatos(app)) return@LaunchedEffect
-        sincronizarNomesDosContatos(app, db, fonte = fonte)
-        fluxo.nomesAprendidos()
+        if (sincronizarNomesDosContatos(app, db, fonte = fonte) is ResultadoRenomeSync.Concluido) {
+            fluxo.nomesAprendidos()
+        }
     }
 }

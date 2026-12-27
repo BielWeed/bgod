@@ -28,6 +28,7 @@ import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.OperationalMessageProcessor
 import com.barberflow.app.messaging.PAUSE_AUTO_RESUME_MS
 import com.barberflow.app.messaging.RobotWatchState
+import com.barberflow.app.messaging.truncateDisplayLabel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -1438,7 +1439,7 @@ class LocalDataTransfer(
         while (stream.hasNext()) {
             when (stream.nextName()) {
                 "conversationId" -> conversationId = readStrictString(stream, "conversationId")
-                "displayLabel" -> displayLabel = readStrictString(stream, "displayLabel", allowBlank = true).take(120)
+                "displayLabel" -> displayLabel = truncateDisplayLabel(readStrictString(stream, "displayLabel", allowBlank = true))
                 "clientId" -> {
                     clientId = if (skipIfNull(stream)) {
                         null

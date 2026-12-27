@@ -490,11 +490,23 @@ internal class ContatosListaTelaTest : ContatosListaHarness() {
         val marcas = mapOf(
             carlos.chave to MarcaContato(TipoEscolha.CLIENTE),
             rafael1.chave to MarcaContato(TipoEscolha.BLOQUEAR), // o nome está repetido: Bloquear não vale
-            rafael2.chave to MarcaContato(TipoEscolha.CLIENTE, indiceNumero = 3), // o número escolhido não existe mais
+            rafael2.chave to MarcaContato(TipoEscolha.CLIENTE, numeroEscolhido = "(34) 99999-0000"), // o número escolhido não existe mais
             "k-sumiu" to MarcaContato(TipoEscolha.CLIENTE), // o contato saiu dos contatos
         )
         val validas = escolhasValidas(lista, marcas)
         assertEquals(listOf("Carlos Mendes"), validas.map { it.contato.contato.nome })
+
+        val listaPaulo = reconhecerContatos(listOf(paulo), clientes, conversas, truncado = false)
+        assertTrue(
+            "contato com dois números sem número explícito não pode escolher às cegas",
+            escolhasValidas(listaPaulo, mapOf(paulo.chave to MarcaContato(TipoEscolha.CLIENTE, null))).isEmpty(),
+        )
+        val pauloReordenado = contato("k-paulo", "Paulo Freitas", num("(34) 3214-5566", tipo = 3), num("(34) 99876-1122", tipo = 2))
+        val listaReordenada = reconhecerContatos(listOf(pauloReordenado), clientes, conversas, truncado = false)
+        assertEquals(
+            listOf("(34) 3214-5566"),
+            escolhasValidas(listaReordenada, mapOf(paulo.chave to MarcaContato(TipoEscolha.CLIENTE, "(34) 3214-5566"))).map { it.numero?.numero },
+        )
 
         val gustavoLista = reconhecerContatos(listOf(gustavo, andre), clientes, conversas, truncado = false)
         assertTrue("quem já é cliente nunca entra, mesmo com marca antiga", escolhasValidas(gustavoLista, mapOf(gustavo.chave to MarcaContato(TipoEscolha.CLIENTE), andre.chave to MarcaContato(TipoEscolha.BLOQUEAR))).isEmpty())

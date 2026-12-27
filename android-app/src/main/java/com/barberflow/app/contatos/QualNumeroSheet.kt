@@ -60,13 +60,13 @@ internal fun indiceDoNumeroEscolhido(contato: ContatoCelular, numeroEscolhido: S
 
 /**
  * Tela 09g: "Qual número é o do WhatsApp?". Aparece ao marcar Cliente alguém com dois números; o app guarda só o escolhido.
- * [onUsar] recebe a posição do número em `contato.numeros`. Cancelar (ou fechar a folha) não escolhe nada.
+ * [onUsar] recebe o texto exato do número escolhido em `contato.numeros`. Cancelar (ou fechar a folha) não escolhe nada.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun QualNumeroSheet(
     contato: ContatoCelular,
-    onUsar: (indice: Int) -> Unit,
+    onUsar: (numero: String) -> Unit,
     onCancelar: () -> Unit,
     escolhidoInicial: String? = null,
     onEscolher: (numero: String) -> Unit = {},
@@ -119,7 +119,7 @@ internal fun QualNumeroSheet(
             }
             ListaBotaoPrincipal(
                 texto = ContatosTextos.USAR_ESTE_NUMERO,
-                onClick = { onUsar(indiceSelecionado) },
+                onClick = { contato.numeros.getOrNull(indiceSelecionado)?.numero?.let(onUsar) },
                 modifier = Modifier.padding(top = 24.dp),
             )
             ListaBotaoDeTexto(texto = ContatosTextos.CANCELAR, onClick = onCancelar, modifier = Modifier.padding(top = 8.dp))

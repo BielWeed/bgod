@@ -126,4 +126,29 @@ class ClientesNomesDosContatosTest : ClientesTelaHarness() {
         assertEquals(antes, runBlocking { db.dao().client("c-carlos") })
         assertEquals("nada a aprender: nem lê os contatos", 0, agenda.leituras.get())
     }
+
+    @Test
+    fun `a transient failure retries after rotation and stops once sync completes`() {
+        darPermissao()
+        val agenda = AgendaFalsa(LeituraContatos.Falhou).also { fonteDeContatos = it }
+        semearCarlosDosContatos()
+
+        abrirTela()
+        esperar("tentou ler na primeira abertura") { agenda.leituras.get() == 1 }
+        Thread.sleep(200)
+        settle()
+        assertEquals("falha transitória mantém o nome pendente", "Carlos Mendes", origemDoCarlos().nomeNoWhatsApp)
+
+        agenda.leitura = LeituraContatos.Lidos(listOf(celular("Carlos Mendes Filho")), truncado = false)
+        recriar()
+        esperar("após falha transitória a rotação tenta de novo e aprende o nome") {
+            origemDoCarlos().nomeNoWhatsApp == "Carlos Mendes Filho"
+        }
+        assertEquals(2, agenda.leituras.get())
+
+        recriar()
+        Thread.sleep(300)
+        settle()
+        assertEquals("depois de concluído não lê de novo ao girar", 2, agenda.leituras.get())
+    }
 }

@@ -31,6 +31,9 @@ import com.barberflow.app.messaging.RobotAlertKind
 import com.barberflow.app.messaging.RobotAlerts
 import com.barberflow.app.messaging.RobotWatchdog
 import com.barberflow.app.ui.FreshSandboxRunner
+import com.barberflow.app.ui.confereTrava
+import com.barberflow.app.ui.preparaTrava
+import com.barberflow.app.ui.segura
 import com.barberflow.app.ui.theme.BarberTheme
 import com.barberflow.licensing.DeviceCode
 import org.junit.After
@@ -51,6 +54,8 @@ import org.robolectric.shadows.ShadowDialog
 import java.io.File
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class ActivationPanelTestActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,6 +83,7 @@ class ActivationPanelScreenTest {
 
     @Before
     fun setUp() {
+        preparaTrava(ApplicationProvider.getApplicationContext())
         ActivationRuntime.resetForTest()
     }
 
@@ -86,6 +92,7 @@ class ActivationPanelScreenTest {
         controller?.let { runCatching { it.pause().stop().destroy() } }
         controller = null
         ActivationRuntime.resetForTest()
+        confereTrava()
     }
 
     private fun launch(): ActivationPanelTestActivity {
@@ -569,6 +576,98 @@ class ActivationPanelScreenTest {
             click(activity, "Ativar")
             awaitText(activity, "Este aparelho já tem plano pago; o código de teste não é necessário.")
             assertTrue(activation.view().paidActive)
+        }
+    }
+
+    @Test(timeout = 60_000)
+    fun `rotating while activate is running still finishes post-activation cleanup`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val originalEnabled = KeepAlive.enabled
+        val originalStarter = KeepAlive.starter
+        val starts = CopyOnWriteArrayList<Intent>()
+        val alarmManager = context.getSystemService(AlarmManager::class.java)
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        val writeStarted = CountDownLatch(1)
+        val allowWrite = CountDownLatch(1)
+        var keysDir: File? = null
+        try {
+            Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "0123456789abcdef")
+            keysDir = File(context.cacheDir, "test-keys-${System.nanoTime()}").apply { mkdirs() }
+            val keys = TestKeys(keysDir)
+            val deviceId = DeviceCode.deviceIdFor("0123456789abcdef", context.packageName)
+            val validToken = keys.issuer().issue(deviceId)
+            val backing = MemoryActivationStore()
+            val blockingStore = object : ActivationStore {
+                override fun read(): String? = backing.read()
+                override fun write(value: String) {
+                    writeStarted.countDown()
+                    allowWrite.segura()
+                    backing.write(value)
+                }
+                override fun clear() = backing.clear()
+            }
+            val activationController = ActivationController(
+                blockingStore,
+                keys.verifier,
+                { deviceId },
+                MemoryClockStore(),
+            )
+            ActivationRuntime.setForTest(activationController)
+
+            context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE).edit().clear().commit()
+            context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE).edit().clear().commit()
+            KeepAlive.resetPendingForTest()
+            KeepAlive.enabled = { true }
+            KeepAlive.starter = { _, intent -> starts += intent }
+            MessagingSettings(context).apply {
+                operationalEnabled = true
+                paused = false
+            }
+            RobotWatchdog.cancel(context)
+            shadowOf(alarmManager).scheduledAlarms.clear()
+            shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            assertTrue(RobotAlerts(context).raise(RobotAlertKind.ATIVACAO))
+            assertNotNull(shadowOf(notifications).getNotification(RobotAlerts.NOTIFICATION_ID))
+
+            val activity = launch()
+            awaitLoaded(activity)
+            setText(activity, "Código de ativação", validToken)
+            click(activity, "Ativar")
+            assertTrue("activate deveria chegar na escrita em disco", writeStarted.await(5, TimeUnit.SECONDS))
+
+            // Simula rotação da tela durante activate(): o escopo antigo é cancelado antes da limpeza IO.
+            controller!!.recreate()
+            settle()
+            allowWrite.countDown()
+
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (
+                (!activationController.view().automationAllowed ||
+                    starts.isEmpty() ||
+                    shadowOf(alarmManager).scheduledAlarms.isEmpty() ||
+                    shadowOf(notifications).getNotification(RobotAlerts.NOTIFICATION_ID) != null) &&
+                System.currentTimeMillis() < deadline
+            ) {
+                Thread.sleep(25)
+                settle()
+            }
+            assertTrue("ativação deve concluir mesmo com rotação", activationController.view().automationAllowed)
+            assertEquals("limpeza pós-ativação deve religar o serviço mesmo após rotação", 1, starts.size)
+            assertEquals("limpeza pós-ativação deve rearmar o vigia mesmo após rotação", 1, shadowOf(alarmManager).scheduledAlarms.size)
+            assertNull(
+                "aviso de falta de ativação deve sair da bandeja mesmo após rotação",
+                shadowOf(notifications).getNotification(RobotAlerts.NOTIFICATION_ID),
+            )
+        } finally {
+            allowWrite.countDown()
+            KeepAlive.enabled = originalEnabled
+            KeepAlive.starter = originalStarter
+            KeepAlive.resetPendingForTest()
+            RobotWatchdog.cancel(context)
+            context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE).edit().clear().commit()
+            context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE).edit().clear().commit()
+            notifications.cancelAll()
+            keysDir?.deleteRecursively()
         }
     }
 }

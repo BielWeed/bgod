@@ -10,10 +10,13 @@ import com.barberflow.app.contatos.ContatosListaDialogo
 import com.barberflow.app.contatos.ContatosListaEstado
 import com.barberflow.app.contatos.ContatosListaTela
 import com.barberflow.app.contatos.LeituraContatos
+import com.barberflow.app.contatos.MarcaContato
+import com.barberflow.app.contatos.TipoEscolha
 import com.barberflow.app.contatos.rememberContatosListaEstado
 import com.barberflow.app.data.ClientEntity
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -531,5 +534,92 @@ internal class ContatosListaDialogoTest : ContatosListaHarness() {
         val restauradoLegado7 = requireNotNull(ContatosListaEstado.Saver.restore(legado7))
         assertEquals("k-paulo", restauradoLegado7.perguntarChave)
         assertNull(restauradoLegado7.perguntarNumero)
+
+        val comMarcas = ContatosListaEstado(
+            marcas = mapOf(
+                "k-paulo" to MarcaContato(TipoEscolha.CLIENTE, "(34) 3214-5566"),
+                "k-gelo" to MarcaContato(TipoEscolha.BLOQUEAR, null),
+            ),
+        )
+        val salvoMarcas = requireNotNull(with(ContatosListaEstado.Saver) { scope.save(comMarcas) })
+        val restauradoMarcas = requireNotNull(ContatosListaEstado.Saver.restore(salvoMarcas))
+        assertEquals(comMarcas.marcas, restauradoMarcas.marcas)
+
+        val marcasLegadas = arrayListOf(
+            "k-carlos", "CLIENTE", "0",
+            "k-paulo-legado", "CLIENTE", "1",
+            "k-lixo", "CLIENTE", "abc",
+            "k-gelo", "BLOQUEAR", "2",
+        )
+        val legadoMarcas = listOf<Any>("TODOS", "", false, false, "", marcasLegadas, "")
+        val restauradoLegadoMarcas = requireNotNull(ContatosListaEstado.Saver.restore(legadoMarcas))
+        assertEquals(
+            mapOf(
+                "k-carlos" to MarcaContato(TipoEscolha.CLIENTE, null),
+                "k-gelo" to MarcaContato(TipoEscolha.BLOQUEAR, null),
+            ),
+            restauradoLegadoMarcas.marcas,
+        )
+    }
+
+    @Test
+    fun `chosen second number survives reordering or removal of first number and is dropped if removed`() {
+        val pauloReordenado = contato(
+            "k-paulo",
+            "Paulo Freitas",
+            num("(34) 3214-5566", tipo = 3),
+            num("(34) 99876-1122", tipo = 2),
+        )
+        val pauloSemPrimeiro = contato(
+            "k-paulo",
+            "Paulo Freitas",
+            num("(34) 3214-5566", tipo = 3),
+        )
+        val pauloSemEscolhido = contato(
+            "k-paulo",
+            "Paulo Freitas",
+            num("(34) 99876-1122", tipo = 2),
+        )
+        val listaInicial = elenco
+        val listaReordenada = elenco.map { if (it === paulo) pauloReordenado else it }
+        val listaSemPrimeiro = elenco.map { if (it === paulo) pauloSemPrimeiro else it }
+        val listaSemEscolhido = elenco.map { if (it === paulo) pauloSemEscolhido else it }
+
+        val fonte = FonteLenta().apply { proxima.complete(lidos(listaInicial)) }
+        mostrar { ContatosListaDialogo(fonte, clientes, conversas, onSalvar = { salvos += it }, onFechar = { fechou++ }) }
+        settle()
+        marcar("Cliente", "Paulo Freitas")
+        clicar("(34) 3214-5566")
+        clicar("Usar este número")
+        assertTrue(seletor("Cliente", "Paulo Freitas").marcado())
+
+        // Reordenação na releitura mantém exatamente o telefone escolhido.
+        val releituraReordenada = CompletableDeferred<LeituraContatos>()
+        fonte.proxima = releituraReordenada
+        girar()
+        releituraReordenada.complete(lidos(listaReordenada))
+        settle()
+        assertTrue(seletor("Cliente", "Paulo Freitas").marcado())
+
+        // Remoção do 1º número também mantém o telefone escolhido.
+        val releituraSemPrimeiro = CompletableDeferred<LeituraContatos>()
+        fonte.proxima = releituraSemPrimeiro
+        girar()
+        releituraSemPrimeiro.complete(lidos(listaSemPrimeiro))
+        settle()
+        assertTrue(seletor("Cliente", "Paulo Freitas").marcado())
+        salvar()
+        assertEquals("(34) 3214-5566", salvos.single().escolhas.single().numero?.numero)
+
+        // Se o número escolhido sumiu na releitura, a escolha é descartada sem acender chip nem gravar o outro número.
+        val releituraSemEscolhido = CompletableDeferred<LeituraContatos>()
+        fonte.proxima = releituraSemEscolhido
+        girar()
+        releituraSemEscolhido.complete(lidos(listaSemEscolhido))
+        settle()
+        assertFalse("chip não pode ficar aceso quando a marca ficou inválida", seletor("Cliente", "Paulo Freitas").marcado())
+        assertFalse("Salvar fica desligado sem escolhas válidas", salvarLigado())
+        marcar("Cliente", "Paulo Freitas")
+        assertTrue("primeiro toque após marca invalidada já marca o número restante", seletor("Cliente", "Paulo Freitas").marcado())
     }
 }
