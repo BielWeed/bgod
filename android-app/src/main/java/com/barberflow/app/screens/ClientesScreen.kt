@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -218,6 +219,17 @@ internal fun mergeEditedClient(
     )
 }
 
+internal val FiltroClientesSaver: Saver<FiltroClientes, Any> = Saver(
+    save = { it.name },
+    restore = { raw ->
+        when (raw) {
+            is String -> FiltroClientes.entries.firstOrNull { it.name == raw } ?: FiltroClientes.TODOS
+            is FiltroClientes -> raw
+            else -> FiltroClientes.TODOS
+        }
+    },
+)
+
 /**
  * Clientes: o robô geral, a busca, os três filtros, a lista de pessoas e as folhas (desenho de 20/12/2026, telas 01 a 06c).
  * Assinatura congelada: o banco, os dados e o host, mais o pedido opcional da Hoje para abrir já em "Com você". O estado do robô é lido aqui mesmo
@@ -267,7 +279,7 @@ internal fun ClientesTela(
     onTentarDeNovo: () -> Unit = {},
     closeOverlaysSeq: Int = 0,
 ) {
-    var filtro by rememberSaveable { mutableStateOf(FiltroClientes.TODOS) }
+    var filtro by rememberSaveable(stateSaver = FiltroClientesSaver) { mutableStateOf(FiltroClientes.TODOS) }
     var query by rememberSaveable { mutableStateOf("") }
     var detalheChave by rememberSaveable { mutableStateOf<String?>(null) }
     var editarAberto by rememberSaveable { mutableStateOf(false) }

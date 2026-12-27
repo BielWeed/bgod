@@ -1,4 +1,4 @@
-# Regras cirurgicas de prontidao R8 (isMinifyEnabled ainda permanece false ate o projeto dedicado).
+# Regras cirurgicas do R8 (release com isMinifyEnabled = true e isShrinkResources = true).
 # Preserva nomes de arquivo e numeros de linha para stack traces de producao.
 -keepattributes SourceFile,LineNumberTable
 
@@ -95,6 +95,12 @@
     public static kotlin.enums.EnumEntries getEntries();
 }
 -keep enum com.barberflow.app.FinishOnboardingOrigin {
+    <fields>;
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+    public static kotlin.enums.EnumEntries getEntries();
+}
+-keep enum com.barberflow.app.clientesconversas.FiltroClientes {
     <fields>;
     public static **[] values();
     public static ** valueOf(java.lang.String);
