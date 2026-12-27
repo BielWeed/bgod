@@ -1070,4 +1070,71 @@ class SettingsPanelDefectsTest : ShellHarness() {
         activity.shows("Pagamento salvo. Já vale para os próximos agendamentos.")
         assertEquals("34999990059", runBlocking { db.dao().conversationPreferences() }?.pixKey)
     }
+
+    @Test
+    fun `MensagensStatusBanner with single line and onDismiss exposes at least 48dp touch target height`() {
+        var dismissed = 0
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.setContent {
+            BarberTheme {
+                MensagensStatusBanner(
+                    message = "Salvo.",
+                    onDismiss = { dismissed += 1 },
+                )
+            }
+        }
+        settle()
+
+        val density = activity.resources.displayMetrics.density
+        val banner = activity.findFirstButton("Salvo.")
+        val heightDp = banner.size.height / density
+        assertTrue(
+            "MensagensStatusBanner clicável de 1 linha precisa ter altura >= 48dp; veio ${heightDp}dp",
+            heightDp >= 48f - 0.5f,
+        )
+        check(banner.config[SemanticsActions.OnClick].action!!.invoke()) { "toque no banner recusado" }
+        assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun `pressing back while saving unsaved changes does not open discard dialog and keeps screen until save completes`() {
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.shows("Sua barbearia", "Nome da barbearia", "Salvar nome")
+        activity.setText("Nome da barbearia", "Barbearia do Téo")
+        activity.shows("Alteração não salva")
+
+        val hold = CountDownLatch(1)
+        val holding = CountDownLatch(1)
+        val blocker = thread { db.runInTransaction { holding.countDown(); hold.segura() } }
+        try {
+            assertTrue(holding.await(10, TimeUnit.SECONDS))
+            activity.click("Salvar nome")
+            Thread.sleep(100)
+            settle()
+
+            activity.onBackPressedDispatcher.onBackPressed()
+            settle()
+            activity.doesNotShow("Sair sem salvar?", "Para o robô funcionar")
+            activity.shows("Sua barbearia", "Nome da barbearia")
+        } finally {
+            hold.countDown()
+            blocker.join(10_000)
+        }
+
+        val savedName = awaitDb(
+            { businessNameOf(db.dao().conversationPreferences()?.frameTitle.orEmpty()) },
+            { it == "Barbearia do Téo" },
+        )
+        assertEquals("Barbearia do Téo", savedName)
+        activity.shows("Nome da barbearia salvo. Já vale para as próximas mensagens.")
+        awaitCondition("Alteração não salva precisa sumir após o nome salvo chegar do banco") {
+            texts(activity).none { it == "Alteração não salva" }
+        }
+        activity.doesNotShow("Sair sem salvar?", "Alteração não salva")
+
+        activity.onBackPressedDispatcher.onBackPressed()
+        settle()
+        activity.shows("Para o robô funcionar", "Mensagens do robô")
+        activity.doesNotShow("Sair sem salvar?")
+    }
 }

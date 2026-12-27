@@ -1,5 +1,7 @@
 package com.barberflow.app.ui
 
+import android.Manifest
+import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
@@ -8,12 +10,15 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.activation.ActivationController
 import com.barberflow.app.activation.ActivationResult
 import com.barberflow.app.activation.ActivationRuntime
+import com.barberflow.app.activation.ActivationStore
 import com.barberflow.app.activation.MemoryActivationStore
 import com.barberflow.app.activation.MemoryClockStore
 import com.barberflow.app.activation.TestKeys
@@ -36,6 +41,8 @@ import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
 import com.barberflow.licensing.DeviceCode
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -445,6 +452,95 @@ class RoboGuiaScreenTest : ShellHarness() {
             afterRotate.awaitNotShowing("Instalar WhatsApp Business", fallbackLoja)
         } finally {
             settingsActivityLauncher = previousLauncher
+        }
+    }
+
+    @Test
+    fun `back press and top back button are blocked while turning robot on and rotation still finishes turning it on`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = MessagingSettings(context)
+        val previousScale = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        preparaTrava(context)
+        var keysDir: File? = null
+        try {
+            shadowOf(ApplicationProvider.getApplicationContext<Application>())
+                .grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "0123456789abcdef")
+            keysDir = File(context.cacheDir, "test-keys-${System.nanoTime()}").apply { mkdirs() }
+            val keys = TestKeys(keysDir)
+            val deviceId = DeviceCode.deviceIdFor("0123456789abcdef", context.packageName)
+            val token = keys.issuer().issue(deviceId)
+            ActivationRuntime.setForTest(
+                ActivationController(MemoryActivationStore(token), keys.verifier, { deviceId }, MemoryClockStore()),
+            )
+            Settings.Secure.putString(
+                context.contentResolver,
+                "enabled_notification_listeners",
+                "${context.packageName}/com.barberflow.app.messaging.WhatsAppNotificationService",
+            )
+            installFakePackage(context, WHATSAPP_BUSINESS_PACKAGE)
+            settings.operationalEnabled = true
+            settings.paused = true
+            settings.setListenerConnected(true)
+
+            val activity = launch(AppNavigationState().navigate(Destination.RoboGuia))
+            activity.shows("Ligar o robô agora")
+
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val blockingStore = object : ActivationStore {
+                override fun read(): String? {
+                    entered.countDown()
+                    release.segura()
+                    return token
+                }
+                override fun write(value: String) = Unit
+                override fun clear() = Unit
+            }
+            ActivationRuntime.setForTest(
+                ActivationController(blockingStore, keys.verifier, { deviceId }, MemoryClockStore()),
+            )
+
+            val rotated: ShellTestActivity
+            try {
+                activity.click("Ligar o robô agora")
+                assertTrue("ligarRobo precisa alcançar a leitura de ativação em segundo plano", entered.await(10, TimeUnit.SECONDS))
+                settle()
+
+                val backNode = roots(activity).first().walk().firstOrNull { node ->
+                    node.config.contains(SemanticsActions.OnClick) &&
+                        node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("Voltar")
+                }
+                assertNotNull("botão Voltar do topo precisa existir", backNode)
+                assertTrue(
+                    "botão Voltar do topo deve ficar desabilitado enquanto liga o robô",
+                    SemanticsProperties.Disabled in backNode!!.config,
+                )
+
+                activity.onBackPressedDispatcher.onBackPressed()
+                settle()
+                assertFalse("Back durante ligandoRobo não pode fechar a activity", activity.isFinishing)
+                activity.shows("Ligar o robô do WhatsApp", "Ligar o robô agora")
+                activity.doesNotShow("Para o robô funcionar")
+
+                rotated = recreateActivity()
+            } finally {
+                release.countDown()
+            }
+
+            var tries = 0
+            while (settings.paused && tries++ < 80) {
+                Thread.sleep(25)
+                settle()
+            }
+            assertFalse("rotação durante ligandoRobo precisa concluir o ligamento do robô", settings.paused)
+            rotated.shows("Pronto! O robô está respondendo seus clientes.")
+            confereTrava()
+        } finally {
+            Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, previousScale)
+            ActivationRuntime.resetForTest()
+            settings.setListenerConnected(false)
+            keysDir?.deleteRecursively()
         }
     }
 }

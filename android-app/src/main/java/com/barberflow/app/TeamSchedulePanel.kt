@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.stateDescription
 import androidx.lifecycle.Lifecycle
@@ -458,7 +459,11 @@ fun TeamSchedulePanel(
     val unsavedBlock = (datePicked && dateValue != today.toString()) || !allDay
     val unsavedChanges = unsavedWorking || unsavedBlock
     SideEffect { onUnsavedChangesChange(unsavedChanges) }
-    Text("Horários de atendimento", style = MaterialTheme.typography.titleLarge)
+    Text(
+        text = "Horários de atendimento",
+        style = MaterialTheme.typography.titleLarge,
+        modifier = Modifier.semantics { heading() },
+    )
     if (readError) {
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1017,7 +1022,14 @@ fun TeamSchedulePanel(
                     .fillMaxWidth()
                     .semantics { stateDescription = if (expanded) "Expandido" else "Recolhido" },
             ) {
-                Column(Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.titleMedium); Text(subtitle, style = MaterialTheme.typography.bodySmall) }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall)
+                }
                 Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
             }
             if (expanded) content()

@@ -157,6 +157,20 @@ class AccessibilityDefectsTest : ShellHarness() {
         )
     }
 
+    private fun ShellTestActivity.assertHeading(expectedText: String) {
+        shows(expectedText)
+        val mergedMatch = roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
+            node.config.contains(SemanticsProperties.Heading) &&
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == expectedText }
+        }
+        val unmergedMatch = unmergedRoots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
+            node.config.contains(SemanticsProperties.Heading) &&
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == expectedText }
+        }
+        assertNotNull("esperava heading() na árvore mesclada em '$expectedText'", mergedMatch)
+        assertNotNull("esperava heading() no texto '$expectedText'", unmergedMatch)
+    }
+
     private fun ShellTestActivity.findEditableByContentDescription(expectedDescription: String): SemanticsNode? =
         roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
             node.config.contains(SemanticsActions.SetText) &&
@@ -668,6 +682,56 @@ class AccessibilityDefectsTest : ShellHarness() {
             val msgsError = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
             msgsError.assertLiveRegion("Não foi possível carregar as opções das mensagens.", LiveRegionMode.Polite)
 
+        } finally {
+            agendaNowEpochMs = System::currentTimeMillis
+        }
+    }
+
+    @Test
+    fun `section and sheet titles expose TalkBack heading semantics in TeamSchedule, Health, Remarcar and TrocarCliente`() {
+        val zone = ZoneId.of("America/Sao_Paulo")
+        val monday = LocalDate.of(2031, 2, 3)
+        val fakeNow = LocalDateTime.of(monday, LocalTime.of(8, 0)).atZone(zone).toInstant().toEpochMilli()
+        val start10 = LocalDateTime.of(monday, LocalTime.of(10, 0)).atZone(zone).toInstant().toEpochMilli()
+        agendaNowEpochMs = { fakeNow }
+        try {
+            runBlocking {
+                db.dao().saveClient(ClientEntity("c1", "Maria", "34991234567"))
+                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+                db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
+                db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", 1, 9 * 60, 12 * 60))
+                db.dao().insertAppointment(
+                    AppointmentEntity("a1", "c1", "p1", "s1", start10, start10 + 1_800_000L, "CONFIRMED"),
+                )
+            }
+
+            // 1) TeamSchedulePanel: "Horários de atendimento", "Jornada semanal" e "Folgas e bloqueios"
+            val barb = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+            barb.shows("Rafael")
+            barb.click("Rafael")
+            barb.assertHeading("Horários de atendimento")
+            barb.assertHeading("Jornada semanal")
+            barb.assertHeading("Folgas e bloqueios")
+
+            // 2) HealthPanel: "Saúde do sistema"
+            val func = relaunch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)))
+            func.shows("Ferramentas de suporte")
+            func.click("Ferramentas de suporte")
+            func.assertHeading("Saúde do sistema")
+
+            // 3) RemarcarSheet ("Remarcar") e TrocarCliente ("Trocar cliente")
+            val agenda = relaunch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
+            agenda.shows("Maria")
+            agenda.click("Maria")
+            agenda.shows("Remarcar horário", "Trocar cliente")
+
+            agenda.click("Remarcar horário")
+            agenda.assertHeading("Remarcar")
+
+            agenda.clickByContentDescription("Voltar")
+            agenda.shows("Trocar cliente")
+            agenda.click("Trocar cliente")
+            agenda.assertHeading("Trocar cliente")
         } finally {
             agendaNowEpochMs = System::currentTimeMillis
         }
