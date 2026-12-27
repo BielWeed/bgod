@@ -589,4 +589,22 @@ class Caca0575RoboTest : BarberWaitingTestBase() {
             withTimeout(10_000) { maintenance.await() }
         }
     }
+
+    @Test(timeout = 30_000)
+    fun `bug4 - returnToRobot inside withProcessingIfIdle and during replyPacing never deadlocks`() = runBlocking {
+        t = clock
+        withTimeout(10_000) {
+            procFull(
+                pacing = ReplyPacing {
+                    assertEquals(
+                        ReturnToRobotResult.RETURNED,
+                        bindings.returnToRobot(chat, requireWaitingForBarber = true, now = t),
+                    )
+                },
+            ).process(batch(event("b4-pacing", "atendente", clock)))
+        }
+        assertTrue(sent().isEmpty())
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:b4-pacing")?.state)
+        assertNull(db.dao().conversation(chat))
+    }
 }
