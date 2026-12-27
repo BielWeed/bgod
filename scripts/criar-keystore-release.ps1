@@ -54,7 +54,7 @@ try {
   if ($codigo -ne 0 -or -not (Test-Path -LiteralPath $keystore)) {
     Write-Host 'Nao consegui criar a chave. Detalhe do keytool:'
     $saida | ForEach-Object { Write-Host $_ }
-    if (-not $keystoreExistiaAntes -and (Test-Path -LiteralPath $keystore)) { Remove-Item -LiteralPath $keystore -Force }
+    if (-not $keystoreExistiaAntes -and (Test-Path -LiteralPath $keystore)) { Remove-Item -LiteralPath $keystore -Force -ErrorAction SilentlyContinue }
     exit 1
   }
   $linhas = @(

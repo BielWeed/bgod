@@ -196,6 +196,38 @@ class PaidRobotTest {
         assertEquals("sem repetir o toque", 1, shadowOf(notifications).size())
     }
 
+    @Test fun `expired paid plan cancels the stale paid reminder from the tray, even while paused, while erase keeps it when active`() {
+        val expires = activatePaid(1) // vence sábado, 18/04/2026 às 23:59:59 SP
+        now = Instant.parse("2026-04-14T15:00:00Z") // 12:00 de terça 14/04 SP (~4d 12h antes)
+        RobotWatchdog.run(context)
+        assertNotNull("lembrete 7110 subiu dentro da janela de 5 dias", paidReminder())
+        assertNull(alert())
+
+        // Apagar/restaurar dados não derruba o lembrete da licença do aparelho enquanto o plano ainda vale.
+        stopRobotExtras(context)
+        assertNotNull("licença do aparelho sobrevive ao apagar/restaurar", paidReminder())
+
+        now = expires.plusSeconds(1)
+        RobotWatchdog.run(context)
+        assertEquals(RobotAlerts.TEXT_PLANO_VENCIDO, requireNotNull(alert()).text())
+        assertNull("plano vencido cancela o lembrete antigo 7110", paidReminder())
+        assertEquals("só o aviso de plano vencido fica na bandeja", 1, shadowOf(notifications).size())
+
+        // Mesmo com o robô pausado pela dona (sem aviso 7101), o vencimento limpa o lembrete 7110 obsoleto.
+        notifications.cancelAll()
+        now = Instant.parse("2026-04-19T15:00:00Z")
+        val secondExpires = activatePaid(1)
+        now = secondExpires.minus(Duration.ofHours(36)) // 11:59:59 SP (<= 5 dias e dentro de 9h..20h59)
+        MessagingSettings(context).paused = true
+        RobotWatchdog.run(context)
+        assertNotNull("lembrete do segundo plano subiu mesmo pausado", paidReminder())
+
+        now = secondExpires.plusSeconds(1)
+        RobotWatchdog.run(context)
+        assertNull("robô pausado não levanta 7101", alert())
+        assertNull("plano vencido com robô pausado ainda cancela 7110 obsoleto", paidReminder())
+    }
+
     @Test fun `wrong phone date past the expiry keeps the watchdog, which recovers by itself or confirms the expiry`() {
         var uptimeMs = 0L
         var starts = 0

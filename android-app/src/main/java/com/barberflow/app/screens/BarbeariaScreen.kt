@@ -315,6 +315,7 @@ internal fun BarbeariaScreen(
     val isOverlayActive = rememberOverlayMounted()
     val pendingNotificationNavigationNow by rememberUpdatedState(LocalPendingNotificationNavigation.current)
     val executionFailureSeq = executionState?.failureSeq ?: 0
+    val executionSuccessSeq = executionState?.successSeq ?: 0
     val (permitirEncaixe, setPermitirEncaixe) = rememberPermitirEncaixeControl()
 
     var serviceSheetOpen by rememberSaveable { mutableStateOf(false) }
@@ -357,6 +358,7 @@ internal fun BarbeariaScreen(
     // O nome que ESTA tela mandou gravar: sobrevive ao giro para que, quando chegar do banco, o que a pessoa continuou digitando não se perca.
     var proNameBeingSaved by rememberSaveable { mutableStateOf<String?>(null) }
     var proNameSaveFailureSeq by rememberSaveable { mutableIntStateOf(0) }
+    var proNameSaveSuccessSeq by rememberSaveable { mutableIntStateOf(0) }
     var editProNameError by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDeactivateProId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDeactivateProCount by rememberSaveable { mutableIntStateOf(0) }
@@ -377,9 +379,15 @@ internal fun BarbeariaScreen(
     val hasUnsavedNewProChanges = newProSheetOpen && hasVisibleContent(newProName)
 
     val rawSelectedProfessional = selectedProfessionalId?.let { id -> professionals.find { it.id == id } }
-    // Enquanto grava (sem falha registrada), o nome em gravação não conta como alteração não salva; após falha ou cancelamento é limpo, e se host.busy terminar sem novo failureSeq é ignorado aqui até o banco emitir ou a tela fechar/regravar.
+    // Enquanto grava (ou assim que conclui via successSeq antes do Flow re-emitir), o nome em gravação não conta como alteração não salva; após falha, cancelamento ou morte de processo é limpo.
+    val proNameSaveActive = proNameBeingSaved != null &&
+        executionFailureSeq == proNameSaveFailureSeq &&
+        (
+            host.busy ||
+                (executionState != null && (executionState.inFlight.get() || executionSuccessSeq > proNameSaveSuccessSeq))
+            )
     val effectiveSavedProName =
-        proNameBeingSaved?.takeIf { host.busy && executionFailureSeq == proNameSaveFailureSeq }
+        proNameBeingSaved?.takeIf { proNameSaveActive }
             ?: lastSavedProName
             ?: rawSelectedProfessional?.name.orEmpty()
     val hasUnsavedProName = rawSelectedProfessional != null && editProName.trim() != effectiveSavedProName.trim()
@@ -612,9 +620,41 @@ internal fun BarbeariaScreen(
             }
         }
     }
-    LaunchedEffect(host.busy, proNameBeingSaved, proNameSaveFailureSeq, executionFailureSeq) {
-        if (proNameBeingSaved == null || host.busy) return@LaunchedEffect
-        if (executionFailureSeq != proNameSaveFailureSeq) {
+    LaunchedEffect(
+        data.professionalsLoaded,
+        host.busy,
+        executionState,
+        proNameBeingSaved,
+        proNameSaveFailureSeq,
+        proNameSaveSuccessSeq,
+        executionFailureSeq,
+        executionSuccessSeq,
+    ) {
+        val pendingName = proNameBeingSaved ?: return@LaunchedEffect
+        if (executionState == null) {
+            if (!host.busy && executionFailureSeq != proNameSaveFailureSeq) {
+                proNameBeingSaved = null
+            }
+            return@LaunchedEffect
+        }
+        if (executionFailureSeq < proNameSaveFailureSeq || executionSuccessSeq < proNameSaveSuccessSeq) {
+            proNameSaveFailureSeq = executionFailureSeq
+            proNameSaveSuccessSeq = executionSuccessSeq
+            if (!host.busy && !executionState.inFlight.get() && data.professionalsLoaded) {
+                proNameBeingSaved = null
+            }
+            return@LaunchedEffect
+        }
+        if (executionSuccessSeq > proNameSaveSuccessSeq && executionFailureSeq == proNameSaveFailureSeq) {
+            lastSavedProName = pendingName
+            proNameBeingSaved = null
+            if (sanitizeCatalogName(editProName) == pendingName) {
+                editProName = pendingName
+            }
+            return@LaunchedEffect
+        }
+        if (host.busy || executionState.inFlight.get()) return@LaunchedEffect
+        if (executionFailureSeq != proNameSaveFailureSeq || data.professionalsLoaded) {
             proNameBeingSaved = null
         }
     }
@@ -828,6 +868,7 @@ internal fun BarbeariaScreen(
                     val targetId = selectedProfessional.id
                     proNameBeingSaved = trimmed
                     proNameSaveFailureSeq = executionState?.failureSeq ?: 0
+                    proNameSaveSuccessSeq = executionState?.successSeq ?: 0
                     host.execute {
                         try {
                             // Sobrevive ao giro enquanto grava; na tela recriada, proNameBeingSaved preserva o que foi digitado depois.
@@ -840,6 +881,7 @@ internal fun BarbeariaScreen(
                                     }
                                     dao.saveProfessional(latest.copy(name = trimmed))
                                 }
+                                executionState?.markCommitted()
                             }
                         } catch (error: Exception) {
                             if (error !is CancellationException) {

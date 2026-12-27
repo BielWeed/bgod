@@ -215,6 +215,9 @@ internal object RobotWatchdog {
                         KeepAlive.stop(app)
                         // Sem licença o robô não roda: o lembrete de bateria ("para o robô não parar") perdeu o sentido.
                         BatteryReminder.cancel(app)
+                        // Sem licença válida (teste grátis ou plano pago vencido), o lembrete "termina <dia>" perdeu o sentido.
+                        TrialReminder(app).cancel()
+                        PaidReminder(app).cancel()
                         return
                     }
                 }

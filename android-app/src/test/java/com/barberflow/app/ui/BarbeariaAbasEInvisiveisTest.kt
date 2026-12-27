@@ -27,6 +27,9 @@ import com.barberflow.app.data.ServiceEntity
 import com.barberflow.app.data.TimeBlockEntity
 import com.barberflow.app.data.WorkingHoursEntity
 import com.barberflow.app.scheduleBlockRange
+import com.barberflow.app.screens.AppData
+import com.barberflow.app.screens.BarbeariaScreen
+import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.screens.barbeariaNowEpochMs
 import com.barberflow.app.screens.limitCatalogName
 import com.barberflow.app.screens.sanitizeCatalogName
@@ -38,12 +41,14 @@ import com.barberflow.app.ui.theme.BarberTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -531,6 +536,156 @@ class BarbeariaAbasEInvisiveisTest : ShellHarness() {
                 "botão Salvar jornada deve voltar a ficar desabilitado após limpar o rascunho",
                 findButton("Salvar jornada").config.contains(SemanticsProperties.Disabled),
             )
+        } finally {
+            runCatching { localController.pause().stop().destroy() }
+        }
+    }
+
+    @OptIn(InternalComposeUiApi::class, ExperimentalComposeUiApi::class)
+    @Test
+    fun `effectiveSavedProName follows proNameSaveSuccessSeq before flow emits and clears orphan marker after process death`() {
+        val zone = ZoneId.of("America/Sao_Paulo")
+        val pro = ProfessionalEntity("p-nome-seq", "Bruno Lima", active = true)
+        runBlocking { db.dao().saveProfessional(pro) }
+        val state1 = OperationalExecutionState()
+        val state2 = OperationalExecutionState()
+        val state3 = OperationalExecutionState()
+        val state4 = OperationalExecutionState()
+        var currentExecState by mutableStateOf(state1)
+        var hostBusy by mutableStateOf(false)
+        val localController = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            val hostActivity = localController.get()
+            hostActivity.setContent {
+                CompositionLocalProvider(LocalOperationalExecutionState provides currentExecState) {
+                    BarberTheme {
+                        BarbeariaScreen(
+                            db = db,
+                            data = AppData(
+                                services = emptyList(),
+                                professionals = listOf(pro),
+                                clients = emptyList(),
+                                appointments = emptyList(),
+                                workingHours = emptyList(),
+                                timeBlocks = emptyList(),
+                                messagingBindings = emptyList(),
+                                botSettings = null,
+                                zone = zone,
+                            ),
+                            host = ScreenHost(
+                                busy = hostBusy,
+                                execute = { hostBusy = true },
+                                navigate = {},
+                                onOpenAppointment = {},
+                            ),
+                        )
+                    }
+                }
+            }
+            fun allWindows() = listOf(hostActivity.window.decorView) +
+                ShadowDialog.getShownDialogs().filter { it.isShowing }.mapNotNull { it.window?.decorView }
+            fun settleHost() {
+                repeat(3) {
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+                    allWindows().filter { it.isAttachedToWindow }.mapNotNull { findRoot(it) }
+                        .forEach { it.measureAndLayoutForTest() }
+                }
+            }
+            fun allRoots(): List<SemanticsNode> =
+                allWindows().mapNotNull { findRoot(it)?.semanticsOwner?.rootSemanticsNode }
+            fun allTexts(): List<String> = allRoots().flatMap { it.walk().toList() }
+                .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { text -> text.text } }
+            fun clickText(label: String) {
+                val node = allRoots().asReversed().flatMap { it.walk().toList() }.first { candidate ->
+                    candidate.config.contains(SemanticsActions.OnClick) &&
+                        candidate.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label } }
+                }
+                check(node.config[SemanticsActions.OnClick].action!!.invoke())
+                settleHost()
+            }
+            fun clickContentDesc(desc: String) {
+                val node = allRoots().asReversed().flatMap { it.walk().toList() }.first { candidate ->
+                    candidate.config.contains(SemanticsActions.OnClick) &&
+                        candidate.walk().any { child -> child.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains(desc) }
+                }
+                check(node.config[SemanticsActions.OnClick].action!!.invoke())
+                settleHost()
+            }
+            fun setField(label: String, value: String) {
+                val node = allRoots().asReversed().flatMap { it.walk().toList() }.first { candidate ->
+                    candidate.config.contains(SemanticsActions.SetText) &&
+                        candidate.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label } }
+                }
+                check(node.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(value)))
+                settleHost()
+            }
+
+            // 1) Sucesso sobe successSeq e encerra busy antes do Flow re-emitir: sair não deve acusar "Sair sem salvar?".
+            settleHost()
+            clickText("Bruno Lima")
+            assertTrue(allTexts().contains("Salvar nome"))
+            setField("Nome do profissional", "Bruno Reis")
+            clickText("Salvar nome")
+            assertTrue("execute deve ter colocado o host em busy", hostBusy)
+
+            state1.markCommitted()
+            hostBusy = false
+            Snapshot.sendApplyNotifications()
+            settleHost()
+
+            clickContentDesc("Voltar")
+            assertFalse("nome já salvo via successSeq não deve pedir Sair sem salvar?", allTexts().contains("Sair sem salvar?"))
+            assertTrue("deve ter voltado para a lista da Barbearia", allTexts().contains("Serviços"))
+
+            // 2) Morte de processo com contador > 0 (successSeq=1 -> 0): marcador órfão é limpo e commit alheio não o consome.
+            clickText("Bruno Lima")
+            setField("Nome do profissional", "Bruno Costa")
+            clickText("Salvar nome")
+            assertTrue(hostBusy)
+
+            currentExecState = state2
+            hostBusy = false
+            Snapshot.sendApplyNotifications()
+            settleHost()
+
+            state2.markCommitted()
+            Snapshot.sendApplyNotifications()
+            settleHost()
+
+            clickContentDesc("Voltar")
+            assertTrue("edição não salva após morte de processo (seq > 0) deve pedir Sair sem salvar?", allTexts().contains("Sair sem salvar?"))
+            clickText("Sair sem salvar")
+
+            // 3) Morte de processo no 1º salvamento (failureSeq=0, successSeq=0 -> 0, 0): marcador órfão também é limpo.
+            currentExecState = state3
+            Snapshot.sendApplyNotifications()
+            settleHost()
+            clickText("Bruno Lima")
+            setField("Nome do profissional", "Bruno Alves")
+            clickText("Salvar nome")
+            assertTrue(hostBusy)
+
+            currentExecState = state4
+            hostBusy = false
+            Snapshot.sendApplyNotifications()
+            settleHost()
+
+            // Outra ação em busy não pode reaproveitar proNameBeingSaved órfão para deixar o Back furar busy.
+            hostBusy = true
+            Snapshot.sendApplyNotifications()
+            settleHost()
+            clickContentDesc("Voltar")
+            assertFalse("busy de outra ação não deve abrir descarte", allTexts().contains("Sair sem salvar?"))
+            assertTrue("busy de outra ação não deve fechar o detalhe", allTexts().contains("Salvar nome"))
+
+            // Commit alheio depois da morte de processo não pode marcar "Bruno Alves" como salvo.
+            state4.markCommitted()
+            hostBusy = false
+            Snapshot.sendApplyNotifications()
+            settleHost()
+            clickContentDesc("Voltar")
+            assertTrue("edição não salva após morte de processo (0, 0) deve pedir Sair sem salvar?", allTexts().contains("Sair sem salvar?"))
+            clickText("Sair sem salvar")
         } finally {
             runCatching { localController.pause().stop().destroy() }
         }

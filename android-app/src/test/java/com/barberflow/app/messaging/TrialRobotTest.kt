@@ -162,6 +162,37 @@ class TrialRobotTest {
         assertEquals("sem repetir o toque", 1, shadowOf(notifications).size())
     }
 
+    @Test fun `expired trial cancels the stale trial reminder from the tray, even while paused, while erase keeps it when active`() {
+        val expires = activateTrial()
+        now = expires.minus(Duration.ofHours(24)) // 09:00 de 25/12 em SP
+        RobotWatchdog.run(context)
+        assertNotNull("lembrete 7109 subiu dentro da janela de 2 dias", reminder())
+        assertNull(alert())
+
+        // Apagar/restaurar dados não derruba o lembrete da licença do aparelho enquanto o teste ainda vale.
+        stopRobotExtras(context)
+        assertNotNull("licença do aparelho sobrevive ao apagar/restaurar", reminder())
+
+        now = expires.plusSeconds(1)
+        RobotWatchdog.run(context)
+        assertEquals(RobotAlerts.TEXT_TESTE_VENCIDO, requireNotNull(alert()).text())
+        assertNull("teste vencido cancela o lembrete antigo 7109", reminder())
+        assertEquals("só o aviso de teste vencido fica na bandeja", 1, shadowOf(notifications).size())
+
+        // Mesmo com o robô pausado pela dona (sem aviso 7101), o vencimento limpa o lembrete 7109 obsoleto.
+        notifications.cancelAll()
+        val secondExpires = activateTrial()
+        now = secondExpires.minus(Duration.ofHours(24))
+        MessagingSettings(context).paused = true
+        RobotWatchdog.run(context)
+        assertNotNull("lembrete do segundo teste subiu mesmo pausado", reminder())
+
+        now = secondExpires.plusSeconds(1)
+        RobotWatchdog.run(context)
+        assertNull("robô pausado não levanta 7101", alert())
+        assertNull("teste vencido com robô pausado ainda cancela 7109 obsoleto", reminder())
+    }
+
     @Test fun `not a trial - the old not-activated alert is untouched`() {
         now = t0
         RobotWatchdog.run(context) // nada guardado: licença falsa
