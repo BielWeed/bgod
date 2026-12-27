@@ -135,6 +135,8 @@ internal fun NovoAgendamentoScreen(
     val executionState = LocalOperationalExecutionState.current
     val storeZoneLoaded = LocalStoreZoneLoaded.current
     val pendingNotificationNavigationNow by rememberUpdatedState(LocalPendingNotificationNavigation.current)
+    fun isNotificationNavigationPending(): Boolean =
+        pendingNotificationNavigationNow || executionState?.pendingNotificationNavigation == true
     val executionFailureSeq = executionState?.failureSeq ?: 0
     val lifecycleOwner = LocalLifecycleOwner.current
     var nowEpochMs by remember { mutableLongStateOf(agendaNowEpochMs()) }
@@ -349,7 +351,7 @@ internal fun NovoAgendamentoScreen(
         } else if (executionFailureSeq != savingNewClientFailureSeq) {
             savingNewClientId = null
             // O aviso geral ficaria atrás do diálogo aberto, exceto quando uma notificação pendente vai sair da tela.
-            if (showNewClientDialog && !pendingNotificationNavigationNow) {
+            if (showNewClientDialog && !isNotificationNavigationPending()) {
                 executionState?.claimFailure()?.let { newClientSaveError = it }
             }
         }
@@ -490,7 +492,7 @@ internal fun NovoAgendamentoScreen(
                                     val showInHost = try {
                                         withContext(Dispatchers.Main) {
                                             if (savingAppointmentId == apptId) savingAppointmentId = null
-                                            if (pendingNotificationNavigationNow) {
+                                            if (isNotificationNavigationPending()) {
                                                 true
                                             } else {
                                                 nowEpochMs = currentNow
@@ -507,7 +509,7 @@ internal fun NovoAgendamentoScreen(
                                     val showInHost = try {
                                         withContext(Dispatchers.Main) {
                                             if (savingAppointmentId == apptId) savingAppointmentId = null
-                                            if (pendingNotificationNavigationNow) {
+                                            if (isNotificationNavigationPending()) {
                                                 true
                                             } else {
                                                 nowEpochMs = currentNow
@@ -564,7 +566,7 @@ internal fun NovoAgendamentoScreen(
                                         val showInHost = try {
                                             withContext(Dispatchers.Main) {
                                                 if (savingAppointmentId == apptId) savingAppointmentId = null
-                                                if (pendingNotificationNavigationNow) {
+                                                if (isNotificationNavigationPending()) {
                                                     true
                                                 } else {
                                                     reserveError = unavailableMessage
@@ -1052,7 +1054,7 @@ internal fun NovoAgendamentoScreen(
                     val showInHost = try {
                         withContext(Dispatchers.Main) {
                             if (savingNewClientId == createdId) savingNewClientId = null
-                            if (pendingNotificationNavigationNow) {
+                            if (isNotificationNavigationPending()) {
                                 true
                             } else {
                                 newClientSaveError = message

@@ -165,6 +165,7 @@ internal class OperationalExecutionState {
      * dele e a tira do aviso geral, que ficaria escondido atrás. Uma vez só; nulo quando não há falha a mostrar.
      */
     fun claimFailure(): String? = synchronized(lock) {
+        if (pendingNotificationNavigation) return null
         val message = lastUndeliveredFailure ?: return null
         lastUndeliveredFailure = null
         pendingFeedback = null

@@ -1,6 +1,7 @@
 package com.barberflow.app.ui
 
 import androidx.compose.ui.semantics.LiveRegionMode
+import com.barberflow.app.OperationalExecutionState
 import com.barberflow.app.RESTORE_PREFERENCES_CLEANUP_NOTICE
 import com.barberflow.app.ScheduleInputException
 import kotlinx.coroutines.CancellationException
@@ -990,5 +991,22 @@ class FeedbackTest {
         }
         assertEquals("", controlResult)
         assertEquals(listOf("Erro local."), controlErrors)
+    }
+
+    @Test fun `claimFailure defers and preserves failure while pendingNotificationNavigation is true`() {
+        val state = OperationalExecutionState()
+        val origin = Any()
+        state.deliverFeedback(origin, "Falha de teste.", FeedbackKind.WARNING)
+        state.updatePendingNotificationNavigation(true)
+
+        assertNull("com notificação pendente, claimFailure não deve assumir o erro", state.claimFailure())
+        assertEquals("Falha de teste." to FeedbackKind.WARNING, state.pendingFeedback)
+        assertNull(state.claimedFailure)
+
+        state.updatePendingNotificationNavigation(false)
+        assertEquals("Falha de teste.", state.claimFailure())
+        assertNull(state.pendingFeedback)
+        assertEquals("Falha de teste.", state.claimedFailure)
+        assertNull("após assumida uma vez, não deve repetir", state.claimFailure())
     }
 }

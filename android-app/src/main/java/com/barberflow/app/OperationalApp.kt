@@ -829,7 +829,7 @@ internal fun OperationalApp(
     // A tela aberta pode ocupar o pé (a faixa Desfazer de Clientes): o aviso geral sobe esse tanto em vez de cobri-la.
     val feedbackBottomReserve = remember { mutableStateOf(0.dp) }
     val pendingNotificationNavigation = hasPendingNotificationNavigation()
-    executionState.updatePendingNotificationNavigation(pendingNotificationNavigation)
+    SideEffect { executionState.updatePendingNotificationNavigation(pendingNotificationNavigation) }
     CompositionLocalProvider(
         LocalOperationalExecutionState provides executionState,
         LocalStoreZoneLoaded provides storeZoneLoaded,

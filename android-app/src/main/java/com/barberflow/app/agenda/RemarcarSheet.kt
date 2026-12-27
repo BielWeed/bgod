@@ -125,6 +125,8 @@ internal fun RemarcarSheet(
     val executionState = LocalOperationalExecutionState.current
     val storeZoneLoaded = LocalStoreZoneLoaded.current
     val pendingNotificationNavigationNow by rememberUpdatedState(LocalPendingNotificationNavigation.current)
+    fun isNotificationNavigationPending(): Boolean =
+        pendingNotificationNavigationNow || executionState?.pendingNotificationNavigation == true
     val executionFailureSeq = executionState?.failureSeq ?: 0
     val lifecycleOwner = LocalLifecycleOwner.current
     var nowEpochMs by remember { mutableLongStateOf(agendaNowEpochMs()) }
@@ -358,7 +360,7 @@ internal fun RemarcarSheet(
     // Falhou depois do giro: o erro aparece nesta folha, e não no aviso geral atrás dela. Já cancelado ou
     // com navegação de aviso pendente (que fecha a folha em seguida), a folha não assume o erro.
     fun claimFailureForSheet(): String? {
-        if (!isConfirmed || pendingNotificationNavigationNow) return null
+        if (!isConfirmed || isNotificationNavigationPending()) return null
         val message = executionState?.claimFailure()
         if (message == APPOINTMENT_TIME_CHANGED_MESSAGE) {
             pendingAcknowledgedStartEpochMs = null
@@ -836,7 +838,7 @@ internal fun RemarcarSheet(
                                 val showInHost = try {
                                     withContext(Dispatchers.Main) {
                                         if (savingRescheduleStartEpochMs == targetStart) savingRescheduleStartEpochMs = null
-                                        if (pendingNotificationNavigationNow) {
+                                        if (isNotificationNavigationPending()) {
                                             true
                                         } else {
                                             nowEpochMs = currentNow
@@ -853,7 +855,7 @@ internal fun RemarcarSheet(
                                 val showInHost = try {
                                     withContext(Dispatchers.Main) {
                                         if (savingRescheduleStartEpochMs == targetStart) savingRescheduleStartEpochMs = null
-                                        if (pendingNotificationNavigationNow) {
+                                        if (isNotificationNavigationPending()) {
                                             true
                                         } else {
                                             nowEpochMs = currentNow
@@ -897,7 +899,7 @@ internal fun RemarcarSheet(
                                     val showInHost = try {
                                         withContext(Dispatchers.Main) {
                                             if (savingRescheduleStartEpochMs == targetStart) savingRescheduleStartEpochMs = null
-                                            if (pendingNotificationNavigationNow) {
+                                            if (isNotificationNavigationPending()) {
                                                 true
                                             } else {
                                                 rescheduleError = message
@@ -929,7 +931,7 @@ internal fun RemarcarSheet(
                                         val showInHost = try {
                                             withContext(Dispatchers.Main) {
                                                 if (savingRescheduleStartEpochMs == targetStart) savingRescheduleStartEpochMs = null
-                                                if (pendingNotificationNavigationNow) {
+                                                if (isNotificationNavigationPending()) {
                                                     true
                                                 } else {
                                                     acknowledgeTimeChangeNotice(current.startsAtEpochMs)
@@ -946,7 +948,7 @@ internal fun RemarcarSheet(
                                         val showInHost = try {
                                             withContext(Dispatchers.Main) {
                                                 if (savingRescheduleStartEpochMs == targetStart) savingRescheduleStartEpochMs = null
-                                                if (pendingNotificationNavigationNow) {
+                                                if (isNotificationNavigationPending()) {
                                                     true
                                                 } else {
                                                     rescheduleError = unavailableMessage
@@ -1129,7 +1131,7 @@ internal fun RemarcarSheet(
                                 val showInHost = try {
                                     withContext(Dispatchers.Main) {
                                         savingCancel = false
-                                        if (pendingNotificationNavigationNow) {
+                                        if (isNotificationNavigationPending()) {
                                             true
                                         } else {
                                             cancelError = message
@@ -1151,7 +1153,7 @@ internal fun RemarcarSheet(
                                 val showInHost = try {
                                     withContext(Dispatchers.Main) {
                                         savingCancel = false
-                                        if (pendingNotificationNavigationNow) {
+                                        if (isNotificationNavigationPending()) {
                                             true
                                         } else {
                                             acknowledgeTimeChangeNotice(changedToStart)
@@ -1262,7 +1264,7 @@ internal fun RemarcarSheet(
                         val showInHost = try {
                             withContext(Dispatchers.Main) {
                                 if (savingChangeClientId == targetId) savingChangeClientId = null
-                                if (pendingNotificationNavigationNow) {
+                                if (isNotificationNavigationPending()) {
                                     true
                                 } else {
                                     changeClientError = message
@@ -1290,7 +1292,7 @@ internal fun RemarcarSheet(
                             val showInHost = try {
                                 withContext(Dispatchers.Main) {
                                     if (savingChangeClientId == targetId) savingChangeClientId = null
-                                    if (pendingNotificationNavigationNow) {
+                                    if (isNotificationNavigationPending()) {
                                         true
                                     } else {
                                         acknowledgeTimeChangeNotice(currentStart)
@@ -1308,7 +1310,7 @@ internal fun RemarcarSheet(
                                 val showInHost = try {
                                     withContext(Dispatchers.Main) {
                                         if (savingChangeClientId == targetId) savingChangeClientId = null
-                                        if (pendingNotificationNavigationNow) {
+                                        if (isNotificationNavigationPending()) {
                                             true
                                         } else {
                                             changeClientError = failureMessage
