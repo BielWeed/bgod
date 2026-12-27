@@ -133,7 +133,7 @@ internal sealed interface RoboGuiaPendingResult {
     data class TermoErro(
         override val seq: Long,
         val erroPasso: String,
-        val passoDoErro: Int,
+        val passoDoErro: Int?,
     ) : RoboGuiaPendingResult
 
     data class RoboLigado(
@@ -158,9 +158,24 @@ internal class RoboGuiaActionViewModel : ViewModel() {
 
     private var nextSeq = 0L
 
-    fun salvarTermo(appContext: Context, passoAtual: Int) {
+    @Volatile
+    private var discardPending = false
+
+    fun onScreenEntered() {
+        discardPending = false
+    }
+
+    fun onScreenExited() {
+        pendingResult = null
+        if (salvandoTermo || ligandoRobo || inFlight.get()) {
+            discardPending = true
+        }
+    }
+
+    fun salvarTermo(appContext: Context, passoAtual: Int?) {
         if (!inFlight.compareAndSet(false, true)) return
         salvandoTermo = true
+        discardPending = false
         val job = try {
             viewModelScope.launch {
                 try {
@@ -171,36 +186,43 @@ internal class RoboGuiaActionViewModel : ViewModel() {
                             appSettings.operationalEnabled to appSettings.paused
                         }
                     }
-                    publishResult { seq ->
-                        RoboGuiaPendingResult.TermoSalvo(
-                            seq = seq,
-                            termoAceito = atualizado,
-                            pausado = pausadoAgora,
-                        )
+                    if (!discardPending) {
+                        publishResult { seq ->
+                            RoboGuiaPendingResult.TermoSalvo(
+                                seq = seq,
+                                termoAceito = atualizado,
+                                pausado = pausadoAgora,
+                            )
+                        }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    publishResult { seq ->
-                        RoboGuiaPendingResult.TermoErro(
-                            seq = seq,
-                            erroPasso = "Não foi possível salvar agora. Tente de novo.",
-                            passoDoErro = passoAtual,
-                        )
+                    if (!discardPending) {
+                        publishResult { seq ->
+                            RoboGuiaPendingResult.TermoErro(
+                                seq = seq,
+                                erroPasso = "Não foi possível salvar agora. Tente de novo.",
+                                passoDoErro = passoAtual,
+                            )
+                        }
                     }
                 } finally {
                     salvandoTermo = false
+                    discardPending = false
                     inFlight.set(false)
                 }
             }
         } catch (failure: Throwable) {
             salvandoTermo = false
+            discardPending = false
             inFlight.set(false)
             throw failure
         }
         job.invokeOnCompletion {
             if (inFlight.compareAndSet(true, false)) {
                 salvandoTermo = false
+                discardPending = false
             }
         }
     }
@@ -208,6 +230,7 @@ internal class RoboGuiaActionViewModel : ViewModel() {
     fun ligarRobo(appContext: Context) {
         if (!inFlight.compareAndSet(false, true)) return
         ligandoRobo = true
+        discardPending = false
         val job = try {
             viewModelScope.launch {
                 try {
@@ -263,31 +286,38 @@ internal class RoboGuiaActionViewModel : ViewModel() {
                             }
                         }
                     }
-                    publishResult { seq ->
-                        RoboGuiaPendingResult.RoboLigado(seq = seq, resultado = resultado)
+                    if (!discardPending) {
+                        publishResult { seq ->
+                            RoboGuiaPendingResult.RoboLigado(seq = seq, resultado = resultado)
+                        }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    publishResult { seq ->
-                        RoboGuiaPendingResult.RoboErro(
-                            seq = seq,
-                            erroLigar = "Não foi possível ligar agora. Tente de novo.",
-                        )
+                    if (!discardPending) {
+                        publishResult { seq ->
+                            RoboGuiaPendingResult.RoboErro(
+                                seq = seq,
+                                erroLigar = "Não foi possível ligar agora. Tente de novo.",
+                            )
+                        }
                     }
                 } finally {
                     ligandoRobo = false
+                    discardPending = false
                     inFlight.set(false)
                 }
             }
         } catch (failure: Throwable) {
             ligandoRobo = false
+            discardPending = false
             inFlight.set(false)
             throw failure
         }
         job.invokeOnCompletion {
             if (inFlight.compareAndSet(true, false)) {
                 ligandoRobo = false
+                discardPending = false
             }
         }
     }
@@ -302,12 +332,6 @@ internal class RoboGuiaActionViewModel : ViewModel() {
         if (current.seq != seq) return null
         pendingResult = null
         return current
-    }
-
-    fun clearPendingIfIdle() {
-        if (!salvandoTermo && !ligandoRobo && !inFlight.get()) {
-            pendingResult = null
-        }
     }
 }
 
@@ -390,38 +414,10 @@ fun RoboGuiaScreen(
     // Janela de avisos aberta por este botão: segura o segundo toque. Não é gravado, para o botão nunca nascer preso.
     var perguntandoAvisos by remember { mutableStateOf(false) }
 
-    LaunchedEffect(vm.pendingResult) {
-        val pending = vm.pendingResult ?: return@LaunchedEffect
-        val consumed = vm.consumeResult(pending.seq) ?: return@LaunchedEffect
-        when (consumed) {
-            is RoboGuiaPendingResult.TermoSalvo -> {
-                termoAceito = consumed.termoAceito
-                pausado = consumed.pausado
-                erroPasso = null
-            }
-            is RoboGuiaPendingResult.TermoErro -> {
-                erroPasso = consumed.erroPasso
-                passoDoErro = consumed.passoDoErro
-            }
-            is RoboGuiaPendingResult.RoboLigado -> {
-                val resultado = consumed.resultado
-                termoAceito = resultado.termo
-                notificacoesLiberadas = resultado.notificacoes
-                servicoConectado = resultado.servico
-                pausado = resultado.pausado
-                licencaAtiva = resultado.licencaAtiva
-                whatsappBusinessInstalado = resultado.whatsappBusinessInstalado
-                erroLigar = resultado.erro
-            }
-            is RoboGuiaPendingResult.RoboErro -> {
-                erroLigar = consumed.erroLigar
-            }
-        }
-    }
-
     DisposableEffect(vm) {
+        vm.onScreenEntered()
         onDispose {
-            if (!context.activityEstaGirando()) vm.clearPendingIfIdle()
+            if (!context.activityEstaGirando()) vm.onScreenExited()
         }
     }
 
@@ -465,6 +461,37 @@ fun RoboGuiaScreen(
                 atualizarEstados()
                 licencaAtiva = lerLicencaAtiva(context)
                 delay(POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    LaunchedEffect(lifecycleOwner, vm.pendingResult) {
+        val pending = vm.pendingResult ?: return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val consumed = vm.consumeResult(pending.seq) ?: return@repeatOnLifecycle
+            when (consumed) {
+                is RoboGuiaPendingResult.TermoSalvo -> {
+                    termoAceito = consumed.termoAceito
+                    pausado = consumed.pausado
+                    erroPasso = null
+                }
+                is RoboGuiaPendingResult.TermoErro -> {
+                    erroPasso = consumed.erroPasso
+                    passoDoErro = consumed.passoDoErro
+                }
+                is RoboGuiaPendingResult.RoboLigado -> {
+                    val resultado = consumed.resultado
+                    termoAceito = resultado.termo
+                    notificacoesLiberadas = resultado.notificacoes
+                    servicoConectado = resultado.servico
+                    pausado = resultado.pausado
+                    licencaAtiva = resultado.licencaAtiva
+                    whatsappBusinessInstalado = resultado.whatsappBusinessInstalado
+                    erroLigar = resultado.erro
+                }
+                is RoboGuiaPendingResult.RoboErro -> {
+                    erroLigar = consumed.erroLigar
+                }
             }
         }
     }

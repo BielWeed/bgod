@@ -79,11 +79,11 @@ fun HealthPanel(
         )
     }
     suspend fun capture(): DiagnosticSnapshot = withContext(Dispatchers.IO) {
-        val settings = MessagingSettings(context)
-        val activation = ActivationRuntime.get(context).also { it.initialize() }
+        val settings = MessagingSettings(appContext)
+        val activation = ActivationRuntime.get(appContext).also { it.initialize() }
         DiagnosticReport.capture(db, DiagnosticSafetySnapshot(settings.paused, settings.operationalEnabled,
             settings.testRepliesEnabled, settings.listenerConnected,
-            hasNotificationListenerAccess(context) == true,
+            hasNotificationListenerAccess(appContext) == true,
             activation.view().automationAllowed, Build.VERSION.SDK_INT, BuildConfig.VERSION_CODE))
     }
     LaunchedEffect(refresh, externalRefreshKey) {

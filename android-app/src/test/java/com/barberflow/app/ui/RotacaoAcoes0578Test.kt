@@ -27,8 +27,13 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -73,7 +78,9 @@ import com.barberflow.app.ui.theme.BarberTheme
 import com.barberflow.licensing.DeviceCode
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -89,6 +96,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class HealthExport0578Provider : ContentProvider() {
@@ -369,6 +377,7 @@ class RotacaoAcoes0578Test {
         prefs: SharedPreferences,
     ): Context {
         val wrappedApp = object : ContextWrapper(baseActivity.applicationContext) {
+            override fun getApplicationContext(): Context = this
             override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences =
                 if (name == "messaging_safety") prefs else super.getSharedPreferences(name, mode)
         }
@@ -379,7 +388,10 @@ class RotacaoAcoes0578Test {
         }
     }
 
-    private fun uriReturningRegistryOwner(targetUri: Uri): ActivityResultRegistryOwner =
+    private fun uriReturningRegistryOwner(
+        targetUri: Uri,
+        beforeDispatch: () -> Unit = {},
+    ): ActivityResultRegistryOwner =
         object : ActivityResultRegistryOwner {
             override val activityResultRegistry: ActivityResultRegistry = object : ActivityResultRegistry() {
                 @Suppress("UNCHECKED_CAST")
@@ -389,6 +401,7 @@ class RotacaoAcoes0578Test {
                     input: I,
                     options: ActivityOptionsCompat?,
                 ) {
+                    beforeDispatch()
                     dispatchResult(requestCode, targetUri as O)
                 }
             }
@@ -699,9 +712,211 @@ class RotacaoAcoes0578Test {
     }
 
     @Test(timeout = 60_000)
+    fun `robo guia keeps ocupado locked across rotation during ligarRobo and delivers success to recreated activity`() {
+        val commitStarted = CountDownLatch(1)
+        val allowCommit = CountDownLatch(1)
+        val commitCount = AtomicInteger(0)
+        val backCalls = AtomicInteger(0)
+        var keysDir: File? = null
+        try {
+            shadowOf(ApplicationProvider.getApplicationContext<Application>())
+                .grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "0123456789abcdef")
+            keysDir = File(context.cacheDir, "test-keys-0578-${System.nanoTime()}").apply { mkdirs() }
+            val keys = TestKeys(keysDir)
+            val deviceId = DeviceCode.deviceIdFor("0123456789abcdef", context.packageName)
+            val token = keys.issuer().issue(deviceId)
+            ActivationRuntime.setForTest(
+                ActivationController(MemoryActivationStore(token), keys.verifier, { deviceId }, MemoryClockStore()),
+            )
+            Settings.Secure.putString(
+                context.contentResolver,
+                "enabled_notification_listeners",
+                "${context.packageName}/com.barberflow.app.messaging.WhatsAppNotificationService",
+            )
+            installFakePackage(WHATSAPP_BUSINESS_PACKAGE)
+            MessagingSettings(context).apply {
+                operationalEnabled = true
+                paused = true
+                setListenerConnected(true)
+            }
+
+            val realPrefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+            val blockingPrefs = BlockingCommit0578Preferences(
+                delegate = realPrefs,
+                targetKey = "paused",
+                targetValue = false,
+                commitStarted = commitStarted,
+                allowCommit = allowCommit,
+                commitResult = true,
+                commitCount = commitCount,
+            )
+
+            val activity = launch { baseActivity ->
+                val wrapped = contextWithBlockingMessagingPrefs(baseActivity, blockingPrefs)
+                CompositionLocalProvider(LocalContext provides wrapped) {
+                    RoboGuiaScreen(onBack = { backCalls.incrementAndGet() })
+                }
+            }
+            activity.shows("Ligar o robô agora")
+            click(activity, "Ligar o robô agora")
+            assertTrue("ligarRobo precisa alcançar commit de paused=false em IO", commitStarted.await(10, TimeUnit.SECONDS))
+
+            val rotated = recreate()
+            val vm = ViewModelProvider(rotated, roboGuiaActionViewModelFactory)[RoboGuiaActionViewModel::class.java]
+            assertTrue("ligandoRobo deve permanecer true após rotação", vm.ligandoRobo)
+            assertTrue("inFlight deve permanecer travado durante ligarRobo após rotação", vm.inFlight.get())
+
+            val backButton = requireNotNull(findBackButton(rotated))
+            assertTrue("botão Voltar do topo deve ficar desabilitado durante ligarRobo após rotação", SemanticsProperties.Disabled in backButton.config)
+            rotated.onBackPressedDispatcher.onBackPressed()
+            settle()
+            assertEquals("BackHandler deve continuar bloqueado após rotação em ligarRobo", 0, backCalls.get())
+
+            vm.ligarRobo(contextWithBlockingMessagingPrefs(rotated, blockingPrefs).applicationContext)
+
+            allowCommit.countDown()
+
+            rotated.shows("Pronto! O robô está respondendo seus clientes.")
+            awaitCondition("ligandoRobo deve voltar para false ao concluir") { !vm.ligandoRobo }
+            assertEquals("duplo clique durante ligarRobo não pode gravar duas vezes", 1, commitCount.get())
+            assertFalse("robô deve ficar despausado após ligarRobo com rotação", MessagingSettings(context).paused)
+            rotated.onBackPressedDispatcher.onBackPressed()
+            settle()
+            assertEquals("BackHandler deve destravar após ligarRobo concluir", 1, backCalls.get())
+        } finally {
+            allowCommit.countDown()
+            RobotWatchdog.cancel(context)
+            KeepAlive.resetPendingForTest()
+            keysDir?.deleteRecursively()
+        }
+    }
+
+    @Test(timeout = 60_000)
+    fun `activation panel discards pending outcome when screen is exited during flight and reopened`() {
+        val writeStarted = CountDownLatch(1)
+        val allowWrite = CountDownLatch(1)
+        var showPanel by mutableStateOf(true)
+        var keysDir: File? = null
+        try {
+            Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "0123456789abcdef")
+            keysDir = File(context.cacheDir, "test-keys-0578-${System.nanoTime()}").apply { mkdirs() }
+            val keys = TestKeys(keysDir)
+            val deviceId = DeviceCode.deviceIdFor("0123456789abcdef", context.packageName)
+            val validToken = keys.issuer().issue(deviceId)
+            val failingStore = object : ActivationStore {
+                override fun read(): String? = null
+                override fun write(value: String) {
+                    writeStarted.countDown()
+                    allowWrite.segura()
+                    throw IOException("disco cheio")
+                }
+                override fun clear() = Unit
+            }
+            ActivationRuntime.setForTest(
+                ActivationController(failingStore, keys.verifier, { deviceId }, MemoryClockStore()),
+            )
+
+            val activity = launch {
+                if (showPanel) {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        ActivationPanel()
+                    }
+                } else {
+                    Text("Fora da ativação")
+                }
+            }
+            activity.shows("Código deste aparelho", "Código de ativação", "Ativar")
+            setText(activity, "Código de ativação", validToken)
+            click(activity, "Ativar")
+            assertTrue("ativação precisa entrar na escrita em disco", writeStarted.await(10, TimeUnit.SECONDS))
+
+            // Saída real (não é rotação): onScreenExited() deve marcar discardPending.
+            showPanel = false
+            Snapshot.sendApplyNotifications()
+            settle()
+            activity.shows("Fora da ativação")
+
+            val vm = ViewModelProvider(activity, activationPanelViewModelFactory)[ActivationPanelViewModel::class.java]
+            allowWrite.countDown()
+            awaitCondition("ativação precisa terminar em segundo plano") { !vm.busy && !vm.inFlight.get() }
+            assertNull("resultado concluído após saída real não pode ficar pendente", vm.pendingOutcome)
+
+            // Reabre a tela na mesma Activity: nenhum feedback fantasma pode aparecer.
+            showPanel = true
+            Snapshot.sendApplyNotifications()
+            settle()
+            activity.shows("Código deste aparelho", "Código de ativação")
+            val phantom = activationMessage(ActivationResult.STORAGE)
+            assertTrue(
+                "feedback fantasma não deve aparecer ao reabrir a tela; textos: ${allTexts(activity)}",
+                allTexts(activity).none { it.contains(phantom) },
+            )
+        } finally {
+            allowWrite.countDown()
+            keysDir?.deleteRecursively()
+        }
+    }
+
+    @Test(timeout = 60_000)
+    fun `robo guia discards pending error when screen is exited during flight and reopened`() {
+        val commitStarted = CountDownLatch(1)
+        val allowCommit = CountDownLatch(1)
+        var showGuia by mutableStateOf(true)
+        val realPrefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        val blockingPrefs = BlockingCommit0578Preferences(
+            delegate = realPrefs,
+            targetKey = "operational",
+            targetValue = true,
+            commitStarted = commitStarted,
+            allowCommit = allowCommit,
+            commitResult = false,
+        )
+        try {
+            val activity = launch { baseActivity ->
+                if (showGuia) {
+                    val wrapped = contextWithBlockingMessagingPrefs(baseActivity, blockingPrefs)
+                    CompositionLocalProvider(LocalContext provides wrapped) {
+                        RoboGuiaScreen(onBack = {})
+                    }
+                } else {
+                    Text("Fora do guia")
+                }
+            }
+            activity.shows("Passo 1 de 3", "Aceito")
+            click(activity, "Aceito")
+            assertTrue("salvarTermo precisa alcançar commit em IO", commitStarted.await(10, TimeUnit.SECONDS))
+
+            // Saída real (não é rotação): onScreenExited() deve descartar o erro ao terminar.
+            showGuia = false
+            Snapshot.sendApplyNotifications()
+            settle()
+            activity.shows("Fora do guia")
+
+            val vm = ViewModelProvider(activity, roboGuiaActionViewModelFactory)[RoboGuiaActionViewModel::class.java]
+            allowCommit.countDown()
+            awaitCondition("salvarTermo precisa terminar em segundo plano") { !vm.salvandoTermo && !vm.inFlight.get() }
+            assertNull("erro concluído após saída real não pode ficar pendente", vm.pendingResult)
+
+            // Reabre o guia na mesma Activity: erro fantasma não deve aparecer.
+            showGuia = true
+            Snapshot.sendApplyNotifications()
+            settle()
+            activity.shows("Passo 1 de 3", "Aceito")
+            assertTrue(
+                "erro fantasma não deve aparecer ao reabrir o guia; textos: ${allTexts(activity)}",
+                allTexts(activity).none { it.contains("Não foi possível salvar agora. Tente de novo.") },
+            )
+        } finally {
+            allowCommit.countDown()
+        }
+    }
+
+    @Test(timeout = 60_000)
     fun `health panel export survives rotation during capture, respects hostBusy and delivers success to host`() {
         val captureStarted = CountDownLatch(1)
         val allowCapture = CountDownLatch(1)
+        val blockExportCapture = AtomicBoolean(true)
         val outFile = File(context.cacheDir, "health-export-0578-${System.nanoTime()}.json")
         var keysDir: File? = null
         try {
@@ -716,7 +931,27 @@ class RotacaoAcoes0578Test {
             HealthExport0578Provider.targetFile = outFile
             Robolectric.setupContentProvider(HealthExport0578Provider::class.java, HealthExport0578Provider.AUTHORITY)
             val targetUri = Uri.parse("content://${HealthExport0578Provider.AUTHORITY}/diagnostico.json")
-            val registryOwner = uriReturningRegistryOwner(targetUri)
+            val blockingStore = object : ActivationStore {
+                override fun read(): String? {
+                    val fromHealthCapture = Thread.currentThread().stackTrace.any {
+                        it.className.startsWith("com.barberflow.app.HealthPanelKt")
+                    }
+                    if (!fromHealthCapture) {
+                        throw IOException("ignora polling fora da exportacao")
+                    }
+                    if (blockExportCapture.compareAndSet(true, false)) {
+                        captureStarted.countDown()
+                        allowCapture.segura()
+                    }
+                    return token
+                }
+                override fun write(value: String) = Unit
+                override fun clear() = Unit
+            }
+            val blockingController = ActivationController(blockingStore, keys.verifier, { deviceId }, MemoryClockStore())
+            val registryOwner = uriReturningRegistryOwner(targetUri) {
+                ActivationRuntime.setForTest(blockingController)
+            }
 
             val activity = launch {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
@@ -729,19 +964,6 @@ class RotacaoAcoes0578Test {
             activity.shows("Ferramentas de suporte")
             click(activity, "Ferramentas de suporte")
             activity.shows("Saúde do sistema", "Estado atualizado localmente.", "Salvar diagnóstico sem dados pessoais")
-
-            val blockingStore = object : ActivationStore {
-                override fun read(): String? {
-                    captureStarted.countDown()
-                    allowCapture.segura()
-                    return token
-                }
-                override fun write(value: String) = Unit
-                override fun clear() = Unit
-            }
-            ActivationRuntime.setForTest(
-                ActivationController(blockingStore, keys.verifier, { deviceId }, MemoryClockStore()),
-            )
 
             click(activity, "Salvar diagnóstico sem dados pessoais")
             assertTrue("export precisa entrar em capture() antes da rotação", captureStarted.await(10, TimeUnit.SECONDS))

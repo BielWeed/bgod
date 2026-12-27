@@ -37,8 +37,11 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import com.barberflow.app.contatos.activityEstaGirando
 import com.barberflow.app.data.DEFAULT_STORE_ZONE
@@ -167,6 +170,20 @@ internal class ActivationPanelViewModel : ViewModel() {
 
     private var nextSeq = 0L
 
+    @Volatile
+    private var discardPending = false
+
+    fun onScreenEntered() {
+        discardPending = false
+    }
+
+    fun onScreenExited() {
+        pendingOutcome = null
+        if (busy || inFlight.get()) {
+            discardPending = true
+        }
+    }
+
     fun activate(
         appContext: Context,
         active: ActivationController,
@@ -175,6 +192,7 @@ internal class ActivationPanelViewModel : ViewModel() {
     ) {
         if (!inFlight.compareAndSet(false, true)) return
         busy = true
+        discardPending = false
         val job = try {
             viewModelScope.launch {
                 try {
@@ -199,39 +217,46 @@ internal class ActivationPanelViewModel : ViewModel() {
                         }
                         outcome
                     }
-                    val updatedView = active.view()
-                    publishOutcome(
-                        feedback = if (result == ActivationResult.ACTIVATED) {
-                            activationSuccessMessage(updatedView, zone)
-                        } else {
-                            activationMessage(result)
-                        },
-                        isError = result != ActivationResult.ACTIVATED,
-                        clearInput = result == ActivationResult.ACTIVATED,
-                        view = updatedView,
-                    )
+                    if (!discardPending) {
+                        val updatedView = active.view()
+                        publishOutcome(
+                            feedback = if (result == ActivationResult.ACTIVATED) {
+                                activationSuccessMessage(updatedView, zone)
+                            } else {
+                                activationMessage(result)
+                            },
+                            isError = result != ActivationResult.ACTIVATED,
+                            clearInput = result == ActivationResult.ACTIVATED,
+                            view = updatedView,
+                        )
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    publishOutcome(
-                        feedback = activationMessage(ActivationResult.STORAGE),
-                        isError = true,
-                        clearInput = false,
-                        view = active.view(),
-                    )
+                    if (!discardPending) {
+                        publishOutcome(
+                            feedback = activationMessage(ActivationResult.STORAGE),
+                            isError = true,
+                            clearInput = false,
+                            view = active.view(),
+                        )
+                    }
                 } finally {
                     busy = false
+                    discardPending = false
                     inFlight.set(false)
                 }
             }
         } catch (failure: Throwable) {
             busy = false
+            discardPending = false
             inFlight.set(false)
             throw failure
         }
         job.invokeOnCompletion {
             if (inFlight.compareAndSet(true, false)) {
                 busy = false
+                discardPending = false
             }
         }
     }
@@ -257,12 +282,6 @@ internal class ActivationPanelViewModel : ViewModel() {
         if (current.seq != seq) return null
         pendingOutcome = null
         return current
-    }
-
-    fun clearPendingIfIdle() {
-        if (!busy && !inFlight.get()) {
-            pendingOutcome = null
-        }
     }
 }
 
@@ -312,6 +331,7 @@ fun ActivationPanel(
     playDistribution: Boolean = BuildConfig.PLAY_DISTRIBUTION,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val vm = rememberActivationPanelViewModel()
     val clipboard = LocalClipboardManager.current
     var controller by remember { mutableStateOf<ActivationController?>(null) }
@@ -321,20 +341,23 @@ fun ActivationPanel(
     var feedback by rememberSaveable { mutableStateOf("") }
     var feedbackIsError by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(vm.pendingOutcome) {
+    LaunchedEffect(lifecycleOwner, vm.pendingOutcome) {
         val outcome = vm.pendingOutcome ?: return@LaunchedEffect
-        val consumed = vm.consumeOutcome(outcome.seq) ?: return@LaunchedEffect
-        feedback = consumed.feedback
-        feedbackIsError = consumed.isError
-        if (consumed.clearInput) {
-            input = ""
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val consumed = vm.consumeOutcome(outcome.seq) ?: return@repeatOnLifecycle
+            feedback = consumed.feedback
+            feedbackIsError = consumed.isError
+            if (consumed.clearInput) {
+                input = ""
+            }
+            view = consumed.view
         }
-        view = consumed.view
     }
 
     DisposableEffect(vm) {
+        vm.onScreenEntered()
         onDispose {
-            if (!context.activityEstaGirando()) vm.clearPendingIfIdle()
+            if (!context.activityEstaGirando()) vm.onScreenExited()
         }
     }
 
