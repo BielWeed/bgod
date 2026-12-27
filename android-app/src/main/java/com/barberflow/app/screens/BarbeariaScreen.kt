@@ -640,12 +640,13 @@ internal fun BarbeariaScreen(
         if (executionFailureSeq < proNameSaveFailureSeq || executionSuccessSeq < proNameSaveSuccessSeq) {
             proNameSaveFailureSeq = executionFailureSeq
             proNameSaveSuccessSeq = executionSuccessSeq
-            if (!host.busy && !executionState.inFlight.get() && data.professionalsLoaded) {
+            if (!host.busy && !executionState.inFlight.get()) {
                 proNameBeingSaved = null
             }
             return@LaunchedEffect
         }
         if (executionSuccessSeq > proNameSaveSuccessSeq && executionFailureSeq == proNameSaveFailureSeq) {
+            if (!data.professionalsLoaded) return@LaunchedEffect
             lastSavedProName = pendingName
             proNameBeingSaved = null
             if (sanitizeCatalogName(editProName) == pendingName) {
@@ -654,9 +655,7 @@ internal fun BarbeariaScreen(
             return@LaunchedEffect
         }
         if (host.busy || executionState.inFlight.get()) return@LaunchedEffect
-        if (executionFailureSeq != proNameSaveFailureSeq || data.professionalsLoaded) {
-            proNameBeingSaved = null
-        }
+        proNameBeingSaved = null
     }
     LaunchedEffect(host.busy, savingNewProId, savingNewProFailureSeq, executionFailureSeq) {
         if (savingNewProId == null || host.busy) return@LaunchedEffect

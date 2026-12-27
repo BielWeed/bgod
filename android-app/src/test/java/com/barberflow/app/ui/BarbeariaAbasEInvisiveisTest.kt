@@ -551,7 +551,12 @@ class BarbeariaAbasEInvisiveisTest : ShellHarness() {
         val state2 = OperationalExecutionState()
         val state3 = OperationalExecutionState()
         val state4 = OperationalExecutionState()
+        val state5 = OperationalExecutionState()
+        val state6 = OperationalExecutionState()
+        val state7 = OperationalExecutionState()
         var currentExecState by mutableStateOf(state1)
+        var currentProfessionals by mutableStateOf(listOf(pro))
+        var professionalsLoaded by mutableStateOf(true)
         var hostBusy by mutableStateOf(false)
         val localController = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         try {
@@ -563,7 +568,7 @@ class BarbeariaAbasEInvisiveisTest : ShellHarness() {
                             db = db,
                             data = AppData(
                                 services = emptyList(),
-                                professionals = listOf(pro),
+                                professionals = currentProfessionals,
                                 clients = emptyList(),
                                 appointments = emptyList(),
                                 workingHours = emptyList(),
@@ -571,6 +576,7 @@ class BarbeariaAbasEInvisiveisTest : ShellHarness() {
                                 messagingBindings = emptyList(),
                                 botSettings = null,
                                 zone = zone,
+                                professionalsLoaded = professionalsLoaded,
                             ),
                             host = ScreenHost(
                                 busy = hostBusy,
@@ -618,6 +624,13 @@ class BarbeariaAbasEInvisiveisTest : ShellHarness() {
                 }
                 check(node.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(value)))
                 settleHost()
+            }
+            fun fieldText(label: String): String {
+                val node = allRoots().asReversed().flatMap { it.walk().toList() }.first { candidate ->
+                    candidate.config.contains(SemanticsActions.SetText) &&
+                        candidate.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label } }
+                }
+                return node.config.getOrNull(SemanticsProperties.EditableText)?.text.orEmpty()
             }
 
             // 1) Sucesso sobe successSeq e encerra busy antes do Flow re-emitir: sair não deve acusar "Sair sem salvar?".
@@ -685,6 +698,70 @@ class BarbeariaAbasEInvisiveisTest : ShellHarness() {
             settleHost()
             clickContentDesc("Voltar")
             assertTrue("edição não salva após morte de processo (0, 0) deve pedir Sair sem salvar?", allTexts().contains("Sair sem salvar?"))
+            clickText("Sair sem salvar")
+
+            // 4) Sucesso pós-giro com !professionalsLoaded não promove antes da 1ª emissão do Flow (preserva digitação posterior).
+            currentExecState = state5
+            Snapshot.sendApplyNotifications()
+            settleHost()
+            clickText("Bruno Lima")
+            setField("Nome do profissional", "Bruno Reis")
+            clickText("Salvar nome")
+            assertTrue(hostBusy)
+            setField("Nome do profissional", "Bruno Reis Neto")
+
+            professionalsLoaded = false
+            currentProfessionals = emptyList()
+            state5.markCommitted()
+            hostBusy = false
+            Snapshot.sendApplyNotifications()
+            settleHost()
+
+            // Primeira emissão ainda traz o nome antigo "Bruno Lima" antes de "Bruno Reis": não pode apagar "Bruno Reis Neto".
+            currentProfessionals = listOf(pro)
+            professionalsLoaded = true
+            Snapshot.sendApplyNotifications()
+            settleHost()
+            assertEquals("Bruno Reis Neto", fieldText("Nome do profissional"))
+
+            currentProfessionals = listOf(pro.copy(name = "Bruno Reis"))
+            Snapshot.sendApplyNotifications()
+            settleHost()
+            assertEquals("Bruno Reis Neto", fieldText("Nome do profissional"))
+
+            clickContentDesc("Voltar")
+            assertTrue("digitação posterior ainda não salva deve pedir Sair sem salvar?", allTexts().contains("Sair sem salvar?"))
+            clickText("Sair sem salvar")
+
+            // 5) Morte de processo em (0, 0) com !professionalsLoaded limpa o marcador imediatamente, antes de commit de outra aba.
+            currentProfessionals = listOf(pro)
+            currentExecState = state6
+            Snapshot.sendApplyNotifications()
+            settleHost()
+            clickText("Bruno Lima")
+            setField("Nome do profissional", "Bruno Moura")
+            clickText("Salvar nome")
+            assertTrue(hostBusy)
+
+            currentExecState = state7
+            hostBusy = false
+            professionalsLoaded = false
+            currentProfessionals = emptyList()
+            Snapshot.sendApplyNotifications()
+            settleHost()
+
+            // Commit de outra aba enquanto !professionalsLoaded não pode promover o marcador órfão.
+            state7.markCommitted()
+            Snapshot.sendApplyNotifications()
+            settleHost()
+
+            currentProfessionals = listOf(pro)
+            professionalsLoaded = true
+            Snapshot.sendApplyNotifications()
+            settleHost()
+
+            clickContentDesc("Voltar")
+            assertTrue("edição não salva após morte de processo com !professionalsLoaded deve pedir Sair sem salvar?", allTexts().contains("Sair sem salvar?"))
             clickText("Sair sem salvar")
         } finally {
             runCatching { localController.pause().stop().destroy() }
