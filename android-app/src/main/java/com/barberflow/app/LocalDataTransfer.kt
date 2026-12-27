@@ -1081,8 +1081,26 @@ class LocalDataTransfer(
                 exportedAtMs - raw.pausedAt >= PAUSE_AUTO_RESUME_MS
             val wasPaused = raw.wasPaused && !pauseAlreadyExpired
             val activeLoopBreakerWait = loopBreakerHumanWait && !pauseAlreadyExpired
+            val rawEntity = MessagingBindingEntity(
+                conversationId = raw.conversationId,
+                displayLabel = raw.displayLabel,
+                clientId = raw.clientId,
+                paused = raw.wasPaused,
+                lastSeenAt = raw.lastSeenAt,
+                automationSince = raw.automationSince,
+                lastProcessedAt = raw.lastProcessedAt,
+                blocked = raw.blocked,
+                pausedAt = raw.pausedAt ?: 0L,
+            )
             val manuallyPausedUnlinked = databaseVersion >= 11L && raw.clientId == null && wasPaused
-            if (!raw.blocked && resolvedClientId == null && !manuallyPausedUnlinked) return@mapNotNull null
+            val returnedRecognizableUnlinked = databaseVersion >= 11L &&
+                nowMs > 0L &&
+                resolvedClientId == null &&
+                ehConversaDevolvidaReconhecivel(rawEntity) &&
+                devolvidaEventKey(raw.conversationId, raw.automationSince) in backupDevolvidaKeys
+            if (!raw.blocked && resolvedClientId == null && !manuallyPausedUnlinked && !returnedRecognizableUnlinked) {
+                return@mapNotNull null
+            }
             val restored = MessagingBindingEntity(
                 conversationId = raw.conversationId,
                 displayLabel = raw.displayLabel,
@@ -1132,19 +1150,7 @@ class LocalDataTransfer(
             // Conversa criada só pela fala da dona (ou já devolvida/restaurada antes, com marca devolvida: da mesma geração)
             // volta com automationSince = nowMs para não reprocessar histórico; a marca preserva o reconhecimento na primeira
             // mensagem sem confundir com conversa separada (automationSince > 0 sem marca devolvida: da geração).
-            val rawEntity = MessagingBindingEntity(
-                conversationId = raw.conversationId,
-                displayLabel = raw.displayLabel,
-                clientId = raw.clientId,
-                paused = raw.wasPaused,
-                lastSeenAt = raw.lastSeenAt,
-                automationSince = raw.automationSince,
-                lastProcessedAt = raw.lastProcessedAt,
-                blocked = raw.blocked,
-                pausedAt = raw.pausedAt ?: 0L,
-            )
-            val wasOwnerOnlyUnlinked = ehConversaDaDonaSemCliente(rawEntity) ||
-                (ehConversaDevolvidaReconhecivel(rawEntity) && devolvidaEventKey(raw.conversationId, raw.automationSince) in backupDevolvidaKeys)
+            val wasOwnerOnlyUnlinked = ehConversaDaDonaSemCliente(rawEntity) || returnedRecognizableUnlinked
             if (wasOwnerOnlyUnlinked && nowMs > 0L) {
                 ownerMarkEvents.add(InboundEventEntity(devolvidaEventKey(raw.conversationId, nowMs), nowMs))
             }

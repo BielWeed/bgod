@@ -157,7 +157,7 @@ class OutboxDispatcher(
                             partner.id.takeIf { dao.unclaimOutboxForRetry(it, 0L) == 1 }
                         }
                         if (noticeUnclaimed && survived.size < partners.size) survived else null
-                    } else if (retryUnavailable && !quotaBlocked && result is SendResult.Unavailable && attemptsBefore < 2) {
+                    } else if (retryUnavailable && !quotaBlocked && result is SendResult.Unavailable && attemptsBefore < MAX_UNAVAILABLE_RETRIES) {
                         val delay = if (attemptsBefore == 0) 1_000L else 5_000L
                         val next = Math.addExact(now(), delay)
                         // Nada foi entregue: o aviso volta com o próprio texto, e a próxima tentativa monta o texto de novo.
@@ -188,6 +188,9 @@ class OutboxDispatcher(
     }
 
     companion object {
+        // Alinhado com OperationalEventDispatcher.MAX_RETRIES e claimOutbox (attempts < 3): no maximo 2 reagendamentos.
+        internal const val MAX_UNAVAILABLE_RETRIES = 2
+
         /** Confere se confirmações + aviso unidos por `"\n\n"` cabem no limite seguro de envio ([MAX_OUTBOUND_BODY_LENGTH]). */
         internal fun combinedFitsLimit(confirmationBodies: List<String>, noticeBody: String): Boolean {
             var total = noticeBody.length.toLong()

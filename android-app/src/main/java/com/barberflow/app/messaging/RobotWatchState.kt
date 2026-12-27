@@ -140,12 +140,22 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
     /** Início da última janela de cegueira detectada na reconexão (`lastAliveAt` anterior). 0 = sem janela. */
     var blindFrom: Long
         get() = preferences.getLong(KEY_BLIND_FROM, 0L)
-        set(value) = preferences.edit().putLong(KEY_BLIND_FROM, value.coerceAtLeast(0L)).apply()
+        set(value) {
+            val coerced = value.coerceAtLeast(0L)
+            val editor = preferences.edit().putLong(KEY_BLIND_FROM, coerced)
+            if (coerced == 0L) editor.remove(KEY_BLIND_SEGMENTS)
+            editor.apply()
+        }
 
     /** Fim da última janela de cegueira detectada na reconexão (hora em que o ouvinte voltou). 0 = sem janela. */
     var blindUntil: Long
         get() = preferences.getLong(KEY_BLIND_UNTIL, 0L)
-        set(value) = preferences.edit().putLong(KEY_BLIND_UNTIL, value.coerceAtLeast(0L)).apply()
+        set(value) {
+            val coerced = value.coerceAtLeast(0L)
+            val editor = preferences.edit().putLong(KEY_BLIND_UNTIL, coerced)
+            if (coerced == 0L) editor.remove(KEY_BLIND_SEGMENTS)
+            editor.apply()
+        }
 
     /**
      * Primeira reconexão da janela de cegueira atual. Numa janela juntada (2ª queda antes de a 1ª vencer) `blindUntil` anda para
@@ -217,6 +227,7 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
         val existingExpired = isBlindWindowStale(existingUntil, at)
         if (existingExpired) {
             editor.putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L)
+                .remove(KEY_BLIND_SEGMENTS)
         }
         // Nova queda com a janela anterior ainda válida (ex.: o fabricante mata o processo de novo logo depois de voltar):
         // JUNTA as janelas em vez de substituir, para não perder quem escreveu na primeira parada. O trecho em que o robô
@@ -226,6 +237,7 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
         val existingFrom = if (existingUntil in 1L..at && !existingExpired && !pauseBetween) blindFrom else 0L
         if (!openWindow) {
             editor.putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L)
+                .remove(KEY_BLIND_SEGMENTS)
         } else if (previousAlive > 0L && at > previousAlive) {
             val durationMs = at - previousAlive
             val nextCount = preferences.getInt(KEY_BLIND_COUNT, 0) + 1
@@ -237,12 +249,28 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
             } else {
                 at
             }
+            val priorSegments = if (existingFrom > 0L) {
+                val stored = decodeBlindSegments(preferences.getString(KEY_BLIND_SEGMENTS, null))
+                    .filter { (segFrom, segUntil) -> segFrom >= existingFrom && segUntil <= existingUntil }
+                when {
+                    stored.isNotEmpty() -> stored
+                    blindResumeAt in (existingFrom + 1L) until existingUntil ->
+                        listOf(existingFrom to blindResumeAt, blindResumeAt to existingUntil)
+                    existingUntil > existingFrom ->
+                        listOf(existingFrom to existingUntil)
+                    else -> emptyList()
+                }
+            } else {
+                emptyList()
+            }
+            val nextSegments = (priorSegments + (previousAlive to at)).takeLast(MAX_BLIND_SEGMENTS)
             // O inicio de uma queda que nao junta por causa da pausa e o ultimo sinal de vida, sem max com a barreira: com o relogio
             // certo a liberacao da pausa ja puxou o sinal de vida para o fim dela (MessagingSettings), e com o relogio errado nao ha como
             // separar o que chegou na pausa do cliente real (CacaJ3Test, caca K1).
             editor.putLong(KEY_BLIND_FROM, if (existingFrom > 0L) minOf(existingFrom, previousAlive) else previousAlive)
                 .putLong(KEY_BLIND_UNTIL, at)
                 .putLong(KEY_BLIND_RESUME_AT, resumedAt)
+                .putString(KEY_BLIND_SEGMENTS, encodeBlindSegments(nextSegments))
                 .putLong(KEY_BLIND_LAST_DURATION_MS, durationMs)
                 .putInt(KEY_BLIND_COUNT, nextCount)
                 .putLong(KEY_BLIND_TOTAL_MS, nextTotal)
@@ -264,7 +292,8 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
     fun clearBlindWindowIfExpired(at: Long = now()): Boolean = synchronized(BLIND_LOCK) {
         val until = blindUntil
         if (isBlindWindowStale(until, at)) {
-            preferences.edit().putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L).apply()
+            preferences.edit().putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L)
+                .remove(KEY_BLIND_SEGMENTS).apply()
             true
         } else {
             false
@@ -276,7 +305,8 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
         val from = blindFrom
         val until = blindUntil
         if (isBlindWindowStale(until, at)) {
-            preferences.edit().putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L).apply()
+            preferences.edit().putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L)
+                .remove(KEY_BLIND_SEGMENTS).apply()
             return@synchronized 0L to 0L
         }
         if (OperationalEventAge.blindWindowActive(from, until, at)) from to until else 0L to 0L
@@ -288,6 +318,20 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
         val until = blindUntil
         if (!OperationalEventAge.blindWindowActive(from, until, at)) return@synchronized 0L
         blindResumeAt.takeIf { it in from..until } ?: until
+    }
+
+    /** Segmentos reais `(from, until)` da janela ativa em [at] (janelas juntadas); lista vazia sem janela ou sem registro. */
+    fun activeBlindSegments(at: Long = now()): List<Pair<Long, Long>> = synchronized(BLIND_LOCK) {
+        val from = blindFrom
+        val until = blindUntil
+        if (isBlindWindowStale(until, at)) {
+            preferences.edit().putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L)
+                .remove(KEY_BLIND_SEGMENTS).apply()
+            return@synchronized emptyList()
+        }
+        if (!OperationalEventAge.blindWindowActive(from, until, at)) return@synchronized emptyList()
+        decodeBlindSegments(preferences.getString(KEY_BLIND_SEGMENTS, null))
+            .filter { (segFrom, segUntil) -> segFrom >= from && segUntil > segFrom && segUntil <= until }
     }
 
     /**
@@ -323,7 +367,7 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
      */
     fun markOwnerResumed(at: Long): Boolean = synchronized(BLIND_LOCK) {
         val editor = preferences.edit().putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L)
-            .putLong(KEY_BLIND_MERGE_BARRIER_AT, 0L)
+            .remove(KEY_BLIND_SEGMENTS).putLong(KEY_BLIND_MERGE_BARRIER_AT, 0L)
         if (at > 0L && lastAliveAt > 0L) editor.putLong(KEY_LAST_ALIVE_AT, at)
         editor.commit()
     }
@@ -334,7 +378,7 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
     /** Limpa a janela de cegueira (e a barreira de junção) sem apagar `lastAliveAt` nem o histórico de paradas. */
     fun clearBlindWindow(): Boolean = synchronized(BLIND_LOCK) {
         preferences.edit().putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L)
-            .putLong(KEY_BLIND_MERGE_BARRIER_AT, 0L).commit()
+            .remove(KEY_BLIND_SEGMENTS).putLong(KEY_BLIND_MERGE_BARRIER_AT, 0L).commit()
     }
 
     /**
@@ -394,12 +438,30 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
         const val KEY_BLIND_FROM = "blind_window_from"
         const val KEY_BLIND_UNTIL = "blind_window_until"
         const val KEY_BLIND_RESUME_AT = "blind_window_resume_at"
+        const val KEY_BLIND_SEGMENTS = "blind_window_segments"
+        const val MAX_BLIND_SEGMENTS = 16
         const val KEY_BLIND_MERGE_BARRIER_AT = "blind_window_merge_barrier_at"
         const val KEY_BLIND_LAST_DURATION_MS = "blind_last_duration_ms"
         const val KEY_BLIND_COUNT = "blind_window_count"
         const val KEY_BLIND_TOTAL_MS = "blind_total_duration_ms"
         const val KEY_BLIND_MAX_MS = "blind_max_duration_ms"
         const val KEY_OWN_SPEECH_CUTOFF_AT = "outbox_cleared_own_cutoff_at"
+
+        private fun decodeBlindSegments(raw: String?): List<Pair<Long, Long>> {
+            if (raw.isNullOrBlank()) return emptyList()
+            val result = ArrayList<Pair<Long, Long>>()
+            for (part in raw.split(',')) {
+                val sep = part.indexOf(':')
+                if (sep <= 0 || sep >= part.lastIndex) continue
+                val from = part.substring(0, sep).toLongOrNull() ?: continue
+                val until = part.substring(sep + 1).toLongOrNull() ?: continue
+                if (from > 0L && until > from) result += from to until
+            }
+            return result
+        }
+
+        private fun encodeBlindSegments(segments: List<Pair<Long, Long>>): String =
+            segments.joinToString(",") { "${it.first}:${it.second}" }
     }
 }
 
