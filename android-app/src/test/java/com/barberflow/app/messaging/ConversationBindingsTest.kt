@@ -1568,4 +1568,17 @@ class ConversationBindingsTest {
         assertEquals(0L, bindings.get(id)!!.pausedAt)
         assertTrue(bindings.get(id)!!.paused)
     }
+
+    @Test fun `truncateDisplayLabel preserves short whitespace labels and cuts surrogate or zwj labels cleanly`() = runBlocking {
+        assertEquals("   ", truncateDisplayLabel("   "))
+        assertEquals("a".repeat(119), truncateDisplayLabel("a".repeat(119) + "\uD83D\uDE00"))
+        assertEquals("a".repeat(118), truncateDisplayLabel("a".repeat(118) + " \uD83D\uDE00"))
+        assertEquals("a".repeat(118), truncateDisplayLabel("a".repeat(118) + "\u200D\uD83D\uDE00"))
+
+        val labelComEmojiNaFronteira = "a".repeat(119) + "\uD83D\uDE00"
+        bindings.observe(id, labelComEmojiNaFronteira, 10)
+        val saved = requireNotNull(bindings.get(id))
+        assertEquals("a".repeat(119), saved.displayLabel)
+        assertFalse("não pode gravar surrogate órfão", saved.displayLabel.any { Character.isSurrogate(it) })
+    }
 }

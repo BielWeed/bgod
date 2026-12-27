@@ -2377,4 +2377,63 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertNull(bindings.get(mBia))
         assertEquals(OrigemCliente.Contatos("Beatriz"), decodeOrigem(db.dao().client("beatriz")!!.source))
     }
+
+    @Test fun `label with 119 chars plus surrogate pair or zwj crossing 120 matches marker and origin without orphan surrogate`() = runBlocking {
+        // 1) Marcador de bloqueio na primeira mensagem: 119 chars + emoji surrogate pair cruzando a fronteira 120.
+        val base119 = "a".repeat(119)
+        val rotuloEmoji = base119 + "\uD83D\uDE00"
+        assertEquals(121, rotuloEmoji.length)
+        val nomeSalvo = requireNotNull(nomeParaOrigem(rotuloEmoji))
+        assertEquals(base119, nomeSalvo)
+        val mEmoji = marcador("k-emoji-120", nomeSalvo)
+
+        bindings.observe(chat, rotuloEmoji, clock)
+
+        val bloqueada = requireNotNull(bindings.get(chat))
+        assertTrue("rótulo com emoji cruzando 120 deve casar com o marcador e bloquear", bloqueada.blocked)
+        assertEquals(base119, bloqueada.displayLabel)
+        assertFalse("não pode gravar surrogate órfão no displayLabel", bloqueada.displayLabel.any { Character.isSurrogate(it) })
+        assertNull("marcador foi consumido", bindings.get(mEmoji))
+
+        // 2) Cliente trazido dos contatos na primeira mensagem: 119 chars + sequência ZWJ cruzando a fronteira 120.
+        val base119B = "b".repeat(119)
+        val rotuloZwj = base119B + "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
+        val nomeOrigemZwj = requireNotNull(nomeParaOrigem(rotuloZwj))
+        assertEquals(base119B, nomeOrigemZwj)
+        contato("c-emoji", "Cliente Longo", OrigemCliente.Contatos(nomeOrigemZwj), phone = telefone)
+        agenda(celular(nomeOrigemZwj, telefoneNaAgenda, id = 9))
+
+        bindings.observe(chat2, rotuloZwj, clock)
+
+        val ligada = requireNotNull(bindings.get(chat2))
+        assertEquals("cliente com nome cortado na fronteira 120 deve ser reconhecido", "c-emoji", ligada.clientId)
+        assertEquals(base119B, ligada.displayLabel)
+        assertFalse(ligada.displayLabel.endsWith('\u200D'))
+        assertFalse(ligada.displayLabel.any { Character.isSurrogate(it) })
+
+        // 3) Mudança de rótulo em conversa conhecida com emoji cruzando 120 casa com marcador sem deixar surrogate órfão.
+        val chat3 = "wa:" + "c".repeat(64)
+        val base119C = "c".repeat(119)
+        val rotuloMudanca = base119C + "\uD83D\uDE00"
+        val mMudanca = marcador("k-emoji-mudanca", requireNotNull(nomeParaOrigem(rotuloMudanca)))
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chat3,
+                displayLabel = "+55 34 99877-9999",
+                clientId = null,
+                paused = false,
+                lastSeenAt = clock - 5_000L,
+                automationSince = clock - 10_000L,
+                lastProcessedAt = clock - 5_000L,
+            ),
+        )
+
+        bindings.observe(chat3, rotuloMudanca, clock)
+
+        val bloqueadaMudanca = requireNotNull(bindings.get(chat3))
+        assertTrue(bloqueadaMudanca.blocked)
+        assertEquals(base119C, bloqueadaMudanca.displayLabel)
+        assertFalse(bloqueadaMudanca.displayLabel.any { Character.isSurrogate(it) })
+        assertNull(bindings.get(mMudanca))
+    }
 }

@@ -140,8 +140,8 @@ internal data class ContatosEscolhas(
 
 internal enum class FiltroContatos { TODOS, JA_CONVERSARAM, ESCOLHIDOS }
 
-/** A marca de um contato na tela: o tipo e, no Cliente com dois números, qual deles (posição em `contato.numeros`). */
-internal data class MarcaContato(val tipo: TipoEscolha, val indiceNumero: Int = 0)
+/** A marca de um contato na tela: o tipo e, no Cliente, o texto exato do número escolhido (`null` só para Bloquear ou estado legado). */
+internal data class MarcaContato(val tipo: TipoEscolha, val numeroEscolhido: String? = null)
 
 /** Cliente ou Bloquear só se oferecem a quem é "livre" ou "já conversou" e ainda não tem marcador de bloqueio. */
 internal fun ContatoReconhecido.temSeletor(): Boolean =
@@ -163,7 +163,16 @@ internal fun escolhasValidas(lista: List<ContatoReconhecido>, marcas: Map<String
     for (item in lista) {
         val marca = marcas[item.chave] ?: continue
         if (!item.aceita(marca.tipo)) continue
-        val numero = if (marca.tipo == TipoEscolha.CLIENTE) item.contato.numeros.getOrNull(marca.indiceNumero) ?: continue else null
+        val numero = if (marca.tipo == TipoEscolha.CLIENTE) {
+            if (marca.numeroEscolhido != null) {
+                item.contato.numeros.firstOrNull { it.numero == marca.numeroEscolhido } ?: continue
+            } else {
+                if (item.perguntaNumero()) continue
+                item.contato.numeros.firstOrNull() ?: continue
+            }
+        } else {
+            null
+        }
         valendo += EscolhaContato(item, marca.tipo, numero)
     }
     return valendo
@@ -240,7 +249,7 @@ internal class ContatosListaEstado(
             for ((chave, marca) in marcas) {
                 saida += chave
                 saida += marca.tipo.name
-                saida += marca.indiceNumero.toString()
+                saida += marca.numeroEscolhido?.let { "n:$it" }.orEmpty()
             }
             return saida
         }
@@ -249,7 +258,16 @@ internal class ContatosListaEstado(
             val mapa = LinkedHashMap<String, MarcaContato>()
             var i = 0
             while (i + 2 < lista.size) {
-                mapa[lista[i]] = MarcaContato(TipoEscolha.valueOf(lista[i + 1]), lista[i + 2].toInt())
+                val chave = lista[i]
+                val tipo = TipoEscolha.valueOf(lista[i + 1])
+                val bruto = lista[i + 2]
+                val marca = when {
+                    tipo == TipoEscolha.BLOQUEAR -> MarcaContato(TipoEscolha.BLOQUEAR, null)
+                    bruto.startsWith("n:") -> MarcaContato(TipoEscolha.CLIENTE, bruto.substring(2))
+                    bruto.isEmpty() || bruto == "0" -> MarcaContato(TipoEscolha.CLIENTE, null)
+                    else -> null
+                }
+                if (marca != null) mapa[chave] = marca
                 i += 3
             }
             return mapa
@@ -301,7 +319,7 @@ internal fun ContatosListaTela(
     // O cartão "Marcar os N" e a pergunta dele valem SÓ para quem já conversou: a frase da pergunta afirma isso de todos.
     val podeMarcarTodos = lidos != null && filtro == FiltroContatos.JA_CONVERSARAM && visiveis.size >= 2 &&
         // Quem tem dois números só entra pela pergunta da própria linha: sozinho, ele deixaria um cartão que não marca ninguém.
-        visiveis.any { it.aceita(TipoEscolha.CLIENTE) && it.chave !in marcas && !it.perguntaNumero() }
+        visiveis.any { it.aceita(TipoEscolha.CLIENTE) && it.chave !in chavesEscolhidas && !it.perguntaNumero() }
     // Com a lista ainda sem ler (ou que falhou) só se sabe o que as marcas guardadas dizem.
     val escolhasDeClientes = if (lidos != null) validas.count { it.tipo == TipoEscolha.CLIENTE } else marcas.values.count { it.tipo == TipoEscolha.CLIENTE }
     val escolhasDeBloqueados = if (lidos != null) validas.count { it.tipo == TipoEscolha.BLOQUEAR } else marcas.values.count { it.tipo == TipoEscolha.BLOQUEAR }
@@ -329,9 +347,10 @@ internal fun ContatosListaTela(
     fun aoTocar(item: ContatoReconhecido, tipo: TipoEscolha) {
         if (salvando || !item.aceita(tipo)) return
         when {
-            estado.marcas[item.chave]?.tipo == tipo -> estado.marcar(item.chave, null)
+            estado.marcas[item.chave]?.tipo == tipo && item.chave in chavesEscolhidas -> estado.marcar(item.chave, null)
             tipo == TipoEscolha.CLIENTE && item.perguntaNumero() -> estado.abrirPerguntaNumero(item.chave)
-            else -> estado.marcar(item.chave, MarcaContato(tipo))
+            tipo == TipoEscolha.CLIENTE -> estado.marcar(item.chave, MarcaContato(TipoEscolha.CLIENTE, item.contato.numeros.firstOrNull()?.numero))
+            else -> estado.marcar(item.chave, MarcaContato(TipoEscolha.BLOQUEAR, null))
         }
     }
 
@@ -483,7 +502,7 @@ internal fun ContatosListaTela(
                                 val lugar = if (filtro == FiltroContatos.ESCOLHIDOS) rememberLugarDaLinha(i, busca) else null
                                 ContatoLinha(
                                     item = item,
-                                    marca = marcas[item.chave],
+                                    marca = marcas[item.chave]?.takeIf { item.chave in chavesEscolhidas },
                                     tamanhoDoGrupo = tamanhoDosGrupos[chaveDoNome] ?: 1,
                                     explicadoPeloCartao = grupoDoCartao != null && chaveDoNome == grupoDoCartao,
                                     clienteDoWhatsApp = clienteDoWhatsApp,
@@ -529,7 +548,7 @@ internal fun ContatosListaTela(
             // a pergunta dele fecha junto, sem piscar "Marcar os 0".
             LaunchedEffect(Unit) { estado.confirmarMarcar = false }
         } else {
-            val pulados = visiveis.count { it.aceita(TipoEscolha.CLIENTE) && it.chave !in marcas && it.perguntaNumero() }
+            val pulados = visiveis.count { it.aceita(TipoEscolha.CLIENTE) && it.chave !in chavesEscolhidas && it.perguntaNumero() }
             ConfirmacaoDialogo(
                 titulo = ContatosTextos.marcarTitulo(visiveis.size),
                 texto = ContatosTextos.MARCAR_TEXTO,
@@ -541,9 +560,11 @@ internal fun ContatosListaTela(
                 onCancelar = { estado.confirmarMarcar = false },
                 onConfirmar = {
                     val novas = estado.marcas.toMutableMap()
-                    // Só quem ainda não tem escolha: uma escolha do dono (um Bloquear, um Cliente já com número) nunca é trocada.
+                    // Só quem ainda não tem escolha válida: uma escolha do dono (um Bloquear, um Cliente já com número) nunca é trocada.
                     for (item in visiveis) {
-                        if (item.aceita(TipoEscolha.CLIENTE) && item.chave !in novas && !item.perguntaNumero()) novas[item.chave] = MarcaContato(TipoEscolha.CLIENTE)
+                        if (item.aceita(TipoEscolha.CLIENTE) && item.chave !in chavesEscolhidas && !item.perguntaNumero()) {
+                            novas[item.chave] = MarcaContato(TipoEscolha.CLIENTE, item.contato.numeros.firstOrNull()?.numero)
+                        }
                     }
                     estado.marcas = novas
                     estado.confirmarMarcar = false
@@ -578,8 +599,8 @@ internal fun ContatosListaTela(
         when {
             alvo != null && alvo.aceita(TipoEscolha.CLIENTE) && alvo.perguntaNumero() -> QualNumeroSheet(
                 contato = alvo.contato,
-                onUsar = { indice ->
-                    estado.marcar(alvo.chave, MarcaContato(TipoEscolha.CLIENTE, indice))
+                onUsar = { numero ->
+                    estado.marcar(alvo.chave, MarcaContato(TipoEscolha.CLIENTE, numero))
                     estado.fecharPerguntaNumero()
                 },
                 onCancelar = { estado.fecharPerguntaNumero() },

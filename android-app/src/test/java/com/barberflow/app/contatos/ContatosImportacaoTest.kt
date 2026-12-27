@@ -134,7 +134,8 @@ class ContatosImportacaoTest {
 
     private fun horario(id: String, clientId: String) = AppointmentEntity(id, clientId, "barber", "cut", 2_000_000L, 2_000_000L + 1_800_000L, "CONFIRMED")
 
-    private fun cliqueCliente(c: ContatoCelular, indice: Int = 0) = c to MarcaContato(TipoEscolha.CLIENTE, indice)
+    private fun cliqueCliente(c: ContatoCelular, indice: Int = 0) =
+        c to MarcaContato(TipoEscolha.CLIENTE, c.numeros.getOrNull(indice)?.numero)
     private fun cliqueBloquear(c: ContatoCelular) = c to MarcaContato(TipoEscolha.BLOQUEAR)
 
     /** O que a tela entrega ao salvar: as escolhas válidas de agora e todos os "pelo WhatsApp" da leitura. */

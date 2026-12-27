@@ -44,6 +44,7 @@ import com.barberflow.app.messaging.PaidReminder
 import com.barberflow.app.messaging.RobotAlerts
 import com.barberflow.app.messaging.TrialReminder
 import com.barberflow.app.messaging.reconcileRobotExtras
+import com.barberflow.app.ui.finishDespiteRotation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -253,11 +254,32 @@ fun ActivationPanel(
                 }) { Text("Colar") }
                 Button(enabled = !busy && input.isNotBlank(), onClick = {
                     val active = controller ?: return@Button
+                    val appContext = context.applicationContext ?: context
+                    val code = input
                     scope.launch {
                         busy = true
                         try {
-                            // Normalizar o texto e conferir a assinatura (ECDSA) não pertencem à thread principal.
-                            val result = withContext(Dispatchers.Default) { active.activate(input) }
+                            val result = finishDespiteRotation {
+                                // Normalizar o texto e conferir a assinatura (ECDSA) não pertencem à thread principal.
+                                val outcome = withContext(Dispatchers.Default) { active.activate(code) }
+                                if (outcome == ActivationResult.ACTIVATED) {
+                                    withContext(Dispatchers.IO) {
+                                        try {
+                                            RobotAlerts(appContext).clearActivationAlert()
+                                            // Código novo (permanente, pago ou teste prorrogado): o lembrete da licença anterior,
+                                            // com a data antiga, perdeu o sentido. O da licença nova volta sozinho quando chegar a hora.
+                                            TrialReminder(appContext).cancel()
+                                            PaidReminder(appContext).cancel()
+                                            reconcileRobotExtras(appContext)
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            // Melhor esforço: a ativação já foi gravada e a próxima abertura reconcilia.
+                                        }
+                                    }
+                                }
+                                outcome
+                            }
                             feedback = if (result == ActivationResult.ACTIVATED) {
                                 activationSuccessMessage(active.view(), zone)
                             } else {
@@ -266,20 +288,6 @@ fun ActivationPanel(
                             feedbackIsError = result != ActivationResult.ACTIVATED
                             if (result == ActivationResult.ACTIVATED) {
                                 input = ""
-                                withContext(Dispatchers.IO) {
-                                    try {
-                                        RobotAlerts(context).clearActivationAlert()
-                                        // Código novo (permanente, pago ou teste prorrogado): o lembrete da licença anterior,
-                                        // com a data antiga, perdeu o sentido. O da licença nova volta sozinho quando chegar a hora.
-                                        TrialReminder(context).cancel()
-                                        PaidReminder(context).cancel()
-                                        reconcileRobotExtras(context)
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (_: Exception) {
-                                        // Melhor esforço: a ativação já foi gravada e a próxima abertura reconcilia.
-                                    }
-                                }
                             }
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) {

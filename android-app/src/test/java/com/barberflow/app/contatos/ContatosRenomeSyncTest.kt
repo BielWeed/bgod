@@ -929,4 +929,46 @@ class ContatosRenomeSyncTest {
             manutencao.join()
         }
     }
+
+    @Test
+    fun `merging two markers during rename preserves clientId in both hash orders`() = runBlocking {
+        val casos = listOf(
+            "M1 < M2" to Triple("k-diego-velho-a", "k-diego-novo-a", true),
+            "M2 < M1" to Triple("k-diego-velho-b", "k-diego-novo-b", false),
+        )
+        for ((ordem, dados) in casos) {
+            val (chaveVelha, chaveNova, m1AntesDeM2) = dados
+            val idVelho = preBlockId(chaveVelha)
+            val idNovo = preBlockId(chaveNova)
+            if (m1AntesDeM2) {
+                assertTrue("esperava M1 < M2 em $ordem", idVelho < idNovo)
+            } else {
+                assertTrue("esperava M2 < M1 em $ordem", idNovo < idVelho)
+            }
+            val outroBanco = Room.inMemoryDatabaseBuilder(
+                ApplicationProvider.getApplicationContext<Context>(),
+                AppDatabase::class.java,
+            ).build()
+            try {
+                outroBanco.dao().saveClient(ClientEntity("c-diego", "Diego", "(34) 99811-2020"))
+                outroBanco.dao().saveMessagingBinding(marcador(idVelho, "Diego", "c-diego"))
+                outroBanco.dao().saveMessagingBinding(marcador(idNovo, "Diego", null))
+
+                val leitura = lidos(contato(chaveNova, "Diego Silva", "(34) 99811-2020"))
+                val r1 = concluido(ContatosRenomeSync(outroBanco, FonteFalsa(leitura), { true }).sincronizar())
+                assertTrue("pelo menos um marcador atualizado em $ordem", r1.marcadoresAtualizados >= 1)
+                assertNull("marcador antigo deve ser mesclado e removido em $ordem", outroBanco.dao().messagingBinding(idVelho))
+                val sobrevivente = requireNotNull(outroBanco.dao().messagingBinding(idNovo))
+                assertEquals("rótulo atualizado em $ordem", "Diego Silva", sobrevivente.displayLabel)
+                assertEquals("clientId recém-mesclado não pode ser sobrescrito para null em $ordem", "c-diego", sobrevivente.clientId)
+
+                // Repetir é idempotente e mantém o clientId.
+                val r2 = concluido(ContatosRenomeSync(outroBanco, FonteFalsa(leitura), { true }).sincronizar())
+                assertEquals(0, r2.marcadoresAtualizados)
+                assertEquals("c-diego", outroBanco.dao().messagingBinding(idNovo)!!.clientId)
+            } finally {
+                outroBanco.close()
+            }
+        }
+    }
 }

@@ -74,6 +74,18 @@ internal fun safeGraphemeEnd(text: String, maxChars: Int): Int {
 }
 
 /**
+ * Corta um rótulo de exibição para no máximo [maxChars] unidades UTF-16 sem partir grafemas (pares substitutos,
+ * ZWJ, bandeiras, tom de pele ou marcas combinantes), removendo espaço ou ZWJ solto que sobrar na ponta cortada.
+ * Strings já dentro do limite são preservadas intactas.
+ */
+internal fun truncateDisplayLabel(raw: String, maxChars: Int = 120): String {
+    if (maxChars <= 0) return ""
+    if (raw.length <= maxChars) return raw
+    return raw.substring(0, safeGraphemeEnd(raw, maxChars))
+        .trimEnd { it.isWhitespace() || it == '\u200D' }
+}
+
+/**
  * Corta [text] para no máximo [maxChars] unidades UTF-16 terminando com "…" quando excede o limite,
  * sem partir grafemas ao meio. Com [preferWordBoundary], recua até um espaço mantendo >= 60% do limite.
  */

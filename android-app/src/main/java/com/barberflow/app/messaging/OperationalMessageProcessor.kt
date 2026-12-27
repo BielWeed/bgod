@@ -1316,7 +1316,7 @@ class OperationalMessageProcessor(
         currentTime: Long,
     ): ConversationBinding = ConversationBinding(
         conversationId = conversationId,
-        displayLabel = displayLabel.take(120),
+        displayLabel = truncateDisplayLabel(displayLabel),
         clientId = null,
         paused = true,
         lastSeenAt = currentTime,
@@ -1688,7 +1688,7 @@ class OperationalMessageProcessor(
         val nameBinding = when {
             binding == null -> ConversationBinding(
                 conversationId = batch.identityHash,
-                displayLabel = batch.displayLabel.take(120),
+                displayLabel = truncateDisplayLabel(batch.displayLabel),
                 clientId = null,
                 paused = false,
                 lastSeenAt = currentTime,
@@ -1700,7 +1700,7 @@ class OperationalMessageProcessor(
             )
             (binding.displayLabel.isBlank() || binding.displayLabel == "Conversa") &&
                 batch.displayLabel.isNotBlank() && batch.displayLabel != "Conversa" ->
-                binding.copy(displayLabel = batch.displayLabel.take(120))
+                binding.copy(displayLabel = truncateDisplayLabel(batch.displayLabel))
             else -> binding
         }
         val displayName = safeConversationName(nameBinding, client)
