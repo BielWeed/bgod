@@ -525,6 +525,7 @@ internal fun RemarcarSheet(
                         text = clientName,
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.semantics { heading() },
                     )
                     val detailLine = buildString {
                         append(serviceName)

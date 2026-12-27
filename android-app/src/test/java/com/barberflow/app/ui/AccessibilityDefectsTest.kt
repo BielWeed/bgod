@@ -719,11 +719,12 @@ class AccessibilityDefectsTest : ShellHarness() {
             func.click("Ferramentas de suporte")
             func.assertHeading("Saúde do sistema")
 
-            // 3) RemarcarSheet ("Remarcar") e TrocarCliente ("Trocar cliente")
+            // 3) RemarcarSheet (resumo com nome do cliente e "Remarcar") e TrocarCliente ("Trocar cliente")
             val agenda = relaunch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
             agenda.shows("Maria")
             agenda.click("Maria")
             agenda.shows("Remarcar horário", "Trocar cliente")
+            agenda.assertHeading("Maria")
 
             agenda.click("Remarcar horário")
             agenda.assertHeading("Remarcar")

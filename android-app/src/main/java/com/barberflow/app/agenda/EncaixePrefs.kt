@@ -2,6 +2,8 @@ package com.barberflow.app.agenda
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
@@ -12,11 +14,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val PREFS_NAME = "barber_flow_agenda"
 private const val KEY_PERMITIR_ENCAIXE = "permitir_encaixe"
 private const val DEFAULT_PERMITIR_ENCAIXE = true
 private val ENCAIXE_LOCK = Any()
+private val ENCAIXE_WRITE_SCOPE = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+private val ENCAIXE_WRITE_MUTEX = Mutex()
 
 private fun encaixePrefs(context: Context): SharedPreferences =
     (context.applicationContext ?: context).getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -58,24 +70,41 @@ internal fun aplicarToggleEncaixe(
 
 @Composable
 private fun rememberPermitirEncaixeMutableState(context: Context): MutableState<Boolean> {
+    val appContext = context.applicationContext ?: context
     val lifecycleOwner = LocalLifecycleOwner.current
-    val state = remember(context) { mutableStateOf(permitirEncaixe(context)) }
-    DisposableEffect(context, lifecycleOwner) {
-        val prefs = encaixePrefs(context)
+    val state = remember(appContext) { mutableStateOf(permitirEncaixe(appContext)) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    DisposableEffect(appContext, lifecycleOwner) {
+        val disposed = AtomicBoolean(false)
+        val prefs = encaixePrefs(appContext)
+        fun syncOnMain() {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                if (!disposed.get()) {
+                    state.value = permitirEncaixe(appContext)
+                }
+            } else {
+                mainHandler.post {
+                    if (!disposed.get()) {
+                        state.value = permitirEncaixe(appContext)
+                    }
+                }
+            }
+        }
         val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key == KEY_PERMITIR_ENCAIXE) {
-                state.value = permitirEncaixe(context)
+                syncOnMain()
             }
         }
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                state.value = permitirEncaixe(context)
+                syncOnMain()
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
         lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
-        state.value = permitirEncaixe(context)
+        state.value = permitirEncaixe(appContext)
         onDispose {
+            disposed.set(true)
             prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
         }
@@ -92,9 +121,52 @@ internal fun rememberPermitirEncaixe(): State<Boolean> {
 @Composable
 internal fun rememberPermitirEncaixeControl(): Pair<Boolean, (Boolean) -> Unit> {
     val context = LocalContext.current
-    val state = rememberPermitirEncaixeMutableState(context)
+    val appContext = context.applicationContext ?: context
+    val state = rememberPermitirEncaixeMutableState(appContext)
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val inFlight = remember(appContext) { AtomicBoolean(false) }
+    val disposed = remember(appContext) { AtomicBoolean(false) }
+    DisposableEffect(appContext) {
+        disposed.set(false)
+        onDispose {
+            disposed.set(true)
+        }
+    }
     return state.value to { novoValor ->
-        val valorAnterior = state.value
-        state.value = aplicarToggleEncaixe(context, valorAnterior, novoValor)
+        if (inFlight.compareAndSet(false, true)) {
+            val valorAnterior = state.value
+            val launched = runCatching {
+                ENCAIXE_WRITE_SCOPE.launch {
+                    var handedOffToMain = false
+                    try {
+                        val salvo = try {
+                            ENCAIXE_WRITE_MUTEX.withLock {
+                                aplicarToggleEncaixe(appContext, permitirEncaixe(appContext), novoValor)
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            valorAnterior
+                        }
+                        handedOffToMain = mainHandler.post {
+                            try {
+                                if (!disposed.get()) {
+                                    state.value = salvo
+                                }
+                            } finally {
+                                inFlight.set(false)
+                            }
+                        }
+                    } finally {
+                        if (!handedOffToMain) {
+                            inFlight.set(false)
+                        }
+                    }
+                }
+            }
+            if (launched.isFailure) {
+                inFlight.set(false)
+            }
+        }
     }
 }
