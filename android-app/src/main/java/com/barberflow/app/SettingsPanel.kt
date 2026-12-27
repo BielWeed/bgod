@@ -542,7 +542,10 @@ fun SettingsPanel(
 
     val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     BackHandler(enabled = hasUnsavedChanges && !allowExitWithoutSaving) {
-        confirmDiscardExit = true
+        if (!busy) confirmDiscardExit = true
+    }
+    LaunchedEffect(loading, hasUnsavedChanges) {
+        if (!loading && !hasUnsavedChanges) confirmDiscardExit = false
     }
     LaunchedEffect(allowExitWithoutSaving) {
         if (allowExitWithoutSaving) {

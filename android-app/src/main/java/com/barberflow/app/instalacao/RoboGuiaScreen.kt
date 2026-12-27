@@ -1,6 +1,9 @@
 package com.barberflow.app.instalacao
 
+import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.rememberOverlayMounted
 import com.barberflow.app.ui.safeBottomBarPadding
+import com.barberflow.app.ui.updateScreenAfterSave
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -124,11 +127,11 @@ fun RoboGuiaScreen(
     onProximo: ((EtapaInstalacao) -> Unit)? = null,
     onOpenActivation: (() -> Unit)? = null,
 ) {
-    BackHandler(onBack = onBack)
-
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext }
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val isMounted = rememberOverlayMounted()
     val settings = remember(context) { MessagingSettings(context) }
 
     var termoAceito by remember(context) { mutableStateOf(settings.operationalEnabled) }
@@ -146,6 +149,9 @@ fun RoboGuiaScreen(
     var estadosLidos by remember(context) { mutableStateOf(false) }
     var salvandoTermo by remember { mutableStateOf(false) }
     var ligandoRobo by remember { mutableStateOf(false) }
+    val ocupado = salvandoTermo || ligandoRobo
+    val onBackSeguro: () -> Unit = { if (!ocupado) onBack() }
+    BackHandler(onBack = onBackSeguro)
     var demorandoConectar by remember { mutableStateOf(false) }
     // A instrução fica na tela ao girar o celular e ao voltar das configurações: só sai quando o passo muda ou o atalho abre.
     var erroPasso by rememberSaveable { mutableStateOf<String?>(null) }
@@ -255,68 +261,76 @@ fun RoboGuiaScreen(
         ligandoRobo = true
         scope.launch {
             try {
-                val resultado = withContext(Dispatchers.IO) {
-                    val activation = ActivationRuntime.get(context).also { it.initialize() }
-                    val licenca = activation.view().automationAllowed
-                    val permissao = lerNotificacoesLiberadas(context)
-                    val termo = settings.operationalEnabled
-                    val whatsappBusiness = isWhatsAppBusinessInstalled(context)
-                    val suportado = isAndroidSupportedForRobot()
-                    val motivo = motivoNaoPodeLigarRobo(
-                        termoAceito = termo,
-                        notificacoesLiberadas = permissao,
-                        licencaAtiva = licenca,
-                        whatsappBusinessInstalado = whatsappBusiness,
-                        androidSuportado = suportado,
-                    )
-                    if (podeLigarRobo(termo, permissao, licenca, whatsappBusiness, suportado)) {
-                        settings.setPausedByOwner(context, false)
-                        RobotWatchdog.ensureArmed(context)
-                        KeepAlive.start(context)
-                        LigarRoboResultado(
-                            termo = termo,
-                            notificacoes = permissao,
-                            servico = settings.listenerConnected,
-                            pausado = settings.paused,
+                val resultado = finishDespiteRotation {
+                    withContext(Dispatchers.IO) {
+                        val activation = ActivationRuntime.get(appContext).also { it.initialize() }
+                        val licenca = activation.view().automationAllowed
+                        val permissao = lerNotificacoesLiberadas(appContext)
+                        val termo = settings.operationalEnabled
+                        val whatsappBusiness = isWhatsAppBusinessInstalled(appContext)
+                        val suportado = isAndroidSupportedForRobot()
+                        val motivo = motivoNaoPodeLigarRobo(
+                            termoAceito = termo,
+                            notificacoesLiberadas = permissao,
                             licencaAtiva = licenca,
                             whatsappBusinessInstalado = whatsappBusiness,
-                            erro = null,
+                            androidSuportado = suportado,
                         )
-                    } else {
-                        val mensagem = when (motivo) {
-                            MotivoNaoPodeLigarRobo.ANDROID_NAO_SUPORTADO ->
-                                UNSUPPORTED_ANDROID_ROBOT_MESSAGE
-                            MotivoNaoPodeLigarRobo.FALTA_ATIVACAO ->
-                                "Ative o aparelho primeiro."
-                            MotivoNaoPodeLigarRobo.FALTA_WHATSAPP_BUSINESS ->
-                                "Instale o WhatsApp Business para o robô responder."
-                            MotivoNaoPodeLigarRobo.FALTA_PASSO_A_PASSO, null ->
-                                "Termine os passos acima antes de ligar o robô."
+                        if (podeLigarRobo(termo, permissao, licenca, whatsappBusiness, suportado)) {
+                            settings.setPausedByOwner(appContext, false)
+                            RobotWatchdog.ensureArmed(appContext)
+                            KeepAlive.start(appContext)
+                            LigarRoboResultado(
+                                termo = termo,
+                                notificacoes = permissao,
+                                servico = settings.listenerConnected,
+                                pausado = settings.paused,
+                                licencaAtiva = licenca,
+                                whatsappBusinessInstalado = whatsappBusiness,
+                                erro = null,
+                            )
+                        } else {
+                            val mensagem = when (motivo) {
+                                MotivoNaoPodeLigarRobo.ANDROID_NAO_SUPORTADO ->
+                                    UNSUPPORTED_ANDROID_ROBOT_MESSAGE
+                                MotivoNaoPodeLigarRobo.FALTA_ATIVACAO ->
+                                    "Ative o aparelho primeiro."
+                                MotivoNaoPodeLigarRobo.FALTA_WHATSAPP_BUSINESS ->
+                                    "Instale o WhatsApp Business para o robô responder."
+                                MotivoNaoPodeLigarRobo.FALTA_PASSO_A_PASSO, null ->
+                                    "Termine os passos acima antes de ligar o robô."
+                            }
+                            LigarRoboResultado(
+                                termo = termo,
+                                notificacoes = permissao,
+                                servico = settings.listenerConnected,
+                                pausado = settings.paused,
+                                licencaAtiva = licenca,
+                                whatsappBusinessInstalado = whatsappBusiness,
+                                erro = mensagem,
+                            )
                         }
-                        LigarRoboResultado(
-                            termo = termo,
-                            notificacoes = permissao,
-                            servico = settings.listenerConnected,
-                            pausado = settings.paused,
-                            licencaAtiva = licenca,
-                            whatsappBusinessInstalado = whatsappBusiness,
-                            erro = mensagem,
-                        )
                     }
                 }
-                termoAceito = resultado.termo
-                notificacoesLiberadas = resultado.notificacoes
-                servicoConectado = resultado.servico
-                pausado = resultado.pausado
-                licencaAtiva = resultado.licencaAtiva
-                whatsappBusinessInstalado = resultado.whatsappBusinessInstalado
-                erroLigar = resultado.erro
+                updateScreenAfterSave(isActive = isMounted) {
+                    termoAceito = resultado.termo
+                    notificacoesLiberadas = resultado.notificacoes
+                    servicoConectado = resultado.servico
+                    pausado = resultado.pausado
+                    licencaAtiva = resultado.licencaAtiva
+                    whatsappBusinessInstalado = resultado.whatsappBusinessInstalado
+                    erroLigar = resultado.erro
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                erroLigar = "Não foi possível ligar agora. Tente de novo."
+                updateScreenAfterSave(isActive = isMounted) {
+                    erroLigar = "Não foi possível ligar agora. Tente de novo."
+                }
             } finally {
-                ligandoRobo = false
+                updateScreenAfterSave(isActive = isMounted) {
+                    ligandoRobo = false
+                }
             }
         }
     }
@@ -348,7 +362,7 @@ fun RoboGuiaScreen(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
-            GuiaBackRow(onBack = onBack)
+            GuiaBackRow(onBack = onBackSeguro, enabled = !ocupado)
 
             Column(
                 modifier = Modifier
@@ -450,24 +464,34 @@ fun RoboGuiaScreen(
                             GuiaPrimaryStepButton(
                                 label = "Aceito",
                                 enabled = !salvandoTermo,
-                                onClick = {
+                                onClick = aceitar@{
+                                    if (salvandoTermo) return@aceitar
+                                    salvandoTermo = true
                                     scope.launch {
-                                        salvandoTermo = true
                                         try {
-                                            val (atualizado, pausadoAgora) = withContext(Dispatchers.IO) {
-                                                settings.operationalEnabled = true
-                                                settings.operationalEnabled to settings.paused
+                                            val (atualizado, pausadoAgora) = finishDespiteRotation {
+                                                withContext(Dispatchers.IO) {
+                                                    val appSettings = MessagingSettings(appContext)
+                                                    appSettings.operationalEnabled = true
+                                                    appSettings.operationalEnabled to appSettings.paused
+                                                }
                                             }
-                                            termoAceito = atualizado
-                                            pausado = pausadoAgora
-                                            erroPasso = null
+                                            updateScreenAfterSave(isActive = isMounted) {
+                                                termoAceito = atualizado
+                                                pausado = pausadoAgora
+                                                erroPasso = null
+                                            }
                                         } catch (cancelled: CancellationException) {
                                             throw cancelled
                                         } catch (_: Exception) {
-                                            erroPasso = "Não foi possível salvar agora. Tente de novo."
-                                            passoDoErro = progresso.passoAtual
+                                            updateScreenAfterSave(isActive = isMounted) {
+                                                erroPasso = "Não foi possível salvar agora. Tente de novo."
+                                                passoDoErro = progresso.passoAtual
+                                            }
                                         } finally {
-                                            salvandoTermo = false
+                                            updateScreenAfterSave(isActive = isMounted) {
+                                                salvandoTermo = false
+                                            }
                                         }
                                     }
                                 },

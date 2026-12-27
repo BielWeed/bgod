@@ -178,7 +178,12 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = listState,
-            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(
+                start = 24.dp,
+                end = 24.dp,
+                top = 8.dp,
+                bottom = if (LocalDensity.current.fontScale >= 1.5f) 120.dp else 96.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item(key = "header") {

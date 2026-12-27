@@ -2,6 +2,7 @@ package com.barberflow.app.clientesconversas
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,9 +15,11 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -33,6 +36,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -40,6 +45,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.barberflow.app.barbearia.formatPhone
 import com.barberflow.app.data.ClientEntity
@@ -160,67 +166,135 @@ internal fun EscolherClienteConteudo(
     onConfirmar: () -> Unit,
 ) {
     val cores = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
-        CabecalhoComVoltar(titulo, ocupado, onVoltar)
-        Text(
-            text = ClientesTextos.ESCOLHER_CLIENTE_TEXTO,
-            style = MaterialTheme.typography.bodyMedium,
-            color = cores.onSurfaceVariant,
-            modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
-        )
-        if (candidatos.isEmpty()) {
+    val confirmarHabilitado = !ocupado && escolhido != null && candidatos.any { it.id == escolhido }
+    val densidade = LocalDensity.current
+    val topo: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth()) {
+            CabecalhoComVoltar(titulo, ocupado, onVoltar)
             Text(
-                text = ClientesTextos.VAZIO_TODOS_TITULO,
+                text = ClientesTextos.ESCOLHER_CLIENTE_TEXTO,
                 style = MaterialTheme.typography.bodyMedium,
                 color = cores.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 16.dp),
+                modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
             )
+        }
+    }
+    val rodape: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth()) {
+            ErroDaFolha(erro)
+            Surface(
+                onClick = onConfirmar,
+                enabled = confirmarHabilitado,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(top = 12.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = if (confirmarHabilitado) cores.primary else cores.surfaceVariant,
+                contentColor = if (confirmarHabilitado) cores.onPrimary else cores.onSurfaceVariant,
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.heightIn(min = 56.dp)) {
+                    Text(
+                        text = ClientesTextos.CONFIRMAR,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (confirmarHabilitado) cores.onPrimary else cores.onSurfaceVariant,
+                    )
+                }
+            }
+            TextButton(
+                onClick = onVoltar,
+                enabled = !ocupado,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Text(ClientesTextos.VOLTAR, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding(),
+    ) {
+        val temLimiteVertical = constraints.hasBoundedHeight
+        val bottomPaddingPx = with(densidade) { 24.dp.roundToPx() }
+        val alturaUtilPx = if (temLimiteVertical) {
+            (constraints.maxHeight - bottomPaddingPx).coerceAtLeast(0)
         } else {
-            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 320.dp)) {
-                items(candidatos, key = { it.id }) { cliente ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .selectable(selected = escolhido == cliente.id, enabled = !ocupado, role = Role.RadioButton) { onEscolher(cliente.id) },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(selected = escolhido == cliente.id, onClick = null, enabled = !ocupado)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(text = cliente.name, style = MaterialTheme.typography.bodyLarge, color = cores.onSurface)
-                            if (cliente.phone.isNotBlank()) {
-                                Text(text = formatPhone(cliente.phone), style = MaterialTheme.typography.bodySmall, color = cores.onSurfaceVariant)
+            Int.MAX_VALUE
+        }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+        ) {
+            if (candidatos.isEmpty()) {
+                topo()
+                Text(
+                    text = ClientesTextos.VAZIO_TODOS_TITULO,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cores.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 16.dp),
+                )
+                rodape()
+            } else {
+                val maxListaPadraoPx = with(densidade) { 320.dp.roundToPx() }
+                // Em paisagem 360dp com erro @1x a sobra fica perto de 52dp e os botões precisam continuar inteiros sem rolar;
+                // só abaixo de 40dp (ex.: paisagem @2x) a lista garante 2 linhas úteis (112dp) e o Column externo rola.
+                val minListaSemRolagemExternaPx = with(densidade) { 40.dp.roundToPx() }
+                val alturaListaRolavelPx = with(densidade) { 112.dp.roundToPx() }
+                Layout(
+                    contents = listOf(
+                        topo,
+                        {
+                            LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                                items(candidatos, key = { it.id }) { cliente ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 56.dp)
+                                            .selectable(selected = escolhido == cliente.id, enabled = !ocupado, role = Role.RadioButton) { onEscolher(cliente.id) },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        RadioButton(selected = escolhido == cliente.id, onClick = null, enabled = !ocupado)
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(text = cliente.name, style = MaterialTheme.typography.bodyLarge, color = cores.onSurface)
+                                            if (cliente.phone.isNotBlank()) {
+                                                Text(text = formatPhone(cliente.phone), style = MaterialTheme.typography.bodySmall, color = cores.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                }
                             }
+                        },
+                        rodape,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { (topoMeasurables, listaMeasurables, rodapeMeasurables), limites ->
+                    val solto = limites.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+                    val topoPlaceable = topoMeasurables.single().measure(solto)
+                    val rodapePlaceable = rodapeMeasurables.single().measure(solto)
+                    val maxListaPx = if (!temLimiteVertical) {
+                        maxListaPadraoPx
+                    } else {
+                        val sobra = alturaUtilPx - topoPlaceable.height - rodapePlaceable.height
+                        if (sobra >= minListaSemRolagemExternaPx) {
+                            sobra.coerceAtMost(maxListaPadraoPx)
+                        } else {
+                            alturaListaRolavelPx
                         }
+                    }
+                    val listaPlaceable = listaMeasurables.single().measure(
+                        limites.copy(minHeight = 0, maxHeight = maxListaPx),
+                    )
+                    val larguraTotal = maxOf(topoPlaceable.width, listaPlaceable.width, rodapePlaceable.width)
+                    val alturaTotal = topoPlaceable.height + listaPlaceable.height + rodapePlaceable.height
+                    layout(larguraTotal, alturaTotal) {
+                        topoPlaceable.placeRelative(0, 0)
+                        listaPlaceable.placeRelative(0, topoPlaceable.height)
+                        rodapePlaceable.placeRelative(0, topoPlaceable.height + listaPlaceable.height)
                     }
                 }
             }
-        }
-        ErroDaFolha(erro)
-        val confirmarHabilitado = !ocupado && escolhido != null && candidatos.any { it.id == escolhido }
-        Surface(
-            onClick = onConfirmar,
-            enabled = confirmarHabilitado,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(top = 12.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = if (confirmarHabilitado) cores.primary else cores.surfaceVariant,
-            contentColor = if (confirmarHabilitado) cores.onPrimary else cores.onSurfaceVariant,
-        ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.heightIn(min = 56.dp)) {
-                Text(
-                    text = ClientesTextos.CONFIRMAR,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (confirmarHabilitado) cores.onPrimary else cores.onSurfaceVariant,
-                )
-            }
-        }
-        TextButton(
-            onClick = onVoltar,
-            enabled = !ocupado,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) {
-            Text(ClientesTextos.VOLTAR, style = MaterialTheme.typography.labelLarge)
         }
     }
 }

@@ -483,7 +483,13 @@ internal fun ClientesTela(
         val lateral = Modifier.padding(horizontal = CLIENTS_LIST_HORIZONTAL_PADDING)
         LazyColumn(
             modifier = Modifier.fillMaxSize().imePadding(),
-            contentPadding = PaddingValues(top = 8.dp, bottom = CLIENTS_LIST_BOTTOM_PADDING),
+            contentPadding = PaddingValues(
+                top = 8.dp,
+                bottom = maxOf(
+                    CLIENTS_LIST_BOTTOM_PADDING,
+                    with(densidade) { alturaDoPePx.toDp() } + if (aviso != null) 32.dp else 16.dp,
+                ),
+            ),
         ) {
             item(key = "header") {
                 Box(lateral) {
