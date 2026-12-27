@@ -411,8 +411,9 @@ class RotacaoAcoes0578Test {
     fun `activation panel keeps busy locked across rotation, clears input and delivers success feedback`() {
         val originalEnabled = KeepAlive.enabled
         val originalStarter = KeepAlive.starter
-        val reconcileStarted = CountDownLatch(1)
-        val allowReconcile = CountDownLatch(1)
+        val writeStarted = CountDownLatch(1)
+        val allowWrite = CountDownLatch(1)
+        val reconcileCalls = AtomicInteger(0)
         val trialStart = Instant.parse("2026-12-19T12:00:00Z")
         val trialEnd = trialStart.plus(Duration.ofDays(7))
         var keysDir: File? = null
@@ -422,8 +423,18 @@ class RotacaoAcoes0578Test {
             val keys = TestKeys(keysDir)
             val deviceId = DeviceCode.deviceIdFor("0123456789abcdef", context.packageName)
             val trialToken = keys.trialToken(deviceId, trialStart, trialEnd)
+            val backing = MemoryActivationStore()
+            val blockingStore = object : ActivationStore {
+                override fun read(): String? = backing.read()
+                override fun write(value: String) {
+                    writeStarted.countDown()
+                    allowWrite.segura()
+                    backing.write(value)
+                }
+                override fun clear() = backing.clear()
+            }
             val activationController = ActivationController(
-                MemoryActivationStore(),
+                blockingStore,
                 keys.verifier,
                 { deviceId },
                 MemoryClockStore(),
@@ -432,10 +443,7 @@ class RotacaoAcoes0578Test {
 
             KeepAlive.resetPendingForTest()
             KeepAlive.enabled = { true }
-            KeepAlive.starter = { _, _ ->
-                reconcileStarted.countDown()
-                allowReconcile.segura()
-            }
+            KeepAlive.starter = { _, _ -> reconcileCalls.incrementAndGet() }
             MessagingSettings(context).apply {
                 operationalEnabled = true
                 paused = false
@@ -449,7 +457,7 @@ class RotacaoAcoes0578Test {
             activity.shows("Código deste aparelho", "Código de ativação", "Ativar")
             setText(activity, "Código de ativação", trialToken)
             click(activity, "Ativar")
-            assertTrue("ativação precisa chegar na reconciliação pós-ativação", reconcileStarted.await(10, TimeUnit.SECONDS))
+            assertTrue("ativação precisa chegar na escrita da licença", writeStarted.await(10, TimeUnit.SECONDS))
 
             val rotated = recreate()
             rotated.shows("Código deste aparelho", "Código de ativação", "Ativar")
@@ -459,15 +467,18 @@ class RotacaoAcoes0578Test {
             assertTrue("botão Ativar deve continuar desabilitado após rotação em voo", SemanticsProperties.Disabled in activateButton.config)
             assertTrue("botão Colar deve continuar desabilitado após rotação em voo", SemanticsProperties.Disabled in pasteButton.config)
 
-            allowReconcile.countDown()
+            allowWrite.countDown()
 
             rotated.shows("Pronto! Teste grátis ativado até sábado, 26/12.", "Teste grátis até sábado, 26/12")
             assertEquals("campo Código de ativação deve ser limpo no sucesso após rotação", "", editableText(rotated, "Código de ativação"))
+            awaitCondition("reconciliação pós-ativação deve concluir após rotação") {
+                reconcileCalls.get() == 1
+            }
             awaitCondition("botão Colar deve reabilitar ao concluir") {
                 findButton(rotated, "Colar")?.let { SemanticsProperties.Disabled !in it.config } == true
             }
         } finally {
-            allowReconcile.countDown()
+            allowWrite.countDown()
             KeepAlive.enabled = originalEnabled
             KeepAlive.starter = originalStarter
             KeepAlive.resetPendingForTest()
