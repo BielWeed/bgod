@@ -23,11 +23,15 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.messaging.BrokenDisk
 import com.barberflow.app.ui.FreshSandboxRunner
+import com.barberflow.app.ui.confereTrava
+import com.barberflow.app.ui.preparaTrava
+import com.barberflow.app.ui.segura
 import com.barberflow.app.ui.theme.BarberTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -116,12 +120,18 @@ class EncaixePrefsTest {
     private val appContext: Context get() = ApplicationProvider.getApplicationContext()
     private var controller: ActivityController<EncaixePrefsTestActivity>? = null
 
+    @Before
+    fun setUp() {
+        preparaTrava(appContext)
+    }
+
     @After
     fun tearDown() {
         controller?.let { runCatching { it.pause().stop().destroy() } }
         controller = null
         EncaixePrefsTestActivity.testContext = null
         limparPermitirEncaixe(appContext)
+        confereTrava()
     }
 
     private fun settle() {
@@ -222,22 +232,24 @@ class EncaixePrefsTest {
         assertTrue("Estado inicial deve ser ligado; tem ${texts(activity)}", "ENCAIXE_LIGADO" in texts(activity))
 
         // Com commit() retornando false, a tela NÃO pode alternar para desligado.
+        val cyclesBeforeFirst = encaixeWriteCyclesForTest.get()
         click(activity, "ENCAIXE_LIGADO")
-        awaitCondition("commit() falhando deveria ter concluído e executado rollback") {
-            controlledPrefs.commitAttempts.get() == 1 && controlledPrefs.rollbackApplied.get() == 1
-        }
-        repeat(3) {
-            Thread.sleep(15)
-            settle()
+        awaitCondition("commit() falhando deveria ter concluído e liberado inFlight") {
+            encaixeWriteCyclesForTest.get() >= cyclesBeforeFirst + 1 &&
+                controlledPrefs.commitAttempts.get() == 1 &&
+                controlledPrefs.rollbackApplied.get() == 1
         }
         assertTrue("Tela deve continuar mostrando o valor realmente salvo; tem ${texts(activity)}", "ENCAIXE_LIGADO" in texts(activity))
         assertFalse("ENCAIXE_DESLIGADO" in texts(activity))
 
         // Quando commit() passa a ter sucesso, a tela atualiza para desligado.
         controlledPrefs.failCommit = false
+        val cyclesBeforeSecond = encaixeWriteCyclesForTest.get()
         click(activity, "ENCAIXE_LIGADO")
         awaitCondition("Após commit() bem-sucedido, tela deve mostrar desligado; tem ${texts(activity)}") {
-            controlledPrefs.commitAttempts.get() == 2 && "ENCAIXE_DESLIGADO" in texts(activity)
+            encaixeWriteCyclesForTest.get() >= cyclesBeforeSecond + 1 &&
+                controlledPrefs.commitAttempts.get() == 2 &&
+                "ENCAIXE_DESLIGADO" in texts(activity)
         }
         assertFalse(permitirEncaixe(appContext))
     }
@@ -261,21 +273,23 @@ class EncaixePrefsTest {
 
         assertTrue("ENCAIXE_LIGADO" in texts(activity))
 
+        val cyclesBeforeFirst = encaixeWriteCyclesForTest.get()
         click(activity, "ENCAIXE_LIGADO")
         awaitCondition("toggle deveria atualizar a tela para desligado após escrita em IO; tem ${texts(activity)}") {
-            controlledPrefs.commitAttempts.get() == 1 && "ENCAIXE_DESLIGADO" in texts(activity)
-        }
-        repeat(3) {
-            Thread.sleep(15)
-            settle()
+            encaixeWriteCyclesForTest.get() >= cyclesBeforeFirst + 1 &&
+                controlledPrefs.commitAttempts.get() == 1 &&
+                "ENCAIXE_DESLIGADO" in texts(activity)
         }
         assertEquals("commit() precisa rodar fora da thread principal", false, commitOnMainThread.get())
         assertFalse(permitirEncaixe(appContext))
 
         commitOnMainThread.set(null)
+        val cyclesBeforeSecond = encaixeWriteCyclesForTest.get()
         click(activity, "ENCAIXE_DESLIGADO")
         awaitCondition("toggle deveria atualizar a tela para ligado após nova escrita em IO; tem ${texts(activity)}") {
-            controlledPrefs.commitAttempts.get() == 2 && "ENCAIXE_LIGADO" in texts(activity)
+            encaixeWriteCyclesForTest.get() >= cyclesBeforeSecond + 1 &&
+                controlledPrefs.commitAttempts.get() == 2 &&
+                "ENCAIXE_LIGADO" in texts(activity)
         }
         assertEquals("segundo commit() também precisa rodar fora da thread principal", false, commitOnMainThread.get())
         assertTrue(permitirEncaixe(appContext))
@@ -296,7 +310,7 @@ class EncaixePrefsTest {
                 if (!isMain) offMainCommits.incrementAndGet()
                 if (blockFirstCommit.compareAndSet(true, false)) {
                     commitEntered.countDown()
-                    allowCommitFinish.await(5, TimeUnit.SECONDS)
+                    allowCommitFinish.segura()
                 }
             },
         )
@@ -311,6 +325,7 @@ class EncaixePrefsTest {
             assertTrue("ENCAIXE_LIGADO" in texts(activity))
 
             // 1º toque entra em commit() na thread de IO e segura a trava inFlight.
+            val cyclesBeforeFirst = encaixeWriteCyclesForTest.get()
             click(activity, "ENCAIXE_LIGADO")
             assertTrue("escrita deveria iniciar em segundo plano", commitEntered.await(5, TimeUnit.SECONDS))
 
@@ -319,12 +334,10 @@ class EncaixePrefsTest {
 
             // Libera o commit() falhando: o estado não alterna e inFlight precisa ser solta.
             allowCommitFinish.countDown()
-            awaitCondition("commit() falhando deveria concluir com rollback") {
-                controlledPrefs.commitAttempts.get() == 1 && controlledPrefs.rollbackApplied.get() == 1
-            }
-            repeat(3) {
-                Thread.sleep(15)
-                settle()
+            awaitCondition("commit() falhando deveria concluir com rollback e liberar inFlight") {
+                encaixeWriteCyclesForTest.get() >= cyclesBeforeFirst + 1 &&
+                    controlledPrefs.commitAttempts.get() == 1 &&
+                    controlledPrefs.rollbackApplied.get() == 1
             }
             assertEquals("toque duplicado em voo não pode disparar segundo commit()", 1, controlledPrefs.commitAttempts.get())
             assertTrue("ENCAIXE_LIGADO" in texts(activity))
@@ -332,9 +345,12 @@ class EncaixePrefsTest {
 
             // Com commit() funcionando novamente, uma nova tentativa precisa ser aceita e gravar em IO.
             controlledPrefs.failCommit = false
+            val cyclesBeforeRetry = encaixeWriteCyclesForTest.get()
             click(activity, "ENCAIXE_LIGADO")
             awaitCondition("nova tentativa após falha deve atualizar tela para desligado; tem ${texts(activity)}") {
-                controlledPrefs.commitAttempts.get() == 2 && "ENCAIXE_DESLIGADO" in texts(activity)
+                encaixeWriteCyclesForTest.get() >= cyclesBeforeRetry + 1 &&
+                    controlledPrefs.commitAttempts.get() == 2 &&
+                    "ENCAIXE_DESLIGADO" in texts(activity)
             }
             assertEquals(2, offMainCommits.get())
             assertFalse(permitirEncaixe(appContext))
@@ -356,7 +372,7 @@ class EncaixePrefsTest {
             onCommit = { _ ->
                 if (blockFirstCommit.compareAndSet(true, false)) {
                     commitEntered.countDown()
-                    allowCommitFinish.await(5, TimeUnit.SECONDS)
+                    allowCommitFinish.segura()
                 }
             },
         )
@@ -369,6 +385,7 @@ class EncaixePrefsTest {
             assertTrue("ENCAIXE_LIGADO" in texts(first.get()))
 
             // Dispara a gravação e destrói a atividade enquanto o commit() ainda está em voo.
+            val cyclesBeforeFirst = encaixeWriteCyclesForTest.get()
             click(first.get(), "ENCAIXE_LIGADO")
             assertTrue("escrita deveria estar em voo antes da rotação", commitEntered.await(5, TimeUnit.SECONDS))
 
@@ -386,13 +403,10 @@ class EncaixePrefsTest {
             // Libera o commit() em voo: gravação conclui no disco sem crash e atualiza a tela recriada.
             allowCommitFinish.countDown()
             awaitCondition("gravação em voo deve concluir no disco e atualizar tela recriada; tem ${texts(rotatedActivity)}") {
-                controlledPrefs.commitAttempts.get() == 1 &&
+                encaixeWriteCyclesForTest.get() >= cyclesBeforeFirst + 1 &&
+                    controlledPrefs.commitAttempts.get() == 1 &&
                     !permitirEncaixe(appContext) &&
                     "ENCAIXE_DESLIGADO" in texts(rotatedActivity)
-            }
-            repeat(3) {
-                Thread.sleep(15)
-                settle()
             }
             assertFalse(permitirEncaixe(appContext))
         } finally {

@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val PREFS_NAME = "barber_flow_agenda"
 private const val KEY_PERMITIR_ENCAIXE = "permitir_encaixe"
@@ -29,6 +30,7 @@ private const val DEFAULT_PERMITIR_ENCAIXE = true
 private val ENCAIXE_LOCK = Any()
 private val ENCAIXE_WRITE_SCOPE = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private val ENCAIXE_WRITE_MUTEX = Mutex()
+internal val encaixeWriteCyclesForTest = AtomicInteger(0)
 
 private fun encaixePrefs(context: Context): SharedPreferences =
     (context.applicationContext ?: context).getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -151,21 +153,24 @@ internal fun rememberPermitirEncaixeControl(): Pair<Boolean, (Boolean) -> Unit> 
                         handedOffToMain = mainHandler.post {
                             try {
                                 if (!disposed.get()) {
-                                    state.value = salvo
+                                    state.value = runCatching { permitirEncaixe(appContext) }.getOrDefault(salvo)
                                 }
                             } finally {
                                 inFlight.set(false)
+                                encaixeWriteCyclesForTest.incrementAndGet()
                             }
                         }
                     } finally {
                         if (!handedOffToMain) {
                             inFlight.set(false)
+                            encaixeWriteCyclesForTest.incrementAndGet()
                         }
                     }
                 }
             }
             if (launched.isFailure) {
                 inFlight.set(false)
+                encaixeWriteCyclesForTest.incrementAndGet()
             }
         }
     }
