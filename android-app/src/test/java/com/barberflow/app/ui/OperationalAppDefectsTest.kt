@@ -12,7 +12,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import android.os.ParcelFileDescriptor
-import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -90,7 +89,7 @@ class BlockingExportProvider : ContentProvider() {
 
     override fun openAssetFile(uri: Uri, mode: String): AssetFileDescriptor? {
         openStarted?.countDown()
-        allowFinish?.await(10, TimeUnit.SECONDS)
+        allowFinish?.segura()
         val file = targetFile ?: return null
         val pfd = ParcelFileDescriptor.open(
             file,
@@ -134,6 +133,7 @@ class OperationalAppDefectsTest {
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        preparaTrava(context)
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         db.openHelper.writableDatabase
         context.getSharedPreferences("onboarding", Context.MODE_PRIVATE).edit().putBoolean("completed", true).commit()
@@ -146,6 +146,7 @@ class OperationalAppDefectsTest {
         controller = null
         OperationalAppDefectsActivity.contentProvider = null
         db.close()
+        confereTrava()
     }
 
     private fun launch(content: @Composable (ComponentActivity) -> Unit): OperationalAppDefectsActivity {
@@ -711,7 +712,6 @@ class OperationalAppDefectsTest {
     @Test(timeout = 30_000)
     fun `rotating while exportBackupToUri runs preserves export success feedback on recreated screen`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         val outFile = File(context.cacheDir, "export-rotate-${System.nanoTime()}.json")
         val targetUri = Uri.parse("content://${BlockingExportProvider.AUTHORITY}/backup.json")
         val openStarted = CountDownLatch(1)
@@ -942,7 +942,7 @@ class OperationalAppDefectsTest {
         clientesNowEpochMs = {
             if (Looper.myLooper() != Looper.getMainLooper() && holdUnblock.compareAndSet(true, false)) {
                 unblockStarted.countDown()
-                check(releaseUnblock.await(10, TimeUnit.SECONDS)) { "desbloqueio não foi liberado" }
+                releaseUnblock.segura()
             }
             now
         }
