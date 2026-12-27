@@ -2433,6 +2433,148 @@ class LocalDataTransferTest {
     }
 
     @Test(timeout = 30_000)
+    fun `restore preserves returned unlinked conversation with devolvida mark across consecutive restores without reviving expired or unmarked unlinked`() = withDatabase { db ->
+        val t0 = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
+        val tReturn = t0 + 10 * 60_000L
+        val export1Now = t0 + 2 * PAUSE_AUTO_RESUME_MS
+        val restore1Now = export1Now + 60_000L
+        val export2Now = restore1Now + 60_000L
+        val restore2Now = export2Now + 60_000L
+        val chatDevolvida = "wa:" + "a1".repeat(32)
+        val expiredUnlinked = "wa:" + "a2".repeat(32)
+        val activeUnmarked = "wa:" + "a3".repeat(32)
+
+        val previousContactsSource = FonteDeContatos.atual
+        try {
+            FonteDeContatos.atual = object : ContatosFonte {
+                override suspend fun ler(): LeituraContatos = LeituraContatos.Lidos(
+                    listOf(
+                        ContatoCelular(30L, "k-clara", "Clara Mendes", listOf(NumeroContato("(34) 99811-2233", null, 2, null))),
+                    ),
+                    truncado = false,
+                )
+            }
+            db.dao().saveSettings(BotSettingsEntity(paused = true))
+            db.dao().saveService(ServiceEntity("cut", "Corte", 30, 3500, active = true))
+            db.dao().saveProfessional(ProfessionalEntity("barber", "Barbeiro", active = true))
+            db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 9 * 60, 18 * 60))
+            db.dao().saveClient(
+                ClientEntity("clara", "Clara Mendes", "34 99811-2233", source = encodeOrigem(OrigemCliente.Contatos("Clara Mendes"))),
+            )
+
+            // 1) Conversa criada pela fala da dona sem cliente e devolvida ao robo (paused = false + marca devolvida:).
+            OperationalMessageProcessor(db, FakeMessagingAdapter(), { true }, now = { t0 }).process(
+                OperationalBatch(
+                    chatDevolvida,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Clara Mendes",
+                    listOf(OperationalEvent("own-clara", "Já falo com você", t0, own = true)),
+                ),
+            )
+            assertTrue(ehConversaDaDonaSemCliente(requireNotNull(db.dao().messagingBinding(chatDevolvida))))
+            assertEquals(ReturnToRobotResult.RETURNED, ConversationBindings(db).returnToRobot(chatDevolvida, now = tReturn))
+
+            val beforeExport = requireNotNull(db.dao().messagingBinding(chatDevolvida))
+            assertNull(beforeExport.clientId)
+            assertFalse(beforeExport.paused)
+            assertEquals("Clara Mendes", beforeExport.displayLabel)
+            assertEquals(tReturn, beforeExport.automationSince)
+            assertEquals(0L, beforeExport.lastProcessedAt)
+            assertEquals(1, db.dao().inboundEventCount(devolvidaEventKey(chatDevolvida, tReturn)))
+
+            // 2) Controles: pausa de 1h expirada sem cliente e conversa sem cliente sem marca devolvida: seguem descartadas.
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(expiredUnlinked, "Pausa Vencida", null, paused = true, lastSeenAt = t0, pausedAt = t0),
+            )
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(activeUnmarked, "Sem Marca", null, paused = false, lastSeenAt = tReturn, automationSince = tReturn, lastProcessedAt = 0L, pausedAt = 0L),
+            )
+
+            val backup1 = LocalDataTransfer(db, now = { export1Now }).exportJson()
+
+            // Copia legada v10 descarta mesmo com ownerMarks presente.
+            val legacyV10 = JSONObject(backup1).put("databaseVersion", 10)
+            val v10Rows = legacyV10.getJSONObject("tables").getJSONArray("messaging_bindings")
+            for (i in 0 until v10Rows.length()) {
+                v10Rows.getJSONObject(i).remove("blocked")
+                v10Rows.getJSONObject(i).remove("invalidStreak")
+            }
+            val transfer1 = LocalDataTransfer(db, now = { restore1Now })
+            transfer1.erase()
+            transfer1.restoreJson(legacyV10.toString())
+            assertNull("copia v10 deve descartar vinculo sem cliente devolvido", db.dao().messagingBinding(chatDevolvida))
+
+            // 1o restore (v16): preserva o vinculo devolvido com paused = false, automationSince = restore1Now e nova marca devolvida:.
+            transfer1.erase()
+            transfer1.restoreJson(backup1)
+            val restored1 = requireNotNull(db.dao().messagingBinding(chatDevolvida))
+            assertNull(restored1.clientId)
+            assertFalse(restored1.paused)
+            assertFalse(restored1.blocked)
+            assertEquals("Clara Mendes", restored1.displayLabel)
+            assertEquals(restore1Now, restored1.automationSince)
+            assertEquals(0L, restored1.lastProcessedAt)
+            assertEquals(0L, restored1.pausedAt)
+            assertEquals(0, db.dao().inboundEventCount(devolvidaEventKey(chatDevolvida, tReturn)))
+            assertEquals(restore1Now, db.dao().inboundEventAt(devolvidaEventKey(chatDevolvida, restore1Now)))
+            assertTrue(ehConversaReconhecivel(db, restored1))
+            assertNull("pausa expirada sem cliente continua descartada", db.dao().messagingBinding(expiredUnlinked))
+            assertNull("conversa sem cliente e sem marca devolvida: continua descartada", db.dao().messagingBinding(activeUnmarked))
+
+            // 2o export + 2o restore consecutivo: continua sobrevivendo com a geracao atualizada.
+            val backup2 = LocalDataTransfer(db, now = { export2Now }).exportJson()
+            val transfer2 = LocalDataTransfer(db, now = { restore2Now })
+            transfer2.erase()
+            transfer2.restoreJson(backup2)
+            val restored2 = requireNotNull(db.dao().messagingBinding(chatDevolvida))
+            assertNull(restored2.clientId)
+            assertFalse(restored2.paused)
+            assertFalse(restored2.blocked)
+            assertEquals("Clara Mendes", restored2.displayLabel)
+            assertEquals(restore2Now, restored2.automationSince)
+            assertEquals(0L, restored2.lastProcessedAt)
+            assertEquals(0L, restored2.pausedAt)
+            assertEquals(0, db.dao().inboundEventCount(devolvidaEventKey(chatDevolvida, restore1Now)))
+            assertEquals(restore2Now, db.dao().inboundEventAt(devolvidaEventKey(chatDevolvida, restore2Now)))
+            assertTrue(ehConversaReconhecivel(db, restored2))
+
+            // Apos os 2 restores: historico anterior continua ignorado e primeira mensagem nova reconhece o cliente existente.
+            val fake = FakeMessagingAdapter()
+            assertNull(
+                OperationalMessageProcessor(db, fake, { true }, now = { restore2Now + 5_000L }).process(
+                    OperationalBatch(
+                        chatDevolvida,
+                        OperationalIdentitySource.SHORTCUT,
+                        "Clara Mendes",
+                        listOf(OperationalEvent("msg-clara-old", "Oi antigo", restore2Now - 1_000L, own = false)),
+                    ),
+                ),
+            )
+            assertTrue("historico anterior ao restore nao gera resposta", fake.sent.isEmpty())
+
+            val msgNow = restore2Now + 10_000L
+            assertEquals(
+                SendResult.Sent,
+                OperationalMessageProcessor(db, fake, { true }, now = { msgNow }).process(
+                    OperationalBatch(
+                        chatDevolvida,
+                        OperationalIdentitySource.SHORTCUT,
+                        "Clara Mendes",
+                        listOf(OperationalEvent("msg-clara-new", "Oi", msgNow, own = false)),
+                    ),
+                ),
+            )
+            assertEquals("clara", db.dao().messagingBinding(chatDevolvida)?.clientId)
+            assertEquals("contatos", db.dao().client("clara")?.source)
+            assertEquals("sem duplicar cliente", 1, db.dao().clients().first().size)
+            assertEquals(1, fake.sent.size)
+            assertNotEquals("ASK_NAME", db.dao().conversation(chatDevolvida)?.step)
+        } finally {
+            FonteDeContatos.atual = previousContactsSource
+        }
+    }
+
+    @Test(timeout = 30_000)
     fun `restore rejects negative lastSeenAt or pausedAt as corrupted while keeping zero and clamping future lastSeenAt`() = withDatabase { db ->
         seedBackup(db)
         val exportNow = 1_700_000_000_000L

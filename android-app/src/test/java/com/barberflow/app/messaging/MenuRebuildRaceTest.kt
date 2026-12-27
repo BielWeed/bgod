@@ -1858,4 +1858,193 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         assertTrue(sent().last(), sent().last().contains("1️⃣ 10:00"))
         assertFalse(sent().last(), sent().last().contains("09:30"))
     }
+
+    @Test fun `undelivered submenus - non-numeric text resends menu without invalidStreak or human handoff even at streak 2`() = runBlocking {
+        // Caso A: SERVICES com invalidStreak == 2 e lista reconstruida FAILED -> texto nao-numerico reenvia SERVICES sem ir para HUMAN.
+        db.dao().saveService(ServiceEntity("beard", "Barba", 20, 2500))
+        clientSays("us0", "oi", 0)
+        clientSays("us1", "1", 1)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Barba"))
+        clientSays("us2", "xyz", 2)
+        assertEquals(1, bindings.get(chat)?.invalidStreak)
+
+        db.dao().saveService(ServiceEntity("beard", "Barba", 20, 2500, active = false))
+        t = clock + 3 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("us3", "abc", t))) is SendResult.Failed)
+        assertEquals(2, bindings.get(chat)?.invalidStreak)
+        assertEquals("SERVICE", db.dao().conversation(chat)?.step)
+        assertEquals("SERVICES", MenuSnapshot.read(db.menus().get(chat))?.kind)
+        assertEquals("FAILED", db.dao().outboxMessage("reply:us3")?.state)
+        assertEquals("reply:us3", MenuSnapshot.read(db.menus().get(chat))?.rebuiltOutboxId)
+        assertNull(posted())
+
+        val beforeSvc = sent().size
+        clientSays("us4", "alô?", 4)
+        assertEquals("SERVICE", db.dao().conversation(chat)?.step)
+        assertNull(db.dao().conversation(chat)?.service)
+        assertEquals(0, bindings.get(chat)?.invalidStreak)
+        assertNull("SERVICES nao entregue com streak 2 nao entrega para humano", posted())
+        assertEquals("reply:us4", MenuSnapshot.read(db.menus().get(chat))?.rebuiltOutboxId)
+        assertEquals("SENT", db.dao().outboxMessage("reply:us4")?.state)
+        assertEquals(beforeSvc + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Corte"))
+        assertFalse(sent().last(), sent().last().contains("Barba"))
+        assertFalse(sent().last(), sent().last().contains("Já avisei o barbeiro"))
+
+        clientSays("us5", "1", 5)
+        assertEquals("PROFESSIONAL", db.dao().conversation(chat)?.step)
+        assertEquals("cut", db.dao().conversation(chat)?.service)
+
+        // Caso B: PROFESSIONALS, DATE e TIME com FAILED -> texto nao-numerico reenvia o menu sem incrementar invalidStreak.
+        val chatFlow = "wa:" + "e".repeat(64)
+        linkedChat(chatFlow, "client-us-flow", "Lucas Prado")
+        clientSays("uf0", "oi", 6, chatId = chatFlow)
+        clientSays("uf1", "1", 7, chatId = chatFlow)
+
+        t = clock + 8 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("uf2", "1", t), chatId = chatFlow)) is SendResult.Failed)
+        assertEquals("PROFESSIONALS", MenuSnapshot.read(db.menus().get(chatFlow))?.kind)
+        clientSays("uf3", "oi", 9, chatId = chatFlow)
+        assertEquals("PROFESSIONAL", db.dao().conversation(chatFlow)?.step)
+        assertNull(db.dao().conversation(chatFlow)?.professional)
+        assertEquals(0, bindings.get(chatFlow)?.invalidStreak)
+        assertEquals("reply:uf3", MenuSnapshot.read(db.menus().get(chatFlow))?.rebuiltOutboxId)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ João"))
+
+        t = clock + 10 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("uf4", "1", t), chatId = chatFlow)) is SendResult.Failed)
+        assertEquals("DATE", MenuSnapshot.read(db.menus().get(chatFlow))?.kind)
+        clientSays("uf5", "hoje tem?", 11, chatId = chatFlow)
+        assertEquals("DATE", db.dao().conversation(chatFlow)?.step)
+        assertNull(db.dao().conversation(chatFlow)?.date)
+        assertEquals(0, bindings.get(chatFlow)?.invalidStreak)
+        assertEquals("reply:uf5", MenuSnapshot.read(db.menus().get(chatFlow))?.rebuiltOutboxId)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Hoje 16/09"))
+
+        t = clock + 12 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("uf6", "1", t), chatId = chatFlow)) is SendResult.Failed)
+        assertEquals("TIME", MenuSnapshot.read(db.menus().get(chatFlow))?.kind)
+        clientSays("uf7", "que horas?", 13, chatId = chatFlow)
+        assertEquals("TIME", db.dao().conversation(chatFlow)?.step)
+        assertNull(db.dao().conversation(chatFlow)?.time)
+        assertEquals(0, bindings.get(chatFlow)?.invalidStreak)
+        assertEquals("reply:uf7", MenuSnapshot.read(db.menus().get(chatFlow))?.rebuiltOutboxId)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 09:30"))
+
+        clientSays("uf8", "1", 14, chatId = chatFlow)
+        assertEquals("REVIEW", db.dao().conversation(chatFlow)?.step)
+        assertEquals("09:30", db.dao().conversation(chatFlow)?.time)
+
+        // Caso C: APPOINTMENTS e ACTION (este com invalidStreak == 2) -> texto nao-numerico reenvia o cartao com menuRebuilt.
+        val chatAct = "wa:" + "f".repeat(64)
+        linkedChat(chatAct, "client-us-act", "Rafael Lima")
+        val startAct = clock + 2 * 60 * 60_000L
+        db.dao().insertAppointment(AppointmentEntity("bk-us-act", "client-us-act", "barber", "cut", startAct, startAct + 30 * 60_000L, "CONFIRMED"))
+
+        clientSays("ua0", "oi", 15, chatId = chatAct)
+        t = clock + 16 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("ua1", "2", t), chatId = chatAct)) is SendResult.Failed)
+        assertEquals("APPOINTMENTS", MenuSnapshot.read(db.menus().get(chatAct))?.kind)
+        clientSays("ua2", "alô?", 17, chatId = chatAct)
+        assertEquals("APPOINTMENTS", MenuSnapshot.read(db.menus().get(chatAct))?.kind)
+        assertEquals(0, bindings.get(chatAct)?.invalidStreak)
+        assertEquals("reply:ua2", MenuSnapshot.read(db.menus().get(chatAct))?.rebuiltOutboxId)
+        assertTrue(sent().last(), sent().last().contains("11:00"))
+        assertFalse(sent().last(), sent().last().contains("1️⃣ *Reagendar*"))
+
+        t = clock + 18 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("ua3", "1", t), chatId = chatAct)) is SendResult.Failed)
+        assertEquals("ACTION", MenuSnapshot.read(db.menus().get(chatAct))?.kind)
+        assertEquals("FAILED", db.dao().outboxMessage("reply:ua3")?.state)
+        val actBinding = requireNotNull(bindings.get(chatAct))
+        db.dao().saveMessagingBinding(actBinding.copy(invalidStreak = 2))
+        assertEquals(2, bindings.get(chatAct)?.invalidStreak)
+
+        val beforeAct = sent().size
+        clientSays("ua4", "alô?", 19, chatId = chatAct)
+        assertEquals("SERVICE", db.dao().conversation(chatAct)?.step)
+        assertNull(db.dao().conversation(chatAct)?.targetAppointmentId)
+        assertEquals("ACTION", MenuSnapshot.read(db.menus().get(chatAct))?.kind)
+        assertEquals("bk-us-act", MenuSnapshot.read(db.menus().get(chatAct))?.target?.id)
+        assertEquals("reply:ua4", MenuSnapshot.read(db.menus().get(chatAct))?.rebuiltOutboxId)
+        assertEquals(0, bindings.get(chatAct)?.invalidStreak)
+        assertNull("ACTION nao entregue com streak 2 nao entrega para humano", posted(chatAct))
+        assertEquals(beforeAct + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("11:00"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ *Reagendar*"))
+        assertTrue(sent().last(), sent().last().contains("2️⃣ *Cancelar*"))
+        assertFalse(sent().last(), sent().last().contains("Já avisei o barbeiro"))
+
+        clientSays("ua5", "2", 20, chatId = chatAct)
+        assertEquals("REVIEW", db.dao().conversation(chatAct)?.step)
+        assertEquals("CANCEL", db.dao().conversation(chatAct)?.mode)
+        assertEquals("bk-us-act", db.dao().conversation(chatAct)?.targetAppointmentId)
+    }
+
+    @Test fun `undelivered submenus - global commands still work before resend guard`() = runBlocking {
+        val start = clock + 2 * 60 * 60_000L
+        db.dao().insertAppointment(AppointmentEntity("bk-ug", "client", "barber", "cut", start, start + 30 * 60_000L, "CONFIRMED"))
+
+        // SERVICES FAILED -> "agendamentos" abre APPOINTMENTS.
+        clientSays("ug0", "oi", 0)
+        t = clock + 1 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("ug1", "1", t))) is SendResult.Failed)
+        assertEquals("SERVICES", MenuSnapshot.read(db.menus().get(chat))?.kind)
+        clientSays("ug2", "agendamentos", 2)
+        assertEquals("APPOINTMENTS", MenuSnapshot.read(db.menus().get(chat))?.kind)
+
+        // ACTION FAILED -> "voltar" volta para APPOINTMENTS; depois ACTION FAILED -> "reiniciar" volta para MAIN.
+        t = clock + 3 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("ug3", "1", t))) is SendResult.Failed)
+        assertEquals("ACTION", MenuSnapshot.read(db.menus().get(chat))?.kind)
+        clientSays("ug4", "voltar", 4)
+        assertEquals("APPOINTMENTS", MenuSnapshot.read(db.menus().get(chat))?.kind)
+
+        t = clock + 5 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("ug5", "1", t))) is SendResult.Failed)
+        assertEquals("ACTION", MenuSnapshot.read(db.menus().get(chat))?.kind)
+        clientSays("ug6", "reiniciar", 6)
+        assertEquals("MAIN", MenuSnapshot.read(db.menus().get(chat))?.kind)
+
+        // APPOINTMENTS FAILED -> "voltar" volta para MAIN.
+        t = clock + 7 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("ug7", "2", t))) is SendResult.Failed)
+        assertEquals("APPOINTMENTS", MenuSnapshot.read(db.menus().get(chat))?.kind)
+        clientSays("ug8", "voltar", 8)
+        assertEquals("MAIN", MenuSnapshot.read(db.menus().get(chat))?.kind)
+
+        // SERVICES FAILED -> "0" volta para MAIN.
+        t = clock + 9 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("ug9", "1", t))) is SendResult.Failed)
+        assertEquals("SERVICES", MenuSnapshot.read(db.menus().get(chat))?.kind)
+        clientSays("ug10", "0", 10)
+        assertEquals("MAIN", MenuSnapshot.read(db.menus().get(chat))?.kind)
+
+        // PROFESSIONALS FAILED -> "voltar" volta para SERVICES.
+        clientSays("ug11", "1", 11)
+        t = clock + 12 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("ug12", "1", t))) is SendResult.Failed)
+        assertEquals("PROFESSIONALS", MenuSnapshot.read(db.menus().get(chat))?.kind)
+        clientSays("ug13", "voltar", 13)
+        assertEquals("SERVICES", MenuSnapshot.read(db.menus().get(chat))?.kind)
+
+        // DATE FAILED -> "menu" volta para MAIN.
+        clientSays("ug14", "1", 14)
+        t = clock + 15 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("ug15", "1", t))) is SendResult.Failed)
+        assertEquals("DATE", MenuSnapshot.read(db.menus().get(chat))?.kind)
+        clientSays("ug16", "menu", 16)
+        assertEquals("MAIN", MenuSnapshot.read(db.menus().get(chat))?.kind)
+
+        // TIME FAILED -> "atendente" entrega para HUMAN.
+        clientSays("ug17", "1", 17)
+        clientSays("ug18", "1", 18)
+        clientSays("ug19", "1", 19)
+        t = clock + 20 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("ug20", "1", t))) is SendResult.Failed)
+        assertEquals("TIME", MenuSnapshot.read(db.menus().get(chat))?.kind)
+        clientSays("ug21", "atendente", 21)
+        assertEquals("HUMAN", db.dao().conversation(chat)?.step)
+        assertNotNull(posted())
+    }
 }

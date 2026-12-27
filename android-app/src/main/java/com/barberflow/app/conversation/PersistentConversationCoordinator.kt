@@ -750,7 +750,6 @@ class PersistentConversationCoordinator(
     ): Transition {
         val input = normalize(text)
         val optionNumber = menuOptionNumber(text)
-        val isOptionNumber = optionNumber != null && optionNumber > 0
         val menu = MenuSnapshot.read(db.menus().get(conversationId))
         if (input in setOf("menu", "reiniciar")) return mainMenu(conversationId, now, engine)
         attendantCommand(input)?.let { return engine.handle(current, it) }
@@ -823,7 +822,7 @@ class PersistentConversationCoordinator(
                     }
                 }
                 val serviceSnapshot = menu?.takeIf { it.kind == "SERVICES" }
-                if (serviceSnapshot != null && menuUndelivered && isOptionNumber) {
+                if (serviceSnapshot != null && menuUndelivered) {
                     return servicesMenu(conversationId, now, menusOnly, page = serviceSnapshot.page)
                         .let { it.copy(menuRebuilt = it.session.step == Step.SERVICE) }
                 }
@@ -883,7 +882,7 @@ class PersistentConversationCoordinator(
             Step.PROFESSIONAL -> {
                 invalidSelectedServiceTransition(conversationId, clientId, now, current, menu, menusOnly)?.let { return it }
                 val professionalSnapshot = menu?.takeIf { it.kind == "PROFESSIONALS" }
-                if (professionalSnapshot != null && menuUndelivered && isOptionNumber) {
+                if (professionalSnapshot != null && menuUndelivered) {
                     return professionalsMenu(conversationId, now, current, professionalSnapshot.service, menusOnly, page = professionalSnapshot.page)
                         .let { it.copy(menuRebuilt = it.session.step == Step.PROFESSIONAL) }
                 }
@@ -980,7 +979,7 @@ class PersistentConversationCoordinator(
                 }
                 val zone = businessZone() ?: return Transition(current, "Configure um fuso horário válido no estabelecimento.")
                 val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-                if (dateSnapshot != null && menuUndelivered && isOptionNumber) {
+                if (dateSnapshot != null && menuUndelivered) {
                     return dateMenu(conversationId, now, current, menusOnly = menusOnly)
                         .let { it.copy(menuRebuilt = it.menuRebuilt || it.session.step == Step.DATE) }
                 }
@@ -1039,7 +1038,7 @@ class PersistentConversationCoordinator(
                         withEmojis,
                     )
                 }
-                if (timeSnapshot != null && menuUndelivered && isOptionNumber) {
+                if (timeSnapshot != null && menuUndelivered) {
                     return timeMenu(conversationId, now, current, menusOnly = menusOnly, page = timeSnapshot.page, withEmojis = withEmojis)
                         .let { it.copy(menuRebuilt = it.menuRebuilt || it.session.step == Step.TIME) }
                 }
@@ -1234,7 +1233,6 @@ class PersistentConversationCoordinator(
     ): Transition? {
         val input = normalize(text)
         val optionNumber = menuOptionNumber(text)
-        val isOptionNumber = optionNumber != null && optionNumber > 0
         if (input in APPOINTMENTS_COMMANDS) {
             return appointmentsMenu(conversationId, clientId, now, menusOnly)
         }
@@ -1243,7 +1241,7 @@ class PersistentConversationCoordinator(
         if (snapshot?.kind == "APPOINTMENTS") {
             if (input == "voltar") return null
             if (menusOnly && optionNumber == 0) return mainMenu(conversationId, now, engine)
-            if (menuUndelivered && isOptionNumber) {
+            if (menuUndelivered) {
                 return appointmentsMenu(conversationId, clientId, now, menusOnly, page = snapshot.page)
                     .let { it.copy(menuRebuilt = it.session.step == Step.SERVICE) }
             }
@@ -1314,8 +1312,8 @@ class PersistentConversationCoordinator(
             if (input == "voltar" || (!menuUndelivered && snapshot.isBackChoice(text))) return appointmentsMenu(conversationId, clientId, now, menusOnly)
                 .let { it.copy(menuRebuilt = it.session.step == Step.SERVICE) }
             if (menusOnly && optionNumber == 0) return mainMenu(conversationId, now, engine)
-            // Palavras exatas só valem depois que o cartão ACTION chega ao cliente, igual aos números.
-            if (menuUndelivered && (isOptionNumber || input == "reagendar" || input == "cancelar")) {
+            // Cartão ACTION não chegou ao cliente: reenvia sem escolher ação nem contar inválida.
+            if (menuUndelivered) {
                 val target = snapshot.target
                 val booking = target?.let { db.dao().appointment(it.id) }
                 if (target == null || booking == null || !validBooking(booking, clientId, now) || !bookingMatchesChoice(booking, target)) {
