@@ -665,7 +665,7 @@ internal fun BarbeariaScreen(
             var rotationNotice: String? = null
             val result = runInsideOverlay(
                 isActive = isOverlayActive,
-                shouldShowInHost = { pendingNotificationNavigationNow },
+                shouldShowInHost = { pendingNotificationNavigationNow || executionState?.pendingNotificationNavigation == true },
                 onError = {
                     togglingServiceId = null
                     serviceSheetNotice = null
@@ -1378,7 +1378,7 @@ internal fun BarbeariaScreen(
                                 var priceChangeNotice: String? = null
                                 val result = runInsideOverlay(
                                     isActive = isOverlayActive,
-                                    shouldShowInHost = { pendingNotificationNavigationNow },
+                                    shouldShowInHost = { pendingNotificationNavigationNow || executionState?.pendingNotificationNavigation == true },
                                     onError = {
                                         savingServiceInFlight = false
                                         savingServiceUnchangedClose = false
@@ -1602,7 +1602,7 @@ internal fun BarbeariaScreen(
                             host.execute {
                                 runInsideOverlay(
                                     isActive = isOverlayActive,
-                                    shouldShowInHost = { pendingNotificationNavigationNow },
+                                    shouldShowInHost = { pendingNotificationNavigationNow || executionState?.pendingNotificationNavigation == true },
                                     onError = {
                                         savingNewProId = null
                                         newProSaveError = it

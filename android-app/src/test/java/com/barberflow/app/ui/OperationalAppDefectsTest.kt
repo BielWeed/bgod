@@ -967,6 +967,7 @@ class OperationalAppDefectsTest {
             openTabRequest = 1
             Snapshot.sendApplyNotifications()
             settle()
+            assertFalse("notificação deve aguardar o fim da gravação antes de navegar", activity.isTabSelected("Hoje"))
             // Força a ação a falhar sem giro de tela enquanto a notificação aguarda o término da gravação.
             runBlocking { db.dao().saveMessagingBinding(blockedBinding.copy(blocked = false)) }
             releaseUnblock.countDown()

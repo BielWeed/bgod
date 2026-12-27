@@ -285,6 +285,13 @@ internal fun OperationalApp(
     var feedbackSeq by rememberSaveable { mutableIntStateOf(0) }
     val feedbackKind = parseFeedbackKind(feedbackKindName)
     val showFeedback: (String, FeedbackKind) -> Unit = { message, kind ->
+        // Se uma falha chega enquanto uma notificação aguarda a gravação (mesmo antes do LaunchedEffect rodar),
+        // arma deferredNotificationFeedbackSeq antes de incrementar feedbackSeq para preservar o banner ao navegar.
+        if (message.isNotEmpty() && kind != FeedbackKind.SUCCESS &&
+            executionState.pendingNotificationNavigation && deferredNotificationFeedbackSeq < 0
+        ) {
+            deferredNotificationFeedbackSeq = feedbackSeq
+        }
         feedback = message
         feedbackKindName = if (message.isNotEmpty()) kind.name else FeedbackKind.SUCCESS.name
         if (message.isNotEmpty()) feedbackSeq += 1
@@ -466,6 +473,7 @@ internal fun OperationalApp(
         if (!hasPendingOpenRequest()) {
             deferredNotificationFeedbackSeq = -1
         }
+        executionState.updatePendingNotificationNavigation(hasPendingNotificationNavigation())
         if (keepErrorFeedback) {
             nav = target
         } else {
@@ -821,6 +829,7 @@ internal fun OperationalApp(
     // A tela aberta pode ocupar o pé (a faixa Desfazer de Clientes): o aviso geral sobe esse tanto em vez de cobri-la.
     val feedbackBottomReserve = remember { mutableStateOf(0.dp) }
     val pendingNotificationNavigation = hasPendingNotificationNavigation()
+    executionState.updatePendingNotificationNavigation(pendingNotificationNavigation)
     CompositionLocalProvider(
         LocalOperationalExecutionState provides executionState,
         LocalStoreZoneLoaded provides storeZoneLoaded,
