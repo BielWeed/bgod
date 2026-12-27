@@ -2569,6 +2569,34 @@ class LocalDataTransferTest {
             assertEquals("sem duplicar cliente", 1, db.dao().clients().first().size)
             assertEquals(1, fake.sent.size)
             assertNotEquals("ASK_NAME", db.dao().conversation(chatDevolvida)?.step)
+
+            // Relogio em 0 (nowMs == 0L): nao grava devolvida:, entao o vinculo devolvido e descartado
+            // para que a primeira mensagem chegue com atual == null e mantenha o reconhecimento.
+            val transferZero = LocalDataTransfer(db, now = { 0L })
+            transferZero.erase()
+            transferZero.restoreJson(backup1)
+            assertNull("sob nowMs == 0L o vinculo devolvido sem marca nao pode ser gravado", db.dao().messagingBinding(chatDevolvida))
+            assertEquals(0, db.dao().inboundEventCount(devolvidaEventKey(chatDevolvida, 0L)))
+            assertEquals(0, db.dao().inboundEventCount(devolvidaEventKey(chatDevolvida, tReturn)))
+
+            val fakeZero = FakeMessagingAdapter()
+            val zeroMsgNow = restore2Now + 20_000L
+            assertEquals(
+                SendResult.Sent,
+                OperationalMessageProcessor(db, fakeZero, { true }, now = { zeroMsgNow }).process(
+                    OperationalBatch(
+                        chatDevolvida,
+                        OperationalIdentitySource.SHORTCUT,
+                        "Clara Mendes",
+                        listOf(OperationalEvent("msg-clara-zero", "Oi", zeroMsgNow, own = false)),
+                    ),
+                ),
+            )
+            assertEquals("clara", db.dao().messagingBinding(chatDevolvida)?.clientId)
+            assertEquals("contatos", db.dao().client("clara")?.source)
+            assertEquals("sem duplicar cliente apos restore com nowMs == 0L", 1, db.dao().clients().first().size)
+            assertEquals(1, fakeZero.sent.size)
+            assertNotEquals("ASK_NAME", db.dao().conversation(chatDevolvida)?.step)
         } finally {
             FonteDeContatos.atual = previousContactsSource
         }

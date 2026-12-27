@@ -1094,6 +1094,7 @@ class LocalDataTransfer(
             )
             val manuallyPausedUnlinked = databaseVersion >= 11L && raw.clientId == null && wasPaused
             val returnedRecognizableUnlinked = databaseVersion >= 11L &&
+                nowMs > 0L &&
                 resolvedClientId == null &&
                 ehConversaDevolvidaReconhecivel(rawEntity) &&
                 devolvidaEventKey(raw.conversationId, raw.automationSince) in backupDevolvidaKeys
