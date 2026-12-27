@@ -163,6 +163,7 @@ internal fun OperationsHistoryPanel(
     val scope = rememberCoroutineScope()
     val isOverlayActive = rememberOverlayMounted()
     val pendingNotificationNavigationNow by rememberUpdatedState(LocalPendingNotificationNavigation.current)
+    val executionState = LocalOperationalExecutionState.current.takeIf { hostExecute != null }
     val lifecycleOwner = LocalLifecycleOwner.current
     val store = remember(db) { ReminderStore(db) }
 
@@ -256,7 +257,10 @@ internal fun OperationsHistoryPanel(
                     now = System.currentTimeMillis()
                 },
                 isActive = isOverlayActive,
-                shouldShowInHost = { hostExecute != null && pendingNotificationNavigationNow },
+                shouldShowInHost = {
+                    hostExecute != null &&
+                        (pendingNotificationNavigationNow || executionState?.pendingNotificationNavigation == true)
+                },
             ) {
                 val (message, isError) = try {
                     finishDespiteRotation { action() }

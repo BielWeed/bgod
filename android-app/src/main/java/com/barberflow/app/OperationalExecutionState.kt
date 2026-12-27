@@ -49,6 +49,15 @@ internal class OperationalExecutionState {
     var claimedFailure: String? by mutableStateOf(null)
         private set
 
+    /**
+     * Verdadeiro enquanto há uma notificação pendente aguardando a gravação atual terminar para navegar
+     * e fechar overlays. Espelha `hasPendingNotificationNavigation()` de forma síncrona (via `@Volatile`),
+     * sem depender de recomposição do overlay para `LocalPendingNotificationNavigation` nem de `LaunchedEffect`.
+     */
+    @Volatile
+    var pendingNotificationNavigation: Boolean = false
+        private set
+
     /** Falha da última gravação que não achou a tela que a pediu (giro no meio); ver [claimFailure]. */
     private var lastUndeliveredFailure: String? = null
     private var currentRunCommitted = false
@@ -112,6 +121,10 @@ internal class OperationalExecutionState {
         abortedOverlaySaves.remove(attemptId)
     }
 
+    fun updatePendingNotificationNavigation(pending: Boolean) {
+        pendingNotificationNavigation = pending
+    }
+
     /** Marca que a gravação já concluiu no banco, para o giro não soltar o marcador antes de o Flow chegar, e sobe [successSeq] uma vez. */
     fun markCommitted() {
         synchronized(lock) {
@@ -152,6 +165,7 @@ internal class OperationalExecutionState {
      * dele e a tira do aviso geral, que ficaria escondido atrás. Uma vez só; nulo quando não há falha a mostrar.
      */
     fun claimFailure(): String? = synchronized(lock) {
+        if (pendingNotificationNavigation) return null
         val message = lastUndeliveredFailure ?: return null
         lastUndeliveredFailure = null
         pendingFeedback = null

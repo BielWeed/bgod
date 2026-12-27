@@ -510,7 +510,7 @@ internal fun ClienteDetalheSheet(
                     erro = it
                 },
                 isActive = isOverlayActive,
-                shouldShowInHost = { pendingNotificationNavigationNow },
+                shouldShowInHost = { pendingNotificationNavigationNow || executionState?.pendingNotificationNavigation == true },
                 block = bloco,
             )
         }

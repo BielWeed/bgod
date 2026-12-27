@@ -495,7 +495,10 @@ fun SettingsPanel(
                     showFeedback(target, message, isError = true)
                 },
                 isActive = isOverlayActive,
-                shouldShowInHost = { hostExecute != null && pendingNotificationNavigationNow },
+                shouldShowInHost = {
+                    hostExecute != null &&
+                        (pendingNotificationNavigationNow || executionState?.pendingNotificationNavigation == true)
+                },
             ) {
                 try {
                     finishDespiteRotation { action() }
