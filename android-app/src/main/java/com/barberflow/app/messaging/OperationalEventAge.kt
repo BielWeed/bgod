@@ -49,11 +49,21 @@ internal object OperationalEventAge {
         seenInDb: Boolean = false,
         extraMs: Long = 0L,
         resumedAt: Long = 0L,
+        blindSegments: List<Pair<Long, Long>> = emptyList(),
     ): Boolean {
         if (seenInDb) return false
         if (!blindWindowActive(blindFrom, blindUntil, now, extraMs)) return false
         if (timestamp < blindFrom || timestamp > blindUntil) return false
         val firstSeen = receivedAt ?: now
+        if (blindSegments.isNotEmpty()) {
+            return blindSegments.any { (segFrom, segUntil) ->
+                segFrom >= blindFrom &&
+                    segUntil > segFrom &&
+                    segUntil <= blindUntil &&
+                    timestamp in segFrom..segUntil &&
+                    firstSeen >= segUntil
+            }
+        }
         // So vale para quem nasceu ate a 1a reconexao: depois dela o robo estava vivo, e a mensagem recusada ao vivo (velha
         // demais ao chegar) nao volta a ser respondida so porque uma 2a queda juntou as janelas.
         val seenFrom = if (resumedAt in 1 until blindUntil && timestamp <= resumedAt) resumedAt else blindUntil

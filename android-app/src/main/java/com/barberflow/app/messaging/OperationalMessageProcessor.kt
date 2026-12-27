@@ -42,9 +42,14 @@ class OperationalMessageProcessor(
     private val blindWindow: (Long) -> Pair<Long, Long> = { 0L to 0L },
     // Pass by name only: primeira reconexão da janela ativa em `now` (janela juntada); 0 = sem registro, vale `blindUntil`.
     private val blindResumeAt: (Long) -> Long = { 0L },
+    // Pass by name only: segmentos reais `(from, until)` da janela ativa em `now` (janelas juntadas); vazio usa `blindResumeAt`.
+    private val blindSegments: (Long) -> List<Pair<Long, Long>> = { emptyList() },
     // Pass by name only: coleta clientes nascidos no escuro que passaram de 60 min (aviso único por janela à dona).
     // `windowFrom` identifica a janela pelo INÍCIO: uma 2ª queda que junta as janelas avança o fim, não o início.
     private val onBlindOverdue: suspend (conversationId: String, displayName: String, windowFrom: Long) -> Unit = { _, _, _ -> },
+    // Pass by name only: false quando esta e a ultima tentativa do despachante (sem reagendamento posterior),
+    // impedindo OutboxDispatcher de devolver a linha para PENDING sem ninguem para reenvia-la.
+    private val allowOutboxRetry: Boolean = true,
 ) {
     /** Linha de outbox preservada de um balão anterior (ex.: lista reconstruída ou pergunta do nome) tentada neste lote. */
     @Volatile
@@ -117,6 +122,7 @@ class OperationalMessageProcessor(
         // blindFrom e blindUntil e foi vista a partir de blindUntil vale até 60 min; acima disso entra na lista à dona.
         val (blindFrom, blindUntil) = blindWindow(currentTime)
         val blindResumedAt = blindResumeAt(currentTime)
+        val activeBlindSegments = blindSegments(currentTime)
         val blindActive = OperationalEventAge.blindWindowActive(blindFrom, blindUntil, currentTime)
         val effectiveReceivedAt = resolveOperationalReceivedAt(db, batch.events + carriedOwnEvents, receivedAt)
         val blindOverdueEvents = mutableListOf<OperationalEvent>()
@@ -147,6 +153,7 @@ class OperationalMessageProcessor(
                             blindUntil = blindUntil,
                             seenInDb = storedAt != null,
                             resumedAt = blindResumedAt,
+                            blindSegments = activeBlindSegments,
                         )
                         if (bornInDark) {
                             if (currentTime - event.timestamp <= OperationalEventAge.BLIND_ANSWER_LIMIT_MS) {
@@ -734,7 +741,12 @@ class OperationalMessageProcessor(
                             }
                         }
                         for ((row, _) in pendingRows) {
-                            if (row.id in idsToDispatch && shouldResetBackoff && row.nextAttemptAt > currentTime) {
+                            if (row.id in idsToDispatch && row.nextAttemptAt > 0L && (
+                                shouldResetBackoff ||
+                                    row.nextAttemptAt <= currentTime ||
+                                    row.nextAttemptAt - currentTime > OperationalEventDispatcher.MAX_RETRY_DELAY_MS
+                                )
+                            ) {
                                 dao.resetPendingOutboxBackoff(row.id)
                             }
                         }
@@ -980,9 +992,9 @@ class OperationalMessageProcessor(
                         emptyList()
                     }
                     for (confirmation in combinedConfirmations) {
-                        if (confirmation.nextAttemptAt > currentTime) dao.resetPendingOutboxBackoff(confirmation.id)
+                        if (confirmation.nextAttemptAt > 0L) dao.resetPendingOutboxBackoff(confirmation.id)
                     }
-                    if (notice.nextAttemptAt > currentTime) dao.resetPendingOutboxBackoff(notice.id)
+                    if (notice.nextAttemptAt > 0L) dao.resetPendingOutboxBackoff(notice.id)
                     val noticeItems = listOf(
                         DispatchItem(
                             notice.id,
@@ -1021,7 +1033,7 @@ class OperationalMessageProcessor(
             val dispatchItems = buildList {
                 for (confirmation in eligibleConfirmations) {
                     // A fresh inbound notification replaces any sleeping retry timer; make the still-valid confirmation ready now.
-                    if (confirmation.nextAttemptAt > currentTime) {
+                    if (confirmation.nextAttemptAt > 0L) {
                         dao.resetPendingOutboxBackoff(confirmation.id)
                     }
                     add(DispatchItem(confirmation.id, isConfirmation = true))
@@ -1029,7 +1041,7 @@ class OperationalMessageProcessor(
                 if (lastReply != null && none { it.outboxId == lastReply }) {
                     val pending = dao.outboxMessage(lastReply)
                     if (pending != null && pending.conversationId == batch.identityHash && pending.state == "PENDING" && pending.attempts < 3) {
-                        if (pending.nextAttemptAt > currentTime) {
+                        if (pending.nextAttemptAt > 0L) {
                             dao.resetPendingOutboxBackoff(pending.id)
                         }
                         add(DispatchItem(lastReply, isConfirmation = false, isNotice = HumanWaiting.isNotice(pending.deduplicationKey)))
@@ -1129,7 +1141,7 @@ class OperationalMessageProcessor(
                 for ((index, item) in outcome.items.withIndex()) {
                     if (index in cancelledPromptIndices) continue
                     val isSecondaryAfterSent = anySent && index > 0 && !item.isConfirmation
-                    when (val gate = evaluateDispatchGate(item.outboxId, expectedClient, generation)) {
+                    when (val gate = evaluateDispatchGate(item.outboxId, expectedClient, generation, item.confirmationIds)) {
                         DispatchGate.Ready -> Unit
                         is DispatchGate.Cancel -> {
                             cancelRemainingItems(outcome.items, index, expectedClient)
@@ -1157,7 +1169,7 @@ class OperationalMessageProcessor(
                         // Wait outside any database transaction and before claiming the outbox row so cancellation or
                         // process death during the delay never leaves an UNCERTAIN send.
                         replyPacing.beforeSend()
-                        when (val gate = evaluateDispatchGate(item.outboxId, expectedClient, generation)) {
+                        when (val gate = evaluateDispatchGate(item.outboxId, expectedClient, generation, item.confirmationIds)) {
                             DispatchGate.Ready -> Unit
                             is DispatchGate.Cancel -> {
                                 cancelRemainingItems(outcome.items, index, expectedClient)
@@ -1181,7 +1193,7 @@ class OperationalMessageProcessor(
                         db = db,
                         adapter = adapter,
                         pauseGate = { id -> pauseGate(id, item.isNotice) },
-                        retryUnavailable = !isSecondaryAfterSent,
+                        retryUnavailable = allowOutboxRetry && !isSecondaryAfterSent,
                         now = now,
                         cancelOnUnavailable = isSecondaryAfterSent,
                         deferGate = deferGate,
@@ -1901,11 +1913,20 @@ class OperationalMessageProcessor(
         outboxId: String,
         expectedClient: String,
         generation: Long,
+        confirmationIds: List<String> = emptyList(),
     ): DispatchGate {
         if (DataMaintenanceLock.isMaintenanceActive) return DispatchGate.Defer()
         val dao = db.dao()
         val row = dao.outboxMessage(outboxId) ?: return DispatchGate.Defer()
-        if (row.state != "PENDING" || row.attempts >= 3 || row.nextAttemptAt > now()) return DispatchGate.Defer()
+        if (row.state != "PENDING" || row.attempts >= 3) return DispatchGate.Defer()
+        val nowMs = now()
+        val needsPrimaryBackoffReset = row.nextAttemptAt > nowMs
+        if (needsPrimaryBackoffReset &&
+            !resetBackoffOnEmpty &&
+            row.nextAttemptAt - nowMs <= OperationalEventDispatcher.MAX_RETRY_DELAY_MS
+        ) {
+            return DispatchGate.Defer()
+        }
         val current = dao.messagingBinding(row.conversationId)
             ?: return DispatchGate.Cancel("Conversa sem vínculo disponível; o robô não respondeu")
         if (current.blocked) {
@@ -1950,6 +1971,17 @@ class OperationalMessageProcessor(
         }
         if (!snapshotCurrent()) {
             return DispatchGate.Defer(notificationDismissed = notificationDismissed())
+        }
+        if (needsPrimaryBackoffReset) {
+            dao.resetPendingOutboxBackoff(outboxId)
+        }
+        for (partnerId in confirmationIds) {
+            val partner = dao.outboxMessage(partnerId) ?: continue
+            if (partner.state == "PENDING" && partner.nextAttemptAt > nowMs &&
+                (resetBackoffOnEmpty || partner.nextAttemptAt - nowMs > OperationalEventDispatcher.MAX_RETRY_DELAY_MS)
+            ) {
+                dao.resetPendingOutboxBackoff(partnerId)
+            }
         }
         return DispatchGate.Ready
     }

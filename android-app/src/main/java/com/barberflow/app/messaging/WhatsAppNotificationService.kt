@@ -45,11 +45,14 @@ internal data class QueuedOperationalWork(
     /** Own events of snapshots this one replaced in the queue; not part of `batch.events`, which must match the live notification. */
     val carriedOwnEvents: List<OperationalEvent> = emptyList(),
     val skewAttempt: Int = 0,
+    val trayAttempt: Int = 0,
+    val backoffElapsed: Boolean = false,
 )
 
 internal data class RetryDirective(
     val nextAttemptAt: Long,
     val futureSkew: Boolean = false,
+    val trayRetry: Boolean = false,
 )
 
 /**
@@ -112,6 +115,10 @@ internal class OperationalEventDispatcher(
                     if (retry.futureSkew) {
                         if (work.skewAttempt < MAX_SKEW_RETRIES) {
                             scheduleRetry(work.copy(skewAttempt = work.skewAttempt + 1), retry)
+                        }
+                    } else if (retry.trayRetry) {
+                        if (work.trayAttempt < MAX_TRAY_RETRIES) {
+                            scheduleRetry(work.copy(trayAttempt = work.trayAttempt + 1), retry)
                         }
                     } else if (work.attempt < MAX_RETRIES) {
                         scheduleRetry(work.copy(attempt = work.attempt + 1), retry)
@@ -188,6 +195,8 @@ internal class OperationalEventDispatcher(
                 receivedAt = receipts,
                 carriedOwnEvents = carried,
                 skewAttempt = 0,
+                trayAttempt = 0,
+                backoffElapsed = false,
             )
         }
         wake.trySend(Unit)
@@ -318,7 +327,12 @@ internal class OperationalEventDispatcher(
                     val remaining = retryAt - now()
                     if (remaining in 1L..50L) delay(remaining)
                 }
-                if (!closed.get() && self != null) requeueRetry(nextWork, self)
+                val deliveredWork = if (!retry.futureSkew && !retry.trayRetry) {
+                    nextWork.copy(backoffElapsed = true)
+                } else {
+                    nextWork
+                }
+                if (!closed.get() && self != null) requeueRetry(deliveredWork, self)
             } finally {
                 if (self != null) pendingRetries.remove(conversationId, self)
             }
@@ -371,6 +385,7 @@ internal class OperationalEventDispatcher(
         internal const val MAX_QUEUE_CAPACITY = 2_048
         internal const val MAX_RETRIES = 2
         internal const val MAX_SKEW_RETRIES = 2
+        internal const val MAX_TRAY_RETRIES = 2
         internal const val MAX_RETRY_DELAY_MS = 5_000L
         private const val RETRY_WAKE_LOCK_BUFFER_MS = 5_000L
         private const val MAX_CARRIED_OWN_EVENTS = 25
@@ -830,8 +845,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
             // Bandeja ilegível por um instante (não "sumiu"): nada foi gravado ainda, relê em 1 s (o despachante limita as tentativas).
             // Na última tentativa o despachante descarta o pedido de nova leitura: segue o caminho normal, senão a fala do dono
             // nunca chega ao banco e confirmações já gravadas ficariam PENDING para sempre.
-            if (trayUnreadableSeen.get() && work.attempt < OperationalEventDispatcher.MAX_RETRIES) {
-                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
+            if (trayUnreadableSeen.get() && work.trayAttempt < OperationalEventDispatcher.MAX_TRAY_RETRIES) {
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true)
             }
             // Notificação dispensada ou trocada antes do robô chegar: não responde, mas a fala do dono nela precisa pausar a
             // conversa NO BANCO (a memória da fila some se o serviço for recriado).
@@ -841,17 +856,17 @@ class WhatsAppNotificationService : NotificationListenerService() {
             val missingFromTray = initialLookup === TrayNotificationLookup.Missing &&
                 !hasSameConversationInTray(initialTray)
             // Num lote novo, relê em 1 s antes de cancelar: o WhatsApp pode ter tirado a notificação só para pôr a seguinte.
-            if (missingFromTray && work.attempt == 0 && settings.listenerConnected &&
+            if (missingFromTray && work.trayAttempt == 0 && settings.listenerConnected &&
                 hasPendingConfirmationForConversation(batch.identityHash)
             ) {
-                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true)
             }
             // Nas novas tentativas espera aqui mesmo: elas são contadas, e a última não ganha outra passada.
-            val waitsReturn = missingFromTray && work.attempt > 0 && settings.listenerConnected &&
+            val waitsReturn = missingFromTray && work.trayAttempt > 0 && settings.listenerConnected &&
                 hasPendingConfirmationForConversation(batch.identityHash)
             val notificationMissing = waitsReturn && stillGoneFromTray()
-            if (trayUnreadableSeen.get() && work.attempt < OperationalEventDispatcher.MAX_RETRIES) {
-                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
+            if (trayUnreadableSeen.get() && work.trayAttempt < OperationalEventDispatcher.MAX_TRAY_RETRIES) {
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true)
             }
             // Voltou a mesma notificação durante a espera: segue atendendo. Desistir aqui deixaria a confirmação parada.
             val cameBack = waitsReturn && !notificationMissing && currentMatches()
@@ -914,13 +929,15 @@ class WhatsAppNotificationService : NotificationListenerService() {
             replyPacing = pacedRunner,
             snapshotCurrent = { currentMatches() },
             notificationDismissed = { goneFromTray() && stillGoneFromTray() },
-            resetBackoffOnEmpty = work.attempt == 0,
+            resetBackoffOnEmpty = work.attempt == 0 || work.backoffElapsed,
             onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(applicationContext, db, notice) },
             blindWindow = { at -> state.activeBlindWindow(at) },
             blindResumeAt = { at -> state.activeBlindResumeAt(at) },
+            blindSegments = { at -> state.activeBlindSegments(at) },
             onBlindOverdue = { conversationId, displayName, windowFrom ->
                 BlindWindowNotice(applicationContext).record(windowFrom, conversationId, displayName)
             },
+            allowOutboxRetry = work.attempt < OperationalEventDispatcher.MAX_RETRIES,
         )
         val result = processor.process(batch, effectiveReceivedAt, work.carriedOwnEvents)
         val directive = finalizeOperationalAttempt(
@@ -935,10 +952,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
         // A espera terminou (ou a 1ª confirmação saiu), a bandeja falhou na leitura e restou resposta/confirmação PENDING:
         // tenta de novo enquanto houver tentativas; sem novas tentativas, encerra confirmações pendentes e avisa o dono.
         if (directive == null && processor.futureSkewRetryAt == null && trayUnreadableSeen.get()) {
-            val canScheduleRetry = work.attempt < OperationalEventDispatcher.MAX_RETRIES && authorized()
+            val canScheduleRetry = work.trayAttempt < OperationalEventDispatcher.MAX_TRAY_RETRIES && authorized()
             val needsRetry = result == null || (result == SendResult.Sent && hasPendingConfirmationForBatch(batch))
             if (needsRetry && canScheduleRetry) {
-                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true)
             }
             if (!canScheduleRetry && settings.listenerConnected) {
                 processor.cancelPendingConfirmationsOfStaleBatch(batch)
