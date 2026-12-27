@@ -29,6 +29,7 @@ object DataMaintenanceLock {
     }
 
     val processingMutex: Mutex = Mutex()
+    private val ownerActionMutex: Mutex = Mutex()
     private val activeMaintenanceCount = AtomicInteger(0)
     private val maintenanceHooks = CopyOnWriteArraySet<() -> Unit>()
 
@@ -76,14 +77,17 @@ object DataMaintenanceLock {
         return withContext(NonCancellable) {
             activeMaintenanceCount.incrementAndGet()
             try {
+                // Ordem estrita de travas: processingMutex -> ownerActionMutex (sem ciclo com returnToRobot durante replyPacing).
                 processingMutex.withLock {
-                    val maintenance = MaintenanceContextElement()
-                    try {
-                        withContext(maintenance) {
-                            block()
+                    ownerActionMutex.withLock {
+                        val maintenance = MaintenanceContextElement()
+                        try {
+                            withContext(maintenance) {
+                                block()
+                            }
+                        } finally {
+                            if (!maintenance.databaseUntouched) notifyMaintenanceReset()
                         }
-                    } finally {
-                        if (!maintenance.databaseUntouched) notifyMaintenanceReset()
                     }
                 }
             } finally {
@@ -99,6 +103,19 @@ object DataMaintenanceLock {
     suspend fun <T> withProcessingIfIdle(block: suspend () -> T): T? {
         if (isMaintenanceActive) return null
         return processingMutex.withLock {
+            if (isMaintenanceActive) return@withLock null
+            block()
+        }
+    }
+
+    /**
+     * Executa [block] sob [ownerActionMutex] (ações do dono fora do processamento de mensagens, como
+     * devolver ao robô pela notificação), serializando com [withMaintenance] sem competir por
+     * [processingMutex] (evita deadlock quando chamado durante `replyPacing.beforeSend()`).
+     */
+    internal suspend fun <T> withOwnerActionIfIdle(block: suspend () -> T): T? {
+        if (isMaintenanceActive) return null
+        return ownerActionMutex.withLock {
             if (isMaintenanceActive) return@withLock null
             block()
         }

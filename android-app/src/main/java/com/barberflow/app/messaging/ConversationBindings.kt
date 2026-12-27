@@ -315,7 +315,7 @@ class ConversationBindings(
         id: String,
         requireWaitingForBarber: Boolean = false,
         now: Long = System.currentTimeMillis(),
-    ): ReturnToRobotResult = DataMaintenanceLock.withProcessingIfIdle {
+    ): ReturnToRobotResult = DataMaintenanceLock.withOwnerActionIfIdle {
         val (result, cancelled) = db.withTransaction {
             val current = get(id)
             if (requireWaitingForBarber) {
