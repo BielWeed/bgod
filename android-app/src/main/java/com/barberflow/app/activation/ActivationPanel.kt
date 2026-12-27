@@ -3,7 +3,9 @@ package com.barberflow.app.activation
 import com.barberflow.app.BuildConfig
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,11 +18,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -35,6 +37,10 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.barberflow.app.contatos.activityEstaGirando
 import com.barberflow.app.data.DEFAULT_STORE_ZONE
 import com.barberflow.app.instalacao.EtapaInstalacao
 import com.barberflow.app.instalacao.GuiaPrimaryStepButton
@@ -52,6 +58,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Texto mostrado depois de tentar ativar. Função pura: os textos são congelados em teste. */
 internal fun activationMessage(result: ActivationResult): String = when (result) {
@@ -143,6 +150,156 @@ internal fun activationDeviceCodeHint(playDistribution: Boolean): String =
 internal const val ACTIVATION_NO_DEVICE_CODE_HINT =
     "Sem o código deste aparelho, não dá para ativar agora. Feche e abra o app de novo ou reinicie o celular."
 
+internal data class ActivationOutcome(
+    val seq: Long,
+    val feedback: String,
+    val isError: Boolean,
+    val clearInput: Boolean,
+    val view: ActivationView,
+)
+
+internal class ActivationPanelViewModel : ViewModel() {
+    val inFlight = AtomicBoolean(false)
+    var busy by mutableStateOf(false)
+        private set
+    var pendingOutcome by mutableStateOf<ActivationOutcome?>(null)
+        private set
+
+    private var nextSeq = 0L
+
+    fun activate(
+        appContext: Context,
+        active: ActivationController,
+        code: String,
+        zone: ZoneId,
+    ) {
+        if (!inFlight.compareAndSet(false, true)) return
+        busy = true
+        val job = try {
+            viewModelScope.launch {
+                try {
+                    val result = finishDespiteRotation {
+                        // Normalizar o texto e conferir a assinatura (ECDSA) não pertencem à thread principal.
+                        val outcome = withContext(Dispatchers.Default) { active.activate(code) }
+                        if (outcome == ActivationResult.ACTIVATED) {
+                            withContext(Dispatchers.IO) {
+                                try {
+                                    RobotAlerts(appContext).clearActivationAlert()
+                                    // Código novo (permanente, pago ou teste prorrogado): o lembrete da licença anterior,
+                                    // com a data antiga, perdeu o sentido. O da licença nova volta sozinho quando chegar a hora.
+                                    TrialReminder(appContext).cancel()
+                                    PaidReminder(appContext).cancel()
+                                    reconcileRobotExtras(appContext)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    // Melhor esforço: a ativação já foi gravada e a próxima abertura reconcilia.
+                                }
+                            }
+                        }
+                        outcome
+                    }
+                    val updatedView = active.view()
+                    publishOutcome(
+                        feedback = if (result == ActivationResult.ACTIVATED) {
+                            activationSuccessMessage(updatedView, zone)
+                        } else {
+                            activationMessage(result)
+                        },
+                        isError = result != ActivationResult.ACTIVATED,
+                        clearInput = result == ActivationResult.ACTIVATED,
+                        view = updatedView,
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    publishOutcome(
+                        feedback = activationMessage(ActivationResult.STORAGE),
+                        isError = true,
+                        clearInput = false,
+                        view = active.view(),
+                    )
+                } finally {
+                    busy = false
+                    inFlight.set(false)
+                }
+            }
+        } catch (failure: Throwable) {
+            busy = false
+            inFlight.set(false)
+            throw failure
+        }
+        job.invokeOnCompletion {
+            if (inFlight.compareAndSet(true, false)) {
+                busy = false
+            }
+        }
+    }
+
+    private fun publishOutcome(
+        feedback: String,
+        isError: Boolean,
+        clearInput: Boolean,
+        view: ActivationView,
+    ) {
+        nextSeq += 1L
+        pendingOutcome = ActivationOutcome(
+            seq = nextSeq,
+            feedback = feedback,
+            isError = isError,
+            clearInput = clearInput,
+            view = view,
+        )
+    }
+
+    fun consumeOutcome(seq: Long): ActivationOutcome? {
+        val current = pendingOutcome ?: return null
+        if (current.seq != seq) return null
+        pendingOutcome = null
+        return current
+    }
+
+    fun clearPendingIfIdle() {
+        if (!busy && !inFlight.get()) {
+            pendingOutcome = null
+        }
+    }
+}
+
+internal val activationPanelViewModelFactory = object : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        if (modelClass == ActivationPanelViewModel::class.java) {
+            return ActivationPanelViewModel() as T
+        }
+        throw IllegalArgumentException("Unknown ViewModel class: $modelClass")
+    }
+}
+
+private fun Context.findComponentActivity(): ComponentActivity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is ComponentActivity) return current
+        val base = current.baseContext
+        if (base === current) break
+        current = base
+    }
+    return current as? ComponentActivity
+}
+
+@Composable
+private fun rememberActivationPanelViewModel(): ActivationPanelViewModel {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findComponentActivity() }
+    return remember(activity) {
+        if (activity != null) {
+            ViewModelProvider(activity, activationPanelViewModelFactory)[ActivationPanelViewModel::class.java]
+        } else {
+            ActivationPanelViewModel()
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ActivationPanel(
@@ -155,14 +312,31 @@ fun ActivationPanel(
     playDistribution: Boolean = BuildConfig.PLAY_DISTRIBUTION,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val vm = rememberActivationPanelViewModel()
     val clipboard = LocalClipboardManager.current
     var controller by remember { mutableStateOf<ActivationController?>(null) }
     var view by remember { mutableStateOf<ActivationView?>(null) }
     var input by rememberSaveable { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
+    val busy = vm.busy
     var feedback by rememberSaveable { mutableStateOf("") }
     var feedbackIsError by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(vm.pendingOutcome) {
+        val outcome = vm.pendingOutcome ?: return@LaunchedEffect
+        val consumed = vm.consumeOutcome(outcome.seq) ?: return@LaunchedEffect
+        feedback = consumed.feedback
+        feedbackIsError = consumed.isError
+        if (consumed.clearInput) {
+            input = ""
+        }
+        view = consumed.view
+    }
+
+    DisposableEffect(vm) {
+        onDispose {
+            if (!context.activityEstaGirando()) vm.clearPendingIfIdle()
+        }
+    }
 
     LaunchedEffect(Unit) {
         val active = withContext(Dispatchers.IO) { ActivationRuntime.get(context).also { it.initialize() } }
@@ -255,47 +429,7 @@ fun ActivationPanel(
                 Button(enabled = !busy && input.isNotBlank(), onClick = {
                     val active = controller ?: return@Button
                     val appContext = context.applicationContext ?: context
-                    val code = input
-                    scope.launch {
-                        busy = true
-                        try {
-                            val result = finishDespiteRotation {
-                                // Normalizar o texto e conferir a assinatura (ECDSA) não pertencem à thread principal.
-                                val outcome = withContext(Dispatchers.Default) { active.activate(code) }
-                                if (outcome == ActivationResult.ACTIVATED) {
-                                    withContext(Dispatchers.IO) {
-                                        try {
-                                            RobotAlerts(appContext).clearActivationAlert()
-                                            // Código novo (permanente, pago ou teste prorrogado): o lembrete da licença anterior,
-                                            // com a data antiga, perdeu o sentido. O da licença nova volta sozinho quando chegar a hora.
-                                            TrialReminder(appContext).cancel()
-                                            PaidReminder(appContext).cancel()
-                                            reconcileRobotExtras(appContext)
-                                        } catch (cancelled: CancellationException) {
-                                            throw cancelled
-                                        } catch (_: Exception) {
-                                            // Melhor esforço: a ativação já foi gravada e a próxima abertura reconcilia.
-                                        }
-                                    }
-                                }
-                                outcome
-                            }
-                            feedback = if (result == ActivationResult.ACTIVATED) {
-                                activationSuccessMessage(active.view(), zone)
-                            } else {
-                                activationMessage(result)
-                            }
-                            feedbackIsError = result != ActivationResult.ACTIVATED
-                            if (result == ActivationResult.ACTIVATED) {
-                                input = ""
-                            }
-                        } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) {
-                            feedback = activationMessage(ActivationResult.STORAGE)
-                            feedbackIsError = true
-                        }
-                        finally { view = active.view(); busy = false }
-                    }
+                    vm.activate(appContext = appContext, active = active, code = input, zone = zone)
                 }) { Text("Ativar") }
             }
         }

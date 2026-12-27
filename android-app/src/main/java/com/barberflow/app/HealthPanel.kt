@@ -41,7 +41,6 @@ import com.barberflow.app.ui.updateScreenAfterSave
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
@@ -56,6 +55,7 @@ fun HealthPanel(
     hostExecute: ((suspend () -> String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext ?: context }
     val scope = rememberCoroutineScope()
     val isOverlayActive = rememberOverlayMounted()
     val pendingNotificationNavigationNow by rememberUpdatedState(LocalPendingNotificationNavigation.current)
@@ -114,24 +114,48 @@ fun HealthPanel(
         finally { loading = false }
     }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) scope.launch {
-            loading = true
-            try {
-                val report = capture()
-                withContext(Dispatchers.IO + NonCancellable) {
-                    val payload = report.toJson()
-                    val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Destination unavailable")
-                    stream.bufferedWriter(Charsets.UTF_8).use { it.write(payload) }
+        if (uri == null) return@rememberLauncherForActivityResult
+        acknowledgeRunner {
+            runInsideOverlay(
+                onError = { message ->
+                    feedback = message
+                    feedbackIsError = true
+                },
+                isActive = isOverlayActive,
+                shouldShowInHost = {
+                    hostExecute != null &&
+                        (pendingNotificationNavigationNow || executionState?.pendingNotificationNavigation == true)
+                },
+            ) {
+                val report = try {
+                    finishDespiteRotation {
+                        val report = capture()
+                        withContext(Dispatchers.IO + NonCancellable) {
+                            val payload = report.toJson()
+                            val stream = appContext.contentResolver.openOutputStream(uri, "wt")
+                                ?: error("Destination unavailable")
+                            stream.bufferedWriter(Charsets.UTF_8).use { it.write(payload) }
+                        }
+                        report
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    throw FeedbackNotice(HEALTH_EXPORT_ERROR_MESSAGE)
                 }
-                snapshot = report
-                feedback = "Diagnóstico salvo no destino escolhido. Nenhum arquivo foi enviado ao suporte."
-                feedbackIsError = false
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
-                feedback = HEALTH_EXPORT_ERROR_MESSAGE
-                feedbackIsError = true
+                val successMessage = "Diagnóstico salvo no destino escolhido. Nenhum arquivo foi enviado ao suporte."
+                if (
+                    updateScreenAfterSave(isActive = isOverlayActive) {
+                        snapshot = report
+                        feedback = successMessage
+                        feedbackIsError = false
+                    }
+                ) {
+                    ""
+                } else {
+                    successMessage
+                }
             }
-            finally { loading = false }
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -291,7 +315,8 @@ fun HealthPanel(
             }
         }) { Text("Conferir configurações de bateria") }
         Text("O arquivo de suporte contém versões, permissões e contagens. Não contém nomes, telefones, mensagens, identificadores ou tokens. Ele é diferente da exportação completa de dados, em Instalação › Cópia de segurança.")
-        Button(enabled = !loading, onClick = {
+        Button(enabled = !loading && !hostBusy, onClick = {
+            if (loading || hostBusy) return@Button
             try {
                 export.launch("barber-flow-diagnostico.json")
             } catch (_: ActivityNotFoundException) {
