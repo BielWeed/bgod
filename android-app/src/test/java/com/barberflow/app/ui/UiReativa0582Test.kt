@@ -1,6 +1,7 @@
 package com.barberflow.app.ui
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.os.Looper
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -29,8 +30,10 @@ import com.barberflow.app.hasClientsFlow
 import com.barberflow.app.history.buildHistoryScreenModel
 import com.barberflow.app.history.collectHistoryReferencedAppointmentIds
 import com.barberflow.app.history.collectHistoryReferencedClientIds
+import com.barberflow.app.screens.OUTBOX_FLOW_RETRY_DELAY_MS
 import com.barberflow.app.screens.combineInstallationHealth
 import com.barberflow.app.screens.outboxCountsResilientFlow
+import com.barberflow.app.screens.readDeviceHealthSnapshot
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
@@ -38,12 +41,15 @@ import com.barberflow.app.ui.shell.MainTab
 import com.barberflow.app.ui.theme.BarberTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -148,6 +154,22 @@ class UiReativa0582Test : ShellHarness() {
         return windows.mapNotNull { findRoot(it)?.semanticsOwner?.rootSemanticsNode }
             .flatMap { it.walk().toList() }
             .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
+    }
+
+    @OptIn(InternalComposeUiApi::class)
+    private fun clickComponentButton(activity: ComponentActivity, label: String) {
+        val windows = listOf(activity.window.decorView) +
+            ShadowDialog.getShownDialogs().filter { it.isShowing }.mapNotNull { it.window?.decorView }
+        val button = windows.asReversed()
+            .mapNotNull { findRoot(it)?.semanticsOwner?.rootSemanticsNode }
+            .flatMap { it.walk().toList() }
+            .firstOrNull { node ->
+                val role = node.config.getOrNull(SemanticsProperties.Role)
+                val text = node.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString(" ") { it.text }
+                role == Role.Button && text == label && node.config.getOrNull(SemanticsActions.OnClick) != null
+            } ?: error("Botão '$label' não encontrado. Textos visíveis: ${componentTexts(activity)}")
+        button.config[SemanticsActions.OnClick].action?.invoke()
+        settleComponent(activity)
     }
 
     @Test
@@ -316,6 +338,10 @@ class UiReativa0582Test : ShellHarness() {
             assertTrue("Deve mostrar cartão de erro: $texts1", texts1.any { it.contains("Não deu para ler os lembretes") })
             assertTrue("Deve mostrar botão Tentar de novo: $texts1", texts1.contains("Tentar de novo"))
             assertEquals(1, attempts.get())
+            clickComponentButton(activity, "Tentar de novo")
+            assertEquals(2, attempts.get())
+            val texts2 = componentTexts(activity)
+            assertFalse("Cartão de erro deve sumir após retry com sucesso: $texts2", texts2.any { it.contains("Não deu para ler os lembretes") })
         } finally {
             runCatching { controller.pause().stop().destroy() }
         }
@@ -357,12 +383,20 @@ class UiReativa0582Test : ShellHarness() {
             .setQueryCallback({ sql, _ -> queries.add(sql) }, executor)
             .build()
         try {
-            assertFalse(hasClientsFlow(observedDb).first())
-            observedDb.dao().saveClient(ClientEntity("c1", "Diego", "11999990001"))
-            assertTrue(hasClientsFlow(observedDb).first { it })
-            observedDb.openHelper.writableDatabase.execSQL("DELETE FROM clients WHERE id = 'c1'")
-            observedDb.invalidationTracker.refreshVersionsAsync()
-            assertFalse(hasClientsFlow(observedDb).first { !it })
+            val emissions = Channel<Boolean>(Channel.UNLIMITED)
+            val collector = launch {
+                hasClientsFlow(observedDb).collect { emissions.send(it) }
+            }
+            try {
+                assertFalse(withTimeout(5_000L) { emissions.receive() })
+                observedDb.dao().saveClient(ClientEntity("c1", "Diego", "11999990001"))
+                assertTrue(withTimeout(5_000L) { emissions.receive() })
+                observedDb.openHelper.writableDatabase.execSQL("DELETE FROM clients WHERE id = 'c1'")
+                observedDb.invalidationTracker.refreshVersionsAsync()
+                assertFalse(withTimeout(5_000L) { emissions.receive() })
+            } finally {
+                collector.cancel()
+            }
 
             assertTrue(
                 "Esperava consulta leve SELECT 1 FROM clients LIMIT 1, viu: $queries",
@@ -376,6 +410,31 @@ class UiReativa0582Test : ShellHarness() {
             observedDb.close()
             executor.shutdownNow()
         }
+    }
+
+    @Test
+    fun `readDeviceHealthSnapshot returns null batteryRestricted when PowerManager throws without failing`() {
+        val base = ApplicationProvider.getApplicationContext<Context>()
+        val throwingContext = object : ContextWrapper(base) {
+            override fun getSystemService(name: String): Any? =
+                if (name == Context.POWER_SERVICE) throw SecurityException("bloqueado") else super.getSystemService(name)
+        }
+        val snapshot = readDeviceHealthSnapshot(throwingContext)
+        assertNull(snapshot.batteryRestricted)
+        assertEquals(0, snapshot.dismissedConfirmations)
+        val combined = combineInstallationHealth(
+            outboxLoaded = true,
+            outbox = DiagnosticOutboxCounts(pending = 0L, sent = 1L, failed = 0L, uncertain = 0L, cancelled = 0L, unknown = 0L),
+            outboxFailed = false,
+            deviceLoaded = true,
+            batteryRestricted = snapshot.batteryRestricted,
+            dismissedConfirmations = snapshot.dismissedConfirmations,
+            deviceFailed = false,
+        )
+        assertFalse(combined.failed)
+        assertNull(combined.batteryRestricted)
+        assertEquals(1L, combined.outbox?.sent)
+        assertEquals(3_000L, OUTBOX_FLOW_RETRY_DELAY_MS)
     }
 
     @Test

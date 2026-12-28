@@ -127,7 +127,7 @@ private const val PRIVACY_POLICY_FALLBACK_MESSAGE = "Abra no navegador: bielweed
 /** Mesmo arquivo e chave de [MessagingSettings] (privada lá). */
 private const val MESSAGING_SAFETY_PREFS = "messaging_safety"
 private const val MESSAGING_DISMISSED_CONFIRMATIONS_KEY = "op_dismissed_confirmations"
-internal const val OUTBOX_FLOW_RETRY_DELAY_MS = 1_000L
+internal const val OUTBOX_FLOW_RETRY_DELAY_MS = 3_000L
 
 internal data class DeviceHealthSnapshot(
     val batteryRestricted: Boolean?,
@@ -148,8 +148,12 @@ private data class DeviceHealthState(
 )
 
 internal fun readDeviceHealthSnapshot(context: Context): DeviceHealthSnapshot {
-    val powerManager = context.getSystemService(PowerManager::class.java)
-    val unrestrictedBattery = powerManager?.isIgnoringBatteryOptimizations(context.packageName)
+    val unrestrictedBattery = try {
+        context.getSystemService(PowerManager::class.java)
+            ?.isIgnoringBatteryOptimizations(context.packageName)
+    } catch (_: Exception) {
+        null
+    }
     val dismissed = MessagingSettings(context).dismissedConfirmationWarnings.size
     return DeviceHealthSnapshot(
         batteryRestricted = unrestrictedBattery?.not(),
