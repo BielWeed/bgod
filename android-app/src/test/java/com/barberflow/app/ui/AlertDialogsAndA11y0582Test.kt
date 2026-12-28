@@ -186,7 +186,7 @@ class AlertDialogsAndA11y0582Test : ClientesHarness() {
     }
 
     private fun scrollAndFindUnmerged(expected: String): SemanticsNode {
-        repeat(20) {
+        for (step in 0 until 20) {
             val found = allUnmergedNodes().firstOrNull { node ->
                 node.config.getOrNull(SemanticsProperties.Text).orEmpty().singleOrNull()?.text == expected
             }
