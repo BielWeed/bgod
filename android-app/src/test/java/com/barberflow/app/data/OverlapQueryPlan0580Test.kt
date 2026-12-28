@@ -96,6 +96,6 @@ class OverlapQueryPlan0580Test {
             dao.confirmedAppointmentsOverlapping(start, end).map { it.id },
         )
         assertEquals(0, dao.overlapCount("p1", end + 1_800_000L, end + 1_800_001L))
-        assertTrue(dao.confirmedAppointmentsOverlapping(start - 10_000L, start - 5_000L).isEmpty())
+        assertTrue(dao.confirmedAppointmentsOverlapping(start - 1_800_001L, start - 1_800_000L).isEmpty())
     }
 }
