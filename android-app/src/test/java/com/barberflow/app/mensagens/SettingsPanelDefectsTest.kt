@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
@@ -14,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
+import com.barberflow.app.ConversationPreferencesSaver
 import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.OperationalExecutionState
 import com.barberflow.app.SettingsPanel
@@ -21,6 +23,7 @@ import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.data.LocalConversationSettings
 import com.barberflow.app.data.businessNameOf
+import com.barberflow.app.data.encodeBusinessName
 import com.barberflow.app.ui.FeedbackKind
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.ShellHarness
@@ -1136,5 +1139,87 @@ class SettingsPanelDefectsTest : ShellHarness() {
         settle()
         activity.shows("Para o robô funcionar", "Mensagens do robô")
         activity.doesNotShow("Sair sem salvar?")
+    }
+
+    @Test
+    fun `ConversationPreferencesSaver round-trips all fields and falls back safely on invalid state`() {
+        val original = ConversationPreferencesEntity(
+            singleton = 1,
+            timeoutMinutes = 45,
+            greeting = "Bem-vindo!",
+            invalidInput = "Opcao invalida.",
+            metricsConsent = true,
+            menusOnly = true,
+            stylePresetId = ConversationStyles.FORMAL,
+            styleEmojis = false,
+            styleFormal = true,
+            styleConcise = true,
+            frameStyle = "CLASSICA",
+            frameTitle = encodeBusinessName("Barbearia Modelo"),
+            paymentMode = "PIX",
+            pixKey = "contato@barbearia.com.br",
+        )
+        val scope = SaverScope { true }
+        val saved = with(ConversationPreferencesSaver) { scope.save(original) }
+        val restored = ConversationPreferencesSaver.restore(requireNotNull(saved))
+        assertEquals(original, restored)
+
+        assertEquals(
+            ConversationPreferencesEntity(),
+            ConversationPreferencesSaver.restore(ArrayList<Any>()),
+        )
+        val corrupted = ArrayList<Any>(listOf(1, 999, "", "", false, false, "INVALIDO", false, false, false, "X", "", "Y", ""))
+        assertEquals(
+            ConversationPreferencesEntity(),
+            ConversationPreferencesSaver.restore(corrupted),
+        )
+    }
+
+    @Test
+    fun `rotation during database reload preserves loaded preferences and keeps discard dialog active`() {
+        runBlocking {
+            db.dao().saveConversationPreferences(
+                ConversationPreferencesEntity(
+                    timeoutMinutes = 45,
+                    frameTitle = encodeBusinessName("Barbearia Antiga"),
+                    paymentMode = "PIX",
+                    pixKey = "contato@barbearia.com.br",
+                ),
+            )
+        }
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.shows("Sua barbearia", "Nome da barbearia")
+        awaitCondition("nome salvo precisa aparecer no campo antes da rotação") {
+            activity.editableText("Nome da barbearia") == "Barbearia Antiga"
+        }
+
+        // Apaga o nome salvo (igual ao default vazio): se preferences zerasse na rotação,
+        // hasUnsavedBusinessName viraria false durante loading && alreadyLoaded.
+        activity.setText("Nome da barbearia", "")
+        activity.shows("Alteração não salva")
+        activity.onBackPressedDispatcher.onBackPressed()
+        settle()
+        activity.shows("Sair sem salvar?", "Continuar editando", "Sair sem salvar")
+
+        val hold = CountDownLatch(1)
+        val holding = CountDownLatch(1)
+        val blocker = thread { db.runInTransaction { holding.countDown(); hold.segura() } }
+        try {
+            assertTrue(holding.await(10, TimeUnit.SECONDS))
+            val rotated = recreateActivity()
+            rotated.shows("Sua barbearia", "Alteração não salva", "Sair sem salvar?")
+
+            rotated.click("Continuar editando")
+            settle()
+            rotated.doesNotShow("Sair sem salvar?")
+            rotated.shows("Alteração não salva")
+
+            rotated.onBackPressedDispatcher.onBackPressed()
+            settle()
+            rotated.shows("Sair sem salvar?", "Continuar editando", "Sair sem salvar")
+        } finally {
+            hold.countDown()
+            blocker.join(10_000)
+        }
     }
 }

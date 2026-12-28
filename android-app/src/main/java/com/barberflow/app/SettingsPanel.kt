@@ -33,6 +33,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -88,6 +90,57 @@ private enum class SettingsFeedbackTarget {
     METRICS,
 }
 
+/**
+ * Persistência R8-safe de [ConversationPreferencesEntity] em primitivos (Int, Boolean, String)
+ * via [listSaver], para manter `hasUnsavedChanges` e avisos Pix intactos durante `loading && alreadyLoaded`
+ * após rotação sem depender de `Serializable` da entidade.
+ */
+internal val ConversationPreferencesSaver: Saver<ConversationPreferencesEntity, Any> =
+    listSaver<ConversationPreferencesEntity, Any>(
+        save = { entity ->
+            listOf<Any>(
+                entity.singleton,
+                entity.timeoutMinutes,
+                entity.greeting,
+                entity.invalidInput,
+                entity.metricsConsent,
+                entity.menusOnly,
+                entity.stylePresetId,
+                entity.styleEmojis,
+                entity.styleFormal,
+                entity.styleConcise,
+                entity.frameStyle,
+                entity.frameTitle,
+                entity.paymentMode,
+                entity.pixKey,
+            )
+        },
+        restore = { raw ->
+            if (raw.size != 14) {
+                ConversationPreferencesEntity()
+            } else {
+                runCatching {
+                    ConversationPreferencesEntity(
+                        singleton = raw[0] as Int,
+                        timeoutMinutes = raw[1] as Int,
+                        greeting = raw[2] as String,
+                        invalidInput = raw[3] as String,
+                        metricsConsent = raw[4] as Boolean,
+                        menusOnly = raw[5] as Boolean,
+                        stylePresetId = raw[6] as String,
+                        styleEmojis = raw[7] as Boolean,
+                        styleFormal = raw[8] as Boolean,
+                        styleConcise = raw[9] as Boolean,
+                        frameStyle = raw[10] as String,
+                        frameTitle = raw[11] as String,
+                        paymentMode = raw[12] as String,
+                        pixKey = raw[13] as String,
+                    )
+                }.getOrDefault(ConversationPreferencesEntity())
+            }
+        },
+    )
+
 /** The host supplies scrolling. Changes remain local and never enable messaging. */
 @Composable
 fun SettingsPanel(
@@ -105,7 +158,9 @@ fun SettingsPanel(
     val executionFailureSeq = executionState?.failureSeq ?: 0
     val executionSuccessSeq = executionState?.successSeq ?: 0
 
-    var preferences by remember(db) { mutableStateOf(ConversationPreferencesEntity()) }
+    var preferences by rememberSaveable(stateSaver = ConversationPreferencesSaver) {
+        mutableStateOf(ConversationPreferencesEntity())
+    }
     var metrics by remember(db) { mutableStateOf(emptyList<ConversationMetricsEntity>()) }
     var loading by remember(db) { mutableStateOf(true) }
     // Já mostrou os dados uma vez: ao girar, o conteúdo fica (com os botões travados até reler), senão a tela encolhe e volta ao topo.

@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
     private var openBateriaRequest by mutableIntStateOf(0)
     private var openTabRequest by mutableIntStateOf(0)
     private var openTabName by mutableStateOf<String?>(null)
+    private var nextNotificationRequestSeq = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,6 +41,14 @@ class MainActivity : ComponentActivity() {
             openBateriaRequest = savedInstanceState.getInt(STATE_OPEN_BATERIA_REQUEST, 0)
             openTabRequest = savedInstanceState.getInt(STATE_OPEN_TAB_REQUEST, 0)
             openTabName = savedInstanceState.getString(STATE_OPEN_TAB_NAME)
+            nextNotificationRequestSeq = maxOf(
+                savedInstanceState.getInt(STATE_NOTIFICATION_REQUEST_SEQ, 0),
+                openUpdatesRequest,
+                openActivationRequest,
+                openRoboGuiaRequest,
+                openBateriaRequest,
+                openTabRequest,
+            )
         }
         val launchedFromHistory =
             ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
@@ -66,27 +75,30 @@ class MainActivity : ComponentActivity() {
         }
         addOnNewIntentListener { newIntent ->
             setIntent(newIntent)
-            if (wantsOpenUpdates(newIntent)) {
-                removeExtraSafely(newIntent, EXTRA_OPEN_UPDATES)
-                openUpdatesRequest += 1
-            }
-            if (wantsOpenActivation(newIntent)) {
-                removeExtraSafely(newIntent, EXTRA_OPEN_ACTIVATION)
-                openActivationRequest += 1
-            }
-            if (wantsOpenRoboGuia(newIntent)) {
-                removeExtraSafely(newIntent, EXTRA_OPEN_ROBO_GUIA)
-                openRoboGuiaRequest += 1
-            }
-            if (wantsOpenBateria(newIntent)) {
-                removeExtraSafely(newIntent, EXTRA_OPEN_BATERIA)
-                openBateriaRequest += 1
-            }
+            // Cada pedido recebe um número de sequência monotônico único para preservar a ordem exata de chegada
+            // quando vários avisos chegam durante uma gravação (`busy == true`) em OperationalApp.
+            // Em caso de vários extras no mesmo Intent, a ordem inversa mantém a prioridade de `onCreate`.
             val tab = requestedTab(newIntent)
             if (tab != null) {
                 removeExtraSafely(newIntent, EXTRA_OPEN_TAB)
                 openTabName = tab.name
-                openTabRequest += 1
+                openTabRequest = nextRequestSeq()
+            }
+            if (wantsOpenBateria(newIntent)) {
+                removeExtraSafely(newIntent, EXTRA_OPEN_BATERIA)
+                openBateriaRequest = nextRequestSeq()
+            }
+            if (wantsOpenRoboGuia(newIntent)) {
+                removeExtraSafely(newIntent, EXTRA_OPEN_ROBO_GUIA)
+                openRoboGuiaRequest = nextRequestSeq()
+            }
+            if (wantsOpenActivation(newIntent)) {
+                removeExtraSafely(newIntent, EXTRA_OPEN_ACTIVATION)
+                openActivationRequest = nextRequestSeq()
+            }
+            if (wantsOpenUpdates(newIntent)) {
+                removeExtraSafely(newIntent, EXTRA_OPEN_UPDATES)
+                openUpdatesRequest = nextRequestSeq()
             }
         }
         // Android 15 já desenha sob as barras do sistema. O app só tem tema claro: ícones escuros nas duas barras.
@@ -123,6 +135,12 @@ class MainActivity : ComponentActivity() {
         outState.putInt(STATE_OPEN_BATERIA_REQUEST, openBateriaRequest)
         outState.putInt(STATE_OPEN_TAB_REQUEST, openTabRequest)
         outState.putString(STATE_OPEN_TAB_NAME, openTabName)
+        outState.putInt(STATE_NOTIFICATION_REQUEST_SEQ, nextNotificationRequestSeq)
+    }
+
+    private fun nextRequestSeq(): Int {
+        nextNotificationRequestSeq += 1
+        return nextNotificationRequestSeq
     }
 
     companion object {
@@ -132,6 +150,7 @@ class MainActivity : ComponentActivity() {
         private const val STATE_OPEN_BATERIA_REQUEST = "open_bateria_request"
         private const val STATE_OPEN_TAB_REQUEST = "open_tab_request"
         private const val STATE_OPEN_TAB_NAME = "open_tab_name"
+        private const val STATE_NOTIFICATION_REQUEST_SEQ = "notification_request_seq"
 
         const val EXTRA_OPEN_UPDATES: String = "com.barberflow.app.EXTRA_OPEN_UPDATES"
         const val EXTRA_OPEN_ACTIVATION: String = "com.barberflow.app.EXTRA_OPEN_ACTIVATION"
