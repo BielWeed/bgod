@@ -59,7 +59,8 @@ internal class BarberRequestAlerts(
                 false
             } else {
                 deliver(conversationId, build(conversationId, displayName, silent, notUnderstoodReturnsAt))
-                true
+                // Canal silenciado (IMPORTANCE_LOW/MIN): posta na bandeja, mas devolve false para não queimar o limite de 30 min.
+                silent || isChannelAudible(context, CHANNEL_ID)
             }
         }
     } catch (error: Exception) {
@@ -191,6 +192,16 @@ internal class BarberRequestAlerts(
 
         fun text(firstName: String?): String =
             "O robô parou de responder ${firstName ?: "essa pessoa"}. Responda no WhatsApp e, quando terminar, devolva ao robô na tela Clientes."
+
+        internal fun isChannelAudible(context: Context, channelId: String): Boolean = try {
+            context.getSystemService(NotificationManager::class.java)
+                ?.getNotificationChannel(channelId)
+                ?.importance
+                ?.let { it >= NotificationManager.IMPORTANCE_DEFAULT }
+                ?: true
+        } catch (_: Exception) {
+            true
+        }
 
         /** `data` única por conversa: sem isso o Android trataria as intenções de duas conversas como a mesma. */
         internal fun dataFor(conversationId: String): Uri =
