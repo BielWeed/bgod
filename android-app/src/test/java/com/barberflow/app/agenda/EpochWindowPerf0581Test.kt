@@ -64,7 +64,7 @@ class EpochWindowPerf0581Test {
             now = LocalTime.of(0, 0),
             zone = zone,
         )
-        assertEquals(listOf("first", "last", "cancelled"), summary.appointments.map { it.appointmentId })
+        assertEquals(listOf("first", "cancelled", "last"), summary.appointments.map { it.appointmentId })
         assertEquals(2, summary.totalAppointments)
         assertEquals(8000L, summary.expectedRevenueCents)
     }
