@@ -81,26 +81,66 @@ internal fun robotHeaderStatus(
 
 /** Nome legível exibido no cartão, garantindo que nenhum código técnico (`wa:...`) vaze para a tela. */
 internal fun safeConversationName(conversation: MessagingBindingEntity, client: ClientEntity?): String = when {
-    client != null && client.nameConfirmed && !isTechnicalConversationId(client.name) -> cleanConversationName(client.name)
-    !isTechnicalConversationId(conversation.displayLabel) -> cleanConversationName(conversation.displayLabel)
-    client != null && !isTechnicalConversationId(client.name) -> cleanConversationName(client.name)
-    else -> "Contato"
+    client != null && client.nameConfirmed -> readableDisplayNameOrNull(client.name)
+        ?: readableDisplayNameOrNull(conversation.displayLabel)
+        ?: "Contato"
+    else -> readableDisplayNameOrNull(conversation.displayLabel)
+        ?: client?.let { readableDisplayNameOrNull(it.name) }
+        ?: "Contato"
 }
 
-private fun cleanConversationName(value: String): String =
-    stripInvisibleChars(value, keepZwj = true).trim { it.isWhitespace() || it == '\u200D' }
+private val EXTRA_INVISIBLE_AND_CONTROL_CHARS =
+    Regex("[\\u00AD\\u061C\\u2063\\u0000-\\u0008\\u000E-\\u001F\\u007F-\\u0084\\u0086-\\u009F]+")
 
-private fun isTechnicalConversationId(value: String): Boolean {
-    if (!hasVisibleContent(value)) return true
-    return stripInvisibleChars(value, keepZwj = false).trim().startsWith("wa:", ignoreCase = true)
+private val CONTROL_WHITESPACE = Regex("[\\t\\n\\u000B\\u000C\\r\\u0085\\u2028\\u2029]+")
+
+private fun isTrimmedSpace(c: Char): Boolean =
+    c.isWhitespace() || Character.isSpaceChar(c) || c <= '\u0020'
+
+private fun isIgnoredDisplayNameProbeCodePoint(cp: Int): Boolean =
+    cp == 0x200D ||
+        cp in 0xFE00..0xFE0F || // inclui \uFE0E e \uFE0F
+        cp == 0x20E3 ||
+        cp == 0x034F ||
+        cp in 0x115F..0x1160 ||
+        cp in 0x17B4..0x17B5 ||
+        cp == 0x180E ||
+        cp == 0x2800 ||
+        cp == 0x3164 ||
+        cp == 0xFFA0 ||
+        cp in 0x2061..0x2064 ||
+        Character.getType(cp) == Character.FORMAT.toInt() // inclui tags Unicode suplementares U+E0000..U+E007F e demais Cf
+
+private fun stripProbeInvisibleCodePoints(value: String): String = buildString(value.length) {
+    var i = 0
+    while (i < value.length) {
+        val cp = Character.codePointAt(value, i)
+        val count = Character.charCount(cp)
+        if (!isIgnoredDisplayNameProbeCodePoint(cp)) {
+            append(value, i, i + count)
+        }
+        i += count
+    }
+}
+
+private fun cleanConversationName(value: String): String {
+    val noMarks = stripInvisibleChars(value, keepZwj = true, keepVariationSelectors = true)
+    val noControls = EXTRA_INVISIBLE_AND_CONTROL_CHARS.replace(noMarks, "")
+    return CONTROL_WHITESPACE.replace(noControls, " ").trim { isTrimmedSpace(it) || it == '\u200D' }
+}
+
+private fun readableDisplayNameOrNull(value: String): String? {
+    if (!hasVisibleContent(value)) return null
+    val sanitized = cleanConversationName(value)
+    val probe = stripProbeInvisibleCodePoints(sanitized).trim(::isTrimmedSpace)
+    return sanitized.takeUnless { probe.isEmpty() || probe.startsWith("wa:", ignoreCase = true) }
 }
 
 /** Nome do contato observado no WhatsApp (com fallback seguro caso o rótulo esteja vazio ou técnico). */
-internal fun safeContactName(conversation: MessagingBindingEntity, client: ClientEntity?): String = when {
-    !isTechnicalConversationId(conversation.displayLabel) -> cleanConversationName(conversation.displayLabel)
-    client != null && !isTechnicalConversationId(client.name) -> cleanConversationName(client.name)
-    else -> "Contato"
-}
+internal fun safeContactName(conversation: MessagingBindingEntity, client: ClientEntity?): String =
+    readableDisplayNameOrNull(conversation.displayLabel)
+        ?: client?.let { readableDisplayNameOrNull(it.name) }
+        ?: "Contato"
 
 /** Título da confirmação antes de bloquear uma conversa. */
 internal fun blockConfirmationTitle(name: String): String = "Bloquear $name?"

@@ -169,4 +169,77 @@ class ConversasPresentationTest {
         assertEquals(RobotHeaderTone.ON, header28.tone)
         assertEquals("Respondendo quem escrever", header28.statusText)
     }
+
+    @Test(timeout = 30_000)
+    fun `safe names convert unicode line and paragraph separators to spaces and fall back when empty or technical`() {
+        for (sep in listOf("\u2028", "\u2029")) {
+            val client = ClientEntity("c-ls", "Ana${sep}Silva", "", nameConfirmed = true)
+            val binding = MessagingBindingEntity("wa:ls", "Ana${sep}Silva", "c-ls", paused = false, lastSeenAt = 100)
+            assertEquals("Ana Silva", safeConversationName(binding, client))
+            assertEquals("Ana Silva", safeContactName(binding, client))
+
+            val onlySepBinding = MessagingBindingEntity("wa:ls-only", "$sep  $sep", null, paused = false, lastSeenAt = 100)
+            val onlySepClient = ClientEntity("c-ls-only", "\u0000$sep", "", nameConfirmed = true)
+            assertEquals("Contato", safeConversationName(onlySepBinding, onlySepClient))
+            assertEquals("Contato", safeContactName(onlySepBinding, onlySepClient))
+
+            val maskedWaBinding = MessagingBindingEntity("wa:ls-wa", "${sep}wa:123456", null, paused = false, lastSeenAt = 100)
+            val maskedWaClient = ClientEntity("c-ls-wa", "${sep}WA:123456", "", nameConfirmed = true)
+            assertEquals("Contato", safeConversationName(maskedWaBinding, maskedWaClient))
+            assertEquals("Contato", safeContactName(maskedWaBinding, maskedWaClient))
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `safe names reject variation selectors fillers and supplementary format tags while preserving valid emojis and pt-BR accents`() {
+        val ignoredTokens = listOf(
+            "\uFE0E",
+            "\uFE0F",
+            "\uFE0F\u20E3",
+            "\u20E3",
+            "\u034F",
+            "\u115F",
+            "\u1160",
+            "\u17B4",
+            "\u17B5",
+            "\u180E",
+            "\u2800",
+            "\u3164",
+            "\uFFA0",
+            "\u2061",
+            "\u2062",
+            "\u2063",
+            "\u2064",
+            "\uDB40\uDC01", // U+E0001 Language Tag (Cf)
+            "\uDB40\uDC61\uDB40\uDC7F", // U+E0061 + U+E007F Cancel Tag (Cf)
+        )
+        for ((idx, token) in ignoredTokens.withIndex()) {
+            val emptyBinding = MessagingBindingEntity("wa:ign-$idx", token, null, paused = false, lastSeenAt = 100)
+            val emptyClient = ClientEntity("c-ign-$idx", token, "", nameConfirmed = true)
+            assertEquals("Contato", safeConversationName(emptyBinding, emptyClient))
+            assertEquals("Contato", safeContactName(emptyBinding, emptyClient))
+
+            val maskedInside = "w${token}a:123456"
+            val maskedLead = "${token}WA:987654"
+            for (masked in listOf(maskedInside, maskedLead)) {
+                val waBinding = MessagingBindingEntity("wa:mask-$idx", masked, null, paused = false, lastSeenAt = 100)
+                val waClient = ClientEntity("c-mask-$idx", masked, "", nameConfirmed = true)
+                assertEquals("Contato", safeConversationName(waBinding, waClient))
+                assertEquals("Contato", safeContactName(waBinding, waClient))
+            }
+        }
+
+        val preservedNames = listOf(
+            "Ana \u2702\uFE0F",
+            "Combo 1\uFE0F\u20E3",
+            "Ana \uD83D\uDC69\u200D\uD83D\uDCBB",
+            "Érica Conceição Çãõ",
+        )
+        for ((idx, valid) in preservedNames.withIndex()) {
+            val client = ClientEntity("c-ok-$idx", valid, "", nameConfirmed = true)
+            val binding = MessagingBindingEntity("wa:ok-$idx", valid, client.id, paused = false, lastSeenAt = 100)
+            assertEquals(valid, safeConversationName(binding, client))
+            assertEquals(valid, safeContactName(binding, client))
+        }
+    }
 }

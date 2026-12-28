@@ -266,4 +266,47 @@ class PixKeyTest {
         assertEquals("+5534999991234", normalizePixKey("\u200F(34) 99999-1234"))
         assertTrue(isLandlinePixKey("\u202A(34) 3214-5678\u202C"))
     }
+
+    @Test
+    fun `NEL C1 DEL and Unicode line breaks are refused on save and trimmed for legacy detection and description`() {
+        listOf(
+            "chave@x.com\u0085outra",
+            "\u0085+5534999991234",
+            "+5534999991234\u0085",
+            "chave@x.com\u2028outra",
+            "chave@x.com\u2029outra",
+            "\u007F+5534999991234",
+            "\u009F+5534999991234",
+        ).forEach { assertNull(it, normalizePixKey(it)) }
+
+        // E-mail Pix preserva integralmente pontuação permitida.
+        assertEquals(
+            "joao_silva*vip~1`pix+loja.br-2@barbearia-centro.com.br",
+            normalizePixKey("\u200E\u00A0Joao_Silva*VIP~1`Pix+Loja.BR-2@Barbearia-Centro.com.BR\u202F"),
+        )
+
+        assertFalse(isLandlinePixKey("\u0085+553432101234"))
+        assertFalse(isLandlinePixKey("+55 34 3210-1234\u0085"))
+        assertFalse(isLandlinePixKey("\u007F(34) 3214-5678"))
+
+        assertTrue(isUnpayableSavedPhone("\u0085+553432101234"))
+        assertTrue(isUnpayableSavedPhone("+553432101234\u0085"))
+        assertTrue(isUnpayableSavedPhone("\u0085+5534999991234"))
+        assertTrue(isUnpayableSavedPhone("\u0007+5520999991234"))
+        assertFalse(isUnpayableSavedPhone("\u200E+5534999991234\u00A0"))
+
+        assertTrue(mayBeMissing55("\u0085+34999991234"))
+        assertTrue(mayBeMissing55("+34999991234\u0085"))
+        assertFalse(mayBeMissing55("\u200E+351912345678\u00A0"))
+
+        assertTrue(isForeignPhoneKey("\u0085+351912345678\u0085"))
+        assertTrue(isForeignPhoneKey("\u00A0+15551234567\u202F"))
+        assertFalse(isForeignPhoneKey("\u200E+5534999991234"))
+
+        assertEquals("Celular", describePixKey("\u0085+5534999991234\u0085"))
+        assertEquals("telefone de outro país", describePixKey("\u200E\u00A0+351912345678\u202F"))
+        assertEquals("CPF", describePixKey("\u0085529.982.247-25\u0085"))
+        assertEquals("CNPJ", describePixKey("\u008511.222.333/0001-81\u0085"))
+        assertEquals("Chave", describePixKey("123456\u008578901"))
+    }
 }
