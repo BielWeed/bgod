@@ -723,4 +723,95 @@ class DadosDanificadosTelaTest {
         tela.escolherArquivo(ByteArray(1))
         esperar({ "segunda tentativa precisa tirar a marca" }) { !marca.contains("arquivo") }
     }
+
+    @Test fun `voltar fisico e bloqueado enquanto restauracao ou apagamento esta em curso`() {
+        semear()
+        estragarCabecalho()
+        val db = abrir()
+        clientes(db)
+        val solta = CompletableDeferred<Unit>()
+        val tela = telaComSaidas(
+            db,
+            zerar = { solta.await(); error("falha simulada") },
+        )
+
+        assertFalse("sem acao em curso, BackHandler deve ficar desligado", tela.onBackPressedDispatcher.hasEnabledCallbacks())
+        tela.tocar("Começar do zero")
+        tela.tocar("Sim, começar do zero")
+        try {
+            esperar({ "botoes precisam ficar desabilitados enquanto ocupado" }) {
+                desligado("Restaurar uma cópia") && desligado("Começar do zero")
+            }
+            assertTrue("BackHandler precisa ficar ativo enquanto ocupado", tela.onBackPressedDispatcher.hasEnabledCallbacks())
+            tela.onBackPressedDispatcher.onBackPressed()
+            assentar()
+            assertFalse("voltar fisico nao pode fechar a tela enquanto ocupado", tela.isFinishing)
+            tela.mostra(TITULO)
+        } finally {
+            solta.complete(Unit)
+        }
+        tela.mostra("Não deu para começar do zero. Tente de novo.")
+        assertFalse("BackHandler deve desligar assim que a acao termina", tela.onBackPressedDispatcher.hasEnabledCallbacks())
+    }
+
+    @Test fun `botao voltar do dialogo comecar do zero fica desabilitado enquanto restauracao esta em curso`() {
+        semear()
+        estragarCabecalho()
+        val db = abrir()
+        clientes(db)
+        val solta = CompletableDeferred<Unit>()
+        var ultimoPedido = -1
+        val registry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: ActivityResultContract<I, O>,
+                input: I,
+                options: ActivityOptionsCompat?,
+            ) {
+                ultimoPedido = requestCode
+            }
+
+            fun responderUri(uri: Uri) {
+                dispatchResult(ultimoPedido, uri)
+            }
+        }
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry: ActivityResultRegistry = registry
+        }
+        val tela = montar {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                val dano by remember { BancoDanificado.observar(context) }.collectAsState()
+                dano?.let {
+                    DadosDanificadosTela(
+                        db,
+                        it,
+                        restaurar = { _, _ -> solta.await(); RestoreCompletion.COMPLETE },
+                    )
+                }
+            }
+        }
+
+        tela.tocar("Restaurar uma cópia")
+        requireNotNull(controller).pause()
+        requireNotNull(controller).resume()
+        assentar()
+
+        tela.tocar("Começar do zero")
+        tela.mostra("Começar do zero?")
+        registry.responderUri(Uri.parse("content://teste/atrasado-voltar.json"))
+        assentar()
+
+        try {
+            esperar({ "botao Voltar do dialogo precisa ficar desabilitado enquanto ocupado" }) {
+                desligado("Voltar") && desligado("Sim, começar do zero")
+            }
+            tela.onBackPressedDispatcher.onBackPressed()
+            assentar()
+            assertFalse("voltar fisico nao pode fechar a Activity enquanto ocupado", tela.isFinishing)
+            tela.mostra("Começar do zero?")
+        } finally {
+            solta.complete(Unit)
+        }
+        esperar({ "a marca não saiu" }) { !marca.contains("arquivo") }
+    }
 }

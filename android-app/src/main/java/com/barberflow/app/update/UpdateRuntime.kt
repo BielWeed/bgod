@@ -1289,18 +1289,45 @@ object UpdateRuntime {
                 }
 
                 coroutineContext.ensureActive()
-                activeInstallUpdate = update
+                val self = coroutineContext[Job]
+                val abortedBeforeInstall = synchronized(scopeLock) {
+                    if (activeJob !== self || self?.isActive == false) {
+                        if (activeJob === self && activeSessionId == -1) {
+                            activeInstallUpdate = null
+                        }
+                        true
+                    } else {
+                        activeInstallUpdate = update
+                        false
+                    }
+                }
+                if (abortedBeforeInstall) return@launch
                 apkInstaller(
                     appContext,
                     apkFile,
                     update.versionCode,
                     previousSessionId,
                 ) { sessionId ->
-                    activeSessionId = sessionId
+                    val shouldAbandon = synchronized(scopeLock) {
+                        if (activeJob !== self || self?.isActive == false) {
+                            if (activeJob === self && activeSessionId == -1) {
+                                activeInstallUpdate = null
+                            }
+                            true
+                        } else {
+                            activeSessionId = sessionId
+                            false
+                        }
+                    }
+                    if (shouldAbandon && sessionId != -1) {
+                        sessionAbandoner(appContext, sessionId)
+                    }
                 }
                 synchronized(scopeLock) {
-                    if (_state.value is UpdateCheckState.Verifying) {
+                    if (activeJob === self && self?.isActive == true && _state.value is UpdateCheckState.Verifying) {
                         _state.value = UpdateCheckState.AwaitingConfirmation(update)
+                    } else if (activeJob === self && self?.isActive == false && activeSessionId == -1) {
+                        activeInstallUpdate = null
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -1336,6 +1363,9 @@ object UpdateRuntime {
                 synchronized(scopeLock) {
                     if (activeJob === self) {
                         activeJob = null
+                        if (activeSessionId == -1) {
+                            activeInstallUpdate = null
+                        }
                         if (isBusyState(_state.value)) {
                             _state.value = UpdateCheckState.Available(update)
                         }
@@ -1403,6 +1433,18 @@ object UpdateRuntime {
 
     /** Costura de teste: segura a trava da tela, como a retirada de uma oferta em andamento. */
     internal fun <T> withScopeLockForTest(block: () -> T): T = synchronized(scopeLock) { block() }
+
+    /** Costura de teste: informa qual atualização está marcada como instalação ativa sob [scopeLock]. */
+    internal fun activeInstallUpdateForTest(): VerifiedUpdate? = synchronized(scopeLock) {
+        activeInstallUpdate
+    }
+
+    /** Costura de teste: cancela [activeJob] mantendo ponteiros, reproduzindo cancelamento antes do `finally`. */
+    internal fun cancelActiveJobForTest() {
+        synchronized(scopeLock) {
+            activeJob?.cancel()
+        }
+    }
 
     /** Costura de teste: aguarda todos os jobs em andamento em [workScope] terminarem. */
     internal suspend fun awaitIdleForTest() {

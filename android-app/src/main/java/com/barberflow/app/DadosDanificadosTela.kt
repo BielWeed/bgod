@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -59,6 +60,7 @@ internal fun DadosDanificadosTela(
     val ocupado = SaidaDoDano.emCurso
     val aviso = SaidaDoDano.falha?.takeIf { it.first == dano }?.second.orEmpty()
     var confirmar by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = ocupado) {}
     var seletorAberto by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -178,7 +180,7 @@ internal fun DadosDanificadosTela(
     }
     if (confirmar) {
         AlertDialog(
-            onDismissRequest = { confirmar = false },
+            onDismissRequest = { if (!ocupado) confirmar = false },
             title = { Text("Começar do zero?") },
             text = { Text("A agenda, os clientes e os serviços começam vazios. O arquivo danificado continua guardado.") },
             confirmButton = {
@@ -194,7 +196,9 @@ internal fun DadosDanificadosTela(
                     },
                 ) { Text("Sim, começar do zero") }
             },
-            dismissButton = { TextButton(onClick = { confirmar = false }) { Text("Voltar") } },
+            dismissButton = {
+                TextButton(enabled = !ocupado, onClick = { confirmar = false }) { Text("Voltar") }
+            },
         )
     }
 }
