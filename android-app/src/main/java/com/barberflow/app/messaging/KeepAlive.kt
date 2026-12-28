@@ -271,6 +271,12 @@ internal fun stopRobotExtras(context: Context): Boolean {
     // Avisos de cliente e de horário são dado de cliente: não ficam na bandeja depois de apagar ou restaurar.
     if (!OwnerNoticeDelivery.cancelAll(app)) allCleared = false
     if (!BatteryReminder.clear(app)) allCleared = false
+    try {
+        FileDispatcherCacheStore.clear(app)
+    } catch (error: RuntimeException) {
+        allCleared = false
+        Log.w("KeepAlive", "não consegui limpar o cache do despachante: ${error.javaClass.simpleName}")
+    }
     RobotWatchdog.cancel(app)
     KeepAlive.stop(app)
     DataMaintenanceLock.notifyMaintenanceReset()
