@@ -18,9 +18,9 @@ private const val ORIGEM_CONTATOS = "contatos"
 private const val NOME_MAX = 120
 
 /**
- * O nome como o WhatsApp o mostra, sem as marcas invisíveis (preservando `\u200D` interno em emojis compostos),
- * com qualquer espaço (inclusive o sem quebra e separadores Unicode) virando um só e sem espaço/`\u200D` nas pontas.
- * Mantém maiúsculas e acentos, para poder ser mostrado ao dono.
+ * O nome como o WhatsApp o mostra, sem as marcas invisíveis (preservando `\u200D` interno em emojis compostos)
+ * nem controles C0/DEL/C1, com qualquer espaço (inclusive o sem quebra, `\u0085` e separadores Unicode) virando
+ * um só e sem espaço/`\u200D` nas pontas. Mantém maiúsculas e acentos, para poder ser mostrado ao dono.
  */
 internal fun contactDisplayName(raw: String): String {
     val visible = stripInvisibleChars(normalizeUnicodeSpaces(raw), keepZwj = true)
@@ -28,7 +28,8 @@ internal fun contactDisplayName(raw: String): String {
     var espacoPendente = false
     for (c in visible) {
         when {
-            c.isWhitespace() || c == '\u0085' -> espacoPendente = out.isNotEmpty()
+            c.isWhitespace() || Character.isSpaceChar(c) || c == '\u0085' -> espacoPendente = out.isNotEmpty()
+            c.isISOControl() -> Unit
             else -> {
                 if (espacoPendente) out.append(' ')
                 espacoPendente = false
@@ -37,7 +38,7 @@ internal fun contactDisplayName(raw: String): String {
         }
     }
     val cleaned = Normalizer.normalize(out, Normalizer.Form.NFC)
-        .trim { it.isWhitespace() || it == '\u200D' }
+        .trim { it.isWhitespace() || Character.isSpaceChar(it) || it == '\u200D' }
     return if (hasVisibleContent(cleaned)) cleaned else ""
 }
 

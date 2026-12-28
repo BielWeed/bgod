@@ -5,10 +5,12 @@ import android.app.RemoteInput
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Parcelable
 import android.os.RemoteException
 import android.os.UserHandle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
+import androidx.core.os.BundleCompat
 import kotlinx.coroutines.CancellationException
 import java.security.MessageDigest
 import java.util.Locale
@@ -80,6 +82,12 @@ internal val WHATSAPP_NON_TEXT_EXACT_BODIES = setOf(
 private val SPEAKS_OF_DELETING = Regex("""\b(?:apagad\w*|apagou|deleted|eliminad\w*|eliminaste|eliminó)""")
 private val SPEAKS_OF_MESSAGE = Regex("""\b(?:mensage\w*|message|mensaje)""")
 
+/** Corta [text] para no máximo [maxChars] unidades UTF-16 sem partir grafemas visíveis (emojis, ZWJ, bandeiras, acentos combinantes). */
+internal fun safeTake(text: String, maxChars: Int): String {
+    if (maxChars <= 0 || text.isEmpty()) return ""
+    return text.substring(0, graphemeCutIndex(text, maxChars))
+}
+
 /** Resultado da busca de ação de resposta separando ausência real de falha transitória de IPC. */
 internal sealed interface OperationalReplyActionOutcome {
     data class Found(val action: Notification.Action, val remoteInput: RemoteInput) : OperationalReplyActionOutcome
@@ -136,10 +144,19 @@ object OperationalNotificationParser {
     /** Metadata identifies an app conversation, not an authenticated customer. A local binding is still required. */
     fun parse(packageName: String, profileSerial: Long, notification: Notification): OperationalBatch? {
         if (packageName != PACKAGE || profileSerial < 0 || notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
-        @Suppress("DEPRECATION")
-        val rawMessages = notification.extras?.getParcelableArray(Notification.EXTRA_MESSAGES)
+        val rawMessages = try {
+            notification.extras?.let {
+                BundleCompat.getParcelableArray(it, Notification.EXTRA_MESSAGES, Parcelable::class.java)
+            }
+        } catch (_: RuntimeException) {
+            return null
+        }
         if (rawMessages != null && rawMessages.size > MAX_EVENTS) return null
-        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification) ?: return null
+        val style = try {
+            NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+        } catch (_: RuntimeException) {
+            return null
+        } ?: return null
         if (style.isGroupConversation || style.conversationTitle != null) return null
         val messages = style.messages
         if (messages.isEmpty() || messages.size > MAX_EVENTS) return null
@@ -147,8 +164,19 @@ object OperationalNotificationParser {
         if (shortcut != null && (shortcut.isBlank() || shortcut.length > MAX_IDENTITY)) return null
         // Core 1.15's compat extractor restores only the display name for platform-built styles.
         val identityUser = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            @Suppress("DEPRECATION")
-            val platformUser = notification.extras.getParcelable<android.app.Person>(Notification.EXTRA_MESSAGING_PERSON)
+            val platformUser = try {
+                val extras = notification.extras
+                if (extras != null && extras.containsKey(Notification.EXTRA_MESSAGING_PERSON)) {
+                    @Suppress("DEPRECATION")
+                    val rawUser = extras.get(Notification.EXTRA_MESSAGING_PERSON)
+                    if (rawUser != null && rawUser !is android.app.Person) return null
+                    BundleCompat.getParcelable(extras, Notification.EXTRA_MESSAGING_PERSON, android.app.Person::class.java)
+                } else {
+                    null
+                }
+            } catch (_: RuntimeException) {
+                return null
+            }
             if (platformUser == null) style.user else Person.Builder().setName(platformUser.name)
                 .setKey(platformUser.key).setUri(platformUser.uri).build()
         } else style.user
@@ -161,9 +189,23 @@ object OperationalNotificationParser {
         val alignedRaw = rawMessages?.takeIf { it.size == messages.size }
         for ((index, message) in messages.withIndex()) {
             val rawBundle = alignedRaw?.get(index) as? Bundle
-            val rawMime = rawBundle?.getString("type")
-            @Suppress("DEPRECATION")
-            val rawUri = rawBundle?.getParcelable<Uri>("uri")
+            val rawMime = try {
+                rawBundle?.getString("type")
+            } catch (_: RuntimeException) {
+                return null
+            }
+            val rawUri = try {
+                if (rawBundle != null && rawBundle.containsKey("uri")) {
+                    @Suppress("DEPRECATION")
+                    val rawValue = rawBundle.get("uri")
+                    if (rawValue != null && rawValue !is Uri) return null
+                    BundleCompat.getParcelable(rawBundle, "uri", Uri::class.java)
+                } else {
+                    null
+                }
+            } catch (_: RuntimeException) {
+                return null
+            }
             val hasMediaData = message.dataMimeType != null || message.dataUri != null || rawMime != null || rawUri != null
             if (message.timestamp <= 0) return null
             val person = message.person
@@ -187,7 +229,7 @@ object OperationalNotificationParser {
                     peers += identity
                 }
                 if (peers.size > 1 || (anonymousName != null && peers.isNotEmpty())) return null
-                label = person?.name?.toString()?.take(160)?.takeIf(::hasVisibleContent) ?: "Conversa"
+                label = person?.name?.toString()?.let { safeTake(it, 160) }?.takeIf(::hasVisibleContent) ?: "Conversa"
             }
             val fullBody = message.text?.toString()
             // Mensagem do cliente acima de MAX_BODY é ignorada sozinha, sem derrubar o lote nem as mensagens curtas dele.

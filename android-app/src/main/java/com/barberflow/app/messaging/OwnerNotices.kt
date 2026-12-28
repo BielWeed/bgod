@@ -19,6 +19,8 @@ import com.barberflow.app.conversation.BookingChange
 import com.barberflow.app.conversation.BookingChangeKind
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BarberDao
+import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.ui.shell.MainTab
 import kotlinx.coroutines.CancellationException
 import java.time.Instant
@@ -50,6 +52,16 @@ sealed interface OwnerNotice {
 
     /** O robô criou, cancelou ou remarcou um horário de verdade. [at] é a hora do lote, para saber o ano atual no aviso. */
     data class BookingChanged(val change: BookingChange, val at: Long = 0L) : OwnerNotice
+}
+
+/** Nome legível do cliente no aviso de horário (sanitizado contra bidi, controles e códigos técnicos `wa:`). */
+internal fun bookingNoticeClientName(
+    binding: MessagingBindingEntity?,
+    client: ClientEntity?,
+): String = when {
+    binding != null -> safeConversationName(binding, client)
+    client != null && client.nameConfirmed -> sanitizeClientDisplayNameOrNull(client.name) ?: "Cliente"
+    else -> "Cliente"
 }
 
 /** Tudo que o aviso de horário precisa para ser escrito. Separado do banco para o texto ser testado sozinho. */
@@ -192,11 +204,7 @@ internal object OwnerNoticeDelivery {
         if (change.kind == BookingChangeKind.RESCHEDULED && change.previousStartsAtEpochMs == appointment.startsAtEpochMs) return
         val client = dao.client(appointment.clientId)
         val binding = dao.bindingsForClient(appointment.clientId).firstOrNull()
-        val name = when {
-            binding != null -> safeConversationName(binding, client)
-            client != null && client.nameConfirmed && client.name.isNotBlank() -> client.name.trim()
-            else -> "Cliente"
-        }
+        val name = bookingNoticeClientName(binding, client)
         val zone = businessZone(dao)
         BookingAlerts(context).raise(
             BookingNotice(
@@ -343,7 +351,10 @@ internal class BookingAlerts(
             BookingChangeKind.RESCHEDULED -> "remarcado:${notice.appointmentId}:${notice.startsAtEpochMs}"
         }
 
-        fun title(kind: BookingChangeKind, clientName: String): String = when (kind) {
+        fun title(kind: BookingChangeKind, clientName: String): String =
+            formatTitle(kind, sanitizeClientDisplayNameOrNull(clientName) ?: "Cliente")
+
+        private fun formatTitle(kind: BookingChangeKind, clientName: String): String = when (kind) {
             BookingChangeKind.BOOKED -> "Novo horário: $clientName"
             BookingChangeKind.CANCELLED -> "Horário cancelado: $clientName"
             BookingChangeKind.RESCHEDULED -> "Horário remarcado: $clientName"

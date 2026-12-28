@@ -71,6 +71,7 @@ import com.barberflow.app.mensagens.mayBeMissing55
 import com.barberflow.app.mensagens.normalizePixKey
 import com.barberflow.app.mensagens.presetSelectionFor
 import com.barberflow.app.mensagens.stylePresetOptions
+import com.barberflow.app.messaging.safeTake
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.operationalExecute
@@ -697,9 +698,8 @@ fun SettingsPanel(
                         value = businessName,
                         onValueChange = {
                             businessNameTouched = true
-                            // Mesmo cuidado de normalizeBusinessName: não corta emoji ao meio no limite.
-                            businessName = it.take(BUSINESS_NAME_MAX_LENGTH)
-                                .let { cut -> if (cut.isNotEmpty() && cut.last().isHighSurrogate()) cut.dropLast(1) else cut }
+                            // Mesmo cuidado de normalizeBusinessName: não corta grafema/emoji ao meio no limite.
+                            businessName = safeTake(it, BUSINESS_NAME_MAX_LENGTH)
                             businessNameFeedback = ""
                         },
                         label = { Text("Nome da barbearia") },

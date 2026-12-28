@@ -28,12 +28,18 @@ import org.json.JSONObject
  * - Toque abre o WhatsApp Business (`com.whatsapp.w4b`), com fallback para abrir o próprio app ([MainActivity]).
  * - Nunca lança: sem permissão, com canal bloqueado ou erro do sistema, não posta e segue.
  */
-internal class BlindWindowNotice(
+internal class BlindWindowNotice internal constructor(
     context: Context,
     private val now: () -> Long = System::currentTimeMillis,
+    private val secretBox: SecretBox,
     /** Costura de teste: troca a entrega ao sistema (para simular `SecurityException` ou capturar postagens). */
     private val notifier: ((Int, Notification) -> Unit)? = null,
 ) {
+    constructor(
+        context: Context,
+        now: () -> Long = System::currentTimeMillis,
+        notifier: ((Int, Notification) -> Unit)? = null,
+    ) : this(context, now, DEFAULT_SECRET_BOX, notifier)
     private val context: Context = context.applicationContext ?: context
     private val preferences = this.context.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
 
@@ -66,7 +72,7 @@ internal class BlindWindowNotice(
             if (storedWindow != 0L && storedWindow != windowFrom) {
                 cancelNotification()
             }
-            saveEntries(windowFrom, entries)
+            if (!saveEntries(windowFrom, entries)) return@synchronized false
             schedulePostLocked()
         } catch (error: Exception) {
             Log.w(TAG, "aviso de clientes sem resposta não saiu: ${error.javaClass.simpleName}")
@@ -241,8 +247,19 @@ internal class BlindWindowNotice(
     private fun readEntries(): List<Pair<String, String>> {
         val raw = preferences.getString(KEY_ENTRIES, null) ?: return emptyList()
         if (raw.isBlank()) return emptyList()
+        val jsonText = if (raw.startsWith(ENCRYPTED_PREFIX)) {
+            try {
+                secretBox.decrypt(raw)
+            } catch (error: Exception) {
+                Log.w(TAG, "blind_window_notice_decrypt_failed:${error.javaClass.simpleName}")
+                return emptyList()
+            }
+        } else {
+            // Legado em texto claro: leitura transparente para migração; próximo saveEntries() regrava cifrado.
+            raw
+        }
         return try {
-            val array = JSONArray(raw)
+            val array = JSONArray(jsonText)
             buildList(array.length()) {
                 for (i in 0 until array.length()) {
                     val obj = array.optJSONObject(i) ?: continue
@@ -251,25 +268,45 @@ internal class BlindWindowNotice(
                     if (id.isNotEmpty()) add(id to name)
                 }
             }
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            Log.w(TAG, "blind_window_notice_read_failed:${error.javaClass.simpleName}")
             emptyList()
         }
     }
 
-    private fun saveEntries(windowFrom: Long, entries: List<Pair<String, String>>) {
+    private fun saveEntries(windowFrom: Long, entries: List<Pair<String, String>>): Boolean {
         val array = JSONArray()
         for ((id, name) in entries) {
             array.put(JSONObject().put("id", id).put("name", name))
         }
+        val encrypted = secretBox.encrypt(array.toString())
+        if (encrypted == null) {
+            Log.w(TAG, "blind_window_notice_encrypt_failed")
+            val stored = preferences.getString(KEY_ENTRIES, null)
+            if (!stored.isNullOrBlank() && !stored.startsWith(ENCRYPTED_PREFIX)) {
+                preferences.edit().remove(KEY_ENTRIES).putBoolean(KEY_POST_PENDING, false).apply()
+            }
+            return false
+        }
         preferences.edit()
             .putLong(KEY_WINDOW_FROM, windowFrom)
-            .putString(KEY_ENTRIES, array.toString())
+            .putString(KEY_ENTRIES, encrypted)
             .putBoolean(KEY_POST_PENDING, true)
             .apply()
+        return true
     }
 
     companion object {
         private const val TAG = "BlindWindowNotice"
+        internal const val ENCRYPTED_PREFIX = MessagingSettings.DISMISSED_ENCRYPTED_PREFIX
+        private val DEFAULT_SECRET_BOX = AndroidKeyStoreSecretBox(
+            keyAlias = "barberflow_blind_window_notice_v1",
+            aad = "blind_window_notice_entries",
+            tag = TAG,
+            encryptFailureMessage = "blind_window_notice_encrypt_failed",
+            keyStoreUnavailableMessage = "keystore_unavailable",
+            prefix = ENCRYPTED_PREFIX,
+        )
         private val LOCK = Any()
         private var scheduledHandler: Handler? = null
         private var scheduledPost: Runnable? = null
