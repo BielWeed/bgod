@@ -631,9 +631,10 @@ fun TeamSchedulePanel(
             }
         }) { Text(if (editing == null) "Salvar jornada" else "Salvar alteração") }
         if (editing != null) TextButton(enabled = !busy, onClick = { resetWorkingDraft(); pendingAction = PendingScheduleAction.None }) { Text("Cancelar edição") }
-        val ownHours = hours.filter { it.professionalId == selected }
+        val ownHours = remember(hours, selected) { hours.filter { it.professionalId == selected } }
+        val ownHoursByDay = remember(hours, selected) { ownHours.groupBy { it.dayOfWeek } }
         if (!readError && ownHours.isEmpty()) Text("Nenhum expediente cadastrado para este profissional.")
-        ownHours.groupBy { it.dayOfWeek }.forEach { (day, rows) ->
+        ownHoursByDay.forEach { (day, rows) ->
             key(day) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -802,7 +803,7 @@ fun TeamSchedulePanel(
                 }
             }
         }) { Text("Salvar bloqueio") }
-        val ownBlocks = blocks.filter { it.professionalId == selected }
+        val ownBlocks = remember(blocks, selected) { blocks.filter { it.professionalId == selected } }
         if (!readError && ownBlocks.isEmpty()) Text("Nenhuma folga ou bloqueio cadastrado.")
         ownBlocks.forEach { block ->
             key(block.id) {

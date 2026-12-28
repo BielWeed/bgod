@@ -392,7 +392,11 @@ internal fun OperationsHistoryPanel(
                                             }
                                         }
                                     },
-                                    onRequestCancel = { cancelId = reminder.id },
+                                    onRequestCancel = {
+                                        if (janela.podeTocar() && lugar.podeTocar() && !busy) {
+                                            cancelId = reminder.id
+                                        }
+                                    },
                                 )
                             }
                         }
@@ -554,7 +558,7 @@ internal fun OperationsHistoryPanel(
         Spacer(Modifier.height(8.dp))
     }
 
-    if (!failed && chooseBooking) {
+    if (!loading && !failed && chooseBooking) {
         BookingPickerDialog(
             bookings = model.visibleBookings,
             selectedId = selectedBookingId,

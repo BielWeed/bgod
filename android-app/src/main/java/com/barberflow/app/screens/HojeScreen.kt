@@ -1,5 +1,6 @@
 package com.barberflow.app.screens
 
+import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -95,10 +96,32 @@ import com.barberflow.app.update.UPDATE_BANNER_TITLE
 import com.barberflow.app.update.rememberAvailableUpdate
 import kotlinx.coroutines.delay
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicLong
 
 /** Trilha da barra de progresso e divisória interna sobre o cartão escuro (#1B1D20). */
 private val DarkCardTrack = Color(0xFF34373C)
-private const val CLOCK_REFRESH_MS = 30_000L
+private const val SHARE_DEVICE_CODE_DEBOUNCE_MS = 1_000L
+
+internal fun delayUntilNextMinuteMs(nowEpochMs: Long): Long {
+    val remainder = Math.floorMod(nowEpochMs, 60_000L)
+    return (60_000L - remainder).coerceIn(1_000L, 60_000L)
+}
+
+internal fun tryAcquireShareDeviceCodeWindow(
+    lastClickMs: AtomicLong,
+    nowElapsedMs: Long,
+    windowMs: Long = SHARE_DEVICE_CODE_DEBOUNCE_MS,
+): Boolean {
+    while (true) {
+        val previous = lastClickMs.get()
+        if (previous != Long.MIN_VALUE && nowElapsedMs >= previous && nowElapsedMs - previous < windowMs) {
+            return false
+        }
+        if (lastClickMs.compareAndSet(previous, nowElapsedMs)) {
+            return true
+        }
+    }
+}
 
 @Volatile
 internal var hojeNowEpochMs: () -> Long = System::currentTimeMillis
@@ -117,8 +140,9 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                nowEpochMs = hojeNowEpochMs()
-                delay(CLOCK_REFRESH_MS)
+                val now = hojeNowEpochMs()
+                nowEpochMs = now
+                delay(delayUntilNextMinuteMs(now))
             }
         }
     }
@@ -414,6 +438,7 @@ private fun RobotStatusBanner(
 ) {
     val model = buildRobotBannerModel(status, zone, bookingGapMessage = bookingGapMessage)
     val context = LocalContext.current
+    val lastShareClickMs = remember { AtomicLong(Long.MIN_VALUE) }
     when (model.kind) {
         RobotBannerKind.CHECKING -> {
             Surface(
@@ -594,8 +619,15 @@ private fun RobotStatusBanner(
             Surface(
                 onClick = {
                     val code = status?.deviceCode
-                    // Sem aplicativo para enviar, cai na tela de Ativação, que tem o botão Copiar.
-                    if (!(model.sharesDeviceCode && code != null && shareDeviceCode(context, code))) onOpenAtivacao()
+                    if (model.sharesDeviceCode && code != null) {
+                        if (!tryAcquireShareDeviceCodeWindow(lastShareClickMs, SystemClock.elapsedRealtime())) {
+                            return@Surface
+                        }
+                        // Sem aplicativo para enviar, cai na tela de Ativação, que tem o botão Copiar.
+                        if (!shareDeviceCode(context, code)) onOpenAtivacao()
+                    } else {
+                        onOpenAtivacao()
+                    }
                 },
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
@@ -1139,33 +1171,36 @@ private fun SummaryDarkCard(
 
 @Composable
 private fun UpcomingSectionHeader(onOpenAgenda: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "Próximos",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.semantics { heading() },
-        )
-        Box(
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .widthIn(min = 48.dp)
-                .clip(MaterialTheme.shapes.small)
-                .clickable(role = Role.Button, onClick = onOpenAgenda)
-                .padding(horizontal = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) {
+    AoLadoOuEmbaixo(
+        principal = {
             Text(
-                text = "Ver agenda",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
+                text = "Próximos",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.semantics { heading() },
             )
-        }
-    }
+        },
+        lateral = {
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .widthIn(min = 48.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(role = Role.Button, onClick = onOpenAgenda)
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Ver agenda",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+        vao = 8.dp,
+        recuoEmbaixo = (-8).dp,
+    )
 }
 
 @Composable
