@@ -83,7 +83,7 @@ class BackupWalAndHardening0581Test {
     }
 
     private fun baseBackupJson(
-        databaseVersion: Int = 16,
+        databaseVersion: Int = 17,
         exportedAt: String = "2026-12-28T12:00:00Z",
     ): JSONObject = JSONObject().apply {
         put("application", "Barber Flow")
@@ -119,7 +119,7 @@ class BackupWalAndHardening0581Test {
         assertTrue(summary.byteCount > 0L)
         val parsed = JSONObject(out.toString("UTF-8"))
         assertEquals("Barber Flow", parsed.getString("application"))
-        assertEquals(16, parsed.getInt("databaseVersion"))
+        assertEquals(17, parsed.getInt("databaseVersion"))
         assertEquals("Carlos", parsed.getJSONObject("tables").getJSONArray("clients").getJSONObject(0).getString("name"))
     }
 
@@ -200,7 +200,7 @@ class BackupWalAndHardening0581Test {
     fun `restoreJson rejects duplicate JSON field inside row`() = runBlocking {
         val db = openMemoryDb()
         val duplicateFieldJson =
-            """{"application":"Barber Flow","databaseVersion":16,"exportedAt":"2026-12-28T12:00:00Z",""" +
+            """{"application":"Barber Flow","databaseVersion":17,"exportedAt":"2026-12-28T12:00:00Z",""" +
                 """"tables":{"services":[],"professionals":[],""" +
                 """"clients":[{"id":"c1","name":"Carlos","name":"Outro","phone":"11999990000"}],""" +
                 """"working_hours":[],"time_blocks":[],"appointments":[],""" +

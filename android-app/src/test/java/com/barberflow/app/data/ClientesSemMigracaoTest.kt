@@ -21,7 +21,7 @@ import java.io.File
 
 /**
  * A tela Clientes com conversas NÃO cria tabela nem coluna nova: o DAO só lê e escreve nas tabelas que já existem.
- * Estes testes travam a versão atual do banco (16, sem 17.json, mesmo identity hash do 16.json) e rodam cada consulta nova.
+ * Estes testes travam a versão atual do banco (17, sem 18.json, mesmo identity hash do 17.json) e rodam cada consulta nova.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
@@ -41,17 +41,17 @@ class ClientesSemMigracaoTest {
         return listOf(File(path), File("android-app/$path")).first { it.isDirectory }
     }
 
-    @Test fun `database stays at version 16 and no schema 17 file exists`() {
-        assertEquals(16, db.openHelper.writableDatabase.version)
+    @Test fun `database stays at version 17 and no schema 18 file exists`() {
+        assertEquals(17, db.openHelper.writableDatabase.version)
         val dir = schemaDir()
-        assertTrue(File(dir, "14.json").isFile)
         assertTrue(File(dir, "15.json").isFile)
         assertTrue(File(dir, "16.json").isFile)
-        assertFalse(File(dir, "17.json").exists())
+        assertTrue(File(dir, "17.json").isFile)
+        assertFalse(File(dir, "18.json").exists())
         val highest = dir.listFiles().orEmpty().mapNotNull { it.nameWithoutExtension.toIntOrNull() }.max()
-        assertEquals(16, highest)
-        // O DAO novo não entra no identity hash: o banco recém-criado tem exatamente o hash que o 16.json promete.
-        val expectedHash = JSONObject(File(dir, "16.json").readText()).getJSONObject("database").getString("identityHash")
+        assertEquals(17, highest)
+        // O DAO novo não entra no identity hash: o banco recém-criado tem exatamente o hash que o 17.json promete.
+        val expectedHash = JSONObject(File(dir, "17.json").readText()).getJSONObject("database").getString("identityHash")
         val actualHash = db.openHelper.readableDatabase.query("SELECT identity_hash FROM room_master_table WHERE id = 42").use {
             assertTrue(it.moveToFirst())
             it.getString(0)

@@ -12,6 +12,7 @@ import com.barberflow.app.contatos.separadaEventKey
 import com.barberflow.app.contatos.soltaEventKey
 import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.conversation.OutboxSend
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
@@ -21,6 +22,7 @@ import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.OutboxEntity
 import androidx.room.withTransaction
+import java.util.WeakHashMap
 
 typealias ConversationBinding = com.barberflow.app.data.MessagingBindingEntity
 
@@ -100,6 +102,7 @@ class ConversationBindings(
         val blockedByLabel: Boolean = false,
         val clientId: String? = null,
         val cancelledConfirmations: List<OutboxEntity> = emptyList(),
+        val ranHeavyPrunes: Boolean = false,
     )
 
     private suspend fun notifyCancelledConfirmations(clientId: String?, confirmations: List<OutboxEntity>) {
@@ -110,30 +113,90 @@ class ConversationBindings(
         }
     }
 
+    /**
+     * Garante que efeitos pós-commit (`markPruned`, [onLeftWaiting], [notifyCancelledConfirmations]) rodem
+     * sob [NonCancellable] mesmo se a corrotina for cancelada ao sair de `db.withTransaction` (depois do
+     * commit SQLite), sem envolver a própria transação em [NonCancellable] (preservando timeouts de I/O).
+     */
+    private suspend fun <T> runCommittedTransaction(
+        needsPostCommit: (T) -> Boolean,
+        postCommit: suspend (T) -> Unit,
+        block: suspend () -> T,
+    ): T {
+        var ready = false
+        var committedValue: T? = null
+        var primaryCancellation: CancellationException? = null
+        val result = try {
+            db.withTransaction {
+                val value = block()
+                committedValue = value
+                ready = true
+                value
+            }
+        } catch (cancelled: CancellationException) {
+            primaryCancellation = cancelled
+            if (!ready) throw cancelled
+            @Suppress("UNCHECKED_CAST")
+            committedValue as T
+        }
+        if (ready && needsPostCommit(result)) {
+            if (primaryCancellation != null) {
+                withContext(NonCancellable) {
+                    try {
+                        postCommit(result)
+                    } catch (postError: Throwable) {
+                        if (postError !== primaryCancellation) primaryCancellation.addSuppressed(postError)
+                    }
+                }
+            } else {
+                withContext(NonCancellable) {
+                    postCommit(result)
+                }
+            }
+        }
+        if (primaryCancellation != null) throw primaryCancellation
+        return result
+    }
+
     suspend fun observe(id: String, label: String, now: Long) {
         // A agenda do celular (se o reconhecimento ou a mudança de rótulo precisar dela) é lida ANTES e FORA da transação:
         // o Room não fica preso esperando o ContentResolver.
         val agenda = lerAgendaParaReconhecer(db, id, truncateDisplayLabel(label))
-        val outcome = observeEmTransacao(id, label, now, agenda)
-        if (outcome.blockedByLabel) {
-            onLeftWaiting(id)
-            notifyCancelledConfirmations(outcome.clientId, outcome.cancelledConfirmations)
+        runCommittedTransaction(
+            needsPostCommit = { it.ranHeavyPrunes || it.blockedByLabel },
+            postCommit = { outcome ->
+                // Atualiza o relógio da poda somente depois do commit de observeEmTransacao; rollback tenta de novo na próxima chamada.
+                if (outcome.ranHeavyPrunes) markPruned(db, now)
+                if (outcome.blockedByLabel) {
+                    onLeftWaiting(id)
+                    notifyCancelledConfirmations(outcome.clientId, outcome.cancelledConfirmations)
+                }
+            },
+        ) {
+            observeEmTransacao(id, label, now, agenda)
         }
     }
     /** Resultado da observação; [ObserveOutcome.blockedByLabel] só é verdadeiro quando o nome novo bloqueou agora ([bloquearAoMudarRotulo]). */
-    private suspend fun observeEmTransacao(id: String, label: String, now: Long, agenda: LeituraContatos?): ObserveOutcome = db.withTransaction {
+    private suspend fun observeEmTransacao(id: String, label: String, now: Long, agenda: LeituraContatos?): ObserveOutcome {
         require(id.matches(Regex("wa:[0-9a-f]{64}")) && now >= 0)
         val dao = db.dao()
         val current = dao.messagingBinding(id)
         val relogioAtras = current != null && current.lastSeenAt > now && current.lastSeenAt - now <= FUTURE_GENERATION_TOLERANCE_MS
         val vistoEm = if (relogioAtras) current.lastSeenAt else now
         dao.pruneUnknownBindings(now - 7 * 86_400_000L)
+        val ranHeavyPrunes = shouldPruneNow(db, now)
+        if (ranHeavyPrunes) {
+            dao.pruneOldInboundEvents(now - 30L * 86_400_000L)
+            dao.pruneOldTerminalOutbox(1_000)
+            dao.pruneOldNonHumanSessions(now - 30L * 86_400_000L)
+            dao.pruneOldAuditEvents(now - 90L * 86_400_000L, 1_000)
+        }
         // Conversa que o app ainda não conhece (ou a que só a fala do dono criou, mesmo após Devolver ao robô): reconhece quem o dono já
         // trouxe ou bloqueou pelo nome. Antes da cota, porque quem nasce ligado ou bloqueado não é um desconhecido e não ocupa vaga.
         if ((current == null || ehConversaReconhecivel(db, current)) &&
             reconhecerNaPrimeiraMensagem(db, id, truncateDisplayLabel(label), vistoEm, current, agenda)
-        ) return@withTransaction ObserveOutcome()
-        if (current == null && dao.unknownBindingCount() >= 100) return@withTransaction ObserveOutcome()
+        ) return ObserveOutcome(ranHeavyPrunes = ranHeavyPrunes)
+        if (current == null && dao.unknownBindingCount() >= 100) return ObserveOutcome(ranHeavyPrunes = ranHeavyPrunes)
         val incomingLabel = truncateDisplayLabel(label)
         val preservedLabel = if (
             current != null &&
@@ -153,15 +216,16 @@ class ConversationBindings(
                 cancelledConfirmations = confirmations
             }
             if (blocked) {
-                return@withTransaction ObserveOutcome(
+                return ObserveOutcome(
                     blockedByLabel = true,
                     clientId = blockedClientId,
                     cancelledConfirmations = cancelledConfirmations,
+                    ranHeavyPrunes = ranHeavyPrunes,
                 )
             }
         }
         // Com pequeno recuo do relógio, só reconhecimento e bloqueio pelo nome agem; fora disso a linha não muda.
-        if (relogioAtras) return@withTransaction ObserveOutcome()
+        if (relogioAtras) return ObserveOutcome(ranHeavyPrunes = ranHeavyPrunes)
         val updated = current?.copy(displayLabel = preservedLabel, lastSeenAt = now)
             ?: ConversationBinding(
                 conversationId = id,
@@ -176,7 +240,23 @@ class ConversationBindings(
                 pausedAt = 0,
             )
         dao.saveMessagingBinding(updated)
-        ObserveOutcome()
+        return ObserveOutcome(ranHeavyPrunes = ranHeavyPrunes)
+    }
+
+    internal companion object {
+        internal const val PRUNE_INTERVAL_MS = 60L * 60_000L
+        private val lastPruneByDb = WeakHashMap<AppDatabase, Long>()
+
+        private fun shouldPruneNow(db: AppDatabase, now: Long): Boolean {
+            val last = synchronized(lastPruneByDb) { lastPruneByDb[db] } ?: return true
+            return now < last || now - last >= PRUNE_INTERVAL_MS
+        }
+
+        private fun markPruned(db: AppDatabase, now: Long) {
+            synchronized(lastPruneByDb) {
+                lastPruneByDb[db] = now
+            }
+        }
     }
     suspend fun get(id: String): ConversationBinding? = db.dao().messagingBinding(id)
     suspend fun clientLinkedElsewhere(id: String, clientId: String): Boolean =

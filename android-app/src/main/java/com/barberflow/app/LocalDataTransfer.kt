@@ -81,7 +81,7 @@ class LocalDataTransfer(
         const val MAX_RESTORE_RECORDS = 60_000
         private const val RESTORE_BATCH_SIZE = 500
         private const val MIN_SUPPORTED_SCHEMA_VERSION = 2L
-        private const val MAX_SUPPORTED_SCHEMA_VERSION = 16L
+        private const val MAX_SUPPORTED_SCHEMA_VERSION = 17L
         private const val STREAM_BUFFER_BYTES = 16 * 1024
         // Bancos legados sem teto de edição para nome/telefone de cliente: amplia só clients.name/phone sem mudar o schema v16.
         private const val MAX_RESTORED_CLIENT_NAME_LENGTH = 2048

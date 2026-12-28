@@ -151,12 +151,15 @@ class IndicesMigrationTest {
             lines.joinToString("\n")
         }
 
-    private fun assertUsesIndex(sqlite: SupportSQLiteDatabase, sql: String, expectedIndex: String) {
+    private fun assertUsesIndex(sqlite: SupportSQLiteDatabase, sql: String, expectedIndex: String) =
+        assertUsesAnyIndex(sqlite, sql, expectedIndex)
+
+    private fun assertUsesAnyIndex(sqlite: SupportSQLiteDatabase, sql: String, vararg expectedIndices: String) {
         val plan = queryPlan(sqlite, sql)
         assertFalse("esperava uso de indice em vez de SCAN para [$sql]: $plan", plan.contains("SCAN "))
         assertTrue(
-            "esperava $expectedIndex no plano de [$sql]: $plan",
-            plan.contains("USING INDEX $expectedIndex") || plan.contains("USING COVERING INDEX $expectedIndex"),
+            "esperava um de ${expectedIndices.toList()} no plano de [$sql]: $plan",
+            expectedIndices.any { plan.contains("USING INDEX $it") || plan.contains("USING COVERING INDEX $it") },
         )
     }
 
@@ -231,11 +234,11 @@ class IndicesMigrationTest {
         }
 
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_14_15, AppDatabase.MIGRATION_15_16)
+            .addMigrations(AppDatabase.MIGRATION_14_15, AppDatabase.MIGRATION_15_16, AppDatabase.MIGRATION_16_17)
             .build()
         try {
             val sqlite = db.openHelper.readableDatabase
-            assertEquals(16, sqlite.version)
+            assertEquals(17, sqlite.version)
 
             assertIndicesPresent(sqlite, existingIndices + newIndices + v16NewIndices)
 
@@ -257,20 +260,22 @@ class IndicesMigrationTest {
             assertEquals("a-cancel", db.dao().conversation(chatB)?.targetAppointmentId)
             assertEquals(2, db.dao().allTimeBlocks().size)
 
-            assertUsesIndex(
+            assertUsesAnyIndex(
                 sqlite,
                 "SELECT * FROM appointments WHERE professionalId='p1' AND status='CONFIRMED' AND startsAtEpochMs>1000 ORDER BY startsAtEpochMs",
                 "index_appointments_professionalId_status_startsAtEpochMs",
+                "index_appointments_professionalId_status_startsAtEpochMs_endsAtEpochMs",
             )
             assertUsesIndex(
                 sqlite,
                 "SELECT * FROM appointments WHERE clientId='c1' AND status='CONFIRMED' AND startsAtEpochMs>=1000 ORDER BY startsAtEpochMs",
                 "index_appointments_clientId_status_startsAtEpochMs",
             )
-            assertUsesIndex(
+            assertUsesAnyIndex(
                 sqlite,
                 "SELECT * FROM appointments WHERE status='CONFIRMED' AND startsAtEpochMs<2000 AND endsAtEpochMs>1000 ORDER BY startsAtEpochMs",
                 "index_appointments_status_endsAtEpochMs",
+                "index_appointments_status_startsAtEpochMs_endsAtEpochMs",
             )
             assertUsesIndex(
                 sqlite,
@@ -297,15 +302,17 @@ class IndicesMigrationTest {
                 "SELECT COUNT(*) FROM conversation_sessions WHERE clientId='c1'",
                 "index_conversation_sessions_clientId",
             )
-            assertUsesIndex(
+            assertUsesAnyIndex(
                 sqlite,
                 "SELECT COUNT(*) FROM time_blocks WHERE professionalId='p1' AND startsAtEpochMs<2000 AND endsAtEpochMs>1000",
                 "index_time_blocks_professionalId_endsAtEpochMs",
+                "index_time_blocks_professionalId_startsAtEpochMs_endsAtEpochMs",
             )
-            assertUsesIndex(
+            assertUsesAnyIndex(
                 sqlite,
                 "SELECT * FROM time_blocks WHERE startsAtEpochMs<2000 AND endsAtEpochMs>1000 ORDER BY startsAtEpochMs",
                 "index_time_blocks_endsAtEpochMs",
+                "index_time_blocks_startsAtEpochMs_endsAtEpochMs",
             )
         } finally {
             db.close()
@@ -320,14 +327,15 @@ class IndicesMigrationTest {
         createV14Database(context, name) { }
 
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_14_15, AppDatabase.MIGRATION_15_16)
+            .addMigrations(AppDatabase.MIGRATION_14_15, AppDatabase.MIGRATION_15_16, AppDatabase.MIGRATION_16_17)
             .build()
         try {
             val writable = db.openHelper.writableDatabase
-            assertEquals(16, writable.version)
+            assertEquals(17, writable.version)
             AppDatabase.MIGRATION_14_15.migrate(writable)
             AppDatabase.MIGRATION_15_16.migrate(writable)
-            assertEquals(16, writable.version)
+            AppDatabase.MIGRATION_16_17.migrate(writable)
+            assertEquals(17, writable.version)
             assertIndicesPresent(writable, existingIndices + newIndices + v16NewIndices)
             for (table in listOf("appointments", "outbox", "messaging_bindings", "conversation_sessions", "time_blocks", "clients")) {
                 writable.query("SELECT COUNT(*) FROM $table").use { cursor ->
@@ -406,11 +414,11 @@ class IndicesMigrationTest {
         }
 
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_15_16)
+            .addMigrations(AppDatabase.MIGRATION_15_16, AppDatabase.MIGRATION_16_17)
             .build()
         try {
             val sqlite = db.openHelper.writableDatabase
-            assertEquals(16, sqlite.version)
+            assertEquals(17, sqlite.version)
 
             assertIndicesPresent(sqlite, existingIndices + newIndices + v16NewIndices)
             assertIndicesPresent(
@@ -463,15 +471,17 @@ class IndicesMigrationTest {
                 assertEquals(row.third, db.dao().client(row.first)?.source)
             }
 
-            assertUsesIndex(
+            assertUsesAnyIndex(
                 sqlite,
                 "SELECT COUNT(*) FROM appointments WHERE professionalId='p1' AND status='CONFIRMED' AND startsAtEpochMs < 2000 AND endsAtEpochMs > 1000",
                 "index_appointments_professionalId_status_endsAtEpochMs",
+                "index_appointments_professionalId_status_startsAtEpochMs_endsAtEpochMs",
             )
-            assertUsesIndex(
+            assertUsesAnyIndex(
                 sqlite,
                 "SELECT COUNT(*) FROM appointments WHERE id != 'a-overlap' AND professionalId='p1' AND status='CONFIRMED' AND startsAtEpochMs<2000 AND endsAtEpochMs>1000",
                 "index_appointments_professionalId_status_endsAtEpochMs",
+                "index_appointments_professionalId_status_startsAtEpochMs_endsAtEpochMs",
             )
             assertUsesIndex(sqlite, newQuery, "index_clients_source")
 
@@ -505,13 +515,14 @@ class IndicesMigrationTest {
         createV15Database(context, name) { }
 
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_15_16)
+            .addMigrations(AppDatabase.MIGRATION_15_16, AppDatabase.MIGRATION_16_17)
             .build()
         try {
             val writable = db.openHelper.writableDatabase
-            assertEquals(16, writable.version)
+            assertEquals(17, writable.version)
             AppDatabase.MIGRATION_15_16.migrate(writable)
-            assertEquals(16, writable.version)
+            AppDatabase.MIGRATION_16_17.migrate(writable)
+            assertEquals(17, writable.version)
             assertIndicesPresent(writable, existingIndices + newIndices + v16NewIndices)
             for (table in listOf("appointments", "clients")) {
                 writable.query("SELECT COUNT(*) FROM $table").use { cursor ->
