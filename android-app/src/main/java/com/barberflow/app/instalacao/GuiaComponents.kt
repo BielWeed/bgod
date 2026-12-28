@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,22 +35,28 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.theme.BarberColors
 
 internal val GuiaProgressFutureColor = Color(0xFFE2DDD4)
@@ -223,7 +230,7 @@ internal fun GuiaStepCard(
             } else {
                 Modifier
                     .fillMaxWidth()
-                    .semantics { stateDescription = "Feito" }
+                    .semantics(mergeDescendants = true) { stateDescription = "Feito" }
             }
             val rowModifier = Modifier
                 .fillMaxWidth()
@@ -261,12 +268,21 @@ internal fun GuiaStepCard(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text(
-                            text = title,
-                            fontSize = 15.sp,
-                            lineHeight = 20.sp,
-                            fontWeight = FontWeight.Medium,
+                        GuiaCardTitleText(
+                            title = title,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            baseStyle = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            modifier = if (onCompactClick != null && compactContentDescription != null) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clearAndSetSemantics {}
+                            } else {
+                                Modifier.fillMaxWidth()
+                            },
                         )
                         Text(
                             text = "Feito",
@@ -294,7 +310,10 @@ internal fun GuiaStepCard(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.Top) {
+                    Row(
+                        modifier = Modifier.semantics(mergeDescendants = true) {},
+                        verticalAlignment = Alignment.Top,
+                    ) {
                         Box(
                             modifier = Modifier
                                 .sizeIn(minWidth = 28.dp, minHeight = 28.dp)
@@ -320,11 +339,8 @@ internal fun GuiaStepCard(
                                 .padding(top = 3.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(
-                                text = title,
-                                fontSize = 17.sp,
-                                lineHeight = 22.sp,
-                                fontWeight = FontWeight.Bold,
+                            GuiaCardTitleText(
+                                title = title,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
@@ -351,12 +367,13 @@ internal fun GuiaStepCard(
         }
 
         EstadoPasso.FUTURO -> {
+            val clearCompactChildren = onCompactClick != null && compactContentDescription != null
             val surfaceModifier = if (onCompactClick != null) {
                 Modifier.fillMaxWidth()
             } else {
                 Modifier
                     .fillMaxWidth()
-                    .semantics { stateDescription = "Próximo passo" }
+                    .semantics(mergeDescendants = true) { stateDescription = "Próximo passo" }
             }
             val containerModifier = Modifier
                 .fillMaxWidth()
@@ -414,12 +431,10 @@ internal fun GuiaStepCard(
                                     .padding(top = 3.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Text(
-                                    text = title,
-                                    fontSize = 16.sp,
-                                    lineHeight = 22.sp,
-                                    fontWeight = FontWeight.Medium,
+                                GuiaCardTitleText(
+                                    title = title,
                                     color = GuiaFutureTitleColor,
+                                    baseStyle = MaterialTheme.typography.titleMedium,
                                 )
                                 Text(
                                     text = explanation,
@@ -455,18 +470,48 @@ internal fun GuiaStepCard(
                             )
                         }
                         Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = title,
-                            fontSize = 16.sp,
-                            lineHeight = 22.sp,
-                            fontWeight = FontWeight.Medium,
+                        GuiaCardTitleText(
+                            title = title,
                             color = GuiaFutureTitleColor,
-                            modifier = Modifier.weight(1f),
+                            baseStyle = MaterialTheme.typography.titleMedium,
+                            modifier = if (clearCompactChildren) {
+                                Modifier
+                                    .weight(1f)
+                                    .clearAndSetSemantics {}
+                            } else {
+                                Modifier.weight(1f)
+                            },
                         )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GuiaCardTitleText(
+    title: String,
+    color: Color,
+    baseStyle: TextStyle = MaterialTheme.typography.titleMedium.copy(
+        fontSize = 17.sp,
+        lineHeight = 22.sp,
+        fontWeight = FontWeight.Bold,
+    ),
+    modifier: Modifier = Modifier.fillMaxWidth(),
+) {
+    BoxWithConstraints(modifier = modifier) {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val availablePx = constraints.maxWidth
+        val titleStyle = remember(title, baseStyle, availablePx, density, measurer) {
+            estiloSemPartirPalavra(title, baseStyle, availablePx, measurer)
+        }
+        Text(
+            text = title,
+            style = titleStyle,
+            color = color,
+        )
     }
 }
 
