@@ -58,7 +58,7 @@ class ClientPresentationTest {
         assertEquals("joaopedro", normalizeSearchText("João\u200E\u200B\u202E\u0007\u007F\u009FPedro"))
         assertEquals("maria silva", normalizeSearchText("\u00AD\u061C\uFEFFMaria\u0085Silva\u2066\u2069"))
         assertEquals("ana \uD83D\uDC69\u200D\uD83D\uDCBB", normalizeSearchText("\u0007\u202EAna \uD83D\uDC69\u200D\uD83D\uDCBB\u007F"))
-        assertEquals("joaopedro", stripControlAndInvisibleMarks("\u0007João\u200D\u200E\u0085Pedro\u009F", preserveZwj = false))
+        assertEquals("JoãoPedro", stripControlAndInvisibleMarks("\u0007João\u200D\u200E\u0085Pedro\u009F", preserveZwj = false))
         assertEquals("João\u200DPedro", stripControlAndInvisibleMarks("\u0007João\u200D\u200E\u0085Pedro\u009F", preserveZwj = true))
         val clients = listOf(ClientEntity("c1", "João\u0085\u200BPedro", "(34) 99123-4567"))
         assertEquals(listOf("c1"), filterClients(clients, "joao pedro").map { it.id })
