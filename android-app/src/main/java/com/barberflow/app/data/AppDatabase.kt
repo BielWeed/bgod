@@ -294,7 +294,12 @@ data class ConversationSessionEntity(
     @Query("SELECT * FROM appointments WHERE status='CONFIRMED' AND startsAtEpochMs > :now ORDER BY startsAtEpochMs,id")
     suspend fun futureConfirmedAppointmentsStartingAfter(now: Long): List<AppointmentEntity>
     @Query("SELECT * FROM appointments WHERE id IN (:ids)")
-    suspend fun appointmentsByIds(ids: List<String>): List<AppointmentEntity>
+    suspend fun appointmentsByIdsRaw(ids: List<String>): List<AppointmentEntity>
+
+    suspend fun appointmentsByIds(ids: List<String>): List<AppointmentEntity> {
+        if (ids.isEmpty()) return emptyList()
+        return ids.distinct().chunked(500).flatMap { appointmentsByIdsRaw(it) }
+    }
     @Query("SELECT * FROM appointments WHERE status='CONFIRMED' AND +startsAtEpochMs < :end AND endsAtEpochMs > :start ORDER BY startsAtEpochMs")
     suspend fun confirmedAppointmentsOverlapping(start: Long, end: Long): List<AppointmentEntity>
     @Query("SELECT * FROM appointments WHERE id=:id") suspend fun appointment(id: String): AppointmentEntity?
@@ -307,7 +312,12 @@ data class ConversationSessionEntity(
     @Query("SELECT * FROM professionals ORDER BY name") fun professionals(): Flow<List<ProfessionalEntity>>
     @Query("SELECT * FROM clients ORDER BY name") fun clients(): Flow<List<ClientEntity>>
     @Query("SELECT * FROM clients WHERE id IN (:ids)")
-    suspend fun clientsByIds(ids: List<String>): List<ClientEntity>
+    suspend fun clientsByIdsRaw(ids: List<String>): List<ClientEntity>
+
+    suspend fun clientsByIds(ids: List<String>): List<ClientEntity> {
+        if (ids.isEmpty()) return emptyList()
+        return ids.distinct().chunked(500).flatMap { clientsByIdsRaw(it) }
+    }
     @Query("SELECT * FROM working_hours ORDER BY dayOfWeek,startMinute") fun workingHours(): Flow<List<WorkingHoursEntity>>
     @Query("SELECT * FROM working_hours ORDER BY dayOfWeek,startMinute") suspend fun allWorkingHours(): List<WorkingHoursEntity>
     @Query("SELECT * FROM time_blocks ORDER BY startsAtEpochMs") fun timeBlocks(): Flow<List<TimeBlockEntity>>

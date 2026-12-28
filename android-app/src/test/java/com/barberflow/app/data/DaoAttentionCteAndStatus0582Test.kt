@@ -366,13 +366,26 @@ class DaoAttentionCteAndStatus0582Test {
         val oldAuditAt = t0 - 91L * dayMs
         val chat = waId(1)
 
-        // 1a chamada poda imediatamente (preservando dano_recuperado:).
+        // 1a chamada poda imediatamente (preservando dano_recuperado: e mantendo 1.000 auditorias mais recentes).
         dao.insertEvent(InboundEventEntity("msg:1", oldEventAt))
         dao.insertEvent(InboundEventEntity("${BancoDanificado.PREFIXO_SENTINELA_RECUPERACAO}1", oldEventAt))
-        dao.insertAuditEvent(AuditEventEntity("au-1", "BOOKED", null, oldAuditAt))
+        dao.insertAuditEvent(AuditEventEntity("au-1", "BOOKED", null, oldAuditAt - 1_000L))
+        db.withTransaction {
+            val writable = db.openHelper.writableDatabase
+            for (i in 2..1_001) {
+                writable.execSQL(
+                    "INSERT INTO local_audit_events (id, kind, appointmentId, occurredAt) VALUES ('au-$i', 'BOOKED', NULL, $oldAuditAt)",
+                )
+            }
+        }
         bindings.observe(chat, "Cliente", t0)
         assertNull(dao.inboundEventAt("msg:1"))
         assertNotNull(dao.inboundEventAt("${BancoDanificado.PREFIXO_SENTINELA_RECUPERACAO}1"))
+        val auditIdsAfterPrune = db.openHelper.readableDatabase.query("SELECT COUNT(*), SUM(CASE WHEN id = 'au-1' THEN 1 ELSE 0 END) FROM local_audit_events").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            cursor.getInt(0) to cursor.getInt(1)
+        }
+        assertEquals("Auditoria deve manter 1.000 linhas e podar au-1", 1_000 to 0, auditIdsAfterPrune)
 
         // Dentro de 1 h: NAO roda poda pesada de novo.
         dao.insertEvent(InboundEventEntity("msg:2", oldEventAt))

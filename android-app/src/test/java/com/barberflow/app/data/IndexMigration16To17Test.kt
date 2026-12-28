@@ -421,8 +421,12 @@ class IndexMigration16To17Test {
             assertEquals(listOf("a-a", "a-b"), dao.futureConfirmedAppointmentsStartingAfter(now).map { it.id })
             assertEquals(setOf("a-past", "a-b"), dao.appointmentsByIds(listOf("a-past", "a-b", "missing")).map { it.id }.toSet())
             assertTrue(dao.appointmentsByIds(emptyList()).isEmpty())
+            val manyAppointmentIds = (1..1_050).map { "miss-$it" } + listOf("a-past", "a-b", "a-past")
+            assertEquals(setOf("a-past", "a-b"), dao.appointmentsByIds(manyAppointmentIds).map { it.id }.toSet())
             assertEquals(setOf("c1", "c3"), dao.clientsByIds(listOf("c1", "c3", "missing")).map { it.id }.toSet())
             assertTrue(dao.clientsByIds(emptyList()).isEmpty())
+            val manyClientIds = (1..1_050).map { "miss-$it" } + listOf("c1", "c3", "c1")
+            assertEquals(setOf("c1", "c3"), dao.clientsByIds(manyClientIds).map { it.id }.toSet())
 
             dao.saveConversation(ConversationSessionEntity("h-old", "c1", "HUMAN", null, null, null, null, false, 10L, "k1"))
             dao.saveConversation(ConversationSessionEntity("h-b", "c2", "HUMAN", null, null, null, null, false, 20L, "k2"))

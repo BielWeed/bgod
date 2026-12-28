@@ -83,7 +83,7 @@ class LocalDataTransfer(
         private const val MIN_SUPPORTED_SCHEMA_VERSION = 2L
         private const val MAX_SUPPORTED_SCHEMA_VERSION = 17L
         private const val STREAM_BUFFER_BYTES = 16 * 1024
-        // Bancos legados sem teto de edição para nome/telefone de cliente: amplia só clients.name/phone sem mudar o schema v16.
+        // Bancos legados sem teto de edição para nome/telefone de cliente: amplia só clients.name/phone sem mudar o schema v17.
         private const val MAX_RESTORED_CLIENT_NAME_LENGTH = 2048
         private const val MAX_RESTORED_CLIENT_PHONE_LENGTH = 256
         // 2100-01-01T00:00:00Z: hora além disso é absurda e faria `ultima + 1` estourar em gravarEscolhaDoDono.
