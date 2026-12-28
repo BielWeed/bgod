@@ -86,7 +86,7 @@ class IpcAlertsAndOrphanConfirmationTest {
     private val safetyPrefs: SharedPreferences
         get() = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
     private val watchPrefs: SharedPreferences
-        get() = context.getSharedPreferences(RobotWatchState.FILE, Context.MODE_PRIVATE)
+        get() = context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE)
 
     private val chat = "wa:" + "a".repeat(64)
     private val chatHour = "wa:" + "b".repeat(64)
