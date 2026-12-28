@@ -9,6 +9,7 @@ import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -69,6 +70,9 @@ private const val JUMP_LIMIT_MS = 24 * 60 * 60 * 1000L
 private const val JUMP_CONFIRM_MS = 6 * 60 * 60 * 1000L
 /** Folga entre a hora do celular e o tempo desde que ele ligou (acertos automáticos de segundos). */
 private const val JUMP_DRIFT_MS = 2 * 60 * 1000L
+
+internal fun isWithinClockJumpLimit(wallMs: Long, knownMs: Long): Boolean =
+    wallMs <= knownMs || knownMs > Long.MAX_VALUE - JUMP_LIMIT_MS || wallMs <= knownMs + JUMP_LIMIT_MS
 
 private const val MAX_RAW_INPUT_CHARS = 65_536
 
@@ -165,6 +169,8 @@ class ActivationController internal constructor(
     private val acceptReviewCode: Boolean = false,
     /** Milissegundos desde que o celular ligou (não muda com o ajuste da hora). Sem ele, todo instante é aceito na hora. */
     private val uptime: (() -> Long)? = null,
+    /** Contador de reinicializações do sistema (`< 0` = indisponível; nunca sobrescreve contador válido). */
+    private val bootCount: (() -> Int)? = null,
     private val clock: () -> Instant = Instant::now,
 ) {
     constructor(store: ActivationStore, verifier: LicenseVerifier, deviceId: () -> UUID?) :
@@ -185,9 +191,6 @@ class ActivationController internal constructor(
         val issuedAt: Instant,
     )
 
-    /** O começo de um salto do relógio ainda não confirmado. */
-    private data class Jump(val wallMs: Long, val uptimeMs: Long)
-
     private sealed interface Classified {
         data class Lifetime(val license: VerifiedLicense) : Classified
         data class Trial(val license: VerifiedLicense, val expiresAt: Instant) : Classified
@@ -200,11 +203,16 @@ class ActivationController internal constructor(
     @Volatile private var state = State()
     @Volatile private var cached: Cached? = null
 
+    private val clockStateLock = Any()
     /** Maior instante já visto (ms). Fora do [State] de propósito: `view()` roda sem trava e não pode trocar o retrato. */
     private val seen = AtomicLong(0L)
-    /** Último valor que sei que está no arquivo do relógio (lido ou gravado). */
-    @Volatile private var persistedSeen = 0L
-    @Volatile private var jump: Jump? = null
+    /** Último valor que sei que está no arquivo do relógio (lido ou gravado). Protegido por [clockStateLock]. */
+    private var persistedSeen = 0L
+    /** Salto futuro em espera, estado persistido dele e se há licença com prazo sendo observada. Protegidos por [clockStateLock]. */
+    private var jump: PendingClockJump? = null
+    private var persistedJump: PendingClockJump? = null
+    private var jumpPending = false
+    private var jumpObserved = false
 
     /**
      * Lê o código guardado. Idempotente quando saudável; enquanto o problema for `STORAGE` tenta de
@@ -214,14 +222,17 @@ class ActivationController internal constructor(
         mutex.withLock {
             val current = state
             if (current.initialized && !current.storageProblem) return@withLock
-            state = withContext(Dispatchers.IO) {
+            val diskState = withContext(Dispatchers.IO) {
                 try {
                     State(initialized = true, token = store.read())
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: Exception) {
                     State(initialized = true, storageProblem = true)
                 }
             }
             withContext(Dispatchers.IO) { loadClock() }
+            state = diskState
             view() // já conta o instante de agora para o teste guardado
             withContext(Dispatchers.IO) { persistClockIfChanged() }
         }
@@ -234,17 +245,18 @@ class ActivationController internal constructor(
         cached?.let { hit ->
             if (hit.state == current && hit.deviceId == id) {
                 val until = hit.activeUntil ?: return hit.view
-                observe(rawNow, until, hit.issuedAt)
+                val pending = !observe(rawNow, until, hit.issuedAt)
                 // O cache de um plano com prazo ATIVO vale só até o vencimento: depois disso, recalcula (nada de "válido preso").
-                if (later(rawNow, seenInstant()).isBefore(until)) return hit.view
+                if (!pending && later(rawNow, seenInstant()).isBefore(until)) return hit.view
             }
         }
         val computed = compute(current, id, rawNow)
         val activeUntil = if (computed.trialActive || computed.paidActive) computed.expiresAt else null
         // Vencido só pelo relógio de agora não fica guardado: se ele estava adiantado, a leitura depois da correção libera de novo.
         val expiredOnlyNow = (computed.trialExpired || computed.paidExpired) && computed.expiresAt?.isAfter(seenInstant()) == true
+        val pendingNow = synchronized(clockStateLock) { jumpPending }
         val issuedAt = if (activeUntil == null) null else current.token?.let { declaredClaims(it)?.issuedAt }
-        cached = if (expiredOnlyNow) null else Cached(current, id, computed, activeUntil, issuedAt ?: Instant.EPOCH)
+        cached = if (expiredOnlyNow || pendingNow) null else Cached(current, id, computed, activeUntil, issuedAt ?: Instant.EPOCH)
         return computed
     }
 
@@ -401,48 +413,187 @@ class ActivationController internal constructor(
     /**
      * Registra o instante de agora, sem passar do vencimento do teste em jogo (o teto da emenda 5). Um salto além de
      * [JUMP_LIMIT_MS] do que já se sabe (o visto ou a emissão do código) espera a confirmação.
+     * Devolve `false` enquanto houver salto futuro ainda não confirmado.
      */
-    private fun observe(rawNow: Instant, cap: Instant, issuedAt: Instant) {
-        if (!confirmed(rawNow.toEpochMilli(), maxOf(seen.get(), issuedAt.toEpochMilli()))) return
-        val capped = if (rawNow.isAfter(cap)) cap else rawNow
-        val millis = capped.toEpochMilli()
-        seen.accumulateAndGet(millis) { current, candidate -> if (candidate > current) candidate else current }
+    private fun observe(rawNow: Instant, cap: Instant, issuedAt: Instant): Boolean =
+        synchronized(clockStateLock) {
+            jumpObserved = true
+            val capMs = cap.toEpochMilli()
+            if (seen.get() >= capMs) {
+                jump = null
+                jumpPending = false
+                return@synchronized true
+            }
+            val wallMs = rawNow.toEpochMilli()
+            val knownMs = maxOf(seen.get(), issuedAt.toEpochMilli())
+            if (!confirmedLocked(wallMs, knownMs)) {
+                jumpPending = true
+                return@synchronized false
+            }
+            val capped = if (rawNow.isAfter(cap)) cap else rawNow
+            val millis = capped.toEpochMilli()
+            val updatedSeen = seen.accumulateAndGet(millis) { current, candidate ->
+                if (candidate > current) candidate else current
+            }
+            if (updatedSeen >= capMs ||
+                isWithinClockJumpLimit(wallMs, maxOf(updatedSeen, issuedAt.toEpochMilli()))
+            ) {
+                jump = null
+            }
+            jumpPending = false
+            true
+        }
+
+    private fun currentBootCount(): Int? {
+        val raw = try {
+            bootCount?.invoke()
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        return if (raw >= 0) raw else null
     }
 
-    private fun confirmed(wallMs: Long, knownMs: Long): Boolean {
+    private fun confirmedLocked(wallMs: Long, knownMs: Long): Boolean {
         val up = uptime?.invoke() ?: return true
-        if (wallMs - knownMs <= JUMP_LIMIT_MS) {
+        if (isWithinClockJumpLimit(wallMs, knownMs)) {
             jump = null
             return true
         }
+        val currentBoot = currentBootCount()
         val start = jump
-        // Mudou de novo no meio da espera: conta do começo.
-        if (start == null || abs((wallMs - start.wallMs) - (up - start.uptimeMs)) > JUMP_DRIFT_MS) {
-            jump = Jump(wallMs, up)
+        if (start == null) {
+            jump = PendingClockJump(wallMs, up, 0L, currentBoot)
             return false
         }
-        return up - start.uptimeMs >= JUMP_CONFIRM_MS
+        val bootChanged = currentBoot != null && start.bootCount != null && currentBoot != start.bootCount
+        if (bootChanged || up < start.uptimeMs) {
+            // Reboot: mantém o tempo já acumulado se o relógio continuou igual ou além da âncora anterior.
+            val keepAccumulated = if (wallMs >= start.wallMs - JUMP_DRIFT_MS) start.accumulatedUptimeMs else 0L
+            jump = PendingClockJump(wallMs, up, keepAccumulated, currentBoot ?: start.bootCount)
+            return keepAccumulated >= JUMP_CONFIRM_MS
+        }
+        val upDelta = up - start.uptimeMs
+        // Mudou de novo no meio da espera: conta do começo.
+        if (abs((wallMs - start.wallMs) - upDelta) > JUMP_DRIFT_MS) {
+            jump = PendingClockJump(wallMs, up, 0L, currentBoot ?: start.bootCount)
+            return false
+        }
+        if (start.bootCount == null && currentBoot != null) {
+            jump = start.copy(bootCount = currentBoot)
+        }
+        return upDelta >= JUMP_CONFIRM_MS - start.accumulatedUptimeMs
     }
 
     private fun loadClock() {
         val loaded = try {
             clockStore.read()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             null // ilegível = ausente
-        } ?: return
-        val millis = loaded.toEpochMilli()
-        seen.accumulateAndGet(millis) { current, candidate -> if (candidate > current) candidate else current }
-        if (millis > persistedSeen) persistedSeen = millis
+        }
+        val loadedJump = try {
+            clockStore.readPendingJump()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null // ilegível = ausente
+        }
+        synchronized(clockStateLock) {
+            if (loaded != null) {
+                val millis = loaded.toEpochMilli()
+                seen.accumulateAndGet(millis) { current, candidate -> if (candidate > current) candidate else current }
+                if (millis > persistedSeen) persistedSeen = millis
+            }
+            if (loadedJump != null && persistedJump == null) {
+                persistedJump = loadedJump
+                if (jump == null) {
+                    jump = loadedJump
+                    jumpPending = true
+                }
+            }
+        }
     }
 
     private fun persistClockIfChanged() {
-        val current = seen.get()
-        if (current <= persistedSeen) return
-        try {
-            clockStore.write(Instant.ofEpochMilli(current))
-            persistedSeen = current
-        } catch (_: Exception) {
-            // Melhor esforço: a próxima rodada tenta de novo; o teste nunca depende deste arquivo para funcionar.
+        val seenToWrite: Long
+        val previouslyPersistedSeen: Long
+        synchronized(clockStateLock) {
+            seenToWrite = seen.get()
+            previouslyPersistedSeen = persistedSeen
+        }
+        var currentPersistedSeen = previouslyPersistedSeen
+        if (seenToWrite > previouslyPersistedSeen) {
+            try {
+                clockStore.write(Instant.ofEpochMilli(seenToWrite))
+                synchronized(clockStateLock) {
+                    if (seenToWrite > persistedSeen) persistedSeen = seenToWrite
+                    currentPersistedSeen = persistedSeen
+                }
+            } catch (_: Exception) {
+                // Melhor esforço: a próxima rodada tenta de novo; o teste nunca depende deste arquivo para funcionar.
+            }
+        }
+        val shouldWriteJump: Boolean
+        val targetJump: PendingClockJump?
+        synchronized(clockStateLock) {
+            if (!jumpObserved) {
+                shouldWriteJump = false
+                targetJump = null
+            } else if (jumpPending) {
+                val currentJump = jump
+                if (currentJump == null) {
+                    shouldWriteJump = false
+                    targetJump = null
+                } else {
+                    val up = uptime?.invoke()
+                    val currentBoot = currentBootCount()
+                    val sameBoot = currentBoot == null ||
+                        currentJump.bootCount == null ||
+                        currentBoot == currentJump.bootCount
+                    val snapshot = if (sameBoot && up != null && up > currentJump.uptimeMs) {
+                        val wallNow = clock().toEpochMilli()
+                        val upDelta = up - currentJump.uptimeMs
+                        if (abs((wallNow - currentJump.wallMs) - upDelta) <= JUMP_DRIFT_MS) {
+                            val nextAcc = if (upDelta >= Long.MAX_VALUE - currentJump.accumulatedUptimeMs) {
+                                JUMP_CONFIRM_MS
+                            } else {
+                                currentJump.accumulatedUptimeMs + upDelta
+                            }
+                            if (nextAcc < JUMP_CONFIRM_MS) {
+                                PendingClockJump(
+                                    wallNow,
+                                    up,
+                                    nextAcc,
+                                    currentBoot ?: currentJump.bootCount,
+                                ).also { jump = it }
+                            } else {
+                                currentJump
+                            }
+                        } else {
+                            currentJump
+                        }
+                    } else {
+                        currentJump
+                    }
+                    shouldWriteJump = snapshot != persistedJump
+                    targetJump = snapshot
+                }
+            } else {
+                // Só apaga o salto salvo quando o novo seen já está seguro em disco (ou nada novo precisava ser gravado).
+                shouldWriteJump = persistedJump != null && seen.get() <= currentPersistedSeen
+                targetJump = null
+            }
+        }
+        if (shouldWriteJump) {
+            try {
+                clockStore.writePendingJump(targetJump)
+                synchronized(clockStateLock) {
+                    persistedJump = targetJump
+                }
+            } catch (_: Exception) {
+                // Melhor esforço: a próxima rodada tenta de novo.
+            }
         }
     }
 

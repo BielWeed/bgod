@@ -13,11 +13,19 @@ object UpdateCleanup {
 
     fun updatesDir(context: Context): File = File(context.filesDir, UPDATES_DIR_NAME)
 
-    fun cleanOldUpdates(updatesDir: File, installedVersionCode: Int): Int {
+    fun cleanOldUpdates(updatesDir: File, installedVersionCode: Int): Int =
+        cleanOldUpdates(updatesDir, installedVersionCode, keepFutureVersionCodes = null)
+
+    fun cleanOldUpdates(
+        updatesDir: File,
+        installedVersionCode: Int,
+        keepFutureVersionCodes: Set<Int>?,
+    ): Int {
         if (!updatesDir.isDirectory) return 0
         val files = updatesDir.listFiles() ?: return 0
         var removed = 0
         val installed = installedVersionCode.toLong()
+        val keepLongs = keepFutureVersionCodes?.map { it.toLong() }?.toSet()
         for (file in files) {
             if (!file.isFile) continue
             val name = file.name
@@ -25,7 +33,12 @@ object UpdateCleanup {
                 name.endsWith(".part") -> true
                 name.endsWith(".apk") -> {
                     val version = name.removeSuffix(".apk").toLongOrNull()
-                    version != null && version <= installed
+                    when {
+                        version == null -> false
+                        version <= installed -> true
+                        keepLongs != null -> version !in keepLongs
+                        else -> false
+                    }
                 }
                 else -> false
             }
