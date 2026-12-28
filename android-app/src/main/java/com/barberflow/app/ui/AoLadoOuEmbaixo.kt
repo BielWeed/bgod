@@ -5,11 +5,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import kotlin.math.ceil
 
@@ -54,7 +56,9 @@ internal fun AoLadoOuEmbaixo(
         } else {
             val corpo = meio.measure(solto.copy(minWidth = largura, maxWidth = largura))
             val espaco = vaoEmbaixo.roundToPx()
-            layout(largura, corpo.height + espaco + lado.height) {
+            val altura = (corpo.height + espaco + lado.height)
+                .coerceIn(limites.minHeight, limites.maxHeight)
+            layout(largura, altura) {
                 corpo.placeRelative(0, 0)
                 lado.placeRelative(recuo, corpo.height + espaco)
             }
@@ -133,3 +137,42 @@ private fun escalarFonte(base: TextStyle, alvoSp: Float): TextStyle {
 }
 
 private val ESPACOS_RE = Regex("\\s+")
+
+private fun palavrasDe(texto: String): List<String> =
+    texto.split(' ', '\n', '\r', '\t').filter { it.isNotEmpty() }
+
+/**
+ * Reduz o tamanho da fonte de [estilo] só quando alguma palavra de [texto] não cabe inteira em [larguraPx],
+ * conferindo a medição real com [medidor] após cada passo para compensar arredondamento de fonte.
+ */
+internal fun estiloSemPartirPalavra(
+    texto: String,
+    estilo: TextStyle,
+    larguraPx: Int,
+    medidor: TextMeasurer,
+): TextStyle {
+    if (larguraPx <= 0 || larguraPx == Constraints.Infinity || !estilo.fontSize.isSpecified) return estilo
+    val palavras = palavrasDe(texto)
+    if (palavras.isEmpty()) return estilo
+    val limites = Constraints(maxWidth = larguraPx)
+    fun cabe(candidato: TextStyle): Boolean =
+        palavras.all {
+            val medido = medidor.measure(it, candidato, constraints = limites)
+            medido.lineCount <= 1 && !medido.didOverflowWidth && medido.size.width <= larguraPx
+        }
+    if (cabe(estilo)) return estilo
+    val maiorPx = palavras.maxOf { medidor.measure(it, estilo, softWrap = false, maxLines = 1).size.width }
+    if (maiorPx <= 0) return estilo
+    fun escalaEstilo(fator: Float): TextStyle = estilo.copy(
+        fontSize = estilo.fontSize * fator,
+        lineHeight = if (estilo.lineHeight.isSpecified) estilo.lineHeight * fator else estilo.lineHeight,
+    )
+    var escala = ((larguraPx.toFloat() / maiorPx.toFloat()) * 0.98f).coerceIn(0.35f, 0.98f)
+    var candidato = escalaEstilo(escala)
+    var passos = 0
+    while (passos++ < 12 && escala > 0.35f && !cabe(candidato)) {
+        escala = (escala * 0.96f).coerceAtLeast(0.35f)
+        candidato = escalaEstilo(escala)
+    }
+    return candidato
+}
