@@ -1320,7 +1320,7 @@ fun SettingsPanel(
 
     if (confirmDiscardExit) {
         AlertDialog(
-            onDismissRequest = { confirmDiscardExit = false },
+            onDismissRequest = { if (!busy) confirmDiscardExit = false },
             title = { Text("Sair sem salvar?") },
             text = { Text("Você fez alterações que ainda não foram salvas. Se sair agora, elas serão perdidas.") },
             confirmButton = {
@@ -1338,7 +1338,7 @@ fun SettingsPanel(
                 ) { Text("Sair sem salvar") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDiscardExit = false }) {
+                TextButton(enabled = !busy, onClick = { confirmDiscardExit = false }) {
                     Text("Continuar editando")
                 }
             },

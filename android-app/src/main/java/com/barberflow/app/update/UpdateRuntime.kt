@@ -1308,19 +1308,26 @@ object UpdateRuntime {
                     update.versionCode,
                     previousSessionId,
                 ) { sessionId ->
-                    synchronized(scopeLock) {
+                    val shouldAbandon = synchronized(scopeLock) {
                         if (activeJob !== self || self?.isActive == false) {
                             if (activeJob === self && activeSessionId == -1) {
                                 activeInstallUpdate = null
                             }
+                            true
                         } else {
                             activeSessionId = sessionId
+                            false
                         }
+                    }
+                    if (shouldAbandon && sessionId != -1) {
+                        sessionAbandoner(appContext, sessionId)
                     }
                 }
                 synchronized(scopeLock) {
-                    if (_state.value is UpdateCheckState.Verifying) {
+                    if (activeJob === self && self?.isActive == true && _state.value is UpdateCheckState.Verifying) {
                         _state.value = UpdateCheckState.AwaitingConfirmation(update)
+                    } else if (activeJob === self && self?.isActive == false && activeSessionId == -1) {
+                        activeInstallUpdate = null
                     }
                 }
             } catch (cancelled: CancellationException) {

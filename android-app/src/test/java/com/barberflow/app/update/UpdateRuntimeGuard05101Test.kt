@@ -138,11 +138,13 @@ class UpdateRuntimeGuard05101Test {
         val tempApk = File(app.cacheDir, "guard-test-99.apk").apply { writeBytes(payload) }
         val enteredInstaller = CountDownLatch(1)
         val releaseInstaller = CountDownLatch(1)
+        val abandonedSessions = java.util.Collections.synchronizedList(mutableListOf<Int>())
 
         try {
             UpdateRuntime.apkDownloader = { _, _, _, _ -> tempApk }
             UpdateRuntime.apkValidator = { _, _, _ -> ApkValidationResult.Valid }
             UpdateRuntime.canInstallChecker = { true }
+            UpdateRuntime.sessionAbandoner = { _, sessionId -> abandonedSessions.add(sessionId) }
             UpdateRuntime.apkInstaller = { _, _, _, _, onSessionCreated ->
                 enteredInstaller.countDown()
                 assertTrue("esperava liberacao do instalador", releaseInstaller.await(10, TimeUnit.SECONDS))
@@ -161,6 +163,11 @@ class UpdateRuntimeGuard05101Test {
             assertNull(
                 "activeInstallUpdate precisa ser limpo quando cancelado antes do registro da sessao",
                 UpdateRuntime.activeInstallUpdateForTest(),
+            )
+            assertEquals(
+                "sessao criada apos cancelamento deve ser abandonada fora de scopeLock",
+                listOf(77),
+                abandonedSessions,
             )
             assertTrue(
                 "apos cancelamento sem sessao registrada, estado nao deve ir para AwaitingConfirmation",
