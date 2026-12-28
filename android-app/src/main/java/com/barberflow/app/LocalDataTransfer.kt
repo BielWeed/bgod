@@ -2,12 +2,16 @@ package com.barberflow.app
 
 import android.content.Context
 import android.database.Cursor
+import android.database.DatabaseErrorHandler
+import android.database.sqlite.SQLiteDatabase
+import android.os.Build
 import android.util.JsonReader
 import android.util.JsonToken
 import android.util.JsonWriter
 import android.util.MalformedJsonException
 import androidx.room.withTransaction
 import androidx.sqlite.db.SimpleSQLiteQuery
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.barberflow.app.agenda.limparPermitirEncaixe
 import com.barberflow.app.agenda.permitirEncaixe
 import com.barberflow.app.agenda.salvarPermitirEncaixe
@@ -75,9 +79,13 @@ class LocalDataTransfer(
     companion object {
         const val MAX_RESTORE_BYTES = 25 * 1024 * 1024
         const val MAX_RESTORE_RECORDS = 60_000
+        private const val RESTORE_BATCH_SIZE = 500
         private const val MIN_SUPPORTED_SCHEMA_VERSION = 2L
         private const val MAX_SUPPORTED_SCHEMA_VERSION = 16L
         private const val STREAM_BUFFER_BYTES = 16 * 1024
+        // Bancos legados sem teto de edição para nome/telefone de cliente: amplia só clients.name/phone sem mudar o schema v16.
+        private const val MAX_RESTORED_CLIENT_NAME_LENGTH = 2048
+        private const val MAX_RESTORED_CLIENT_PHONE_LENGTH = 256
         // 2100-01-01T00:00:00Z: hora além disso é absurda e faria `ultima + 1` estourar em gravarEscolhaDoDono.
         private const val MAX_OWNER_MARK_AT_MS = 4_102_444_800_000L
         private val WA_CONVERSATION_ID = Regex("wa:[0-9a-f]{64}")
@@ -117,6 +125,10 @@ class LocalDataTransfer(
             require(prefix.endsWith(':'))
             prefix to (prefix.dropLast(1) + ';')
         }
+
+        // Nunca usar DefaultDatabaseErrorHandler (null): ele apaga o arquivo .db em disco se detectar
+        // corrupção, violando a preservação de BancoDanificado. Sem apagar nada, o SQLite propaga a exceção.
+        private val NON_DELETING_ERROR_HANDLER = DatabaseErrorHandler { _ -> }
 
         /** Lê o arquivo de cópia respeitando o teto de 25 MB antes de qualquer alteração local. */
         fun readBackupStream(input: InputStream): String = try {
@@ -217,7 +229,7 @@ class LocalDataTransfer(
         val clientIds: Set<String>,
         val hours: List<WorkingHoursEntity>,
         val blocks: List<TimeBlockEntity>,
-        val rawAppointments: List<RawAppointment>,
+        var rawAppointments: List<RawAppointment>,
         val rawBindings: List<RawBinding>,
         val rawHumanSessions: Map<String, RawHumanSession>,
         val restoredPreferences: ConversationPreferencesEntity?,
@@ -371,86 +383,88 @@ class LocalDataTransfer(
         val targetContext = resolveContext(context)
         return withContext(Dispatchers.IO + NonCancellable) {
             val encaixeSetting = targetContext?.let { permitirEncaixe(it) }
+            val exportedAt = Instant.ofEpochMilli(now().coerceAtLeast(0L)).toString()
             val counting = CountingOutputStream(output)
             val buffered = BufferedOutputStream(counting, STREAM_BUFFER_BYTES)
-            val restorableRecordCount = db.withTransaction {
-                val readable = db.openHelper.readableDatabase
-                val writer = JsonWriter(OutputStreamWriter(buffered, Charsets.UTF_8))
-                var restorableCount = 0L
-                writer.beginObject()
-                writer.name("application").value("Barber Flow")
-                writer.name("databaseVersion").value(readable.version.toLong())
-                writer.name("exportedAt").value(Instant.ofEpochMilli(now().coerceAtLeast(0L)).toString())
-                writer.name("tables").beginObject()
-                for (name in EXPORT_TABLES) {
-                    val countsForRestore = name in RESTORED_TABLES
-                    writer.name(name).beginArray()
-                    if (name in EMPTY_EXPORT_TABLES) {
-                        // A fila de respostas do robô, os eventos de auditoria e os menus efêmeros crescem sem purga e nunca são restaurados;
-                        // manter as chaves vazias preserva compatibilidade sem estourar o limite de 25 MB.
-                        writer.endArray()
-                        continue
-                    }
-                    val query = if (name == "conversation_sessions") {
-                        // A restauração só aproveita sessões HUMAN (quem pediu atendimento); as demais etapas crescem sem purga e são descartadas.
-                        "SELECT * FROM conversation_sessions WHERE step = 'HUMAN'"
-                    } else {
-                        "SELECT * FROM $name"
-                    }
-                    readable.query(query).use { cursor ->
-                        val columns = cursor.columnNames
-                        val columnCount = columns.size
-                        while (cursor.moveToNext()) {
-                            writer.beginObject()
-                            for (index in 0 until columnCount) {
-                                writer.name(columns[index])
-                                when (cursor.getType(index)) {
-                                    Cursor.FIELD_TYPE_NULL -> writer.nullValue()
-                                    Cursor.FIELD_TYPE_INTEGER -> writer.value(cursor.getLong(index))
-                                    Cursor.FIELD_TYPE_FLOAT -> {
-                                        val value = cursor.getDouble(index)
-                                        if (value.isFinite()) writer.value(value) else writer.nullValue()
-                                    }
-                                    else -> writer.value(cursor.getString(index))
-                                }
-                            }
-                            writer.endObject()
-                            if (countsForRestore) {
-                                restorableCount += 1L
-                            }
-                        }
-                    }
-                    writer.endArray()
-                }
-                writer.endObject()
-                if (encaixeSetting != null) {
-                    writer.name("settings").beginObject()
-                    writer.name("permitirEncaixe").value(encaixeSetting)
-                    writer.endObject()
-                }
-                writer.name("ownerMarks").beginArray()
-                for ((lower, upper) in OWNER_MARK_KEY_RANGES) {
-                    readable.query(
-                        SimpleSQLiteQuery(
-                            "SELECT eventKey, receivedAt FROM inbound_events WHERE eventKey >= ? AND eventKey < ? ORDER BY eventKey",
-                            arrayOf<Any>(lower, upper),
-                        ),
-                    ).use { cursor ->
-                        while (cursor.moveToNext()) {
-                            writer.beginObject()
-                            writer.name("key").value(cursor.getString(0))
-                            writer.name("at").value(cursor.getLong(1))
-                            writer.endObject()
-                            restorableCount += 1L
-                        }
-                    }
-                }
-                writer.endArray()
-                writer.endObject()
-                writer.flush()
-                buffered.flush()
-                restorableCount
+            val writer = JsonWriter(OutputStreamWriter(buffered, Charsets.UTF_8))
+            val helperDb = db.openHelper.readableDatabase
+            val walEnabled = helperDb.isWriteAheadLoggingEnabled
+            val snapshotPath = helperDb.path?.takeIf {
+                walEnabled && it.isNotBlank() && it != ":memory:" && isWalJournalMode(helperDb)
             }
+            val restorableRecordCount = if (snapshotPath != null) {
+                val roDb = SQLiteDatabase.openDatabase(
+                    snapshotPath,
+                    null,
+                    SQLiteDatabase.OPEN_READONLY,
+                    NON_DELETING_ERROR_HANDLER,
+                )
+                try {
+                    if (Build.VERSION.SDK_INT >= 35) {
+                        roDb.beginTransactionReadOnly()
+                        try {
+                            // Fixa o snapshot WAL antes de ler user_version e as tabelas.
+                            roDb.rawQuery("SELECT 1 FROM sqlite_master LIMIT 1", null).use { it.moveToFirst() }
+                            writeExportJson(
+                                writer = writer,
+                                databaseVersion = roDb.version.toLong(),
+                                exportedAt = exportedAt,
+                                encaixeSetting = encaixeSetting,
+                                query = { sql, args -> roDb.rawQuery(sql, args) },
+                            )
+                        } finally {
+                            roDb.endTransaction()
+                        }
+                    } else {
+                        // API 26-34: BEGIN DEFERRED é interceptado como BEGIN EXCLUSIVE por SQLiteSession.executeSpecial;
+                        // SAVEPOINT é read-only no SQLite (sqlite3_stmt_readonly) e inicia transação DEFERRED na conexão única
+                        // de OPEN_READONLY; RELEASE encerra sem usar ROLLBACK TO (confundido com STATEMENT_ABORT em API < 28).
+                        roDb.execSQL("SAVEPOINT export_snap")
+                        try {
+                            // Em SQLite WAL, a transação DEFERRED só fixa o snapshot na primeira leitura de tabela.
+                            roDb.rawQuery("SELECT 1 FROM sqlite_master LIMIT 1", null).use { it.moveToFirst() }
+                            writeExportJson(
+                                writer = writer,
+                                databaseVersion = roDb.version.toLong(),
+                                exportedAt = exportedAt,
+                                encaixeSetting = encaixeSetting,
+                                query = { sql, args -> roDb.rawQuery(sql, args) },
+                            )
+                        } finally {
+                            try {
+                                roDb.execSQL("RELEASE SAVEPOINT export_snap")
+                            } catch (_: RuntimeException) {
+                            }
+                        }
+                    }
+                } finally {
+                    roDb.close()
+                }
+            } else {
+                if (walEnabled) {
+                    helperDb.beginTransactionNonExclusive()
+                } else {
+                    helperDb.beginTransaction()
+                }
+                try {
+                    val count = writeExportJson(
+                        writer = writer,
+                        databaseVersion = helperDb.version.toLong(),
+                        exportedAt = exportedAt,
+                        encaixeSetting = encaixeSetting,
+                        query = { sql, args ->
+                            if (args == null) helperDb.query(sql)
+                            else helperDb.query(SimpleSQLiteQuery(sql, arrayOf<Any>(*args)))
+                        },
+                    )
+                    helperDb.setTransactionSuccessful()
+                    count
+                } finally {
+                    helperDb.endTransaction()
+                }
+            }
+            writer.flush()
+            buffered.flush()
             val totalBytes = counting.byteCount
             ExportSummary(
                 byteCount = totalBytes,
@@ -459,6 +473,93 @@ class LocalDataTransfer(
                     totalBytes <= MAX_RESTORE_BYTES.toLong(),
             )
         }
+    }
+
+    private fun isWalJournalMode(database: SupportSQLiteDatabase): Boolean = try {
+        database.query("PRAGMA journal_mode").use { cursor ->
+            cursor.moveToFirst() && cursor.getString(0)?.equals("wal", ignoreCase = true) == true
+        }
+    } catch (_: RuntimeException) {
+        false
+    }
+
+    private fun writeExportJson(
+        writer: JsonWriter,
+        databaseVersion: Long,
+        exportedAt: String,
+        encaixeSetting: Boolean?,
+        query: (sql: String, args: Array<String>?) -> Cursor,
+    ): Long {
+        var restorableCount = 0L
+        writer.beginObject()
+        writer.name("application").value("Barber Flow")
+        writer.name("databaseVersion").value(databaseVersion)
+        writer.name("exportedAt").value(exportedAt)
+        writer.name("tables").beginObject()
+        for (name in EXPORT_TABLES) {
+            val countsForRestore = name in RESTORED_TABLES
+            writer.name(name).beginArray()
+            if (name in EMPTY_EXPORT_TABLES) {
+                // A fila de respostas do robô, os eventos de auditoria e os menus efêmeros crescem sem purga e nunca são restaurados;
+                // manter as chaves vazias preserva compatibilidade sem estourar o limite de 25 MB.
+                writer.endArray()
+                continue
+            }
+            val sql = if (name == "conversation_sessions") {
+                // A restauração só aproveita sessões HUMAN (quem pediu atendimento); as demais etapas crescem sem purga e são descartadas.
+                "SELECT * FROM conversation_sessions WHERE step = 'HUMAN'"
+            } else {
+                "SELECT * FROM $name"
+            }
+            query(sql, null).use { cursor ->
+                val columns = cursor.columnNames
+                val columnCount = columns.size
+                while (cursor.moveToNext()) {
+                    writer.beginObject()
+                    for (index in 0 until columnCount) {
+                        writer.name(columns[index])
+                        when (cursor.getType(index)) {
+                            Cursor.FIELD_TYPE_NULL -> writer.nullValue()
+                            Cursor.FIELD_TYPE_INTEGER -> writer.value(cursor.getLong(index))
+                            Cursor.FIELD_TYPE_FLOAT -> {
+                                val value = cursor.getDouble(index)
+                                if (value.isFinite()) writer.value(value) else writer.nullValue()
+                            }
+                            else -> writer.value(cursor.getString(index))
+                        }
+                    }
+                    writer.endObject()
+                    if (countsForRestore) {
+                        restorableCount += 1L
+                    }
+                }
+            }
+            writer.endArray()
+        }
+        writer.endObject()
+        if (encaixeSetting != null) {
+            writer.name("settings").beginObject()
+            writer.name("permitirEncaixe").value(encaixeSetting)
+            writer.endObject()
+        }
+        writer.name("ownerMarks").beginArray()
+        for ((lower, upper) in OWNER_MARK_KEY_RANGES) {
+            query(
+                "SELECT eventKey, receivedAt FROM inbound_events WHERE eventKey >= ? AND eventKey < ? ORDER BY eventKey",
+                arrayOf(lower, upper),
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    writer.beginObject()
+                    writer.name("key").value(cursor.getString(0))
+                    writer.name("at").value(cursor.getLong(1))
+                    writer.endObject()
+                    restorableCount += 1L
+                }
+            }
+        }
+        writer.endArray()
+        writer.endObject()
+        return restorableCount
     }
 
     /** Valida a cópia inteira sem alterar o banco nem pausar nada. Lança [BackupValidationException] se inválida. */
@@ -509,16 +610,17 @@ class LocalDataTransfer(
                         writable.execSQL("DELETE FROM $name")
                     }
                     val dao = db.dao()
-                    validated.services.forEach { dao.saveService(it) }
-                    validated.professionals.forEach { dao.saveProfessional(it) }
-                    validated.clients.forEach { dao.saveClient(it) }
-                    validated.hours.forEach { dao.saveWorkingHours(it) }
-                    validated.blocks.forEach { dao.saveTimeBlock(it) }
+                    // Sem alterar AppDatabase (v16), mantém a semântica @Upsert/ABORT/IGNORE do Room agrupando em lotes de 500.
+                    validated.services.chunked(RESTORE_BATCH_SIZE).forEach { batch -> batch.forEach { dao.saveService(it) } }
+                    validated.professionals.chunked(RESTORE_BATCH_SIZE).forEach { batch -> batch.forEach { dao.saveProfessional(it) } }
+                    validated.clients.chunked(RESTORE_BATCH_SIZE).forEach { batch -> batch.forEach { dao.saveClient(it) } }
+                    validated.hours.chunked(RESTORE_BATCH_SIZE).forEach { batch -> batch.forEach { dao.saveWorkingHours(it) } }
+                    validated.blocks.chunked(RESTORE_BATCH_SIZE).forEach { batch -> batch.forEach { dao.saveTimeBlock(it) } }
                     // Historical intervals survive changes to service duration, active flags and working hours.
-                    validated.appointments.forEach { dao.insertAppointment(it) }
-                    validated.bindings.forEach { dao.saveMessagingBinding(it) }
-                    validated.humanSessions.forEach { dao.saveConversation(it) }
-                    validated.ownerMarkEvents.forEach { dao.insertEvent(it) }
+                    validated.appointments.chunked(RESTORE_BATCH_SIZE).forEach { batch -> batch.forEach { dao.insertAppointment(it) } }
+                    validated.bindings.chunked(RESTORE_BATCH_SIZE).forEach { batch -> batch.forEach { dao.saveMessagingBinding(it) } }
+                    validated.humanSessions.chunked(RESTORE_BATCH_SIZE).forEach { batch -> batch.forEach { dao.saveConversation(it) } }
+                    validated.ownerMarkEvents.chunked(RESTORE_BATCH_SIZE).forEach { batch -> batch.forEach { dao.insertEvent(it) } }
                     validated.restoredPreferences?.let { dao.saveConversationPreferences(it) }
                     dao.saveSettings(validated.settings)
                     beforeTransactionCommit()
@@ -805,6 +907,9 @@ class LocalDataTransfer(
                 // Data valida para o Instant mas fora da faixa de milissegundos (ex.: "+300000000-01-01T00:00:00Z").
                 throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
             }
+            if (exportedAtMs < 0L) {
+                throw BackupValidationException(BackupValidationError.CORRUPTED_DATA)
+            }
             deferredTablesError?.let { throw it }
             val parsedTables = tablesData
             if (!seenTables || parsedTables == null) {
@@ -849,6 +954,7 @@ class LocalDataTransfer(
     private fun readTables(stream: JsonStream, nowMs: Long, countRestorableRow: () -> Unit): ParsedTables {
         require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup tables" }
         val seenTables = HashSet<String>(EXPORT_TABLES.size)
+        val rowSeenKeys = HashSet<String>(16)
         val services = ArrayList<ServiceEntity>()
         val serviceIds = HashSet<String>()
         val professionals = ArrayList<ProfessionalEntity>()
@@ -874,7 +980,7 @@ class LocalDataTransfer(
                     stream.beginArray()
                     while (stream.hasNext()) {
                         countRestorableRow()
-                        val item = readServiceRow(stream)
+                        val item = readServiceRow(stream, rowSeenKeys)
                         require(serviceIds.add(item.id)) { "Duplicate backup identity" }
                         services.add(item)
                     }
@@ -884,7 +990,7 @@ class LocalDataTransfer(
                     stream.beginArray()
                     while (stream.hasNext()) {
                         countRestorableRow()
-                        val item = readProfessionalRow(stream)
+                        val item = readProfessionalRow(stream, rowSeenKeys)
                         require(professionalIds.add(item.id)) { "Duplicate backup identity" }
                         professionals.add(item)
                     }
@@ -894,7 +1000,7 @@ class LocalDataTransfer(
                     stream.beginArray()
                     while (stream.hasNext()) {
                         countRestorableRow()
-                        val item = readClientRow(stream)
+                        val item = readClientRow(stream, rowSeenKeys)
                         require(clientIds.add(item.id)) { "Duplicate backup identity" }
                         clients.add(item)
                     }
@@ -905,7 +1011,7 @@ class LocalDataTransfer(
                     stream.beginArray()
                     while (stream.hasNext()) {
                         countRestorableRow()
-                        val item = readWorkingHoursRow(stream)
+                        val item = readWorkingHoursRow(stream, rowSeenKeys)
                         require(seenIds.add(item.id)) { "Duplicate backup identity" }
                         hours.add(item)
                     }
@@ -916,7 +1022,7 @@ class LocalDataTransfer(
                     stream.beginArray()
                     while (stream.hasNext()) {
                         countRestorableRow()
-                        val item = readTimeBlockRow(stream)
+                        val item = readTimeBlockRow(stream, rowSeenKeys)
                         require(seenIds.add(item.id)) { "Duplicate backup identity" }
                         blocks.add(item)
                     }
@@ -927,7 +1033,7 @@ class LocalDataTransfer(
                     stream.beginArray()
                     while (stream.hasNext()) {
                         countRestorableRow()
-                        val item = readAppointmentRow(stream)
+                        val item = readAppointmentRow(stream, rowSeenKeys)
                         require(seenIds.add(item.id)) { "Duplicate backup identity" }
                         rawAppointments.add(item)
                     }
@@ -938,7 +1044,7 @@ class LocalDataTransfer(
                     while (stream.hasNext()) {
                         countRestorableRow()
                         require(settings == null) { "Duplicate bot settings" }
-                        settings = readBotSettingsRow(stream)
+                        settings = readBotSettingsRow(stream, rowSeenKeys)
                     }
                     stream.endArray()
                 }
@@ -947,7 +1053,7 @@ class LocalDataTransfer(
                     stream.beginArray()
                     while (stream.hasNext()) {
                         countRestorableRow()
-                        readMessagingBindingRow(stream, seenConversationIds, nowMs)?.let { rawBindings.add(it) }
+                        readMessagingBindingRow(stream, seenConversationIds, nowMs, rowSeenKeys)?.let { rawBindings.add(it) }
                     }
                     stream.endArray()
                 }
@@ -956,7 +1062,7 @@ class LocalDataTransfer(
                     while (stream.hasNext()) {
                         countRestorableRow()
                         require(restoredPreferences == null) { "Duplicate conversation preferences" }
-                        restoredPreferences = readConversationPreferencesRow(stream)
+                        restoredPreferences = readConversationPreferencesRow(stream, rowSeenKeys)
                     }
                     stream.endArray()
                 }
@@ -967,13 +1073,13 @@ class LocalDataTransfer(
                     val seenSources = HashSet<String>(4)
                     stream.beginArray()
                     while (stream.hasNext()) {
-                        validateConversationMetricsRow(stream, seenSources)
+                        validateConversationMetricsRow(stream, seenSources, rowSeenKeys)
                     }
                     stream.endArray()
                 }
                 "conversation_sessions" -> {
                     // Só as sessões HUMAN voltam (para manter quem pediu o barbeiro); todas as outras e valores estranhos são ignorados sem contar no limite.
-                    readHumanSessions(stream, nowMs, rawHumanSessions)
+                    readHumanSessions(stream, nowMs, rawHumanSessions, rowSeenKeys)
                 }
                 else -> {
                     // Runtime/audit tables (outbox, reminders, local_audit_events,
@@ -1040,6 +1146,7 @@ class LocalDataTransfer(
                 confirmedByProfessional.getOrPut(appointment.professionalId) { ArrayList() }.add(appointment)
             }
         }
+        parsed.rawAppointments = emptyList()
         for (bookings in confirmedByProfessional.values) {
             bookings.sortBy { it.startsAtEpochMs }
             for (i in 1 until bookings.size) {
@@ -1079,9 +1186,15 @@ class LocalDataTransfer(
                 !unansweredHumanLimitPause &&
                 raw.pausedAt != null &&
                 raw.pausedAt > 0L &&
+                exportedAtMs >= raw.pausedAt &&
                 exportedAtMs - raw.pausedAt >= PAUSE_AUTO_RESUME_MS
             val wasPaused = raw.wasPaused && !pauseAlreadyExpired
             val activeLoopBreakerWait = loopBreakerHumanWait && !pauseAlreadyExpired
+            val rawPausedAt = when {
+                raw.pausedAt != null -> raw.pausedAt
+                raw.wasPaused && !raw.blocked && !unansweredHumanLimitPause -> nowMs
+                else -> 0L
+            }
             val rawEntity = MessagingBindingEntity(
                 conversationId = raw.conversationId,
                 displayLabel = raw.displayLabel,
@@ -1091,14 +1204,19 @@ class LocalDataTransfer(
                 automationSince = raw.automationSince,
                 lastProcessedAt = raw.lastProcessedAt,
                 blocked = raw.blocked,
-                pausedAt = raw.pausedAt ?: 0L,
+                pausedAt = rawPausedAt,
             )
+            val hasMatchingDevolvidaMark = ehConversaDevolvidaReconhecivel(rawEntity) &&
+                devolvidaEventKey(raw.conversationId, raw.automationSince) in backupDevolvidaKeys
             val manuallyPausedUnlinked = databaseVersion >= 11L && raw.clientId == null && wasPaused
+            // Conversa devolvida ao robô (ou retomada após pausa) antes de a pessoa responder mantém o vínculo e a marca
+            // devolvida: quando o rótulo não está em branco e não traz pausedAt anômalo enquanto despausada.
             val returnedRecognizableUnlinked = databaseVersion >= 11L &&
                 nowMs > 0L &&
                 resolvedClientId == null &&
-                ehConversaDevolvidaReconhecivel(rawEntity) &&
-                devolvidaEventKey(raw.conversationId, raw.automationSince) in backupDevolvidaKeys
+                raw.displayLabel.isNotBlank() &&
+                hasMatchingDevolvidaMark &&
+                ((!raw.wasPaused && rawPausedAt == 0L) || pauseAlreadyExpired)
             if (!raw.blocked && resolvedClientId == null && !manuallyPausedUnlinked && !returnedRecognizableUnlinked) {
                 return@mapNotNull null
             }
@@ -1151,7 +1269,7 @@ class LocalDataTransfer(
             // Conversa criada só pela fala da dona (ou já devolvida/restaurada antes, com marca devolvida: da mesma geração)
             // volta com automationSince = nowMs para não reprocessar histórico; a marca preserva o reconhecimento na primeira
             // mensagem sem confundir com conversa separada (automationSince > 0 sem marca devolvida: da geração).
-            val wasOwnerOnlyUnlinked = ehConversaDaDonaSemCliente(rawEntity) || returnedRecognizableUnlinked
+            val wasOwnerOnlyUnlinked = ehConversaDaDonaSemCliente(rawEntity) || hasMatchingDevolvidaMark
             if (wasOwnerOnlyUnlinked && nowMs > 0L) {
                 ownerMarkEvents.add(InboundEventEntity(devolvidaEventKey(raw.conversationId, nowMs), nowMs))
             }
@@ -1189,16 +1307,19 @@ class LocalDataTransfer(
         )
     }
 
-    private fun readServiceRow(stream: JsonStream): ServiceEntity {
+    private fun readServiceRow(stream: JsonStream, seenKeys: MutableSet<String>): ServiceEntity {
         require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
         stream.beginObject()
+        seenKeys.clear()
         var id: String? = null
         var name: String? = null
         var durationMinutes: Int? = null
         var priceCents: Long? = null
         var active: Boolean? = null
         while (stream.hasNext()) {
-            when (stream.nextName()) {
+            val fieldName = stream.nextName()
+            require(seenKeys.add(fieldName)) { "Duplicate backup field" }
+            when (fieldName) {
                 "id" -> id = readStrictString(stream, "id")
                 "name" -> name = readStrictString(stream, "name")
                 "durationMinutes" -> durationMinutes = readStrictInt(stream, "durationMinutes")
@@ -1222,14 +1343,17 @@ class LocalDataTransfer(
         )
     }
 
-    private fun readProfessionalRow(stream: JsonStream): ProfessionalEntity {
+    private fun readProfessionalRow(stream: JsonStream, seenKeys: MutableSet<String>): ProfessionalEntity {
         require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
         stream.beginObject()
+        seenKeys.clear()
         var id: String? = null
         var name: String? = null
         var active: Boolean? = null
         while (stream.hasNext()) {
-            when (stream.nextName()) {
+            val fieldName = stream.nextName()
+            require(seenKeys.add(fieldName)) { "Duplicate backup field" }
+            when (fieldName) {
                 "id" -> id = readStrictString(stream, "id")
                 "name" -> name = readStrictString(stream, "name")
                 "active" -> active = readStrictFlag(stream, "active")
@@ -1244,19 +1368,22 @@ class LocalDataTransfer(
         )
     }
 
-    private fun readClientRow(stream: JsonStream): ClientEntity {
+    private fun readClientRow(stream: JsonStream, seenKeys: MutableSet<String>): ClientEntity {
         require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
         stream.beginObject()
+        seenKeys.clear()
         var id: String? = null
         var name: String? = null
         var phone: String? = null
         var source: String? = null
         var nameConfirmed = true
         while (stream.hasNext()) {
-            when (stream.nextName()) {
+            val fieldName = stream.nextName()
+            require(seenKeys.add(fieldName)) { "Duplicate backup field" }
+            when (fieldName) {
                 "id" -> id = readStrictString(stream, "id")
-                "name" -> name = readStrictString(stream, "name")
-                "phone" -> phone = readStrictString(stream, "phone", allowBlank = true)
+                "name" -> name = readStrictString(stream, "name", maxLength = MAX_RESTORED_CLIENT_NAME_LENGTH)
+                "phone" -> phone = readStrictString(stream, "phone", allowBlank = true, maxLength = MAX_RESTORED_CLIENT_PHONE_LENGTH)
                 "source" -> {
                     source = if (skipIfNull(stream)) {
                         null
@@ -1280,16 +1407,19 @@ class LocalDataTransfer(
         )
     }
 
-    private fun readWorkingHoursRow(stream: JsonStream): WorkingHoursEntity {
+    private fun readWorkingHoursRow(stream: JsonStream, seenKeys: MutableSet<String>): WorkingHoursEntity {
         require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
         stream.beginObject()
+        seenKeys.clear()
         var id: String? = null
         var professionalId: String? = null
         var dayOfWeek: Int? = null
         var startMinute: Int? = null
         var endMinute: Int? = null
         while (stream.hasNext()) {
-            when (stream.nextName()) {
+            val fieldName = stream.nextName()
+            require(seenKeys.add(fieldName)) { "Duplicate backup field" }
+            when (fieldName) {
                 "id" -> id = readStrictString(stream, "id")
                 "professionalId" -> professionalId = readStrictString(stream, "professionalId")
                 "dayOfWeek" -> dayOfWeek = readStrictInt(stream, "dayOfWeek")
@@ -1314,16 +1444,19 @@ class LocalDataTransfer(
         )
     }
 
-    private fun readTimeBlockRow(stream: JsonStream): TimeBlockEntity {
+    private fun readTimeBlockRow(stream: JsonStream, seenKeys: MutableSet<String>): TimeBlockEntity {
         require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
         stream.beginObject()
+        seenKeys.clear()
         var id: String? = null
         var professionalId: String? = null
         var startsAtEpochMs: Long? = null
         var endsAtEpochMs: Long? = null
         var reason: String? = null
         while (stream.hasNext()) {
-            when (stream.nextName()) {
+            val fieldName = stream.nextName()
+            require(seenKeys.add(fieldName)) { "Duplicate backup field" }
+            when (fieldName) {
                 "id" -> id = readStrictString(stream, "id")
                 "professionalId" -> professionalId = readStrictString(stream, "professionalId")
                 "startsAtEpochMs" -> startsAtEpochMs = readStrictLong(stream, "startsAtEpochMs")
@@ -1342,9 +1475,10 @@ class LocalDataTransfer(
         )
     }
 
-    private fun readAppointmentRow(stream: JsonStream): RawAppointment {
+    private fun readAppointmentRow(stream: JsonStream, seenKeys: MutableSet<String>): RawAppointment {
         require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
         stream.beginObject()
+        seenKeys.clear()
         var id: String? = null
         var clientId: String? = null
         var professionalId: String? = null
@@ -1354,7 +1488,9 @@ class LocalDataTransfer(
         var status: String? = null
         var priceCents: Long? = null
         while (stream.hasNext()) {
-            when (stream.nextName()) {
+            val fieldName = stream.nextName()
+            require(seenKeys.add(fieldName)) { "Duplicate backup field" }
+            when (fieldName) {
                 "id" -> id = readStrictString(stream, "id")
                 "clientId" -> clientId = readStrictString(stream, "clientId")
                 "professionalId" -> professionalId = readStrictString(stream, "professionalId")
@@ -1390,14 +1526,17 @@ class LocalDataTransfer(
         )
     }
 
-    private fun readBotSettingsRow(stream: JsonStream): BotSettingsEntity {
+    private fun readBotSettingsRow(stream: JsonStream, seenKeys: MutableSet<String>): BotSettingsEntity {
         require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
         stream.beginObject()
+        seenKeys.clear()
         var singleton: Long? = null
         var pausedPresent = false
         var timezone: String? = null
         while (stream.hasNext()) {
-            when (stream.nextName()) {
+            val fieldName = stream.nextName()
+            require(seenKeys.add(fieldName)) { "Duplicate backup field" }
+            when (fieldName) {
                 "singleton" -> singleton = readStrictLong(stream, "singleton")
                 "paused" -> {
                     readStrictFlag(stream, "paused") // Validate the stored value even though restored automation always stays paused.
@@ -1423,9 +1562,11 @@ class LocalDataTransfer(
         stream: JsonStream,
         seenConversationIds: MutableSet<String>,
         nowMs: Long,
+        seenKeys: MutableSet<String>,
     ): RawBinding? {
         require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
         stream.beginObject()
+        seenKeys.clear()
         var conversationId: String? = null
         var displayLabel: String? = null
         var clientId: String? = null
@@ -1437,7 +1578,9 @@ class LocalDataTransfer(
         var invalidStreak = 0
         var pausedAt: Long? = null
         while (stream.hasNext()) {
-            when (stream.nextName()) {
+            val fieldName = stream.nextName()
+            require(seenKeys.add(fieldName)) { "Duplicate backup field" }
+            when (fieldName) {
                 "conversationId" -> conversationId = readStrictString(stream, "conversationId")
                 "displayLabel" -> displayLabel = truncateDisplayLabel(readStrictString(stream, "displayLabel", allowBlank = true))
                 "clientId" -> {
@@ -1495,6 +1638,7 @@ class LocalDataTransfer(
         stream: JsonStream,
         nowMs: Long,
         out: MutableMap<String, RawHumanSession>,
+        seenKeys: MutableSet<String>,
     ) {
         stream.beginArray()
         while (stream.hasNext()) {
@@ -1503,12 +1647,15 @@ class LocalDataTransfer(
                 continue
             }
             stream.beginObject()
+            seenKeys.clear()
             var conversationId: String? = null
             var clientId: String? = null
             var step: String? = null
             var updatedAt: Long? = null
             while (stream.hasNext()) {
-                when (stream.nextName()) {
+                val fieldName = stream.nextName()
+                require(seenKeys.add(fieldName)) { "Duplicate backup field" }
+                when (fieldName) {
                     "conversationId" -> {
                         conversationId = if (stream.peek() == JsonToken.STRING) {
                             stream.nextString()
@@ -1562,9 +1709,10 @@ class LocalDataTransfer(
         stream.endArray()
     }
 
-    private fun readConversationPreferencesRow(stream: JsonStream): ConversationPreferencesEntity {
+    private fun readConversationPreferencesRow(stream: JsonStream, seenKeys: MutableSet<String>): ConversationPreferencesEntity {
         require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
         stream.beginObject()
+        seenKeys.clear()
         val defaults = ConversationPreferencesEntity()
         var singleton: Long? = null
         var timeoutMinutes = defaults.timeoutMinutes
@@ -1581,7 +1729,9 @@ class LocalDataTransfer(
         var paymentMode = defaults.paymentMode
         var pixKey = defaults.pixKey
         while (stream.hasNext()) {
-            when (stream.nextName()) {
+            val fieldName = stream.nextName()
+            require(seenKeys.add(fieldName)) { "Duplicate backup field" }
+            when (fieldName) {
                 "singleton" -> singleton = readStrictLong(stream, "singleton")
                 "timeoutMinutes" -> if (!skipIfNull(stream)) timeoutMinutes = readStrictInt(stream, "timeoutMinutes")
                 "greeting" -> if (!skipIfNull(stream)) greeting = readStrictString(stream, "greeting")
@@ -1624,16 +1774,23 @@ class LocalDataTransfer(
         )
     }
 
-    private fun validateConversationMetricsRow(stream: JsonStream, seenSources: MutableSet<String>) {
+    private fun validateConversationMetricsRow(
+        stream: JsonStream,
+        seenSources: MutableSet<String>,
+        seenKeys: MutableSet<String>,
+    ) {
         require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
         stream.beginObject()
+        seenKeys.clear()
         var source: String? = null
         var started: Long? = null
         var completed: Long? = null
         var failed: Long? = null
         var human: Long? = null
         while (stream.hasNext()) {
-            when (stream.nextName()) {
+            val fieldName = stream.nextName()
+            require(seenKeys.add(fieldName)) { "Duplicate backup field" }
+            when (fieldName) {
                 "source" -> source = readStrictString(stream, "source")
                 "started" -> started = readStrictLong(stream, "started")
                 "completed" -> completed = readStrictLong(stream, "completed")
@@ -1688,16 +1845,20 @@ class LocalDataTransfer(
         if (skipIfNull(stream)) return emptyList()
         require(stream.peek() == JsonToken.BEGIN_ARRAY) { "Invalid backup ownerMarks" }
         val seenKeys = HashSet<String>()
+        val rowSeenFields = HashSet<String>(4)
         val marks = ArrayList<RawOwnerMark>()
         stream.beginArray()
         while (stream.hasNext()) {
             countRestorableRow()
             require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup ownerMark row" }
             stream.beginObject()
+            rowSeenFields.clear()
             var key: String? = null
             var at: Long? = null
             while (stream.hasNext()) {
-                when (stream.nextName()) {
+                val fieldName = stream.nextName()
+                require(rowSeenFields.add(fieldName)) { "Duplicate backup field" }
+                when (fieldName) {
                     "key" -> key = readStrictString(stream, "key")
                     "at" -> {
                         val parsedAt = readStrictLong(stream, "at")
@@ -1764,12 +1925,18 @@ class LocalDataTransfer(
     private fun <T> requireField(value: T?, fieldName: String): T =
         value ?: throw IllegalArgumentException("Missing field: $fieldName")
 
-    private fun readStrictString(stream: JsonStream, fieldName: String, allowBlank: Boolean = false): String {
+    private fun readStrictString(
+        stream: JsonStream,
+        fieldName: String,
+        allowBlank: Boolean = false,
+        maxLength: Int = Int.MAX_VALUE,
+    ): String {
         if (stream.peek() != JsonToken.STRING) {
             throw IllegalArgumentException("Invalid text field: $fieldName")
         }
         val value = stream.nextString()
         require(allowBlank || value.isNotBlank()) { "Invalid text field: $fieldName" }
+        require(value.length <= maxLength) { "Invalid text field: $fieldName" }
         return value
     }
 
@@ -1817,7 +1984,11 @@ class LocalDataTransfer(
         return bytes
     }
 
-    internal suspend fun erase(context: Context? = null, manterGuardados: Boolean = false): RestoreCompletion = withContext(Dispatchers.IO) {
+    internal suspend fun erase(
+        context: Context? = null,
+        manterGuardados: Boolean = false,
+        beforeTransactionCommit: () -> Unit = {},
+    ): RestoreCompletion = withContext(Dispatchers.IO) {
         DataMaintenanceLock.withMaintenance {
             // "Apagar tudo" leva também os arquivos danificados já guardados; a foto é de ANTES, para não levar um que nasça agora.
             val alvo = resolveContext(context)
@@ -1828,6 +1999,7 @@ class LocalDataTransfer(
                 for (name in WIPE_TABLES) {
                     writable.execSQL("DELETE FROM $name")
                 }
+                beforeTransactionCommit()
             }
             val phaseSaved = if (alvo != null) {
                 try {

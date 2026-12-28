@@ -21,6 +21,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -90,7 +91,7 @@ class DanoNoBancoBordasTest {
         assertArrayEquals(estragado, File(principal.parentFile, marca.getString("arquivo", "")!!).readBytes())
     }
 
-    @Test fun `sem trocar o nome nem copiar nada e apagado e a marca volta`() {
+    @Test fun `sem trocar o nome nem copiar nada e apagado e a marca permanece pendente`() {
         semear()
         val estragado = estragarCabecalho()
         // O destino vira uma pasta com coisa dentro: a cópia também falha.
@@ -100,11 +101,12 @@ class DanoNoBancoBordasTest {
 
         assertTrue("a falha tem de subir para a tela de erro: $resultado", resultado.exceptionOrNull() is SQLiteException)
         assertArrayEquals(estragado, principal.readBytes())
-        assertNull(marca.getString("arquivo", null))
-        assertNull(BancoDanificado.observar(context).value)
+        assertNotNull("depois de desligar o robô e fechar a conexão, a marca não pode sumir", marca.getString("arquivo", null))
+        assertTrue("falha ao mover precisa ficar marcada como pendente", marca.getBoolean("mover_falhou", false))
+        assertNotNull(BancoDanificado.observar(context).value)
     }
 
-    @Test fun `copiado mas sem conseguir apagar um original tudo volta ao lugar`() {
+    @Test fun `copiado mas sem conseguir apagar um original tudo volta ao lugar e a marca permanece pendente`() {
         semear()
         val estragado = estragarCabecalho()
         // Um dos arquivos ao lado não sai: vira uma pasta com coisa dentro logo antes da vez dele.
@@ -114,7 +116,9 @@ class DanoNoBancoBordasTest {
 
         assertTrue("a falha tem de subir para a tela de erro: $resultado", resultado.exceptionOrNull() is SQLiteException)
         assertArrayEquals(estragado, principal.readBytes())
-        assertNull(marca.getString("arquivo", null))
+        assertNotNull("depois de desligar o robô e fechar a conexão, a marca não pode sumir", marca.getString("arquivo", null))
+        assertTrue("falha ao mover precisa ficar marcada como pendente", marca.getBoolean("mover_falhou", false))
+        assertNotNull(BancoDanificado.observar(context).value)
         assertTrue("a cópia do que voltou não sobra", nomesGuardados().isEmpty())
     }
 

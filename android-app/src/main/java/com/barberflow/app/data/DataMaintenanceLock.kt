@@ -22,11 +22,15 @@ import kotlin.coroutines.coroutineContext
  */
 object DataMaintenanceLock {
     private object MaintenanceContextKey : CoroutineContext.Key<MaintenanceContextElement>
+    private object ProcessingContextKey : CoroutineContext.Key<ProcessingContextElement>
 
     /** Um por chamada de [withMaintenance]; carrega o que a troca de dados declarou sobre o próprio resultado. */
     private class MaintenanceContextElement : AbstractCoroutineContextElement(MaintenanceContextKey) {
         @Volatile var databaseUntouched: Boolean = false
     }
+
+    /** Marca a corrotina que já segura [processingMutex] via [withProcessingIfIdle] para permitir reentrância sem deadlock. */
+    private object ProcessingContextElement : AbstractCoroutineContextElement(ProcessingContextKey)
 
     val processingMutex: Mutex = Mutex()
     private val ownerActionMutex: Mutex = Mutex()
@@ -73,6 +77,9 @@ object DataMaintenanceLock {
         if (coroutineContext[MaintenanceContextKey] != null) {
             return block()
         }
+        check(coroutineContext[ProcessingContextKey] == null) {
+            "withMaintenance não pode rodar dentro de withProcessingIfIdle"
+        }
         coroutineContext.ensureActive()
         return withContext(NonCancellable) {
             activeMaintenanceCount.incrementAndGet()
@@ -99,12 +106,19 @@ object DataMaintenanceLock {
     /**
      * Executa [block] sob [processingMutex], descartando (retornando `null`) sem gravar se uma
      * manutenção estiver ativa antes ou logo após adquirir a trava.
+     * Reentrante na mesma corrotina.
      */
     suspend fun <T> withProcessingIfIdle(block: suspend () -> T): T? {
+        if (coroutineContext[ProcessingContextKey] != null) return block()
         if (isMaintenanceActive) return null
+        check(coroutineContext[MaintenanceContextKey] == null) {
+            "withProcessingIfIdle não pode rodar dentro de withMaintenance"
+        }
         return processingMutex.withLock {
             if (isMaintenanceActive) return@withLock null
-            block()
+            withContext(ProcessingContextElement) {
+                block()
+            }
         }
     }
 
@@ -115,6 +129,9 @@ object DataMaintenanceLock {
      */
     internal suspend fun <T> withOwnerActionIfIdle(block: suspend () -> T): T? {
         if (isMaintenanceActive) return null
+        check(coroutineContext[MaintenanceContextKey] == null) {
+            "withOwnerActionIfIdle não pode rodar dentro de withMaintenance"
+        }
         return ownerActionMutex.withLock {
             if (isMaintenanceActive) return@withLock null
             block()
