@@ -149,10 +149,10 @@ class ClientesFolhasTelaPequenaTest : ClientesSheetHarness() {
         runBlocking { db.clientesDao().deleteMessagingBinding(estranho.conversationId) }
         tocar(confereBotaoInteiroNaJanelaDeCima("Confirmar"), "Confirmar")
 
-        esperar("o motivo da falha aparece na folha") { texts().contains("Não foi possível trocar o cliente.") }
+        esperar("o motivo da falha aparece na folha") { texts().contains("Não foi possível trocar o cliente. Tente de novo.") }
         val janela = janelaDeCima().boundsInRoot
         val erroNode = janelaDeCima().walk().first {
-            it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { t -> t.text == "Não foi possível trocar o cliente." }
+            it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { t -> t.text == "Não foi possível trocar o cliente. Tente de novo." }
         }
         assertTrue(
             "mensagem de erro visível dentro da janela ($janela); bounds=${erroNode.boundsInRoot}",
@@ -225,11 +225,11 @@ class ClientesFolhasTelaPequenaTest : ClientesSheetHarness() {
         rolarJanelaDeCimaAteOFim()
         tocar(confereBotaoInteiroNaJanelaDeCima("Confirmar"), "Confirmar")
 
-        esperar("o motivo da falha aparece na folha") { texts().contains("Não foi possível trocar o cliente.") }
+        esperar("o motivo da falha aparece na folha") { texts().contains("Não foi possível trocar o cliente. Tente de novo.") }
         rolarJanelaDeCimaAteOFim()
         val janela = janelaDeCima().boundsInRoot
         val erroNode = janelaDeCima().walk().first {
-            it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { t -> t.text == "Não foi possível trocar o cliente." }
+            it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { t -> t.text == "Não foi possível trocar o cliente. Tente de novo." }
         }
         assertTrue(
             "mensagem de erro precisa ficar visível ao rolar em paisagem 2x ($janela); bounds=${erroNode.boundsInRoot}",

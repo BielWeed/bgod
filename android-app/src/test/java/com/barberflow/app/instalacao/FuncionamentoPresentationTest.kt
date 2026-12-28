@@ -217,6 +217,67 @@ class FuncionamentoPresentationTest {
     }
 
     @Test
+    fun `unknown replies and inconsistent diagnostic append attention lines with singular and plural text`() {
+        val oneUnknown = buildFuncionamentoStatusLines(
+            robot = activeRobot,
+            outbox = cleanOutbox.copy(unknown = 1L),
+            batteryRestricted = false,
+        )
+        assertEquals(
+            FuncionamentoStatusLine(
+                "unknown_replies",
+                "1 registro de resposta não reconhecido — confira em Ferramentas de suporte",
+                FuncionamentoStatusTone.ATTENTION,
+            ),
+            oneUnknown.last(),
+        )
+
+        val manyUnknown = buildFuncionamentoStatusLines(
+            robot = activeRobot,
+            outbox = cleanOutbox.copy(unknown = 2L),
+            batteryRestricted = false,
+        )
+        assertEquals(
+            FuncionamentoStatusLine(
+                "unknown_replies",
+                "2 registros de resposta não reconhecidos — confira em Ferramentas de suporte",
+                FuncionamentoStatusTone.ATTENTION,
+            ),
+            manyUnknown.last(),
+        )
+
+        val negativeUncertain = buildFuncionamentoStatusLines(
+            robot = activeRobot,
+            outbox = cleanOutbox.copy(uncertain = -1L),
+            batteryRestricted = false,
+        )
+        assertEquals(
+            FuncionamentoStatusLine(
+                "inconsistent_diagnostic",
+                "Diagnóstico inconsistente — atualize em Ferramentas de suporte",
+                FuncionamentoStatusTone.ATTENTION,
+            ),
+            negativeUncertain.last(),
+        )
+
+        val negativeUnknown = buildFuncionamentoStatusLines(
+            robot = activeRobot,
+            outbox = cleanOutbox.copy(unknown = -2L, uncertain = 1L),
+            batteryRestricted = false,
+        )
+        assertTrue(negativeUnknown.any { it.id == "uncertain_replies" && it.tone == FuncionamentoStatusTone.ERROR })
+        assertTrue(negativeUnknown.any { it.id == "inconsistent_diagnostic" && it.tone == FuncionamentoStatusTone.ATTENTION })
+
+        val failed = buildFuncionamentoStatusLines(
+            robot = activeRobot,
+            outbox = cleanOutbox.copy(uncertain = -1L, unknown = 2L),
+            batteryRestricted = false,
+            diagnosticFailed = true,
+        )
+        assertTrue(failed.none { it.id == "uncertain_replies" || it.id == "unknown_replies" || it.id == "inconsistent_diagnostic" })
+    }
+
+    @Test
     fun `last reply timestamp is appended only when positive and formatted in the agenda timezone`() {
         val saoPaulo = ZoneId.of("America/Sao_Paulo")
         val epochMs = LocalDateTime.of(2026, 12, 16, 14, 32)

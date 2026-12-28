@@ -2,6 +2,7 @@ package com.barberflow.app.agenda
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,6 +29,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -48,13 +50,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -73,6 +79,7 @@ import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
+import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.feedbackErrorMessage
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.finishDespiteRotation
@@ -1083,11 +1090,12 @@ internal fun RemarcarSheet(
     if (confirmCancel && isConfirmed) {
         AlertDialog(
             onDismissRequest = { if (!host.busy) confirmCancel = false },
-            title = { Text("Cancelar este agendamento?") },
+            title = { RemarcarDialogTitleText("Cancelar este agendamento?") },
             text = { Text("O horário será liberado na agenda.") },
             confirmButton = {
                 TextButton(
                     enabled = !host.busy,
+                    modifier = Modifier.heightIn(min = 48.dp),
                     onClick = confirmCancelClick@{
                         if (host.busy || executionState?.inFlight?.get() == true) return@confirmCancelClick
                         val apptId = appointment.id
@@ -1178,22 +1186,23 @@ internal fun RemarcarSheet(
                                 } catch (_: CancellationException) {
                                     // Tela descartada pelo giro: ainda entrega o aviso ao host e solta savingCancel.
                                 }
-                                throw FeedbackNotice("Agendamento não encontrado.")
+                                throw FeedbackNotice("Agendamento não encontrado. Confira a agenda.")
                             }
                         }
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                ) { Text("Confirmar cancelamento") }
+                ) { RemarcarDialogButtonText("Confirmar cancelamento") }
             },
             dismissButton = {
                 TextButton(
                     enabled = !host.busy,
+                    modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
                         if (host.busy) return@TextButton
                         confirmCancel = false
                         savingCancel = false
                     },
-                ) { Text("Voltar") }
+                ) { RemarcarDialogButtonText("Voltar") }
             },
         )
     }
@@ -1342,4 +1351,31 @@ internal fun RemarcarSheet(
             },
         )
     }
+}
+
+@Composable
+private fun RemarcarDialogTitleText(text: String) {
+    BoxWithConstraints {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val style = LocalTextStyle.current
+        val availablePx = if (constraints.hasBoundedWidth) constraints.maxWidth else Constraints.Infinity
+        val fittedStyle = remember(text, style, availablePx, density, measurer) {
+            estiloSemPartirPalavra(text, style, availablePx, measurer)
+        }
+        Text(text = text, style = fittedStyle)
+    }
+}
+
+@Composable
+private fun RemarcarDialogButtonText(text: String) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val baseStyle = LocalTextStyle.current
+    val fallbackMaxWidthDp = (LocalConfiguration.current.screenWidthDp.dp - 112.dp).coerceIn(160.dp, 488.dp)
+    val availablePx = with(density) { fallbackMaxWidthDp.roundToPx() }
+    val fittedStyle = remember(text, baseStyle, availablePx, density, measurer) {
+        estiloSemPartirPalavra(text, baseStyle, availablePx, measurer)
+    }
+    Text(text = text, style = fittedStyle)
 }
