@@ -195,7 +195,9 @@ private fun Selo(texto: String, icone: ConversaIcone?) {
         null -> Triple(cores.onSurfaceVariant, cores.onSurfaceVariant, FontWeight.Normal)
     }
     // O ícone acompanha o tamanho da letra (16 sp): com letra grande ele não fica miúdo ao lado do texto.
-    val lado = with(LocalDensity.current) { 16.sp.toDp() }
+    val densidade = LocalDensity.current
+    val lado = with(densidade) { 16.sp.toDp() }
+    val letraMaior = densidade.fontScale > 1f
     Row(verticalAlignment = Alignment.Top) {
         if (icone != null) {
             Icon(
@@ -210,8 +212,8 @@ private fun Selo(texto: String, icone: ConversaIcone?) {
             text = texto,
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = LINHA_PEQUENA, letterSpacing = 0.sp, fontWeight = peso),
             color = corTexto,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
+            maxLines = if (letraMaior) Int.MAX_VALUE else 3,
+            overflow = if (letraMaior) TextOverflow.Clip else TextOverflow.Ellipsis,
         )
     }
 }

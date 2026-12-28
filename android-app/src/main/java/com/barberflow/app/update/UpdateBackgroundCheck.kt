@@ -13,6 +13,7 @@ import java.net.URL
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -70,9 +71,9 @@ internal object UpdateBackgroundCheck {
         30L,
         TimeUnit.SECONDS,
         SynchronousQueue(),
-    ) { task ->
-        Thread(task, "atualizacao-vigia").apply { isDaemon = true }
-    }
+        { task -> Thread(task, "atualizacao-vigia").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy(),
+    )
 
     /** Costura de teste: abertura da conexão HTTPS usada pelo [UpdateClient]. */
     @Volatile
@@ -271,7 +272,11 @@ internal object UpdateBackgroundCheck {
                 )
             }
         }
-        val future = networkExecutor.submit(callable)
+        val future = try {
+            networkExecutor.submit(callable)
+        } catch (rejected: RejectedExecutionException) {
+            throw RejectedExecutionException("executor_saturated", rejected)
+        }
         return try {
             future.get(fetchTimeoutMs, TimeUnit.MILLISECONDS)
         } catch (timeout: TimeoutException) {
@@ -291,8 +296,9 @@ internal object UpdateBackgroundCheck {
         }
     }
 
-    private fun diagnosticCodeFor(error: Throwable): String = when {
-        error is TimeoutException -> "timeout"
+    private fun diagnosticCodeFor(error: Throwable): String = when (error) {
+        is TimeoutException -> "timeout"
+        is RejectedExecutionException -> "busy"
         else -> when (classifyUpdateError(error)) {
             UpdateErrorKind.SECURITY_REJECTED -> "security"
             UpdateErrorKind.OUT_OF_VALIDITY -> "validity"
@@ -317,35 +323,54 @@ internal object UpdateBackgroundCheck {
  * Não exportado: só o alarme explícito do próprio app e o sistema entregam eventos aqui. Roda mesmo com o robô desligado.
  */
 class UpdateCheckReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val action = intent?.action ?: return
         if (!UpdateRuntime.selfUpdateEnabled()) return
-        val work: () -> Unit = when (intent.action) {
-            UpdateBackgroundCheck.ACTION_CHECK -> { { UpdateBackgroundCheck.runIfDue(context) } }
+        val appContext = context.applicationContext ?: context
+        val work: () -> Unit = when (action) {
+            UpdateBackgroundCheck.ACTION_CHECK -> { { UpdateBackgroundCheck.runIfDue(appContext) } }
             Intent.ACTION_BOOT_COMPLETED -> {
                 {
-                    UpdateNotification.clearIfInstalled(context)
-                    UpdateBackgroundCheck.armAlarm(context)
+                    UpdateNotification.clearIfInstalled(appContext)
+                    UpdateBackgroundCheck.armAlarm(appContext)
                 }
             }
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 {
-                    UpdateNotification.clearIfInstalled(context)
-                    UpdateNotification.forgetPendingAfterPackageReplaced(context)
-                    UpdateBackgroundCheck.armAlarm(context)
+                    UpdateNotification.clearIfInstalled(appContext)
+                    UpdateNotification.forgetPendingAfterPackageReplaced(appContext)
+                    runCatching {
+                        UpdateCleanup.cleanOldUpdates(
+                            UpdateCleanup.updatesDir(appContext),
+                            UpdateRuntime.installedVersionCodeProvider(),
+                        )
+                    }
+                    UpdateBackgroundCheck.armAlarm(appContext)
                 }
             }
             else -> return
         }
-        val pending = goAsync()
-        UpdateBackgroundCheck.alarmBackground(
-            Runnable {
-                try {
-                    work()
-                } finally {
-                    pending?.finish()
-                }
-            },
-        )
+        var dispatched = false
+        var pending: PendingResult? = null
+        val finished = AtomicBoolean(false)
+        try {
+            pending = goAsync()
+            val pendingResult = pending
+            UpdateBackgroundCheck.alarmBackground(
+                Runnable {
+                    try {
+                        work()
+                    } finally {
+                        if (finished.compareAndSet(false, true)) pendingResult?.finish()
+                    }
+                },
+            )
+            dispatched = true
+        } finally {
+            if (!dispatched && finished.compareAndSet(false, true)) {
+                pending?.finish()
+            }
+        }
     }
 }
 

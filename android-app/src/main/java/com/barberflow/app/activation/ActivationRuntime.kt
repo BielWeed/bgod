@@ -53,8 +53,9 @@ object ActivationRuntime {
             deviceId = { deviceIdCache.get() },
             clockStore = LazyClockStore { FileActivationClockStore(File(app.noBackupFilesDir, CLOCK_FILE_NAME)) },
             acceptReviewCode = acceptReviewCode,
-            clock = clock,
             uptime = SystemClock::elapsedRealtime,
+            bootCount = { bootCountOrUnavailable(app) },
+            clock = clock,
         )
     }
 
@@ -70,6 +71,13 @@ object ActivationRuntime {
         LazyActivationStore { throw ActivationStorageException() },
         LicenseVerifier(emptyMap()),
     ) { null }
+
+    /** Contador de reinicializações (`-1` = indisponível). */
+    private fun bootCountOrUnavailable(app: Context): Int = try {
+        Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, -1)
+    } catch (_: Exception) {
+        -1
+    }
 
     /** `null` para ANDROID_ID ausente/vazio/genérico (E5), ou qualquer falha ao lê-lo. */
     private fun deviceIdOrNull(app: Context): UUID? = try {
@@ -118,6 +126,8 @@ private class LazyClockStore(private val create: () -> ActivationClockStore) : A
 
     override fun read(): Instant? = store().read()
     override fun write(value: Instant) = store().write(value)
+    override fun readPendingJump(): PendingClockJump? = store().readPendingJump()
+    override fun writePendingJump(jump: PendingClockJump?) = store().writePendingJump(jump)
 }
 
 /** Guarda o identificador do aparelho só depois de lê-lo com sucesso; `null` é tentado de novo. */
