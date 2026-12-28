@@ -243,6 +243,7 @@ internal object BancoDanificado {
             return vista
         }
         runCatching { db.openHelper.close() }
+        if (estavaAberta) trocadoEmUso = true
         val destinoLivre = if (ladosOrfaos) {
             ladosExistentes.none { File(destinoOriginal.path + it).exists() }
         } else {
@@ -270,7 +271,6 @@ internal object BancoDanificado {
             }
             throw falha
         }
-        if (estavaAberta) trocadoEmUso = true
         if (!gravar(context, danoAtual, moverFalhou = false)) {
             throw SQLiteException("Não deu para atualizar o registro do arquivo danificado")
         }

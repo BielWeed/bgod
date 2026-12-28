@@ -911,39 +911,42 @@ internal fun OperationalApp(
         busy = busy, execute = execute, navigate = navigate, onOpenAppointment = { appointmentActionsId = it },
         openClientesComVoce = { go(nav.openClientesComVoce()) },
     )
+    val copiaPickerGuard = com.barberflow.app.ui.rememberFilePickerGuard()
     val copia = CopiaActions(
         restoreUri = restoreUriText?.let { android.net.Uri.parse(it) },
         onExport = {
             if (!pickerInFlight && !executeInFlight.get()) {
-                pickerInFlight = true
-                try {
+                copiaPickerGuard.release()
+                copiaPickerGuard.launch(
+                    onFailure = { error ->
+                        pickerInFlight = false
+                        if (error is ActivityNotFoundException || error is SecurityException) {
+                            showFeedback(EXPORT_ERROR_MESSAGE, FeedbackKind.ERROR)
+                        } else {
+                            throw error
+                        }
+                    },
+                ) {
+                    pickerInFlight = true
                     export.launch("barber-flow-dados.json")
-                } catch (_: ActivityNotFoundException) {
-                    pickerInFlight = false
-                    showFeedback(EXPORT_ERROR_MESSAGE, FeedbackKind.ERROR)
-                } catch (_: SecurityException) {
-                    pickerInFlight = false
-                    showFeedback(EXPORT_ERROR_MESSAGE, FeedbackKind.ERROR)
-                } catch (error: Throwable) {
-                    pickerInFlight = false
-                    throw error
                 }
             }
         },
         onPickBackup = {
             if (!pickerInFlight && !executeInFlight.get()) {
-                pickerInFlight = true
-                try {
+                copiaPickerGuard.release()
+                copiaPickerGuard.launch(
+                    onFailure = { error ->
+                        pickerInFlight = false
+                        if (error is ActivityNotFoundException || error is SecurityException) {
+                            showFeedback(BackupValidationError.READ_FAILED.userMessage, FeedbackKind.ERROR)
+                        } else {
+                            throw error
+                        }
+                    },
+                ) {
+                    pickerInFlight = true
                     pickBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
-                } catch (_: ActivityNotFoundException) {
-                    pickerInFlight = false
-                    showFeedback(BackupValidationError.READ_FAILED.userMessage, FeedbackKind.ERROR)
-                } catch (_: SecurityException) {
-                    pickerInFlight = false
-                    showFeedback(BackupValidationError.READ_FAILED.userMessage, FeedbackKind.ERROR)
-                } catch (error: Throwable) {
-                    pickerInFlight = false
-                    throw error
                 }
             }
         },

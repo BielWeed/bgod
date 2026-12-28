@@ -127,13 +127,18 @@ class BackupWalAndHardening0581Test {
     fun `exportToStream does not flush output stream when write fails`() = runBlocking {
         val db = openWalDiskDb("wal-flush-fail-0581.db")
         seedMinimal(db)
+        // Garante payload > STREAM_BUFFER_BYTES (16 KB) para forçar write() real durante a transação WAL.
+        db.dao().saveClient(ClientEntity("c-big", "Cliente Grande", "1".repeat(20 * 1024)))
+        var writes = 0
         var flushes = 0
         val failingOutput = object : OutputStream() {
             override fun write(b: Int) {
+                writes += 1
                 throw IOException("disk full")
             }
 
             override fun write(b: ByteArray, off: Int, len: Int) {
+                writes += 1
                 throw IOException("disk full")
             }
 
@@ -147,6 +152,7 @@ class BackupWalAndHardening0581Test {
         }.exceptionOrNull()
 
         assertTrue("esperava IOException, veio $error", error is IOException)
+        assertTrue("write precisa ter sido chamado durante o streaming WAL", writes > 0)
         assertEquals("flush nao pode rodar quando a escrita falhou", 0, flushes)
     }
 

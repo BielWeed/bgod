@@ -102,9 +102,6 @@ internal fun DadosDanificadosTela(
     val aviso = SaidaDoDano.falha?.takeIf { it.first == dano }?.second.orEmpty()
     var confirmar by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = ocupado) {}
-    LaunchedEffect(ocupado) {
-        if (ocupado && confirmar) confirmar = false
-    }
     LaunchedEffect(dano) {
         if (!reconciliando || SaidaDoDano.emCurso || SaidaDoDano.saidaAtiva) {
             reconciliando = false
@@ -348,7 +345,6 @@ internal suspend fun reconciliarRecuperacaoConcluida(
             }
             val robotPrefsOk = try {
                 clearLocalDataAndStopRobotExtras(context) { MessagingSettings(context).clearLocalData() }
-                true
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {

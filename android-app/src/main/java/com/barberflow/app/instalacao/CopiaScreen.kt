@@ -35,7 +35,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.barberflow.app.screens.CopiaActions
-import com.barberflow.app.ui.rememberFilePickerGuard
 
 /**
  * Tela Cópia de segurança no visual aprovado da Bateria:
@@ -43,7 +42,6 @@ import com.barberflow.app.ui.rememberFilePickerGuard
  */
 @Composable
 internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
-    val filePickerGuard = rememberFilePickerGuard()
     InstalacaoCard {
         Column(
             modifier = Modifier
@@ -70,11 +68,7 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
             GuiaPrimaryStepButton(
                 label = "Fazer cópia agora",
                 enabled = !busy,
-                onClick = {
-                    if (!busy) {
-                        filePickerGuard.launch { actions.onExport() }
-                    }
-                },
+                onClick = actions.onExport,
             )
         }
     }
@@ -130,11 +124,7 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
                     containerColor = MaterialTheme.colorScheme.surface,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                 ),
-                onClick = {
-                    if (!busy) {
-                        filePickerGuard.launch { actions.onPickBackup() }
-                    }
-                },
+                onClick = actions.onPickBackup,
             ) {
                 Text(
                     text = "Restaurar cópia",
@@ -201,7 +191,7 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
                     .fillMaxWidth()
                     .heightIn(min = 48.dp),
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                onClick = { if (!busy && !filePickerGuard.isInFlight) eraseDialog = true },
+                onClick = { eraseDialog = true },
             ) {
                 Text(
                     text = "Apagar todos os dados",
