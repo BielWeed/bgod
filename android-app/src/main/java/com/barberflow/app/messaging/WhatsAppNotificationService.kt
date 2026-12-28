@@ -4,6 +4,7 @@ import android.app.Notification
 import android.content.ComponentName
 import android.os.PowerManager
 import android.os.Process
+import android.os.RemoteException
 import android.os.UserHandle
 import android.os.UserManager
 import android.service.notification.NotificationListenerService
@@ -422,11 +423,11 @@ internal suspend fun deliverOperationalReply(
     )
     return when (quotaOutcome) {
         OperationalQuotaResult.CONVERSATION_MINUTE_LIMIT -> {
-            bindings.pause(conversationId, needsAttention = true, now = now())
+            bindings.pauseIfCurrent(expected, needsAttention = true, now = now())
             SendResult.Unavailable(MessagingSettings.CONVERSATION_MINUTE_PAUSE_REASON)
         }
         OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT -> {
-            bindings.pause(conversationId, needsAttention = true, now = now())
+            bindings.pauseIfCurrent(expected, needsAttention = true, now = now())
             SendResult.Unavailable(MessagingSettings.CONVERSATION_HOURLY_PAUSE_REASON)
         }
         OperationalQuotaResult.GLOBAL_HOURLY_LIMIT ->
@@ -531,6 +532,9 @@ internal fun lookupTrayNotification(
     }
 } catch (cancelled: CancellationException) {
     throw cancelled
+} catch (_: RemoteException) {
+    onUnreadable()
+    TrayNotificationLookup.Unreadable
 } catch (_: RuntimeException) {
     onUnreadable()
     TrayNotificationLookup.Unreadable
@@ -647,6 +651,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
     private fun readActiveNotificationsOrNull(): Array<StatusBarNotification>? = try {
         val provider = activeNotificationsProvider
         if (provider != null) provider() else activeNotifications
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: RemoteException) {
+        null
     } catch (_: RuntimeException) {
         null
     }
@@ -677,8 +685,14 @@ class WhatsAppNotificationService : NotificationListenerService() {
     }
 
     private fun serial(user: UserHandle): Long = profileSerialProvider?.invoke(user) ?: try {
-        getSystemService(UserManager::class.java).getSerialNumberForUser(user)
-    } catch (_: RuntimeException) { -1 }
+        getSystemService(UserManager::class.java)?.getSerialNumberForUser(user) ?: -1L
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: RemoteException) {
+        -1L
+    } catch (_: RuntimeException) {
+        -1L
+    }
     private suspend fun authorized(): Boolean {
         if (!isAndroidSupportedForRobot()) return false
         if (settings.paused || !settings.operationalEnabled || !settings.listenerConnected) return false
@@ -786,6 +800,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
         val notificationKey = work.notificationKey
         // A bandeja que não pôde ser lida (nula/exceção) NÃO é notificação dispensada: a resposta ainda vale e tenta de novo.
         val trayUnreadableSeen = AtomicBoolean(false)
+        val snapshotMismatchSeen = AtomicBoolean(false)
+        var notificationDismissedChecked = false
         fun lookupCurrentWithTray(): Pair<TrayNotificationLookup, Array<StatusBarNotification>?> {
             var active: Array<StatusBarNotification>? = null
             val lookup = lookupTrayNotification(
@@ -802,38 +818,80 @@ class WhatsAppNotificationService : NotificationListenerService() {
         }
         fun currentNotification(): StatusBarNotification? =
             (lookupCurrentWithTray().first as? TrayNotificationLookup.Found)?.notification
-        fun matchesBatch(current: StatusBarNotification?): Boolean = try {
-            if (current == null || current.user != Process.myUserHandle()) {
-                false
-            } else {
-                val parsed = OperationalNotificationParser.parse(current.packageName, serial(current.user), current.notification)
-                parsed?.identityHash == batch.identityHash && parsed.events == batch.events
+        fun matchesLookup(lookup: TrayNotificationLookup): Boolean? = try {
+            when (lookup) {
+                TrayNotificationLookup.Unreadable -> null
+                TrayNotificationLookup.Missing -> {
+                    snapshotMismatchSeen.set(true)
+                    false
+                }
+                is TrayNotificationLookup.Found -> {
+                    val current = lookup.notification
+                    if (current.user != Process.myUserHandle()) {
+                        snapshotMismatchSeen.set(true)
+                        false
+                    } else {
+                        val userSerial = serial(current.user)
+                        if (userSerial < 0L) {
+                            trayUnreadableSeen.set(true)
+                            settings.diagnostic("Notificações do Android indisponíveis no momento.")
+                            null
+                        } else {
+                            val parsed = OperationalNotificationParser.parse(current.packageName, userSerial, current.notification)
+                            val matched = parsed?.identityHash == batch.identityHash && parsed.events == batch.events
+                            if (!matched) snapshotMismatchSeen.set(true)
+                            matched
+                        }
+                    }
+                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: RemoteException) {
+            trayUnreadableSeen.set(true)
+            settings.diagnostic("Notificações do Android indisponíveis no momento.")
+            null
         } catch (_: RuntimeException) {
             trayUnreadableSeen.set(true)
-            settings.diagnostic("Não foi possível ler a notificação no momento.")
-            false
+            settings.diagnostic("Notificações do Android indisponíveis no momento.")
+            null
         }
-        fun currentMatches(): Boolean = matchesBatch(currentNotification())
-        fun hasSameConversationInTray(active: Array<StatusBarNotification>?): Boolean =
-            active?.any { sbn ->
-                sbn.packageName == "com.whatsapp.w4b" &&
-                    sbn.user == Process.myUserHandle() &&
-                    sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 &&
-                    try {
-                        OperationalNotificationParser.parse(sbn.packageName, serial(sbn.user), sbn.notification)
-                            ?.identityHash == batch.identityHash
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: RuntimeException) {
+        fun currentMatches(): Boolean = matchesLookup(lookupCurrentWithTray().first) == true
+        fun hasSameConversationOrUnreadable(active: Array<StatusBarNotification>?): Boolean? {
+            if (active == null) return null
+            var serialUnavailable = false
+            for (sbn in active) {
+                if (sbn.packageName != "com.whatsapp.w4b" ||
+                    sbn.user != Process.myUserHandle() ||
+                    sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+                ) {
+                    continue
+                }
+                val same = try {
+                    val userSerial = serial(sbn.user)
+                    if (userSerial < 0L) {
+                        serialUnavailable = true
+                        trayUnreadableSeen.set(true)
                         false
+                    } else {
+                        OperationalNotificationParser.parse(sbn.packageName, userSerial, sbn.notification)
+                            ?.identityHash == batch.identityHash
                     }
-            } == true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: RemoteException) {
+                    false
+                } catch (_: RuntimeException) {
+                    false
+                }
+                if (same) return true
+            }
+            return if (serialUnavailable) null else false
+        }
         fun goneFromTray(): Boolean {
             val (lookup, active) = lookupCurrentWithTray()
-            return lookup === TrayNotificationLookup.Missing && !hasSameConversationInTray(active)
+            if (matchesLookup(lookup) != false) return false
+            return hasSameConversationOrUnreadable(active) == false
         }
         // O WhatsApp pode ter tirado a notificação só para pôr a seguinte: "sumiu" só vale se continuar assim 1 s depois.
         suspend fun stillGoneFromTray(): Boolean {
@@ -841,7 +899,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
             return goneFromTray()
         }
         val (initialLookup, initialTray) = lookupCurrentWithTray()
-        if (!matchesBatch((initialLookup as? TrayNotificationLookup.Found)?.notification)) {
+        val initialMatch = matchesLookup(initialLookup)
+        if (initialMatch != true) {
             // Bandeja ilegível por um instante (não "sumiu"): nada foi gravado ainda, relê em 1 s (o despachante limita as tentativas).
             // Na última tentativa o despachante descarta o pedido de nova leitura: segue o caminho normal, senão a fala do dono
             // nunca chega ao banco e confirmações já gravadas ficariam PENDING para sempre.
@@ -851,10 +910,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
             // Notificação dispensada ou trocada antes do robô chegar: não responde, mas a fala do dono nela precisa pausar a
             // conversa NO BANCO (a memória da fila some se o serviço for recriado).
             recordOwnerSpeechOfStaleWork(work)
-            // Notificação sumiu da bandeja sem outra da mesma conversa: encerra confirmação PENDING (também em lote novo que
-            // substituiu outro com confirmação pendente) e avisa o dono.
-            val missingFromTray = initialLookup === TrayNotificationLookup.Missing &&
-                !hasSameConversationInTray(initialTray)
+            // Notificação sumiu da bandeja (ou foi atualizada para algo rejeitado limpamente pelo parser) sem outra da mesma
+            // conversa: encerra confirmação PENDING (também em lote novo que substituiu outro com confirmação pendente) e avisa o dono.
+            val missingFromTray = initialMatch == false &&
+                hasSameConversationOrUnreadable(initialTray) == false
             // Num lote novo, relê em 1 s antes de cancelar: o WhatsApp pode ter tirado a notificação só para pôr a seguinte.
             if (missingFromTray && work.trayAttempt == 0 && settings.listenerConnected &&
                 hasPendingConfirmationForConversation(batch.identityHash)
@@ -928,7 +987,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
             settings = settings,
             replyPacing = pacedRunner,
             snapshotCurrent = { currentMatches() },
-            notificationDismissed = { goneFromTray() && stillGoneFromTray() },
+            notificationDismissed = {
+                notificationDismissedChecked = true
+                goneFromTray() && stillGoneFromTray()
+            },
             resetBackoffOnEmpty = work.attempt == 0 || work.backoffElapsed,
             onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(applicationContext, db, notice) },
             blindWindow = { at -> state.activeBlindWindow(at) },
@@ -969,6 +1031,36 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 }
             }
         }
+        // Caminho A (0.5.102 #1): notificação sumiu ou virou inválida entre initialLookup e snapshotCurrent()
+        // dentro de OperationalMessageProcessor.process() (StaleBatchException / snapshotMismatchSeen=true,
+        // trayUnreadableSeen=false, result=null). Sem isto, confirmações PENDING ficavam órfãs sem aviso.
+        if (result == null &&
+            directive == null &&
+            processor.futureSkewRetryAt == null &&
+            snapshotMismatchSeen.get() &&
+            !trayUnreadableSeen.get() &&
+            !notificationDismissedChecked &&
+            settings.listenerConnected &&
+            hasPendingConfirmationForConversation(batch.identityHash)
+        ) {
+            val confirmationGone = goneFromTray() && stillGoneFromTray()
+            if (trayUnreadableSeen.get()) {
+                val canScheduleRetry = work.trayAttempt < OperationalEventDispatcher.MAX_TRAY_RETRIES && authorized()
+                if (canScheduleRetry) {
+                    return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true)
+                }
+                if (settings.listenerConnected) {
+                    cancelPendingConfirmationsOfStaleWork(work, allInConversation = false)
+                    if (authorized()) scheduleTraySweep()
+                }
+            } else if (confirmationGone) {
+                if (settings.listenerConnected) {
+                    cancelPendingConfirmationsOfStaleWork(work, allInConversation = true)
+                }
+            } else if (work.trayAttempt < OperationalEventDispatcher.MAX_TRAY_RETRIES && authorized() && currentMatches()) {
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true)
+            }
+        }
         return directive
     }
 
@@ -984,6 +1076,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 lock.acquire(timeoutMs)
             }
             lock
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RemoteException) {
+            null
         } catch (_: RuntimeException) {
             null
         }
@@ -993,6 +1089,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
             if (wakeLock != null) {
                 try {
                     if (wakeLock.isHeld) wakeLock.release()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: RemoteException) {
                 } catch (_: RuntimeException) {
                 }
             }
@@ -1092,6 +1191,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
         // `null` = o sistema falhou ao responder: NÃO é "permissão tirada". Sem prova, não avisa e ainda pede para religar.
         val hasPermission: Boolean? = try {
             listenerAccessReader()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RemoteException) {
+            null
         } catch (_: RuntimeException) {
             null
         }
@@ -1115,6 +1218,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 } else {
                     NotificationListenerService.requestRebind(component)
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: RemoteException) {
             } catch (_: RuntimeException) { }
         }
     }
@@ -1163,7 +1269,14 @@ class WhatsAppNotificationService : NotificationListenerService() {
                     }
                     return
                 }
-                val batch = try { OperationalNotificationParser.parse(value.packageName, serial(value.user), value.notification) }
+                val userSerial = try { serial(value.user) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: RemoteException) { return }
+                catch (_: RuntimeException) { return }
+                if (userSerial < 0L) return
+                val batch = try { OperationalNotificationParser.parse(value.packageName, userSerial, value.notification) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: RemoteException) { null }
                 catch (_: RuntimeException) { null }
                 if (batch == null) {
                     if (!settings.pausedAsStored) {
