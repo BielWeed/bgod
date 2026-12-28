@@ -7,8 +7,11 @@ import android.app.Person
 import android.content.Context
 import android.os.BadParcelableException
 import android.os.Bundle
+import android.os.DeadObjectException
 import android.os.Looper
 import android.os.Parcelable
+import android.os.Process
+import android.service.notification.StatusBarNotification
 import androidx.room.Room
 import com.barberflow.app.contatos.contactDisplayName
 import com.barberflow.app.conversation.BookingChangeKind
@@ -275,6 +278,14 @@ class CryptoParsersAndOutbox0581Test {
             .putString("op_dismissed_confirmations", """[{"message":"Aviso legado","recordedAt":500}]""")
             .commit()
         assertEquals(listOf("Aviso legado"), settings.dismissedConfirmationWarnings.map { it.message })
+        // Falha de cifra sobre legado em claro remove o claro (fail-closed)
+        box.failEncrypt = true
+        assertFalse(settings.recordDismissedConfirmationWarning("Aviso novo", 12_000L))
+        assertFalse(prefs.contains("op_dismissed_confirmations"))
+        box.failEncrypt = false
+        prefs.edit()
+            .putString("op_dismissed_confirmations", """[{"message":"Aviso legado 2","recordedAt":500}]""")
+            .commit()
         assertTrue(settings.recordDismissedConfirmationWarning("Aviso novo", 12_000L))
         assertTrue(prefs.getString("op_dismissed_confirmations", "")!!.startsWith("enc1:"))
     }
@@ -306,7 +317,16 @@ class CryptoParsersAndOutbox0581Test {
         assertFalse(notice.record(20_000L, "wa:c2", "Diego Oculto"))
         assertEquals(raw, prefs.getString("entries", null))
 
-        // Legado em texto claro:
+        // Legado em texto claro: falha de cifra limpa claro; sucesso migra para enc1:
+        box.failEncrypt = true
+        prefs.edit()
+            .putLong("window_from", 30_000L)
+            .putString("entries", """[{"id":"wa:old","name":"Elena Legado"}]""")
+            .putBoolean("post_pending", true)
+            .commit()
+        assertFalse(notice.record(30_000L, "wa:new", "Fábio Novo"))
+        assertFalse(prefs.contains("entries"))
+        assertFalse(prefs.getBoolean("post_pending", true))
         box.failEncrypt = false
         prefs.edit()
             .putLong("window_from", 30_000L)
@@ -345,16 +365,18 @@ class CryptoParsersAndOutbox0581Test {
 
     @Test
     fun `parsers harden corrupted bundles while preserving shortcutId BadParcelableException propagation`() = runBlocking {
-        val throwingExtras = Bundle().apply {
-            putString("android.selfDisplayName", "Barbearia")
-        }
-        val badMessagesNotification = object : Notification() {
-            init {
-                extras = object : Bundle(throwingExtras) {}
+        // Notification com extras invalidos (tipo errado em EXTRA_MESSAGES) e extras nulos falham fechado
+        val badMessagesNotification = Notification().apply {
+            extras = Bundle().apply {
+                putString("android.selfDisplayName", "Barbearia")
+                putString(Notification.EXTRA_MESSAGES, "invalido")
             }
         }
         assertNull(OperationalNotificationParser.parse("com.whatsapp.w4b", 0L, badMessagesNotification))
         assertNull(NotificationParser.parse("com.whatsapp.w4b", "k", badMessagesNotification, 1_000L))
+        val nullExtrasNotification = Notification().apply { extras = null }
+        assertNull(OperationalNotificationParser.parse("com.whatsapp.w4b", 0L, nullExtrasNotification))
+        assertNull(NotificationParser.parse("com.whatsapp.w4b", "k", nullExtrasNotification, 1_000L))
 
         // Tipo errado em EXTRA_MESSAGING_PERSON falha fechado
         val wrongPerson = Notification.Builder(context, "test")
@@ -750,6 +772,111 @@ class CryptoParsersAndOutbox0581Test {
         } finally {
             scope.cancel()
             dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `operational adapter marks tracksSendStart and unclaims on pre-send cancellation`() = runBlocking {
+        val db = newMemoryDb()
+        try {
+            db.dao().saveSettings(BotSettingsEntity(singleton = 1, paused = false))
+            val convId = "wa:" + "b".repeat(64)
+            db.dao().enqueue(OutboxEntity("o-adp-cancel", convId, "Resposta", "reply:o-adp-cancel"))
+            val batch = OperationalBatch(
+                identityHash = convId,
+                identitySource = OperationalIdentitySource.SHORTCUT,
+                displayLabel = "Cliente",
+                events = listOf(OperationalEvent("ev-1", "Oi", 10_000L, own = false)),
+            )
+            val cancelCause = CancellationException("cancel-before-send")
+            val adapter = OperationalAndroidAdapter(
+                context = context,
+                expected = batch,
+                notificationKey = "notif-1",
+                currentNotification = { throw cancelCause },
+                profileSerial = { 0L },
+                authorized = { true },
+                deliver = { it() },
+                now = { 10_500L },
+                eventReceivedAt = mapOf("ev-1" to 10_000L),
+            )
+            var thrown: CancellationException? = null
+            try {
+                OutboxDispatcher(db = db, adapter = adapter, now = { 10_500L }).dispatch("o-adp-cancel")
+            } catch (e: CancellationException) {
+                thrown = e
+            }
+            assertSame(cancelCause, thrown)
+            assertTrue(thrown!!.suppressed.none { it is CancellationException })
+            val row = db.dao().outboxMessage("o-adp-cancel")!!
+            assertEquals("PENDING", row.state)
+            assertEquals(0, row.attempts)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `operational adapter marks trayUnreadable on SecurityException and RemoteException without burning attempts`() = runBlocking {
+        val db = newMemoryDb()
+        try {
+            db.dao().saveSettings(BotSettingsEntity(singleton = 1, paused = false))
+            val convId = "wa:" + "c".repeat(64)
+            val batch = OperationalBatch(
+                identityHash = convId,
+                identitySource = OperationalIdentitySource.SHORTCUT,
+                displayLabel = "Cliente",
+                events = listOf(OperationalEvent("ev-2", "Oi", 10_000L, own = false)),
+            )
+            // 1) SecurityException em currentNotification
+            db.dao().enqueue(OutboxEntity("o-sec", convId, "Resposta", "reply:o-sec"))
+            val secAdapter = OperationalAndroidAdapter(
+                context = context,
+                expected = batch,
+                notificationKey = "notif-2",
+                currentNotification = { throw SecurityException("rebind") },
+                profileSerial = { 0L },
+                authorized = { true },
+                deliver = { error("deliver nao pode ser chamado") },
+                now = { 10_500L },
+                eventReceivedAt = mapOf("ev-2" to 10_000L),
+            )
+            val secRes = OutboxDispatcher(db = db, adapter = secAdapter, retryUnavailable = true, now = { 10_500L }).dispatch("o-sec")
+            assertTrue(secRes is SendResult.Unavailable)
+            assertEquals("PENDING", db.dao().outboxMessage("o-sec")!!.state)
+            assertEquals(0, db.dao().outboxMessage("o-sec")!!.attempts)
+
+            // 2) RemoteException (DeadObjectException) em profileSerial
+            db.dao().enqueue(OutboxEntity("o-rem", convId, "Resposta", "reply:o-rem"))
+            val validNotif = StatusBarNotification(
+                "com.whatsapp.w4b",
+                "com.whatsapp.w4b",
+                1,
+                null,
+                0,
+                0,
+                0,
+                Notification(),
+                Process.myUserHandle(),
+                10_000L,
+            )
+            val remAdapter = OperationalAndroidAdapter(
+                context = context,
+                expected = batch,
+                notificationKey = validNotif.key,
+                currentNotification = { validNotif },
+                profileSerial = { throw DeadObjectException("dead") },
+                authorized = { true },
+                deliver = { error("deliver nao pode ser chamado") },
+                now = { 10_500L },
+                eventReceivedAt = mapOf("ev-2" to 10_000L),
+            )
+            val remRes = OutboxDispatcher(db = db, adapter = remAdapter, retryUnavailable = true, now = { 10_500L }).dispatch("o-rem")
+            assertTrue(remRes is SendResult.Unavailable)
+            assertEquals("PENDING", db.dao().outboxMessage("o-rem")!!.state)
+            assertEquals(0, db.dao().outboxMessage("o-rem")!!.attempts)
+        } finally {
+            db.close()
         }
     }
 }

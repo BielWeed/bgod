@@ -418,6 +418,10 @@ class MessagingSettings internal constructor(
         val encrypted = secretBox.encrypt(array.toString())
         if (encrypted == null) {
             Log.w(TAG, "dismissed_warnings_encrypt_failed")
+            val stored = preferences.getString(KEY_DISMISSED_CONFIRMATIONS, null)
+            if (!stored.isNullOrBlank() && !stored.startsWith(DISMISSED_ENCRYPTED_PREFIX)) {
+                preferences.edit().remove(KEY_DISMISSED_CONFIRMATIONS).commit()
+            }
             return false
         }
         val editor = preferences.edit().putString(KEY_DISMISSED_CONFIRMATIONS, encrypted)

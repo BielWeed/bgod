@@ -282,6 +282,10 @@ internal class BlindWindowNotice internal constructor(
         val encrypted = secretBox.encrypt(array.toString())
         if (encrypted == null) {
             Log.w(TAG, "blind_window_notice_encrypt_failed")
+            val stored = preferences.getString(KEY_ENTRIES, null)
+            if (!stored.isNullOrBlank() && !stored.startsWith(ENCRYPTED_PREFIX)) {
+                preferences.edit().remove(KEY_ENTRIES).putBoolean(KEY_POST_PENDING, false).apply()
+            }
             return false
         }
         preferences.edit()
