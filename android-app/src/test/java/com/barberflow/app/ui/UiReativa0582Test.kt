@@ -548,7 +548,11 @@ class UiReativa0582Test : ShellHarness() {
         activity.shows("Fechar")
         assertButtonMinHeightDp(activity, "Fechar")
         activity.click("Fechar")
+        activity.doesNotShow("Fechar")
 
+        // Aguarda a janela de segurança rememberLugarDaLinha(1 -> 0) após fechar o diálogo (igual ScreenDefectsTest).
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ESPERA_MUDANCA_LUGAR_MS))
+        settle()
         activity.click("Cancelar")
         activity.shows("Cancelar este lembrete?", "Cancelar lembrete", "Manter")
         assertButtonMinHeightDp(activity, "Cancelar lembrete")
