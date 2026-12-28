@@ -33,15 +33,40 @@ private val AREA_CODES = (
         listOf(71, 73, 74, 75, 77, 79) + (81..89) + (91..99)
     ).map { it.toString() }.toSet()
 
+private fun isPixLineBreak(ch: Char): Boolean =
+    ch == '\n' || ch == '\r' || ch == '\u0085' || ch == '\u2028' || ch == '\u2029'
+
+private fun isPixControlOrExtraInvisible(ch: Char): Boolean =
+    ch == '\u00AD' ||
+        ch == '\u034F' ||
+        ch == '\u061C' ||
+        ch == '\u180E' ||
+        ch in '\u2061'..'\u2064' ||
+        ch in '\u0000'..'\u0008' ||
+        ch in '\u000E'..'\u001F' ||
+        ch in '\u007F'..'\u0084' ||
+        ch in '\u0086'..'\u009F'
+
 private fun hasDisallowedPixKeyChar(raw: String): Boolean =
     raw.any {
-        it == '\n' || it == '\r' || it.code < 32 ||
+        isPixLineBreak(it) || it.code < 32 ||
+            it in '\u007F'..'\u0084' || it in '\u0086'..'\u009F' ||
             it == '\u202B' || it == '\u202D' || it == '\u202E' ||
             it == '\u2067' || it == '\u2068'
     }
 
-private fun cleanPixKeyInput(raw: String): String =
-    stripInvisibleChars(normalizeUnicodeSpaces(raw)).trim()
+/**
+ * Remove marcas invisíveis/bidi e controles C0/DEL/C1 (preservando `_`, `*`, `~`, `` ` ``, `+`, `.`, `-`, `@`
+ * de e-mails Pix), normaliza espaços Unicode e apara as pontas (incluindo `\u0085`, `\u2028`, `\u2029`).
+ */
+private fun cleanPixKeyInput(raw: String): String {
+    val normalized = stripInvisibleChars(normalizeUnicodeSpaces(raw))
+    val out = StringBuilder(normalized.length)
+    for (ch in normalized) {
+        if (!isPixControlOrExtraInvisible(ch)) out.append(ch)
+    }
+    return out.toString().trim { it.isWhitespace() || isPixLineBreak(it) }
+}
 
 /** Devolve a chave pronta para salvar, ou `null` quando inválida ou com mais de uma leitura possível. */
 internal fun normalizePixKey(raw: String): String? {
@@ -122,21 +147,27 @@ internal fun mayBeMissing55(key: String): Boolean {
 }
 
 /** Pode ser certo (dono de fora), mas quase sempre é erro de digitação: a tela precisa dizer isso ANTES de salvar. */
-internal fun isForeignPhoneKey(key: String): Boolean = key.startsWith("+") && !key.startsWith("+55")
+internal fun isForeignPhoneKey(key: String): Boolean {
+    val cleaned = cleanPixKeyInput(key)
+    return cleaned.startsWith("+") && !cleaned.startsWith("+55")
+}
 
 private fun looksLikeCellphone(digits: String): Boolean =
     digits.length == 11 && digits[0] != '0' && digits[1] != '0' && digits[2] == '9'
 
 
 /** Como a chave salva vai ser lida pelo banco, para o dono conferir antes de valer. */
-internal fun describePixKey(key: String): String = when {
-    '@' in key -> "E-mail"
-    isForeignPhoneKey(key) -> "telefone de outro país"
-    key.startsWith("+") -> "Celular"
-    key.length == 11 && key.all { it.isDigit() } -> "CPF"
-    key.length == 14 -> "CNPJ"
-    UUID_REGEX.matches(key) -> "Chave aleatória"
-    else -> "Chave"
+internal fun describePixKey(key: String): String {
+    val cleaned = cleanPixKeyInput(key)
+    return when {
+        '@' in cleaned -> "E-mail"
+        isForeignPhoneKey(cleaned) -> "telefone de outro país"
+        cleaned.startsWith("+") -> "Celular"
+        CPF_MASK.matches(cleaned) || (cleaned.length == 11 && cleaned.all { it.isDigit() }) -> "CPF"
+        CNPJ_MASK.matches(cleaned) || (cleaned.length == 14 && cleaned.all { it in '0'..'9' || it in 'A'..'Z' || it in 'a'..'z' }) -> "CNPJ"
+        UUID_REGEX.matches(cleaned) -> "Chave aleatória"
+        else -> "Chave"
+    }
 }
 
 internal fun isValidCpf(digits: String): Boolean {

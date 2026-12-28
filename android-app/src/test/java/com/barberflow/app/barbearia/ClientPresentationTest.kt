@@ -52,6 +52,59 @@ class ClientPresentationTest {
     }
 
     @Test
+    fun `normalizeSearchText handles NEL invisible marks controls and preserves ZWJ`() {
+        assertEquals("joao pedro", normalizeSearchText("João\u0085Pedro"))
+        assertEquals("joao pedro", normalizeSearchText("\u0085João\t\n\u0085Pedro\u0085"))
+        assertEquals("joaopedro", normalizeSearchText("João\u200E\u200B\u202E\u0007\u007F\u009FPedro"))
+        assertEquals("maria silva", normalizeSearchText("\u00AD\u061C\uFEFFMaria\u0085Silva\u2066\u2069"))
+        assertEquals("ana \uD83D\uDC69\u200D\uD83D\uDCBB", normalizeSearchText("\u0007\u202EAna \uD83D\uDC69\u200D\uD83D\uDCBB\u007F"))
+        assertEquals("JoãoPedro", stripControlAndInvisibleMarks("\u0007João\u200D\u200E\u0085Pedro\u009F", preserveZwj = false))
+        assertEquals("João\u200DPedro", stripControlAndInvisibleMarks("\u0007João\u200D\u200E\u0085Pedro\u009F", preserveZwj = true))
+        val clients = listOf(ClientEntity("c1", "João\u0085\u200BPedro", "(34) 99123-4567"))
+        assertEquals(listOf("c1"), filterClients(clients, "joao pedro").map { it.id })
+    }
+
+    @Test
+    fun `phone validation error formatting and comparison reject C0 DEL C1 and Unicode space bypasses on plus55`() {
+        val plus55NoDddCases = listOf(
+            "\u0007+5599999999",
+            "\u0007+55 99999-9999",
+            "+\u000755 99999-9999",
+            "\u007F+55 99999-9999",
+            "\u0085+55 99999-9999",
+            "\u009F+55 99999-9999",
+            "\u00A0+55 99999-9999",
+            "\u2007+55 99999-9999",
+            "\u202F+55 99999-9999",
+        )
+        val ddd55Client = ClientEntity("c-55", "Sulista", "(55) 99999-9999")
+        for (raw in plus55NoDddCases) {
+            assertFalse("deve recusar $raw", isValidClientPhone(raw))
+            assertEquals(
+                "Com +55, coloque o DDD: por exemplo +55 34 99999-9999.",
+                clientPhoneErrorText(raw),
+            )
+            assertEquals("", phoneComparisonKey(raw))
+            assertFalse(phonesMatchForComparison(raw, "(55) 99999-9999"))
+            assertNull(findDuplicateClientByPhone(raw, listOf(ddd55Client)))
+            val formatted = formatPhone(raw)
+            assertFalse("não pode virar DDD 55: $formatted", formatted.startsWith("(55)"))
+            assertTrue("deve manter +55 visível: $formatted", formatted.startsWith("+55"))
+        }
+
+        assertFalse(isValidClientPhone("\u0007"))
+        assertFalse(isValidClientPhone(" \u0007\u007F\u009F "))
+        assertTrue(isValidClientPhone("\u00A0\u2007\u202F"))
+        assertTrue(isValidClientPhone("\u0007+55 34 99999-9999"))
+        assertTrue(isValidClientPhone("\u00A0+55\u00A034\u00A099999-9999\u202F"))
+        assertEquals("(34) 99999-9999", formatPhone("\u0007+55 34 99999-9999"))
+        assertEquals("(34) 99999-9999", formatPhone("\u00A0+55 34 99999-9999\u202F"))
+        assertEquals("B:34999999999", canonicalPhoneEqualityKey("\u0007+55\u00A034\u00A099999-9999"))
+        assertEquals("F:351912345678", canonicalPhoneEqualityKey("\u0007\u00A0+351 912 345 678\u202F"))
+        assertNull(canonicalPhoneEqualityKey("\u0007+55 99999-9999"))
+    }
+
+    @Test
     fun `filterClients matches names ignoring accents and case and matches phones by digits`() {
         val clients = listOf(
             ClientEntity("1", "André Souza", "+5534998112020"),

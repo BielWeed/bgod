@@ -14,6 +14,7 @@ import java.util.Locale
 private val CLIENT_LOCALE_PT_BR: Locale = Locale.forLanguageTag("pt-BR")
 private val COMBINING_DIACRITICS = Regex("\\p{InCombiningDiacriticalMarks}+")
 private val WHITESPACE = Regex("\\s+")
+private val SEARCH_WHITESPACE = Regex("[\\s\\u0085]+")
 private val SHORT_MONTHS_PT_BR = listOf(
     "jan", "fev", "mar", "abr", "mai", "jun",
     "jul", "ago", "set", "out", "nov", "dez",
@@ -48,9 +49,56 @@ internal val NEW_CLIENT_SUMMARY = ClientVisitSummary(
     isTodayUpcoming = false,
 )
 
-/** Remove acentos, espaços extras e diferenças de maiúsculas para busca em pt-BR. */
+private fun isInvisibleFormatMark(ch: Char, preserveZwj: Boolean): Boolean =
+    ch == '\u00AD' ||
+        ch == '\u034F' ||
+        ch == '\u061C' ||
+        ch == '\u180E' ||
+        (ch in '\u200B'..'\u200F' && !(preserveZwj && ch == '\u200D')) ||
+        ch in '\u202A'..'\u202E' ||
+        ch in '\u2060'..'\u2069' ||
+        ch == '\uFEFF'
+
+private fun isPhoneControlChar(ch: Char): Boolean = ch.isISOControl()
+
+private fun isPhoneWhitespace(ch: Char): Boolean =
+    ch.isWhitespace() || Character.isSpaceChar(ch) || ch == '\u0085'
+
+/** Remove marcas invisíveis/bidi e controles C0/DEL/C1 (em busca, preserva whitespaces e `\u0085` para colapsar em espaço). */
+internal fun stripControlAndInvisibleMarks(
+    raw: String,
+    preserveZwj: Boolean = false,
+    preserveSearchWhitespace: Boolean = false,
+): String {
+    var firstBad = -1
+    for (i in 0 until raw.length) {
+        val ch = raw[i]
+        val badControl = isPhoneControlChar(ch) && !(preserveSearchWhitespace && (ch.isWhitespace() || ch == '\u0085'))
+        if (isInvisibleFormatMark(ch, preserveZwj = preserveZwj) || badControl) {
+            firstBad = i
+            break
+        }
+    }
+    if (firstBad < 0) return raw
+    return buildString(raw.length - 1) {
+        append(raw, 0, firstBad)
+        for (i in firstBad + 1 until raw.length) {
+            val ch = raw[i]
+            val badControl = isPhoneControlChar(ch) && !(preserveSearchWhitespace && (ch.isWhitespace() || ch == '\u0085'))
+            if (!isInvisibleFormatMark(ch, preserveZwj = preserveZwj) && !badControl) append(ch)
+        }
+    }
+}
+
+/** Remove marcas invisíveis/bidi (incluindo ZWJ) e controles C0/DEL/C1 de textos de telefone. */
+private fun stripPhoneInvisibleAndControls(raw: String): String =
+    stripControlAndInvisibleMarks(raw, preserveZwj = false, preserveSearchWhitespace = false)
+
+/** Remove acentos, marcas invisíveis/controles (preservando ZWJ), espaços extras (inclusive `\u0085`) e diferenças de maiúsculas para busca em pt-BR. */
 internal fun normalizeSearchText(value: String): String {
-    val decomposed = Normalizer.normalize(value.trim(), Normalizer.Form.NFD)
+    val cleaned = stripControlAndInvisibleMarks(value, preserveZwj = true, preserveSearchWhitespace = true)
+    val collapsed = SEARCH_WHITESPACE.replace(cleaned, " ").trim(::isPhoneWhitespace)
+    val decomposed = Normalizer.normalize(collapsed, Normalizer.Form.NFD)
     return COMBINING_DIACRITICS.replace(decomposed, "").lowercase(CLIENT_LOCALE_PT_BR)
 }
 
@@ -70,8 +118,10 @@ internal const val MAX_PHONE_DIGITS = 15
  * brasileiro (12–13 dígitos contando o `55`, ou 13–14 dígitos com `0` antes do DDD).
  */
 internal fun isValidClientPhone(raw: String): Boolean {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return true
+    val rawTrimmed = raw.trim(::isPhoneWhitespace)
+    if (rawTrimmed.isEmpty()) return true
+    val trimmed = stripPhoneInvisibleAndControls(rawTrimmed).trim(::isPhoneWhitespace)
+    if (trimmed.isEmpty()) return false
     if (trimmed.any { it.isLetter() }) return false
     val digits = digitsOnly(trimmed)
     if (startsWithExplicitBrazilDdi(trimmed, digits)) {
@@ -82,7 +132,7 @@ internal fun isValidClientPhone(raw: String): Boolean {
 
 /** Texto de erro do campo Telefone: com +55 sem DDD, diz o que falta em vez de falar em quantidade de dígitos. */
 internal fun clientPhoneErrorText(raw: String): String {
-    val trimmed = raw.trim()
+    val trimmed = stripPhoneInvisibleAndControls(raw.trim(::isPhoneWhitespace)).trim(::isPhoneWhitespace)
     val digits = digitsOnly(trimmed)
     return if (trimmed.none { it.isLetter() } && startsWithExplicitBrazilDdi(trimmed, digits) && !hasValidExplicitBrazilDdiDigits(digits)) {
         "Com +55, coloque o DDD: por exemplo +55 34 99999-9999."
@@ -108,12 +158,12 @@ private fun isBrazilianDdd(digits: String, startIndex: Int = 0): Boolean =
 private fun isBrazilianMobileStart(ch: Char): Boolean = ch in '6'..'9'
 
 private fun isForeignPhone(trimmed: String, digits: String): Boolean =
-    trimmed.startsWith("+") && !digits.startsWith("55")
+    stripPhoneInvisibleAndControls(trimmed).trim(::isPhoneWhitespace).startsWith("+") && !digits.startsWith("55")
 
 private fun startsWithExplicitBrazilDdi(trimmed: String, digits: String): Boolean =
     trimmed.startsWith("+") &&
         digits.startsWith("55") &&
-        trimmed.drop(1).trimStart().startsWith("55")
+        trimmed.drop(1).trimStart(::isPhoneWhitespace).startsWith("55")
 
 /**
  * Com `+55` explícito o DDD é obrigatório (12–13 dígitos contando o `55`, ou 13–14 dígitos com
@@ -205,10 +255,24 @@ private fun brazilianKeysMatchWithOptionalDdd(first: String, second: String): Bo
     }
 }
 
-/** Remove pausa/ramal a partir da primeira vírgula ou ponto e vírgula, só para comparação/busca. */
+/** Remove marcas invisíveis/bidi, controles C0/DEL/C1 e pausa/ramal a partir da primeira vírgula ou ponto e vírgula, só para comparação/busca. */
 private fun trimForComparison(raw: String): String {
-    val cut = raw.indexOfFirst { it == ',' || it == ';' }
-    return (if (cut >= 0) raw.substring(0, cut) else raw).trim()
+    val clean = stripPhoneInvisibleAndControls(raw)
+    val cut = clean.indexOfFirst { it == ',' || it == ';' }
+    return (if (cut >= 0) clean.substring(0, cut) else clean).trim(::isPhoneWhitespace)
+}
+
+/**
+ * Chave canônica de igualdade usada quando os dois telefones já têm o mesmo status de DDD (`temDdd` igual):
+ * estrangeiro por `"F:<digitos>"` e brasileiro por `"B:<phoneComparisonKey>"`.
+ */
+internal fun canonicalPhoneEqualityKey(raw: String): String? {
+    val trimmed = trimForComparison(raw)
+    val digits = digitsOnly(trimmed)
+    if (digits.isEmpty()) return null
+    if (isForeignPhone(trimmed, digits)) return "F:$digits"
+    val key = phoneComparisonKey(trimmed)
+    return key.takeIf { it.isNotEmpty() }?.let { "B:$it" }
 }
 
 /**
@@ -396,7 +460,7 @@ internal fun filterClients(clients: List<ClientEntity>, query: String): List<Cli
 
 /** Formata telefones brasileiros mantendo números estrangeiros ou parciais sem destruir o texto salvo. */
 internal fun formatPhone(raw: String): String {
-    val trimmed = raw.trim()
+    val trimmed = stripPhoneInvisibleAndControls(raw).trim(::isPhoneWhitespace)
     if (trimmed.isEmpty()) return ""
     if (trimmed.any { it.isLetter() }) return trimmed
     val digits = digitsOnly(trimmed)

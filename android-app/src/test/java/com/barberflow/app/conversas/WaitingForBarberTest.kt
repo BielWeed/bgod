@@ -46,7 +46,7 @@ class WaitingForBarberTest {
     @Test fun `a client with two conversations keeps both entries and the oldest request comes first`() {
         val bindings = listOf(binding("a", "c1"), binding("b", "c1", label = "Outro"))
         val sessions = listOf(session("a", at = now - 60_000L), session("b", at = now - 3_600_000L))
-        val list = waitingForBarber(bindings, sessions, clients)
+        val list = waitingForBarber(bindings, sessions, clients, now = now)
         assertEquals(listOf("b", "a"), list.map { it.conversationId })
         assertEquals(setOf("c1"), list.mapNotNull { it.clientId }.toSet())
     }
@@ -142,5 +142,55 @@ class WaitingForBarberTest {
         val sessions = listOf(session("loop-human", at = pausedAt), session("explicit-ask", at = pausedAt))
         val list = waitingForBarber(bindings, sessions, clients, now = now)
         assertEquals(listOf("explicit-ask"), list.map { it.conversationId })
+    }
+
+    @Test(timeout = 30_000)
+    fun `implausible pre-2020 and future timestamps become null and sort after valid requests by name`() {
+        val minPlausible = 1_577_836_800_000L // 2020-01-01T00:00:00Z
+        val maxSkew = 5 * 60_000L
+        val validOld = binding("valid-old", null, label = "Zélia")
+        val validSkewEdge = binding("valid-skew", null, label = "Bruno")
+        val validMinEpoch = binding("valid-min", null, label = "Carlos")
+        val pre2020 = binding("pre-2020", null, label = "Atila")
+        val futureBeyond = binding("future-beyond", null, label = "Beatriz")
+        val zeroAt = binding("zero-at", null, label = "Daniel")
+        val negativeAt = binding("neg-at", null, label = "Eduardo")
+
+        val bindings = listOf(negativeAt, futureBeyond, validSkewEdge, pre2020, validOld, zeroAt, validMinEpoch)
+        val sessions = listOf(
+            session("valid-min", at = minPlausible),
+            session("valid-old", at = now - 60_000L),
+            session("valid-skew", at = now + maxSkew),
+            session("pre-2020", at = minPlausible - 1L),
+            session("future-beyond", at = now + maxSkew + 1L),
+            session("zero-at", at = 0L),
+            session("neg-at", at = -10_000L),
+        )
+
+        val list = waitingForBarber(bindings, sessions, emptyList(), now = now)
+        assertEquals(
+            listOf("valid-min", "valid-old", "valid-skew", "pre-2020", "future-beyond", "zero-at", "neg-at"),
+            list.map { it.conversationId },
+        )
+        val byId = list.associateBy { it.conversationId }
+        assertEquals(minPlausible, byId.getValue("valid-min").requestedAt)
+        assertEquals(now - 60_000L, byId.getValue("valid-old").requestedAt)
+        assertEquals(now + maxSkew, byId.getValue("valid-skew").requestedAt)
+        assertNull(byId.getValue("pre-2020").requestedAt)
+        assertNull(byId.getValue("future-beyond").requestedAt)
+        assertNull(byId.getValue("zero-at").requestedAt)
+        assertNull(byId.getValue("neg-at").requestedAt)
+
+        // Consistência exata com formatAskedAgo nas fronteiras.
+        val fallback = "Pediu para falar com o barbeiro"
+        assertEquals("Pediu agora", formatAskedAgo(now + maxSkew, now))
+        assertEquals(fallback, formatAskedAgo(now + maxSkew + 1L, now))
+        assertEquals(fallback, formatAskedAgo(minPlausible - 1L, now))
+        assertEquals(fallback, formatAskedAgo(-10_000L, now))
+
+        // Com relógio de referência inválido (now <= 0L), nenhum timestamp é confiável.
+        val badClock = waitingForBarber(listOf(validOld), listOf(session("valid-old", at = now - 60_000L)), emptyList(), now = 0L)
+        assertNull(badClock.single().requestedAt)
+        assertEquals(fallback, formatAskedAgo(now - 60_000L, 0L))
     }
 }
