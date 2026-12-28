@@ -171,7 +171,7 @@ internal fun estiloSemPartirPalavra(
     var candidato = escalaEstilo(escala)
     var passos = 0
     while (passos++ < 12 && escala > 0.35f && !cabe(candidato)) {
-        escala *= 0.96f
+        escala = (escala * 0.96f).coerceAtLeast(0.35f)
         candidato = escalaEstilo(escala)
     }
     return candidato

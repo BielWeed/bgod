@@ -73,6 +73,8 @@ import java.util.concurrent.atomic.AtomicLong
 @Config(sdk = [34], qualifiers = "w320dp-h900dp")
 class UiSecPolimento0580Test : ShellHarness() {
 
+    override val semAnimacao = true
+
     @OptIn(InternalComposeUiApi::class, ExperimentalComposeUiApi::class)
     private fun flushComponentLayout(activity: ComponentActivity) {
         val windows = listOf(activity.window.decorView) +

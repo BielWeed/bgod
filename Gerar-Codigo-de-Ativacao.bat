@@ -56,25 +56,23 @@ set "REPO_TOOL=%ROOT%license-tool\build\install\license-tool"
 if not exist "%TOOL_LIB%\license-tool.jar" goto :tool_first
 if not exist "%ROOT%gradlew.bat" goto :tool_check_dist
 if not exist "%REPO_TOOL%\lib\license-tool.jar" goto :tool_rebuild
+if not exist "%REPO_TOOL%\lib\licensing-core.jar" goto :tool_rebuild
 set "BF_ROOT=%ROOT%"
-set "BF_REPO_JAR=%REPO_TOOL%\lib\license-tool.jar"
+set "BF_TOOL_JAR=%REPO_TOOL%\lib\license-tool.jar"
+set "BF_CORE_JAR=%REPO_TOOL%\lib\licensing-core.jar"
 set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 if not exist "%PS_EXE%" set "PS_EXE=powershell"
-"%PS_EXE%" -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; $jar = (Get-Item -LiteralPath $env:BF_REPO_JAR).LastWriteTimeUtc; $targets = @('license-tool\src\main','license-tool\build.gradle.kts','licensing-core\src\main','licensing-core\build.gradle.kts'); foreach ($rel in $targets) { $p = Join-Path $env:BF_ROOT $rel; if (Test-Path -LiteralPath $p) { $it = Get-Item -LiteralPath $p; if ($it.PSIsContainer) { $newer = Get-ChildItem -LiteralPath $p -Recurse -File | Where-Object { $_.LastWriteTimeUtc -gt $jar } | Select-Object -First 1; if ($newer) { exit 10 } } elseif ($it.LastWriteTimeUtc -gt $jar) { exit 10 } } }; exit 0" >nul 2>&1
+"%PS_EXE%" -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; $toolJar = (Get-Item -LiteralPath $env:BF_TOOL_JAR).LastWriteTimeUtc; $coreJar = (Get-Item -LiteralPath $env:BF_CORE_JAR).LastWriteTimeUtc; $checks = @(@{ Rel = 'license-tool\src\main'; Ref = $toolJar }, @{ Rel = 'license-tool\build.gradle.kts'; Ref = $toolJar }, @{ Rel = 'licensing-core\src\main'; Ref = $coreJar }, @{ Rel = 'licensing-core\build.gradle.kts'; Ref = $coreJar }); foreach ($c in $checks) { $p = Join-Path $env:BF_ROOT $c.Rel; if (Test-Path -LiteralPath $p) { $it = Get-Item -LiteralPath $p; if ($it.PSIsContainer) { $newer = Get-ChildItem -LiteralPath $p -Recurse -File | Where-Object { $_.LastWriteTimeUtc -gt $c.Ref } | Select-Object -First 1; if ($newer) { exit 10 } } elseif ($it.LastWriteTimeUtc -gt $c.Ref) { exit 10 } } }; exit 0" >nul 2>&1
 if errorlevel 1 goto :tool_rebuild
 
 :tool_check_dist
 rem Sem build no projeto (modo standalone): usa a que ja esta instalada.
 if not exist "%REPO_TOOL%\lib\license-tool.jar" goto :tool_ok
+if not exist "%REPO_TOOL%\lib\licensing-core.jar" goto :tool_ok
 fc /b "%REPO_TOOL%\lib\license-tool.jar" "%TOOL_LIB%\license-tool.jar" >nul 2>&1
 if errorlevel 1 goto :tool_update
-if not exist "%REPO_TOOL%\lib\licensing-core.jar" goto :tool_check_core_stale
 fc /b "%REPO_TOOL%\lib\licensing-core.jar" "%TOOL_LIB%\licensing-core.jar" >nul 2>&1
 if errorlevel 1 goto :tool_update
-goto :tool_ok
-
-:tool_check_core_stale
-if exist "%TOOL_LIB%\licensing-core.jar" goto :tool_update
 goto :tool_ok
 
 :tool_rebuild
@@ -83,13 +81,7 @@ goto :tool_build
 
 :tool_update
 echo Atualizando a ferramenta para a versao do projeto...
-if not exist "%REPO_TOOL%\lib\license-tool.jar" goto :tool_fail
-if exist "%TOOL_LIB%" rmdir /s /q "%TOOL_LIB%" >nul 2>&1
-if exist "%TOOL_LIB%" goto :tool_fail
-xcopy "%REPO_TOOL%" "%TOOL_HOME%" /E /I /Y /Q >nul
-if errorlevel 1 goto :tool_fail
-if not exist "%TOOL_LIB%\license-tool.jar" goto :tool_fail
-goto :tool_ok
+goto :tool_install_copy
 
 :tool_first
 echo Preparando a ferramenta pela primeira vez. Isso demora um pouco, aguarde...
@@ -107,13 +99,36 @@ call "%ROOT%gradlew.bat" --no-daemon -q :license-tool:installDist
 set "BUILD_EXIT=%ERRORLEVEL%"
 popd
 if not "%BUILD_EXIT%"=="0" goto :tool_fail
+
+:tool_install_copy
 if not exist "%REPO_TOOL%\lib\license-tool.jar" goto :tool_fail
-if exist "%TOOL_LIB%" rmdir /s /q "%TOOL_LIB%" >nul 2>&1
-if exist "%TOOL_LIB%" goto :tool_fail
-xcopy "%REPO_TOOL%" "%TOOL_HOME%" /E /I /Y /Q >nul
-if errorlevel 1 goto :tool_fail
-if not exist "%TOOL_LIB%\license-tool.jar" goto :tool_fail
+if not exist "%REPO_TOOL%\lib\licensing-core.jar" goto :tool_fail
+set "TOOL_STAGE=%VAULT%\bin.new-%RANDOM%-%RANDOM%"
+set "TOOL_OLD=%VAULT%\bin.old-%RANDOM%-%RANDOM%"
+if exist "%TOOL_STAGE%" rmdir /s /q "%TOOL_STAGE%" >nul 2>&1
+if exist "%TOOL_OLD%" rmdir /s /q "%TOOL_OLD%" >nul 2>&1
+if not exist "%VAULT%" mkdir "%VAULT%" >nul 2>&1
+xcopy "%REPO_TOOL%" "%TOOL_STAGE%" /E /I /Y /Q >nul
+if errorlevel 1 goto :tool_stage_fail
+if not exist "%TOOL_STAGE%\lib\license-tool.jar" goto :tool_stage_fail
+if not exist "%TOOL_STAGE%\lib\licensing-core.jar" goto :tool_stage_fail
+if not exist "%TOOL_HOME%" goto :tool_swap_in
+move /y "%TOOL_HOME%" "%TOOL_OLD%" >nul 2>&1
+if errorlevel 1 goto :tool_stage_fail
+
+:tool_swap_in
+move /y "%TOOL_STAGE%" "%TOOL_HOME%" >nul 2>&1
+if errorlevel 1 goto :tool_restore_old
+if not exist "%TOOL_LIB%\license-tool.jar" goto :tool_restore_old
+if not exist "%TOOL_LIB%\licensing-core.jar" goto :tool_restore_old
+if exist "%TOOL_OLD%" rmdir /s /q "%TOOL_OLD%" >nul 2>&1
 goto :tool_ok
+
+:tool_restore_old
+if exist "%TOOL_OLD%" if not exist "%TOOL_HOME%" move /y "%TOOL_OLD%" "%TOOL_HOME%" >nul 2>&1
+:tool_stage_fail
+if exist "%TOOL_STAGE%" rmdir /s /q "%TOOL_STAGE%" >nul 2>&1
+goto :tool_fail
 
 :tool_fail
 echo.
