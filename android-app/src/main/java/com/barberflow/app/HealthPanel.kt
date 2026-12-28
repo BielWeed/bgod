@@ -1,6 +1,5 @@
 package com.barberflow.app
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -38,6 +37,7 @@ import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.operationalExecute
+import com.barberflow.app.ui.rememberFilePickerGuard
 import com.barberflow.app.ui.rememberOverlayMounted
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.updateScreenAfterSave
@@ -120,49 +120,56 @@ fun HealthPanel(
         }
         finally { loading = false }
     }
+    val filePickerGuard = rememberFilePickerGuard()
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        acknowledgeRunner {
-            runInsideOverlay(
-                onError = { message ->
-                    feedback = message
-                    feedbackIsError = true
-                },
-                isActive = isOverlayActive,
-                shouldShowInHost = {
-                    hostExecute != null &&
-                        (pendingNotificationNavigationNow || executionState?.pendingNotificationNavigation == true)
-                },
-            ) {
-                val report = try {
-                    finishDespiteRotation {
-                        val report = capture()
-                        withContext(Dispatchers.IO + NonCancellable) {
-                            val payload = report.toJson()
-                            val stream = appContext.contentResolver.openOutputStream(uri, "wt")
-                                ?: error("Destination unavailable")
-                            stream.bufferedWriter(Charsets.UTF_8).use { it.write(payload) }
+        try {
+            if (uri != null && !hostBusy && !acknowledgeInFlight.get()) {
+                clearFeedback()
+                acknowledgeRunner {
+                    runInsideOverlay(
+                        onError = { message ->
+                            feedback = message
+                            feedbackIsError = true
+                        },
+                        isActive = isOverlayActive,
+                        shouldShowInHost = {
+                            hostExecute != null &&
+                                (pendingNotificationNavigationNow || executionState?.pendingNotificationNavigation == true)
+                        },
+                    ) {
+                        val report = try {
+                            finishDespiteRotation {
+                                val report = capture()
+                                withContext(Dispatchers.IO + NonCancellable) {
+                                    val payload = report.toJson()
+                                    val stream = appContext.contentResolver.openOutputStream(uri, "wt")
+                                        ?: error("Destination unavailable")
+                                    stream.bufferedWriter(Charsets.UTF_8).use { it.write(payload) }
+                                }
+                                report
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            throw FeedbackNotice(HEALTH_EXPORT_ERROR_MESSAGE)
                         }
-                        report
+                        val successMessage = "Diagnóstico salvo no destino escolhido. Nenhum arquivo foi enviado ao suporte."
+                        if (
+                            updateScreenAfterSave(isActive = isOverlayActive) {
+                                snapshot = report
+                                feedback = successMessage
+                                feedbackIsError = false
+                            }
+                        ) {
+                            ""
+                        } else {
+                            successMessage
+                        }
                     }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    throw FeedbackNotice(HEALTH_EXPORT_ERROR_MESSAGE)
-                }
-                val successMessage = "Diagnóstico salvo no destino escolhido. Nenhum arquivo foi enviado ao suporte."
-                if (
-                    updateScreenAfterSave(isActive = isOverlayActive) {
-                        snapshot = report
-                        feedback = successMessage
-                        feedbackIsError = false
-                    }
-                ) {
-                    ""
-                } else {
-                    successMessage
                 }
             }
+        } finally {
+            filePickerGuard.release()
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -337,14 +344,13 @@ fun HealthPanel(
         Text("O arquivo de suporte contém versões, permissões e contagens. Não contém nomes, telefones, mensagens, identificadores ou tokens. Ele é diferente da exportação completa de dados, em Instalação › Cópia de segurança.")
         Button(enabled = !loading && !hostBusy, onClick = {
             if (loading || hostBusy) return@Button
-            try {
+            filePickerGuard.launch(
+                onFailure = {
+                    feedback = HEALTH_EXPORT_ERROR_MESSAGE
+                    feedbackIsError = true
+                },
+            ) {
                 export.launch("barber-flow-diagnostico.json")
-            } catch (_: ActivityNotFoundException) {
-                feedback = HEALTH_EXPORT_ERROR_MESSAGE
-                feedbackIsError = true
-            } catch (_: SecurityException) {
-                feedback = HEALTH_EXPORT_ERROR_MESSAGE
-                feedbackIsError = true
             }
         }) { Text("Salvar diagnóstico sem dados pessoais") }
     }

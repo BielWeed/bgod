@@ -214,4 +214,61 @@ class DataMaintenanceLockTest {
         assertTrue(result.exceptionOrNull() is IllegalStateException)
         assertEquals(1, resets)
     }
+
+    @Test(timeout = 30_000)
+    fun `withProcessingIfIdle allows same-coroutine reentrancy`() = runBlocking {
+        withTimeout(10_000) {
+            val result = DataMaintenanceLock.withProcessingIfIdle {
+                DataMaintenanceLock.withProcessingIfIdle { "reentrant" }
+            }
+            assertEquals("reentrant", result)
+            assertFalse(DataMaintenanceLock.isMaintenanceActive)
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `withMaintenance inside withProcessingIfIdle fails fast without activating maintenance`() = runBlocking {
+        withTimeout(10_000) {
+            val error = runCatching {
+                DataMaintenanceLock.withProcessingIfIdle {
+                    DataMaintenanceLock.withMaintenance { "forbidden" }
+                }
+            }.exceptionOrNull()
+            assertTrue("Esperava IllegalStateException; veio $error", error is IllegalStateException)
+            assertFalse(DataMaintenanceLock.isMaintenanceActive)
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `withProcessingIfIdle and withOwnerActionIfIdle inside withMaintenance return null`() = runBlocking {
+        withTimeout(10_000) {
+            var processingRan = false
+            var ownerRan = false
+            DataMaintenanceLock.withMaintenance {
+                val p = DataMaintenanceLock.withProcessingIfIdle {
+                    processingRan = true
+                    "p"
+                }
+                val o = DataMaintenanceLock.withOwnerActionIfIdle {
+                    ownerRan = true
+                    "o"
+                }
+                assertNull(p)
+                assertNull(o)
+            }
+            assertFalse(processingRan)
+            assertFalse(ownerRan)
+            assertFalse(DataMaintenanceLock.isMaintenanceActive)
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `withOwnerActionIfIdle inside withProcessingIfIdle still works without deadlock`() = runBlocking {
+        withTimeout(10_000) {
+            val result = DataMaintenanceLock.withProcessingIfIdle {
+                DataMaintenanceLock.withOwnerActionIfIdle { "owner-ok" }
+            }
+            assertEquals("owner-ok", result)
+        }
+    }
 }
