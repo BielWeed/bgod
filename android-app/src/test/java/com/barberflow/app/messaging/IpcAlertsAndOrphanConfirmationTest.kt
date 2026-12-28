@@ -12,7 +12,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.os.BadParcelableException
+import android.os.Bundle
 import android.os.DeadObjectException
+import android.os.Parcelable
 import android.os.Process
 import android.os.UserHandle
 import android.provider.Settings
@@ -281,10 +283,15 @@ class IpcAlertsAndOrphanConfirmationTest {
     }
 
     private fun setBarberChannelImportance(importance: Int) {
-        manager.deleteNotificationChannel(BarberRequestAlerts.CHANNEL_ID)
-        manager.createNotificationChannel(
-            NotificationChannel(BarberRequestAlerts.CHANNEL_ID, BarberRequestAlerts.CHANNEL_NAME, importance),
-        )
+        val existing = manager.getNotificationChannel(BarberRequestAlerts.CHANNEL_ID)
+        if (existing != null) {
+            existing.importance = importance
+        } else {
+            manager.createNotificationChannel(
+                NotificationChannel(BarberRequestAlerts.CHANNEL_ID, BarberRequestAlerts.CHANNEL_NAME, importance),
+            )
+        }
+        assertEquals(importance, manager.getNotificationChannel(BarberRequestAlerts.CHANNEL_ID)?.importance)
     }
 
     @Test(timeout = 30_000)
@@ -748,15 +755,22 @@ class IpcAlertsAndOrphanConfirmationTest {
 
             val self = person("Barbearia", "self")
             val peer = person("Bruno B", "peer-path-b")
-            val overflowStyle = Notification.MessagingStyle(self).setGroupConversation(false)
-            for (idx in 1..26) {
-                overflowStyle.addMessage(Notification.MessagingStyle.Message("msg $idx", now - 26_000L + idx * 1_000L, peer))
-            }
+            val singleStyle = Notification.MessagingStyle(self).setGroupConversation(false)
+                .addMessage(Notification.MessagingStyle.Message("msg 1", now - 26_000L, peer))
             val rejectedNotification = Notification.Builder(context, "test")
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setShortcutId("path-b")
-                .setStyle(overflowStyle)
+                .setStyle(singleStyle)
                 .build()
+            @Suppress("DEPRECATION")
+            val rawBase = requireNotNull(rejectedNotification.extras.getParcelableArray(Notification.EXTRA_MESSAGES)).first() as Bundle
+            val raw26 = Array<Parcelable>(26) { idx ->
+                Bundle(rawBase).apply {
+                    putCharSequence("text", "msg ${idx + 1}")
+                    putLong("time", now - 26_000L + (idx + 1) * 1_000L)
+                }
+            }
+            rejectedNotification.extras.putParcelableArray(Notification.EXTRA_MESSAGES, raw26)
             assertNull(OperationalNotificationParser.parse("com.whatsapp.w4b", 7L, rejectedNotification))
             val rejectedSbn = StatusBarNotification(
                 "com.whatsapp.w4b",

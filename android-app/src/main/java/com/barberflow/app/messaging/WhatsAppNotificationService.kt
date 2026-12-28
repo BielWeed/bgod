@@ -853,7 +853,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             null
         } catch (_: RuntimeException) {
             trayUnreadableSeen.set(true)
-            settings.diagnostic("Notificações do Android indisponíveis no momento.")
+            settings.diagnostic(TRAY_UNREADABLE_EXHAUSTED_DIAGNOSTIC)
             null
         }
         fun currentMatches(): Boolean = matchesLookup(lookupCurrentWithTray().first) == true
