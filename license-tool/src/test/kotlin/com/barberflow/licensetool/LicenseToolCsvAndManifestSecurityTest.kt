@@ -131,7 +131,6 @@ class LicenseToolCsvAndManifestSecurityTest {
             "https://sub.localhost/app.apk",
             "https://printer.local/app.apk",
             "https://127.0.0.1/app.apk",
-            "https://127.1/app.apk",
             "https://0x7f000001/app.apk",
             "https://0177.0.0.1/app.apk",
             "https://0.0.0.0/app.apk",
@@ -155,6 +154,17 @@ class LicenseToolCsvAndManifestSecurityTest {
                 UpdateManifestValidator.validateSecureHttpsUri(url)
             }
             assertTrue("mensagem esperada para $url: ${ex.message}", ex.message!!.contains("rede interna"))
+        }
+
+        // Em RFC 2396, java.net.URI("https://127.1/app.apk").host é null: falha fechado como URL inválida.
+        val invalidAuthorityUrls = listOf(
+            "https://127.1/app.apk",
+        )
+        for (url in invalidAuthorityUrls) {
+            val ex = assertThrows("deve recusar $url", IllegalArgumentException::class.java) {
+                UpdateManifestValidator.validateSecureHttpsUri(url)
+            }
+            assertTrue("mensagem de URL inválida esperada para $url: ${ex.message}", ex.message!!.contains("inválida"))
         }
 
         val allowed = listOf(
