@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -24,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -330,6 +332,7 @@ fun ActivationPanel(
     zone: ZoneId = DEFAULT_STORE_ZONE,
     /** Versão Google Play (`-Pdistribuicao=play`): sem o botão de enviar, com o texto de contato. */
     playDistribution: Boolean = BuildConfig.PLAY_DISTRIBUTION,
+    onBusyChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -339,6 +342,10 @@ fun ActivationPanel(
     var view by remember { mutableStateOf<ActivationView?>(null) }
     var input by rememberSaveable { mutableStateOf("") }
     val busy = vm.busy
+    val currentOnBusyChange by rememberUpdatedState(onBusyChange)
+    BackHandler(enabled = busy) {}
+    LaunchedEffect(busy) { currentOnBusyChange(busy) }
+    DisposableEffect(Unit) { onDispose { currentOnBusyChange(false) } }
     var feedback by rememberSaveable { mutableStateOf("") }
     var feedbackIsError by rememberSaveable { mutableStateOf(false) }
 

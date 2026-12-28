@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.outlined.Close
@@ -516,29 +518,34 @@ internal fun TrocarClienteConfirmDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Trocar cliente?") },
+        title = { AgendaDialogTitleText("Trocar cliente?") },
         text = {
             Text(
-                formatChangeClientConfirmMessage(
+                text = formatChangeClientConfirmMessage(
                     startsAtEpochMs = startsAtEpochMs,
                     zone = zone,
                     currentClientName = currentClientName,
                     newClientName = newClientName,
                     nowEpochMs = nowEpochMs,
                 ),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
             )
         },
         confirmButton = {
             TextButton(
                 enabled = enabled,
+                modifier = Modifier.heightIn(min = 48.dp),
                 onClick = onConfirm,
             ) {
-                Text("Passar horário")
+                AgendaDialogButtonText("Passar horário")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancelar")
+            TextButton(
+                modifier = Modifier.heightIn(min = 48.dp),
+                onClick = onDismiss,
+            ) {
+                AgendaDialogButtonText("Cancelar")
             }
         },
     )
