@@ -773,4 +773,27 @@ class ClientesModeloTest {
         assertEquals("ontem", quandoEscreveu(at("18:00", "2026-12-31"), primeiroJan, zone))
         assertEquals("em 30 dez 2026", quandoEscreveu(at("18:00", "2026-12-30"), primeiroJan, zone))
     }
+
+    @Test
+    fun `client names are sanitized against C0 DEL C1 bidi isolated ZWJ unicode spaces and wa prefix`() {
+        val cControle = ClientEntity(id = "san-1", name = "\u202E\u0000João\u0085\u0007Silva\u007F\u009F\u200D", phone = "")
+        val cSoInvisivel = ClientEntity(id = "san-2", name = "\u0000\u0008\u007F\u0080\u009F\u200E\u200D\u00A0", phone = "")
+        val cWa = ClientEntity(id = "san-3", name = "\u200Bwa:1234567890", phone = "")
+        val cVazio = ClientEntity(id = "san-4", name = "   \u202F  ", phone = "")
+        val cEmojiZwj = ClientEntity(id = "san-5", name = "\u200D👨\u200D✂️  Marcos\u200D", phone = "")
+
+        val tela = montar(
+            clientes = listOf(cControle, cSoInvisivel, cWa, cVazio, cEmojiZwj),
+            conversas = emptyList(),
+            sessoes = emptyList(),
+            horarios = emptyList(),
+            filtro = FiltroClientes.TODOS,
+        )
+        val porId = tela.linhas.associateBy { it.clientId }
+        assertEquals("João Silva", porId["san-1"]?.nome)
+        assertEquals("Cliente", porId["san-2"]?.nome)
+        assertEquals("Cliente", porId["san-3"]?.nome)
+        assertEquals("Cliente", porId["san-4"]?.nome)
+        assertEquals("👨\u200D✂️ Marcos", porId["san-5"]?.nome)
+    }
 }

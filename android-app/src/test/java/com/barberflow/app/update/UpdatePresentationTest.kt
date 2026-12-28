@@ -412,4 +412,18 @@ class UpdatePresentationTest {
             }
         }
     }
+
+    @Test(timeout = 30_000)
+    fun `storage full and permission settings unavailable guide the user manually using Barber Flow brand`() {
+        assertEquals(
+            "Não deu certo: falta espaço livre no celular. Libere espaço e tente de novo.",
+            formatInstallFailureMessage(UpdateFailureReason.STORAGE_FULL),
+        )
+        val permMsg = formatInstallFailureMessage(UpdateFailureReason.PERMISSION_SETTINGS_UNAVAILABLE)
+        assertEquals(
+            "Não deu certo: não foi possível abrir a tela de permissão. Abra Configurações › Apps › Barber Flow e ative 'Permitir desta fonte'.",
+            permMsg,
+        )
+        assertTrue(permMsg.contains("Barber Flow"))
+    }
 }

@@ -235,7 +235,7 @@ class ClientesScreenTest : ClientesTelaHarness() {
         semear(listOf(felipe), listOf(conversaFelipe), sessoes = listOf(sessao))
         abrirTela()
         mostra(
-            "Esperando o barbeiro (1)", "Pediram para falar com uma pessoa. O robô não responde eles até você devolver.",
+            "Esperando o barbeiro (1)", "Pediram para falar com uma pessoa. O robô não responde a essas pessoas até você devolver.",
             "Pediu o barbeiro",
         )
         assertTrue("nada de volta sozinha em 1 hora", texts().none { it.contains("1 hora") || it.contains("volta sozinho") })

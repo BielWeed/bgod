@@ -41,10 +41,27 @@ class FriendlyRobotDiagnosticTest {
     }
 
     @Test
-    fun `keeps other diagnostic messages unchanged`() {
-        val queueFull = "Fila operacional momentaneamente cheia; novas mensagens serão reavaliadas."
-        assertEquals(queueFull, friendlyRobotDiagnostic(queueFull))
+    fun `translates queue and android notification diagnostics to plain language`() {
+        val pausedQueue =
+            "O robô parou por uma falha interna ao ler as mensagens. Confira as conversas no WhatsApp e ligue o robô de novo."
+        assertEquals(pausedQueue, friendlyRobotDiagnostic("Pausado: fila operacional indisponível."))
+        assertEquals(pausedQueue, friendlyRobotDiagnostic("  Pausado: fila de eventos indisponível ou cheia.  "))
+        assertEquals(
+            "Muitas mensagens ao mesmo tempo; o robô vai avaliar as novas em instantes.",
+            friendlyRobotDiagnostic("Fila operacional momentaneamente cheia; novas mensagens serão reavaliadas."),
+        )
+        assertEquals(
+            "O Android não entregou as notificações agora. Confira se o acesso às notificações continua ligado.",
+            friendlyRobotDiagnostic("Notificações do Android indisponíveis no momento."),
+        )
+        assertEquals(
+            "Chegou uma notificação fora do padrão do WhatsApp e o robô ignorou por segurança.",
+            friendlyRobotDiagnostic("Notificação inválida; conteúdo ignorado."),
+        )
+    }
 
+    @Test
+    fun `keeps other diagnostic messages unchanged`() {
         val hourlyLimit = "Muitas respostas em pouco tempo; robô pausado por segurança."
         assertEquals(hourlyLimit, friendlyRobotDiagnostic(hourlyLimit))
 

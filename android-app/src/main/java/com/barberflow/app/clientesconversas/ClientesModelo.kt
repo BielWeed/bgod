@@ -360,7 +360,7 @@ private fun pessoaCliente(
         else -> null to false
     }
     val maisRecente = ativas.maxOfOrNull { it.lastSeenAt } ?: 0L
-    val nome = cliente.name.trim()
+    val nome = sanitizarNomeCliente(cliente.name)
     return PessoaBase(
         chave = "c:${cliente.id}",
         clientId = cliente.id,
@@ -412,6 +412,15 @@ private fun pessoaSemCadastro(
 
 /** Nome para a conversa cujo rótulo veio vazio ou técnico ("wa:…"): nunca deixa o código aparecer na tela. */
 private const val CONTATO_SEM_NOME = "Contato"
+
+/** Nome de fallback para cadastro de cliente com nome só invisível/controle ou técnico ("wa:…"). */
+private const val CLIENTE_SEM_NOME = "Cliente"
+
+private fun sanitizarNomeCliente(raw: String): String {
+    val limpo = contactDisplayName(raw)
+    val sonda = limpo.replace("\u200D", "").trim { it.isWhitespace() || Character.isSpaceChar(it) }
+    return limpo.takeIf { sonda.isNotEmpty() && !sonda.startsWith("wa:", ignoreCase = true) } ?: CLIENTE_SEM_NOME
+}
 
 private fun origemTexto(source: String?): String = when (decodeOrigem(source)) {
     OrigemCliente.Manual -> ClientesTextos.ORIGEM_MANUAL
