@@ -44,7 +44,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -268,7 +267,6 @@ internal fun GuiaStepCard(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        val clearCompactChildren = onCompactClick != null && compactContentDescription != null
                         GuiaCardTitleText(
                             title = title,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -277,19 +275,12 @@ internal fun GuiaStepCard(
                                 lineHeight = 20.sp,
                                 fontWeight = FontWeight.Medium,
                             ),
-                            modifier = if (clearCompactChildren) {
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clearAndSetSemantics {}
-                            } else {
-                                Modifier.fillMaxWidth()
-                            },
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
                             text = "Feito",
                             style = MaterialTheme.typography.bodySmall,
                             color = BarberColors.OkText,
-                            modifier = if (clearCompactChildren) Modifier.clearAndSetSemantics {} else Modifier,
                         )
                     }
                 }
@@ -369,7 +360,6 @@ internal fun GuiaStepCard(
         }
 
         EstadoPasso.FUTURO -> {
-            val clearCompactChildren = onCompactClick != null && compactContentDescription != null
             val surfaceModifier = if (onCompactClick != null) {
                 Modifier.fillMaxWidth()
             } else {
@@ -476,13 +466,7 @@ internal fun GuiaStepCard(
                             title = title,
                             color = GuiaFutureTitleColor,
                             baseStyle = MaterialTheme.typography.titleMedium,
-                            modifier = if (clearCompactChildren) {
-                                Modifier
-                                    .weight(1f)
-                                    .clearAndSetSemantics {}
-                            } else {
-                                Modifier.weight(1f)
-                            },
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }

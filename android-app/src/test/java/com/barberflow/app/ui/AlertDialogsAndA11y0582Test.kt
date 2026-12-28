@@ -190,7 +190,11 @@ class AlertDialogsAndA11y0582Test : ClientesHarness() {
             val found = allUnmergedNodes().firstOrNull { node ->
                 node.config.getOrNull(SemanticsProperties.Text).orEmpty().singleOrNull()?.text == expected
             }
-            if (found != null && found.size.width > 0 && found.size.height > 0) return found
+            if (found != null && found.size.width > 0 && found.size.height > 0 &&
+                found.boundsInRoot.width > 0f && found.boundsInRoot.height > 0f
+            ) {
+                return found
+            }
             val scrollable = roots().last().walk().filter {
                 it.config.contains(SemanticsActions.ScrollBy) &&
                     it.config.contains(SemanticsProperties.VerticalScrollAxisRange)
@@ -599,12 +603,12 @@ class AlertDialogsAndA11y0582Test : ClientesHarness() {
 
         val compactNode = nodeWithDescription("Abrir resumo compacto concluído")
         val compactTexts = compactNode.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
-        assertFalse(
-            "título redundante no compacto deve ser limpo da semântica mesclada",
+        assertTrue(
+            "título do compacto deve permanecer visível na árvore mesclada (contrato BF); textos=$compactTexts",
             "Resumo compacto" in compactTexts,
         )
-        assertFalse(
-            "rótulo 'Feito' redundante no compacto deve ser limpo da semântica mesclada",
+        assertTrue(
+            "rótulo 'Feito' do compacto deve permanecer visível na árvore mesclada (contrato BF); textos=$compactTexts",
             "Feito" in compactTexts,
         )
         tocar(compactNode, "Abrir resumo compacto concluído")
