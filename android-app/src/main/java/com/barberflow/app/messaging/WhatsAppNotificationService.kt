@@ -758,6 +758,7 @@ internal suspend fun findOperationalPendingRetryAt(
     db: AppDatabase,
     batch: OperationalBatch,
     carriedOutboxId: String? = null,
+    allowZeroNextAttempt: Boolean = false,
 ): Long? {
     val batchOutboxIds = batch.events.asSequence()
         .filter { !it.own && !it.media }
@@ -775,7 +776,7 @@ internal suspend fun findOperationalPendingRetryAt(
                 HumanWaiting.isNotice(it.deduplicationKey) ||
                 (activePromptSession &&
                     !it.deduplicationKey.startsWith(PersistentConversationCoordinator.CONFIRMATION_DEDUP_PREFIX))
-            matchesBatch && it.attempts in 0..2 && it.nextAttemptAt > 0L
+            matchesBatch && it.attempts in 0..2 && (it.nextAttemptAt > 0L || (allowZeroNextAttempt && it.nextAttemptAt == 0L))
         }
         ?.nextAttemptAt
 }
@@ -1247,8 +1248,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
                     is TrayNotificationLookup.Found -> lookup.notification
                     TrayNotificationLookup.Missing -> null
                     TrayNotificationLookup.Unreadable -> {
+                        // Marca leitura falhada durante envio sem lançar SecurityException, preservando o contrato 0.5.80
+                        // (OutboxDispatcher agenda retryOutbox com attempts=1/nextAttemptAt>0 e late sweep recupera).
                         trayUnreadableInSend.set(true)
-                        throw SecurityException("Notificações do Android indisponíveis no momento.")
+                        null
                     }
                 }
             },
@@ -1360,7 +1363,12 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 val stillNeedsLateSweep = result == null || (
                     result is SendResult.Unavailable &&
                         !MessagingSettings.isQuotaUnavailable(result) &&
-                        findOperationalPendingRetryAt(db, batch, processor.lastCarriedOutboxId) != null
+                        findOperationalPendingRetryAt(
+                            db,
+                            batch,
+                            processor.lastCarriedOutboxId,
+                            allowZeroNextAttempt = unreadableInSend,
+                        ) != null
                     )
                 if (stillNeedsLateSweep && authorized()) {
                     scheduleTraySweep()
