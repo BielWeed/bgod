@@ -115,7 +115,7 @@ class AlertDialogsAndA11y0582Test : ClientesHarness() {
             Settings.Global.ANIMATOR_DURATION_SCALE,
             1f,
         )
-        Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        preparaTrava(context, semAnimacao = true)
         agendaNowEpochMs = { fixedNow }
         hojeNowEpochMs = { fixedNow }
         ActivationRuntime.resetForTest()
@@ -138,6 +138,7 @@ class AlertDialogsAndA11y0582Test : ClientesHarness() {
         scope = null
         db?.close()
         db = null
+        confereTrava()
     }
 
     private fun openDb(): AppDatabase =
@@ -379,6 +380,8 @@ class AlertDialogsAndA11y0582Test : ClientesHarness() {
         assertMinTouchHeight(cancelarRestore, "Cancelar")
         assertNoOverlap(restaurar, cancelarRestore, "CopiaPanel restore 320dp 2,0x")
         confereInteiro(unmergedTextInside(restoreTitle, restoreDialog.boundsInRoot), "CopiaPanel restore título 320dp 2,0x")
+        confereInteiro(unmergedTextInside("Restaurar", restoreDialog.boundsInRoot), "CopiaPanel Restaurar 320dp 2,0x")
+        confereInteiro(unmergedTextInside("Cancelar", restoreDialog.boundsInRoot), "CopiaPanel restore Cancelar 320dp 2,0x")
     }
 
     @Test(timeout = 30_000)
@@ -408,6 +411,8 @@ class AlertDialogsAndA11y0582Test : ClientesHarness() {
         assertMinTouchHeight(cancelarErase, "Cancelar")
         assertNoOverlap(apagarTudo, cancelarErase, "CopiaPanel erase 320dp 2,0x")
         confereInteiro(unmergedTextInside("Apagar todos os dados?", eraseDialog.boundsInRoot), "CopiaPanel erase título 320dp 2,0x")
+        confereInteiro(unmergedTextInside("Apagar tudo", eraseDialog.boundsInRoot), "CopiaPanel Apagar tudo 320dp 2,0x")
+        confereInteiro(unmergedTextInside("Cancelar", eraseDialog.boundsInRoot), "CopiaPanel erase Cancelar 320dp 2,0x")
     }
 
     @Test(timeout = 30_000)
@@ -593,9 +598,14 @@ class AlertDialogsAndA11y0582Test : ClientesHarness() {
         assertEquals(1, actionClicks)
 
         val compactNode = nodeWithDescription("Abrir resumo compacto concluído")
+        val compactTexts = compactNode.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
         assertFalse(
             "título redundante no compacto deve ser limpo da semântica mesclada",
-            compactNode.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Resumo compacto" },
+            "Resumo compacto" in compactTexts,
+        )
+        assertFalse(
+            "rótulo 'Feito' redundante no compacto deve ser limpo da semântica mesclada",
+            "Feito" in compactTexts,
         )
         tocar(compactNode, "Abrir resumo compacto concluído")
         assertEquals(1, compactClicks)

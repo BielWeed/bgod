@@ -268,6 +268,7 @@ internal fun GuiaStepCard(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
+                        val clearCompactChildren = onCompactClick != null && compactContentDescription != null
                         GuiaCardTitleText(
                             title = title,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -276,7 +277,7 @@ internal fun GuiaStepCard(
                                 lineHeight = 20.sp,
                                 fontWeight = FontWeight.Medium,
                             ),
-                            modifier = if (onCompactClick != null && compactContentDescription != null) {
+                            modifier = if (clearCompactChildren) {
                                 Modifier
                                     .fillMaxWidth()
                                     .clearAndSetSemantics {}
@@ -288,6 +289,7 @@ internal fun GuiaStepCard(
                             text = "Feito",
                             style = MaterialTheme.typography.bodySmall,
                             color = BarberColors.OkText,
+                            modifier = if (clearCompactChildren) Modifier.clearAndSetSemantics {} else Modifier,
                         )
                     }
                 }

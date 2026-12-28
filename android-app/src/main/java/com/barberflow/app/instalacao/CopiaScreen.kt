@@ -33,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -159,7 +160,7 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
                     modifier = Modifier.heightIn(min = 48.dp),
                     onClick = { actions.onRestoreConfirm(restoreUri) },
                 ) {
-                    Text("Restaurar")
+                    CopiaDialogButtonText("Restaurar")
                 }
             },
             dismissButton = {
@@ -168,7 +169,7 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
                     modifier = Modifier.heightIn(min = 48.dp),
                     onClick = actions.onRestoreDismiss,
                 ) {
-                    Text("Cancelar")
+                    CopiaDialogButtonText("Cancelar")
                 }
             },
         )
@@ -230,7 +231,7 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
                         eraseDialog = false
                         actions.onEraseConfirmed()
                     },
-                ) { Text("Apagar tudo") }
+                ) { CopiaDialogButtonText("Apagar tudo") }
             },
             dismissButton = {
                 TextButton(
@@ -238,7 +239,7 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
                     modifier = Modifier.heightIn(min = 48.dp),
                     onClick = { eraseDialog = false },
                 ) {
-                    Text("Cancelar")
+                    CopiaDialogButtonText("Cancelar")
                 }
             },
         )
@@ -263,4 +264,20 @@ private fun CopiaDialogTitle(text: String) {
             maxLines = Int.MAX_VALUE,
         )
     }
+}
+
+@Composable
+private fun CopiaDialogButtonText(text: String) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val baseStyle = LocalTextStyle.current
+    val maxTextWidthDp = (LocalConfiguration.current.screenWidthDp.dp - 112.dp).coerceIn(160.dp, 488.dp)
+    val availablePx = with(density) { maxTextWidthDp.roundToPx() }
+    val fittedStyle = remember(text, baseStyle, availablePx, density, measurer) {
+        estiloSemPartirPalavra(text, baseStyle, availablePx, measurer)
+    }
+    Text(
+        text = text,
+        style = fittedStyle,
+    )
 }
