@@ -7,6 +7,7 @@ import com.barberflow.app.data.ReminderEntity
 import com.barberflow.app.data.reminderClientIdFromRequestKey
 import java.security.MessageDigest
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -176,28 +177,80 @@ internal fun translateAuditKind(kind: String): String {
     }
 }
 
-/** Formata a data/hora curta do histórico no padrão "16/12 14:32" (ou "16/12/2025 14:32" em outro ano). */
-internal fun formatHistoryDateTime(epochMs: Long, zone: ZoneId, nowEpochMs: Long = epochMs): String {
+private fun formatHistoryDateTimeForYear(epochMs: Long, zone: ZoneId, todayYear: Int): String {
     val target = Instant.ofEpochMilli(epochMs).atZone(zone)
-    val todayYear = Instant.ofEpochMilli(nowEpochMs).atZone(zone).year
     val formatter = if (target.year == todayYear) HISTORY_DATE_TIME_FORMATTER else HISTORY_DATE_TIME_YEAR_FORMATTER
     return target.format(formatter)
 }
+
+/** Formata a data/hora curta do histórico no padrão "16/12 14:32" (ou "16/12/2025 14:32" em outro ano). */
+internal fun formatHistoryDateTime(epochMs: Long, zone: ZoneId, nowEpochMs: Long = epochMs): String =
+    formatHistoryDateTimeForYear(epochMs, zone, Instant.ofEpochMilli(nowEpochMs).atZone(zone).year)
 
 /** Formata apenas a hora no padrão "14:32". */
 internal fun formatClockTime(epochMs: Long, zone: ZoneId): String =
     Instant.ofEpochMilli(epochMs).atZone(zone).format(CLOCK_FORMATTER)
 
-/** Formata o dia relativo ao momento atual ("Hoje", "Amanhã", "Ontem", "16/12" ou "05/01/2027" em outro ano). */
-internal fun formatRelativeDay(epochMs: Long, nowEpochMs: Long, zone: ZoneId): String {
+private fun formatRelativeDayForDates(
+    epochMs: Long,
+    today: LocalDate,
+    tomorrow: LocalDate,
+    yesterday: LocalDate,
+    zone: ZoneId,
+): String {
     val targetDate = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
-    val today = Instant.ofEpochMilli(nowEpochMs).atZone(zone).toLocalDate()
     return when (targetDate) {
         today -> "Hoje"
-        today.plusDays(1) -> "Amanhã"
-        today.minusDays(1) -> "Ontem"
+        tomorrow -> "Amanhã"
+        yesterday -> "Ontem"
         else -> targetDate.format(if (targetDate.year == today.year) DAY_MONTH_FORMATTER else DAY_MONTH_YEAR_FORMATTER)
     }
+}
+
+/** Formata o dia relativo ao momento atual ("Hoje", "Amanhã", "Ontem", "16/12" ou "05/01/2027" em outro ano). */
+internal fun formatRelativeDay(epochMs: Long, nowEpochMs: Long, zone: ZoneId): String {
+    val today = Instant.ofEpochMilli(nowEpochMs).atZone(zone).toLocalDate()
+    return formatRelativeDayForDates(epochMs, today, today.plusDays(1), today.minusDays(1), zone)
+}
+
+/** Coleta os IDs de agendamentos necessários para resolver lembretes visíveis e eventos. */
+internal fun collectHistoryReferencedAppointmentIds(
+    visibleReminders: List<ReminderEntity>,
+    visibleEvents: List<AuditEventEntity>,
+): Set<String> {
+    val neededAppointmentIds = HashSet<String>(visibleReminders.size + visibleEvents.size)
+    for (reminder in visibleReminders) {
+        neededAppointmentIds.add(reminder.appointmentId)
+    }
+    for (event in visibleEvents) {
+        event.appointmentId?.let { neededAppointmentIds.add(it) }
+    }
+    return neededAppointmentIds
+}
+
+/** Coleta os IDs de clientes necessários para agendamentos futuros, lembretes visíveis e eventos visíveis. */
+internal fun collectHistoryReferencedClientIds(
+    visibleReminders: List<ReminderEntity>,
+    visibleEvents: List<AuditEventEntity>,
+    appointmentsById: Map<String, AppointmentEntity>,
+    futureAppointments: List<AppointmentEntity>,
+): Set<String> {
+    val neededClientIds = HashSet<String>()
+    for (booking in futureAppointments) {
+        neededClientIds.add(booking.clientId)
+    }
+    for (reminder in visibleReminders) {
+        val booking = appointmentsById[reminder.appointmentId] ?: continue
+        val reminderClientId = reminderClientIdFromRequestKey(reminder.requestKey)
+        neededClientIds.add(reminderClientId ?: booking.clientId)
+    }
+    for (event in visibleEvents) {
+        val eventClientId = event.appointmentId?.let { appointmentsById[it]?.clientId }
+        if (eventClientId != null) {
+            neededClientIds.add(eventClientId)
+        }
+    }
+    return neededClientIds
 }
 
 /** Monta todo o estado de apresentação da tela de lembretes e histórico. */
@@ -209,21 +262,61 @@ internal fun buildHistoryScreenModel(
     nowEpochMs: Long,
     zone: ZoneId,
 ): HistoryScreenModel {
-    val appointmentsById = appointments.associateBy { it.id }
-    val clientsById = clients.associateBy { it.id }
+    val visibleReminders = reminders.take(MAX_VISIBLE_HISTORY_ITEMS)
+    val visibleEvents = audit
+        .sortedByDescending { it.occurredAt }
+        .take(MAX_VISIBLE_HISTORY_ITEMS)
+
+    val neededAppointmentIds = collectHistoryReferencedAppointmentIds(visibleReminders, visibleEvents)
+    val appointmentsByIdMap: HashMap<String, AppointmentEntity>? = if (neededAppointmentIds.isEmpty()) {
+        null
+    } else {
+        HashMap(neededAppointmentIds.size * 2)
+    }
+    val futureCandidates = ArrayList<AppointmentEntity>()
+
+    for (booking in appointments) {
+        if (booking.id in neededAppointmentIds) {
+            appointmentsByIdMap?.put(booking.id, booking)
+        }
+        if (booking.status == "CONFIRMED" && booking.startsAtEpochMs > nowEpochMs) {
+            futureCandidates.add(booking)
+        }
+    }
+
+    val appointmentsById = appointmentsByIdMap ?: emptyMap()
+    val neededClientIds = collectHistoryReferencedClientIds(
+        visibleReminders = visibleReminders,
+        visibleEvents = visibleEvents,
+        appointmentsById = appointmentsById,
+        futureAppointments = futureCandidates,
+    )
+
+    val clientNamesById = if (neededClientIds.isEmpty()) {
+        emptyMap()
+    } else {
+        HashMap<String, String>(neededClientIds.size * 2).apply {
+            for (client in clients) {
+                if (client.id in neededClientIds) {
+                    put(client.id, client.name.trim().takeIf { it.isNotEmpty() } ?: DEFAULT_CLIENT_NAME)
+                }
+            }
+        }
+    }
 
     fun clientNameForId(clientId: String): String =
-        clientsById[clientId]?.name?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_CLIENT_NAME
+        clientNamesById[clientId] ?: DEFAULT_CLIENT_NAME
 
-    fun clientNameFor(appointment: AppointmentEntity): String =
-        clientNameForId(appointment.clientId)
+    val today = Instant.ofEpochMilli(nowEpochMs).atZone(zone).toLocalDate()
+    val tomorrow = today.plusDays(1)
+    val yesterday = today.minusDays(1)
+    val todayYear = today.year
 
-    val futureBookings = appointments
-        .filter { it.status == "CONFIRMED" && it.startsAtEpochMs > nowEpochMs }
+    val futureBookings = futureCandidates
         .sortedBy { it.startsAtEpochMs }
         .map { booking ->
-            val clientName = clientNameFor(booking)
-            val dayLabel = formatRelativeDay(booking.startsAtEpochMs, nowEpochMs, zone)
+            val clientName = clientNameForId(booking.clientId)
+            val dayLabel = formatRelativeDayForDates(booking.startsAtEpochMs, today, tomorrow, yesterday, zone)
             val timeLabel = formatClockTime(booking.startsAtEpochMs, zone)
             BookingChoiceModel(
                 appointmentId = booking.id,
@@ -234,17 +327,17 @@ internal fun buildHistoryScreenModel(
             )
         }
 
-    val reminderModels = reminders.take(MAX_VISIBLE_HISTORY_ITEMS).map { reminder ->
+    val reminderModels = visibleReminders.map { reminder ->
         val booking = appointmentsById[reminder.appointmentId]
         val reminderClientId = reminderClientIdFromRequestKey(reminder.requestKey)
         val clientName = when {
             booking == null -> UNAVAILABLE_BOOKING_LABEL
             reminderClientId != null -> clientNameForId(reminderClientId)
-            else -> clientNameFor(booking)
+            else -> clientNameForId(booking.clientId)
         }
         val effectiveStartsAt = reminder.appointmentStartsAtEpochMs.takeIf { it > 0L } ?: booking?.startsAtEpochMs
         val appointmentLabel = effectiveStartsAt?.let { startsAt ->
-            val day = formatRelativeDay(startsAt, nowEpochMs, zone)
+            val day = formatRelativeDayForDates(startsAt, today, tomorrow, yesterday, zone)
             val time = formatClockTime(startsAt, zone)
             "Horário: $day às $time"
         }
@@ -259,7 +352,7 @@ internal fun buildHistoryScreenModel(
         ReminderCardModel(
             id = reminder.id,
             timeLabel = formatClockTime(reminder.dueAtEpochMs, zone),
-            dayLabel = formatRelativeDay(reminder.dueAtEpochMs, nowEpochMs, zone),
+            dayLabel = formatRelativeDayForDates(reminder.dueAtEpochMs, today, tomorrow, yesterday, zone),
             clientName = clientName,
             appointmentLabel = appointmentLabel,
             statusLabel = statusLabel,
@@ -268,20 +361,17 @@ internal fun buildHistoryScreenModel(
         )
     }
 
-    val eventModels = audit
-        .sortedByDescending { it.occurredAt }
-        .take(MAX_VISIBLE_HISTORY_ITEMS)
-        .map { event ->
-            val clientName = event.appointmentId
-                ?.let { appointmentsById[it] }
-                ?.let(::clientNameFor)
-            HistoryEventModel(
-                id = event.id,
-                title = translateAuditKind(event.kind),
-                clientName = clientName,
-                dateTimeLabel = formatHistoryDateTime(event.occurredAt, zone, nowEpochMs),
-            )
-        }
+    val eventModels = visibleEvents.map { event ->
+        val clientName = event.appointmentId
+            ?.let { appointmentsById[it]?.clientId }
+            ?.let(::clientNameForId)
+        HistoryEventModel(
+            id = event.id,
+            title = translateAuditKind(event.kind),
+            clientName = clientName,
+            dateTimeLabel = formatHistoryDateTimeForYear(event.occurredAt, zone, todayYear),
+        )
+    }
 
     return HistoryScreenModel(
         reminders = reminderModels,

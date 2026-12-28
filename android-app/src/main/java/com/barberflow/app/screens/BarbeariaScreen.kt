@@ -35,6 +35,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -60,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -71,7 +73,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.room.withTransaction
@@ -107,6 +111,7 @@ import com.barberflow.app.messaging.hasVisibleContent
 import com.barberflow.app.messaging.stripInvisibleChars
 import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.FeedbackNotice
+import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.rememberFechamentoDaFolha
@@ -1697,30 +1702,35 @@ internal fun BarbeariaScreen(
     if (confirmDeactivateService != null && serviceSheetOpen && !clearForSectionRequest) {
         AlertDialog(
             onDismissRequest = { confirmDeactivateServiceId = null },
-            title = { Text("Desativar serviço?") },
+            title = { BarbeariaDialogTitleText("Desativar serviço?") },
             text = {
                 Text(
-                    deactivateWithFutureAppointmentsMessage(
+                    text = deactivateWithFutureAppointmentsMessage(
                         name = confirmDeactivateService.name,
                         futureCount = confirmDeactivateServiceCount,
                     ),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
             },
             confirmButton = {
                 TextButton(
                     enabled = !host.busy,
+                    modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
                         val target = confirmDeactivateService
                         confirmDeactivateServiceId = null
                         saveServiceActive(target.id, active = false, force = true)
                     },
                 ) {
-                    Text("Desativar")
+                    BarbeariaDialogButtonText("Desativar")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDeactivateServiceId = null }) {
-                    Text("Cancelar")
+                TextButton(
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = { confirmDeactivateServiceId = null },
+                ) {
+                    BarbeariaDialogButtonText("Cancelar")
                 }
             },
         )
@@ -1729,30 +1739,35 @@ internal fun BarbeariaScreen(
     if (confirmDeactivatePro != null && selectedProfessional?.id == confirmDeactivatePro.id && !clearForSectionRequest) {
         AlertDialog(
             onDismissRequest = { confirmDeactivateProId = null },
-            title = { Text("Desativar profissional?") },
+            title = { BarbeariaDialogTitleText("Desativar profissional?") },
             text = {
                 Text(
-                    deactivateWithFutureAppointmentsMessage(
+                    text = deactivateWithFutureAppointmentsMessage(
                         name = confirmDeactivatePro.name,
                         futureCount = confirmDeactivateProCount,
                     ),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
             },
             confirmButton = {
                 TextButton(
                     enabled = !host.busy,
+                    modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
                         val target = confirmDeactivatePro
                         confirmDeactivateProId = null
                         saveProfessionalActive(target.id, active = false, force = true)
                     },
                 ) {
-                    Text("Desativar")
+                    BarbeariaDialogButtonText("Desativar")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDeactivateProId = null }) {
-                    Text("Cancelar")
+                TextButton(
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = { confirmDeactivateProId = null },
+                ) {
+                    BarbeariaDialogButtonText("Cancelar")
                 }
             },
         )
@@ -1838,22 +1853,68 @@ private fun ConfirmDiscardChangesDialog(
 ) {
     AlertDialog(
         onDismissRequest = onContinueEditing,
-        title = { Text("Sair sem salvar?") },
-        text = { Text("Você fez alterações que ainda não foram salvas. Se sair agora, elas serão perdidas.") },
+        title = { BarbeariaDialogTitleText("Sair sem salvar?") },
+        text = {
+            Text(
+                text = "Você fez alterações que ainda não foram salvas. Se sair agora, elas serão perdidas.",
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        },
         confirmButton = {
             TextButton(
                 enabled = !busy,
+                modifier = Modifier.heightIn(min = 48.dp),
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 onClick = onDiscard,
             ) {
-                Text("Sair sem salvar")
+                BarbeariaDialogButtonText("Sair sem salvar")
             }
         },
         dismissButton = {
-            TextButton(onClick = onContinueEditing) {
-                Text("Continuar editando")
+            TextButton(
+                modifier = Modifier.heightIn(min = 48.dp),
+                onClick = onContinueEditing,
+            ) {
+                BarbeariaDialogButtonText("Continuar editando")
             }
         },
+    )
+}
+
+@Composable
+private fun BarbeariaDialogTitleText(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val baseStyle = LocalTextStyle.current
+        val availablePx = if (constraints.hasBoundedWidth) constraints.maxWidth else Constraints.Infinity
+        val fittedStyle = remember(text, baseStyle, availablePx, density, measurer) {
+            estiloSemPartirPalavra(text, baseStyle, availablePx, measurer)
+        }
+        Text(
+            text = text,
+            style = fittedStyle,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+private fun BarbeariaDialogButtonText(text: String) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val baseStyle = LocalTextStyle.current
+    val maxTextWidthDp = (LocalConfiguration.current.screenWidthDp.dp - 112.dp).coerceIn(160.dp, 488.dp)
+    val availablePx = with(density) { maxTextWidthDp.roundToPx() }
+    val fittedStyle = remember(text, baseStyle, availablePx, density, measurer) {
+        estiloSemPartirPalavra(text, baseStyle, availablePx, measurer)
+    }
+    Text(
+        text = text,
+        style = fittedStyle,
     )
 }
 

@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.room.invalidationTrackerFlow
 import com.barberflow.app.activation.ActivationProblem
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.activation.ActivationView
@@ -58,7 +59,12 @@ import com.barberflow.app.ui.shell.MainTab
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 /** Read-only guidance. The host supplies scrolling, navigation and persistence of dismissal. */
@@ -83,8 +89,8 @@ fun OnboardingPanel(
         catalogError = false
         try {
             val dao = db.dao()
-            combine(dao.services(), dao.professionals(), dao.workingHours(), dao.clients()) { services, professionals, hours, clients ->
-                OnboardingProgress.from(services, professionals, hours, clients)
+            combine(dao.services(), dao.professionals(), dao.workingHours(), hasClientsFlow(db)) { services, professionals, hours, hasClients ->
+                OnboardingProgress.from(services, professionals, hours, emptyList()).copy(clientsReady = hasClients)
             }.collect { progress = it }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -392,6 +398,17 @@ internal fun onboardingVisualStates(
 
 internal fun onboardingProgressLabel(doneCount: Int, total: Int): String =
     if (doneCount == 1) "1 de $total pronto" else "$doneCount de $total prontos"
+
+internal fun hasClientsFlow(db: AppDatabase): Flow<Boolean> =
+    db.invalidationTrackerFlow("clients", emitInitialState = true)
+        .conflate()
+        .map {
+            db.openHelper.readableDatabase.query("SELECT 1 FROM clients LIMIT 1").use { cursor ->
+                cursor.moveToFirst()
+            }
+        }
+        .flowOn(Dispatchers.IO)
+        .distinctUntilChanged()
 
 internal suspend fun readOnboardingRuntimeStatus(
     context: Context,

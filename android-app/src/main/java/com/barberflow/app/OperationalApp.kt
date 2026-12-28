@@ -324,7 +324,7 @@ internal class OperationalDataFlows(
             timeBlocks = { db.dao().timeBlocks() },
             messagingBindings = { db.dao().messagingBindings() },
             settings = { db.dao().settings() },
-            conversations = { db.dao().conversations() },
+            conversations = { db.dao().humanConversationsFlow() },
         )
     }
 }
@@ -412,7 +412,7 @@ internal fun OperationalApp(
     val conversationsOrNull: List<ConversationSessionEntity>? by remember(dataFlows, dbRetry) {
         val seq = retrySeq
         safeDatabaseFlow(
-            create = { dataFlows.conversations().onEach { conversationsFailed = false; retryAnswered = seq } },
+            create = { dataFlows.conversations().distinctUntilChanged().onEach { conversationsFailed = false; retryAnswered = seq } },
             onFailure = { conversationsFailed = true; retryAnswered = seq },
         )
     }.collectAsState(initial = null)
