@@ -46,7 +46,7 @@ class WaitingForBarberTest {
     @Test fun `a client with two conversations keeps both entries and the oldest request comes first`() {
         val bindings = listOf(binding("a", "c1"), binding("b", "c1", label = "Outro"))
         val sessions = listOf(session("a", at = now - 60_000L), session("b", at = now - 3_600_000L))
-        val list = waitingForBarber(bindings, sessions, clients)
+        val list = waitingForBarber(bindings, sessions, clients, now = now)
         assertEquals(listOf("b", "a"), list.map { it.conversationId })
         assertEquals(setOf("c1"), list.mapNotNull { it.clientId }.toSet())
     }
@@ -151,7 +151,7 @@ class WaitingForBarberTest {
         val validOld = binding("valid-old", null, label = "Zélia")
         val validSkewEdge = binding("valid-skew", null, label = "Bruno")
         val validMinEpoch = binding("valid-min", null, label = "Carlos")
-        val pre2020 = binding("pre-2020", null, label = "Átila")
+        val pre2020 = binding("pre-2020", null, label = "Atila")
         val futureBeyond = binding("future-beyond", null, label = "Beatriz")
         val zeroAt = binding("zero-at", null, label = "Daniel")
         val negativeAt = binding("neg-at", null, label = "Eduardo")
