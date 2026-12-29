@@ -94,7 +94,7 @@ internal object RobotWatchdog {
                 val now = clock()
                 val elapsed = elapsedNow + INTERVAL_MS
                 alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, elapsed, pending)
-                RobotWatchState(app).recordNextTick(at = now + INTERVAL_MS, elapsed = elapsed)
+                RobotWatchState(app, now = clock).recordNextTick(at = now + INTERVAL_MS, elapsed = elapsed)
             }
         } catch (error: Exception) {
             Log.w(TAG, "não consegui armar o vigia: ${error.javaClass.simpleName}")
@@ -114,7 +114,7 @@ internal object RobotWatchdog {
                 if (!MessagingSettings(app, now = clock).operationalEnabled) return
                 val now = clock()
                 val elapsedNow = elapsedClock()
-                val state = RobotWatchState(app)
+                val state = RobotWatchState(app, now = clock)
                 val next = state.nextTickAt
                 val planned = state.nextTickElapsed
                 val wallStale = next > 0L && exceedsLimit(now, next, INTERVAL_MS)
@@ -149,7 +149,7 @@ internal object RobotWatchdog {
                     app.getSystemService(AlarmManager::class.java)?.cancel(pending)
                     pending.cancel()
                 }
-                RobotWatchState(app).nextTickAt = 0L
+                RobotWatchState(app, now = clock).nextTickAt = 0L
             }
         } catch (error: Exception) {
             Log.w(TAG, "não consegui cancelar o vigia: ${error.javaClass.simpleName}")
@@ -342,7 +342,7 @@ internal object RobotWatchdog {
 
     private fun runRobotChecks(app: Context, licensed: Boolean, countsAsRound: Boolean) {
         val settings = MessagingSettings(app, now = clock)
-        val state = RobotWatchState(app)
+        val state = RobotWatchState(app, now = clock)
         val batteryFree = RobotDiary.readBatteryFree(app)
         // Bateria liberada: o lembrete sai da bandeja mesmo com o robô pausado ou o ouvinte desconectado.
         if (batteryFree == true) BatteryReminder.cancel(app)
@@ -426,7 +426,7 @@ internal object RobotWatchdog {
     fun onClockChanged(context: Context) {
         val app = context.applicationContext
         try {
-            val state = RobotWatchState(app)
+            val state = RobotWatchState(app, now = clock)
             if (state.keepAliveStoppedForLicense || RobotAlerts.isActivationKind(state.activeAlertKind)) {
                 run(app, countsAsRound = false)
                 return
@@ -494,10 +494,10 @@ internal object RobotWatchdog {
             reconcileStaleMaintenancePause(app)
             val settings = MessagingSettings(app, now = clock)
             if (!settings.operationalEnabled) {
-                RobotWatchState(app).keepAliveStartRefused = false
+                RobotWatchState(app, now = clock).keepAliveStartRefused = false
                 return
             }
-            val state = RobotWatchState(app)
+            val state = RobotWatchState(app, now = clock)
             // No reinício com data errada o serviço morreria logo em seguida; marcar aqui garante que onClockChanged o religue.
             when (readRobotLicenseStatus(app)) {
                 RobotLicenseRead.VALID -> {
@@ -558,7 +558,7 @@ class RobotWatchdogReceiver : BroadcastReceiver() {
         val action = intent.action
         // Hora prevista deste alarme, lida antes de zerar abaixo: o diário mede quanto o Android atrasou o vigia.
         val expectedAt = if (action == RobotWatchdog.ACTION_TICK) {
-            try { RobotWatchState(context).nextTickAt } catch (_: Exception) { 0L }
+            try { RobotWatchState(context, now = RobotWatchdog.clock).nextTickAt } catch (_: Exception) { 0L }
         } else {
             0L
         }
@@ -581,7 +581,7 @@ class RobotWatchdogReceiver : BroadcastReceiver() {
             // O alarme acabou de disparar: zera o carimbo já aqui, antes da fila de fundo, para ensureArmed
             // saber que não há mais alarme armado mesmo se o executor estiver travado.
             try {
-                RobotWatchState(context).nextTickAt = 0L
+                RobotWatchState(context, now = RobotWatchdog.clock).nextTickAt = 0L
             } catch (_: Exception) { }
         }
         // goAsync mantém o receptor vivo enquanto a thread de fundo termina; fora de uma entrega real do Android

@@ -413,17 +413,29 @@ class MessagingParserClocks0588Test {
         assertTrue(MessagingSettings(context, now = { base }).alertStillApplies(RobotAlertKind.PAUSA_HORA, resumeAt))
         assertFalse(MessagingSettings(context, now = System::currentTimeMillis).alertStillApplies(RobotAlertKind.PAUSA_HORA, resumeAt))
 
-        // RobotAlerts(app) ainda usa o relogio de parede (fora do escopo), por isso validamos a preservacao da pausa
-        // e nao a repostagem do alerta quando resumeAt esta atras de System.currentTimeMillis().
+        // Desde 0.5.89, RobotAlerts(app, now = clock) usa o relogio injetado, entao onClockChanged() reposta PAUSA_HORA
+        // em silencio e run() preserva pausa e aviso mesmo com resumeAt atras de System.currentTimeMillis().
         RobotWatchdog.onClockChanged(context)
         assertTrue(safetyPrefs.getBoolean("paused", false))
         assertTrue(safetyPrefs.getBoolean("op_hourly_limit_paused", false))
         assertEquals(resumeAt, safetyPrefs.getLong("op_hourly_limit_resume_at", -1L))
+        assertEquals("PAUSA_HORA", RobotWatchState(context).activeAlertKind)
+        assertEquals(resumeAt, RobotWatchState(context).activeAlertResumeAt)
+        assertEquals(0L, RobotWatchState(context).lastSoundAt)
+        val postedByClockChange = requireNotNull(alert())
+        assertEquals(RobotAlerts.CHANNEL_PAUSA, postedByClockChange.channelId)
+        assertEquals(15 * 60_000L, postedByClockChange.timeoutAfter)
 
         RobotWatchdog.run(context)
         assertTrue(safetyPrefs.getBoolean("paused", false))
         assertTrue(safetyPrefs.getBoolean("op_hourly_limit_paused", false))
         assertEquals(resumeAt, safetyPrefs.getLong("op_hourly_limit_resume_at", -1L))
+        assertEquals("PAUSA_HORA", RobotWatchState(context).activeAlertKind)
+        assertEquals(resumeAt, RobotWatchState(context).activeAlertResumeAt)
+        assertEquals(0L, RobotWatchState(context).lastSoundAt)
+        val postedAfterRun = requireNotNull(alert())
+        assertEquals(RobotAlerts.CHANNEL_PAUSA, postedAfterRun.channelId)
+        assertEquals(15 * 60_000L, postedAfterRun.timeoutAfter)
     }
 
     @Test
