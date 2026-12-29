@@ -4,18 +4,11 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
 import android.os.Looper
-import android.view.View
-import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.InternalComposeUiApi
-import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.SemanticsNode
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
@@ -29,7 +22,6 @@ import com.barberflow.app.activation.TestKeys
 import com.barberflow.app.activation.activationMessage
 import com.barberflow.app.activation.activationPanelViewModelFactory
 import com.barberflow.app.data.DEFAULT_STORE_ZONE
-import com.barberflow.app.ui.theme.BarberTheme
 import com.barberflow.licensing.DeviceCode
 import java.io.File
 import java.io.IOException
@@ -531,49 +523,6 @@ class ActivationContatos0590Test {
         assertEquals(ContatosPermissaoTela.NEGOU_UMA_VEZ, pendente.tela)
         pendente.aplicarPediuAntesInicial(true)
         assertEquals(ContatosPermissaoTela.NEGOU_UMA_VEZ, pendente.tela)
-    }
-
-    @OptIn(InternalComposeUiApi::class)
-    private fun textosDaTela(activity: ComponentActivity): List<String> {
-        fun raizes(view: View): List<RootForTest> = when (view) {
-            is RootForTest -> listOf(view)
-            is ViewGroup -> (0 until view.childCount).flatMap { raizes(view.getChildAt(it)) }
-            else -> emptyList()
-        }
-        fun textos(no: SemanticsNode): List<String> =
-            no.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + no.children.flatMap { textos(it) }
-        return raizes(activity.window.decorView).flatMap { textos(it.semanticsOwner.rootSemanticsNode) }
-    }
-
-    @Test(timeout = 30_000)
-    fun `contacts screen stays blank until it knows the owner already refused for good`() {
-        val controle = ContatosPermissaoControle(
-            concedida = { false },
-            podePerguntarDeNovo = { false },
-            memoria = object : PediuAntes {
-                override var pediuAntes: Boolean = true
-            },
-            pedir = {},
-            abrirConfiguracoes = { true },
-            aguardarMemoria = true,
-        )
-        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
-        try {
-            val activity = controller.get()
-            activity.setContent {
-                BarberTheme { ContatosPermissaoConteudo(controle, ContatosCaminho.TRAZER, onLiberada = {}, onFechar = {}) }
-            }
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
-            assertTrue(controle.aguardandoPediuAntes)
-            assertEquals("nada para ler nem tocar enquanto nao se sabe a resposta", emptyList<String>(), textosDaTela(activity))
-
-            controle.aplicarPediuAntesInicial(true)
-            awaitCondition("deve abrir direto nos passos das configuracoes") {
-                textosDaTela(activity).contains(ContatosTextos.DE_VEZ_TITULO)
-            }
-        } finally {
-            runCatching { controller.pause().stop().destroy() }
-        }
     }
 
     @Test(timeout = 30_000)

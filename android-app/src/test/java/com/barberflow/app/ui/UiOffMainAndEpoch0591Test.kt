@@ -47,10 +47,14 @@ import com.barberflow.app.contatos.ContatosEscolhas
 import com.barberflow.app.contatos.ContatosFluxo
 import com.barberflow.app.contatos.ContatosFonte
 import com.barberflow.app.contatos.ContatosImportacao
+import com.barberflow.app.contatos.ContatosPermissaoConteudo
+import com.barberflow.app.contatos.ContatosPermissaoControle
+import com.barberflow.app.contatos.ContatosTextos
 import com.barberflow.app.contatos.EscolhaContato
 import com.barberflow.app.contatos.EtapaContatos
 import com.barberflow.app.contatos.LeituraContatos
 import com.barberflow.app.contatos.NumeroContato
+import com.barberflow.app.contatos.PediuAntes
 import com.barberflow.app.contatos.Reconhecimento
 import com.barberflow.app.contatos.TipoEscolha
 import com.barberflow.app.data.AppDatabase
@@ -915,6 +919,33 @@ class UiOffMainAndEpoch0591Test {
     // ---- 3) ContatosFluxo.salvar ----
 
     @OptIn(ExperimentalCoroutinesApi::class)
+    @Test(timeout = 30_000L)
+    fun `contacts screen stays blank until it knows the owner already refused for good`() {
+        val controle = ContatosPermissaoControle(
+            concedida = { false },
+            podePerguntarDeNovo = { false },
+            memoria = object : PediuAntes {
+                override var pediuAntes: Boolean = true
+            },
+            pedir = {},
+            abrirConfiguracoes = { true },
+            aguardarMemoria = true,
+        )
+        UiOffMainAndEpoch0591Activity.body = { _ ->
+            ContatosPermissaoConteudo(controle, ContatosCaminho.TRAZER, onLiberada = {}, onFechar = {})
+        }
+        val started = Robolectric.buildActivity(UiOffMainAndEpoch0591Activity::class.java).setup()
+        controller = started
+        repeat(5) { settle() }
+        assertTrue(controle.aguardandoPediuAntes)
+        assertEquals("nada para ler nem tocar enquanto nao se sabe a resposta", emptyList<String>(), texts(started.get()))
+
+        controle.aplicarPediuAntesInicial(true)
+        awaitUntil("deve abrir direto nos passos das configuracoes") {
+            texts(started.get()).contains(ContatosTextos.DE_VEZ_TITULO)
+        }
+    }
+
     @Test(timeout = 30_000L)
     fun `contatos fluxo salvar releases salvando when launch throws synchronously`() {
         val boom = IllegalStateException("falha sincrona em ContatosFluxo")

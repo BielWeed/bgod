@@ -279,7 +279,7 @@ class MessagingClocks0591Test {
             service.onListenerConnected()
 
             assertFalse("pausa horaria deve vencer pelo clock() atualizado", safetyPrefs.getBoolean("paused", true))
-            assertFalse(safetyPrefs.getBoolean("op_hourly_limit_paused", true))
+            assertFalse("soltar a pausa apaga a marca do limite por hora", safetyPrefs.contains("op_hourly_limit_paused"))
             assertEquals(MessagingSettings.HOURLY_LIMIT_RECOVERED_DIAGNOSTIC, safetyPrefs.getString("diagnostic", null))
             assertEquals(shiftedClock, safetyPrefs.getLong("diagnostic_at", 0L))
             assertNull(safetyPrefs.getString("op_alert_signal", null))
