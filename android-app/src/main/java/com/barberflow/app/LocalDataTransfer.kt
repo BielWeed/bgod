@@ -48,6 +48,7 @@ import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.io.Reader
 import java.io.StringReader
+import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.time.Instant
@@ -132,10 +133,16 @@ class LocalDataTransfer(
         // corrupção, violando a preservação de BancoDanificado. Sem apagar nada, o SQLite propaga a exceção.
         private val NON_DELETING_ERROR_HANDLER = DatabaseErrorHandler { _ -> }
 
-        /** Lê o arquivo de cópia respeitando o teto de 25 MB antes de qualquer alteração local. */
+        /** Lê o arquivo de cópia respeitando o teto de 25 MB e decodificação UTF-8 estrita antes de qualquer alteração local. */
         fun readBackupStream(input: InputStream): String = try {
             input.use { stream ->
-                val bytes = ByteArrayOutputStream()
+                val bytes = object : ByteArrayOutputStream() {
+                    fun toUtf8StringStrict(): String = Charsets.UTF_8.newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .decode(ByteBuffer.wrap(buf, 0, count))
+                        .toString()
+                }
                 val buffer = ByteArray(8192)
                 while (true) {
                     val count = stream.read(buffer)
@@ -145,10 +152,12 @@ class LocalDataTransfer(
                     }
                     bytes.write(buffer, 0, count)
                 }
-                bytes.toString("UTF-8")
+                bytes.toUtf8StringStrict()
             }
         } catch (e: BackupValidationException) {
             throw e
+        } catch (e: CharacterCodingException) {
+            throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
         } catch (e: java.io.IOException) {
             throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
         } catch (e: SecurityException) {

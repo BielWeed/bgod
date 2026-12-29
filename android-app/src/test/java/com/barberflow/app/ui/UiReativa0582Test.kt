@@ -14,6 +14,7 @@ import com.barberflow.app.HistoryDataFlows
 import com.barberflow.app.OperationalApp
 import com.barberflow.app.OperationalDataFlows
 import com.barberflow.app.OperationsHistoryPanel
+import com.barberflow.app.resolveHistoryZone
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.AuditEventEntity
@@ -41,7 +42,9 @@ import com.barberflow.app.ui.shell.MainTab
 import com.barberflow.app.ui.theme.BarberTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -63,7 +66,7 @@ import org.robolectric.annotation.Config
 import java.time.Duration
 import java.time.ZoneId
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executors
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -378,9 +381,8 @@ class UiReativa0582Test : ShellHarness() {
     fun `hasClientsFlow uses SELECT 1 LIMIT 1 and tracks insert and delete`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val queries = CopyOnWriteArrayList<String>()
-        val executor = Executors.newSingleThreadExecutor()
         val observedDb = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
-            .setQueryCallback({ sql, _ -> queries.add(sql) }, executor)
+            .setQueryCallback({ sql, _ -> queries.add(sql) }, Executor { it.run() })
             .build()
         try {
             val emissions = Channel<Boolean>(Channel.UNLIMITED)
@@ -395,7 +397,7 @@ class UiReativa0582Test : ShellHarness() {
                 observedDb.invalidationTracker.refreshVersionsAsync()
                 assertFalse(withTimeout(5_000L) { emissions.receive() })
             } finally {
-                collector.cancel()
+                collector.cancelAndJoin()
             }
 
             assertTrue(
@@ -408,7 +410,6 @@ class UiReativa0582Test : ShellHarness() {
             )
         } finally {
             observedDb.close()
-            executor.shutdownNow()
         }
     }
 
@@ -604,5 +605,104 @@ class UiReativa0582Test : ShellHarness() {
         val afterCancel = dao.outboxCountsFlow().first { it.cancelled == 1L }
         assertEquals(0L, afterCancel.pending)
         assertEquals(1L, afterCancel.cancelled)
+    }
+
+    @Test
+    fun `historyDataFlows from defaults futureAppointmentsLimit to 101 and clamps negative to 0`() = runBlocking {
+        val dao = db.dao()
+        val now = 1_760_000_000_000L
+        dao.saveService(ServiceEntity("s1", "Corte", 30, 4_000L))
+        dao.saveProfessional(ProfessionalEntity("p1", "Barbeiro"))
+        for (i in 0 until 120) {
+            val cid = "cf-$i"
+            val aid = "af-${i.toString().padStart(3, '0')}"
+            val starts = now + (i + 1) * 60_000L
+            dao.saveClient(ClientEntity(cid, "Cliente $i", "11988${i.toString().padStart(6, '0')}"))
+            dao.insertAppointment(AppointmentEntity(aid, cid, "p1", "s1", starts, starts + 1_800_000L, "CONFIRMED"))
+        }
+
+        val defaultFlows = HistoryDataFlows.from(db)
+        val (defaultAppointments, defaultClients) = requireNotNull(defaultFlows.loadScoped)(emptyList(), emptyList(), now)
+        assertEquals(101, defaultAppointments.size)
+        assertEquals(101, defaultClients.size)
+
+        val expandedFlows = HistoryDataFlows.from(db, futureAppointmentsLimit = 200)
+        val (expandedAppointments, expandedClients) = requireNotNull(expandedFlows.loadScoped)(emptyList(), emptyList(), now)
+        assertEquals(120, expandedAppointments.size)
+        assertEquals(120, expandedClients.size)
+
+        val clampedFlows = HistoryDataFlows.from(db, futureAppointmentsLimit = -5)
+        val (clampedAppointments, clampedClients) = requireNotNull(clampedFlows.loadScoped)(emptyList(), emptyList(), now)
+        assertTrue(clampedAppointments.isEmpty())
+        assertTrue(clampedClients.isEmpty())
+    }
+
+    @Test
+    fun `resolveHistoryZone normalizes null and invalid timezones to America Sao_Paulo`() {
+        assertEquals(ZoneId.of("America/Sao_Paulo"), resolveHistoryZone(null))
+        assertEquals(ZoneId.of("America/Sao_Paulo"), resolveHistoryZone("Invalid/Zone"))
+        assertEquals(ZoneId.of("America/Sao_Paulo"), resolveHistoryZone("America/Sao_Paulo"))
+        assertEquals(ZoneId.of("America/Manaus"), resolveHistoryZone("America/Manaus"))
+    }
+
+    @Test
+    fun `operationsHistoryPanel deduplicates unchanged reminders audit and zone while keeping tableInvalidations live`() {
+        val calls = AtomicInteger(0)
+        val remindersFlow = MutableSharedFlow<List<ReminderEntity>>(replay = 1, extraBufferCapacity = 4)
+        val auditFlow = MutableSharedFlow<List<AuditEventEntity>>(replay = 1, extraBufferCapacity = 4)
+        val settingsFlow = MutableSharedFlow<BotSettingsEntity?>(replay = 1, extraBufferCapacity = 4)
+        val invalidationsFlow = MutableSharedFlow<Unit>(replay = 1, extraBufferCapacity = 4)
+        val initialReminder = ReminderEntity("r1", "a1", 10_000L, "PENDING", "rk-1", 20_000L)
+        val initialAudit = AuditEventEntity("e1", "BOOKED", "a1", 5_000L)
+        remindersFlow.tryEmit(listOf(initialReminder))
+        auditFlow.tryEmit(listOf(initialAudit))
+        settingsFlow.tryEmit(BotSettingsEntity(paused = true, timezone = "America/Sao_Paulo"))
+        invalidationsFlow.tryEmit(Unit)
+
+        val flows = HistoryDataFlows(
+            appointments = { flowOf(emptyList()) },
+            displayReminders = { remindersFlow },
+            auditEvents = { auditFlow },
+            clients = { flowOf(emptyList()) },
+            settings = { settingsFlow },
+            tableInvalidations = { invalidationsFlow },
+            loadScoped = { _, _, _ ->
+                calls.incrementAndGet()
+                emptyList<AppointmentEntity>() to emptyList()
+            },
+        )
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            activity.setContent {
+                BarberTheme {
+                    OperationsHistoryPanel(db = db, dataFlows = flows)
+                }
+            }
+            settleComponent(activity)
+            assertEquals(1, calls.get())
+
+            // Mesmo timezone (outro campo alterado), null e inválido -> todos resolvem para America/Sao_Paulo.
+            settingsFlow.tryEmit(BotSettingsEntity(paused = false, timezone = "America/Sao_Paulo"))
+            settingsFlow.tryEmit(null)
+            settingsFlow.tryEmit(BotSettingsEntity(paused = false, timezone = "Invalid/Zone"))
+            // Novas instâncias estruturalmente iguais em lembretes e auditoria.
+            remindersFlow.tryEmit(listOf(initialReminder.copy()))
+            auditFlow.tryEmit(listOf(initialAudit.copy()))
+            settleComponent(activity)
+            assertEquals(1, calls.get())
+
+            // tableInvalidations NÃO tem distinctUntilChanged: precisa disparar nova carga.
+            invalidationsFlow.tryEmit(Unit)
+            settleComponent(activity)
+            assertEquals(2, calls.get())
+
+            // Mudança real de fuso precisa disparar nova carga.
+            settingsFlow.tryEmit(BotSettingsEntity(paused = false, timezone = "America/Manaus"))
+            settleComponent(activity)
+            assertEquals(3, calls.get())
+        } finally {
+            runCatching { controller.pause().stop().destroy() }
+        }
     }
 }

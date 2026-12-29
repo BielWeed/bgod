@@ -4637,4 +4637,31 @@ class LocalDataTransferTest {
             assertTrue("esperava CharacterCodingException em exportToStream; veio $err", err is CharacterCodingException)
         }
     }
+
+    @Test(timeout = 30_000)
+    fun `readBackupStream decodes valid UTF-8 strictly and rejects malformed byte sequences as CORRUPTED_DATA`() {
+        assertEquals("", LocalDataTransfer.readBackupStream(ByteArrayInputStream(ByteArray(0))))
+
+        val validText = "Barbearia João \u2702\uFE0F\uD83D\uDC88"
+        assertEquals(
+            validText,
+            LocalDataTransfer.readBackupStream(ByteArrayInputStream(validText.toByteArray(Charsets.UTF_8))),
+        )
+
+        val malformedSamples = listOf(
+            "invalid lead byte 0xFF" to byteArrayOf(0x7B, 0xFF.toByte(), 0x7D),
+            "invalid 2-byte sequence" to byteArrayOf(0xC3.toByte(), 0x28),
+            "truncated 3-byte sequence" to byteArrayOf(0xE2.toByte(), 0x82.toByte()),
+            "overlong slash encoding" to byteArrayOf(0xC0.toByte(), 0xAF.toByte()),
+            "UTF-8 encoded lone high surrogate" to byteArrayOf(0xED.toByte(), 0xA0.toByte(), 0x80.toByte()),
+        )
+        for ((label, payload) in malformedSamples) {
+            val err = runCatching {
+                LocalDataTransfer.readBackupStream(ByteArrayInputStream(payload))
+            }.exceptionOrNull() as? BackupValidationException
+            assertNotNull("esperava BackupValidationException para '$label'", err)
+            assertEquals("'$label' deve falhar como CORRUPTED_DATA", BackupValidationError.CORRUPTED_DATA, err!!.error)
+            assertTrue("'$label' deve preservar causa CharacterCodingException; veio ${err.cause}", err.cause is CharacterCodingException)
+        }
+    }
 }

@@ -434,6 +434,20 @@ class IndexMigration16To17Test {
             dao.insertAppointment(AppointmentEntity("a-a", "c1", "p1", "s1", now + 200L, now + 600L, "CONFIRMED"))
 
             assertEquals(listOf("a-a", "a-b"), dao.futureConfirmedAppointmentsStartingAfter(now).map { it.id })
+            assertEquals(listOf("a-a"), dao.futureConfirmedAppointmentsStartingAfter(now, limit = 1).map { it.id })
+            assertTrue(dao.futureConfirmedAppointmentsStartingAfter(now, limit = 0).isEmpty())
+            assertTrue(dao.futureConfirmedAppointmentsStartingAfter(now, limit = -1).isEmpty())
+            for (i in 0 until 105) {
+                val id = "a-bulk-${i.toString().padStart(3, '0')}"
+                dao.insertAppointment(
+                    AppointmentEntity(id, "c1", "p1", "s1", now + 10_000L + i * 1_000L, now + 10_500L + i * 1_000L, "CONFIRMED"),
+                )
+            }
+            val defaultLimited = dao.futureConfirmedAppointmentsStartingAfter(now)
+            assertEquals(101, defaultLimited.size)
+            assertEquals(listOf("a-a", "a-b", "a-bulk-000"), defaultLimited.take(3).map { it.id })
+            assertEquals("a-bulk-098", defaultLimited.last().id)
+            assertEquals(107, dao.futureConfirmedAppointmentsStartingAfter(now, limit = 200).size)
             assertEquals(setOf("a-past", "a-b"), dao.appointmentsByIds(listOf("a-past", "a-b", "missing")).map { it.id }.toSet())
             assertTrue(dao.appointmentsByIds(emptyList()).isEmpty())
             val manyAppointmentIds = (1..1_050).map { "miss-$it" } + listOf("a-past", "a-b", "a-past")

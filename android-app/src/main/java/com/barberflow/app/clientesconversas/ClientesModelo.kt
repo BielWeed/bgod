@@ -125,6 +125,11 @@ private class PessoaBase(
     val busca: List<String>,
 )
 
+private fun comparadorComVoce(porNome: Comparator<PessoaBase>): Comparator<PessoaBase> = Comparator { a, b ->
+    ordemComVoce.compare(a.estado, b.estado).takeIf { it != 0 }
+        ?: porNome.compare(a, b)
+}
+
 /**
  * Monta a tela Clientes a partir do que o banco tem. Puro: não lê banco, relógio nem tela, e nunca escreve.
  *
@@ -243,12 +248,24 @@ internal fun montarClientes(
     val pessoaPorConversa = pessoasSemCadastro.associateBy { it.conversationIds.first() }
 
     val todasAsPessoas = pessoasClientes.values + pessoasSemCadastro
-    val totalComVoce = todasAsPessoas.count { !it.bloqueado && it.estado.estaComVoce }
-    val totalBloqueados = todasAsPessoas.count { it.bloqueado }
-
     val termo = busca.trim()
     val casaBusca = construirBusca(termo, clientesDaLista)
     fun passa(p: PessoaBase) = termo.isEmpty() || casaBusca(p)
+
+    var totalComVoce = 0
+    var totalBloqueados = 0
+    val comVoceIndices = if (filtro == FiltroClientes.COM_VOCE) ArrayList<Int>() else null
+    for (i in todasAsPessoas.indices) {
+        val p = todasAsPessoas[i]
+        if (p.bloqueado) {
+            totalBloqueados++
+        } else if (p.estado.estaComVoce) {
+            totalComVoce++
+            if (comVoceIndices != null && passa(p)) {
+                comVoceIndices += i
+            }
+        }
+    }
 
     val collator = Collator.getInstance(LOCALE_PT_BR).apply {
         strength = Collator.SECONDARY
@@ -269,9 +286,11 @@ internal fun montarClientes(
                 .filter(::passa).map { it.paraLinha(filtro, zone) }
         }
         FiltroClientes.COM_VOCE -> {
-            // Estável: o desempate por nome vem da ordenação anterior, e a ordem do robô vem por cima.
-            val ordenadas = todasAsPessoas.filter { !it.bloqueado && it.estado.estaComVoce && passa(it) }.sortedWith(porNome)
-            linhas = ordenadas.sortedWith(compareBy(ordemComVoce) { it.estado }).map { it.paraLinha(filtro, zone) }
+            // Passe único: filtra índices na varredura de contagem e ordena uma só vez por estado e nome pt-BR.
+            val indices = requireNotNull(comVoceIndices)
+            val comparador = comparadorComVoce(porNome)
+            indices.sortWith { a, b -> comparador.compare(todasAsPessoas[a], todasAsPessoas[b]) }
+            linhas = indices.map { todasAsPessoas[it].paraLinha(filtro, zone) }
             queEscreveram = emptyList()
         }
         FiltroClientes.BLOQUEADOS -> {

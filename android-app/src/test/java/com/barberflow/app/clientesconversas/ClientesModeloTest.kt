@@ -796,4 +796,57 @@ class ClientesModeloTest {
         assertEquals("Cliente", porId["san-4"]?.nome)
         assertEquals("\uD83D\uDC68\u200D\uD83E\uDDB0 Marcos", porId["san-5"]?.nome)
     }
+
+    @Test
+    fun `com voce single pass comparator preserves state rank and pt-BR name tie break across search and blocks`() {
+        val vazio = montar(
+            clientes = emptyList(),
+            conversas = emptyList(),
+            sessoes = emptyList(),
+            horarios = emptyList(),
+            filtro = FiltroClientes.COM_VOCE,
+        )
+        assertEquals(0, vazio.comVoce)
+        assertTrue(vazio.linhas.isEmpty())
+
+        val cZelia = cliente("Zélia Alves", "(34) 99000-0001")
+        val cAtila = cliente("Átila Dias", "(34) 99000-0002")
+        val cBruno = cliente("bruno Costa", "(34) 99000-0003")
+        val cBlocked = cliente("Aaron Bloqueado", "(34) 99000-0004")
+
+        val bZelia = conversa("k1", "Zélia Alves", cZelia.id, at("08:00"), paused = true, pausedAt = 0L)
+        val bAtila = conversa("k2", "Átila Dias", cAtila.id, at("08:00"), paused = true, pausedAt = 0L)
+        val bBruno = conversa("k3", "bruno Costa", cBruno.id, at("08:00"), paused = true, pausedAt = 0L)
+        val bBlocked = conversa("k4", "Aaron Bloqueado", cBlocked.id, at("08:00"), paused = true, pausedAt = 0L, blocked = true)
+        val bVoltaCedo = conversa("k5", "Carlos Pausa", null, at("08:30"), paused = true, pausedAt = at("08:30"))
+        val bVoltaTarde = conversa("k6", "Daniela Pausa", null, at("08:50"), paused = true, pausedAt = at("08:50"))
+        val bPediu = conversa("k7", "Eduardo Pediu", null, at("09:05"))
+        val sPediu = humana(bPediu, at("09:05"))
+
+        val comVoce = montar(
+            clientes = listOf(cZelia, cAtila, cBruno, cBlocked),
+            conversas = listOf(bZelia, bVoltaTarde, bBruno, bBlocked, bVoltaCedo, bPediu, bAtila),
+            sessoes = listOf(sPediu),
+            horarios = emptyList(),
+            filtro = FiltroClientes.COM_VOCE,
+        )
+        assertEquals(6, comVoce.comVoce)
+        assertEquals(1, comVoce.bloqueados)
+        assertEquals(
+            listOf("Eduardo Pediu", "Átila Dias", "bruno Costa", "Zélia Alves", "Carlos Pausa", "Daniela Pausa"),
+            nomes(comVoce),
+        )
+
+        val buscaPausa = montar(
+            clientes = listOf(cZelia, cAtila, cBruno, cBlocked),
+            conversas = listOf(bZelia, bVoltaTarde, bBruno, bBlocked, bVoltaCedo, bPediu, bAtila),
+            sessoes = listOf(sPediu),
+            horarios = emptyList(),
+            filtro = FiltroClientes.COM_VOCE,
+            busca = "pausa",
+        )
+        assertEquals(6, buscaPausa.comVoce)
+        assertEquals(listOf("Carlos Pausa", "Daniela Pausa"), nomes(buscaPausa))
+        assertEquals("2 resultados em Com você", buscaPausa.resultados)
+    }
 }
