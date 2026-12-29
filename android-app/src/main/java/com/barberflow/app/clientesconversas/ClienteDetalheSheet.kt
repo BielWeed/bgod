@@ -37,10 +37,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -388,6 +390,13 @@ private fun status(estado: ConversaEstado, naoECliente: Boolean, primeiroNome: S
 // A FOLHA (telas 04 a 06c)
 // =====================================================================================================================
 
+// Guarda apenas o valor imutável no Bundle para que onDispose na destruição da Activity
+// não mute a mesma MutableState viva antes da restauração pós-rotação.
+private val BooleanStateSaver: Saver<MutableState<Boolean>, Boolean> = Saver(
+    save = { it.value },
+    restore = { mutableStateOf(it) },
+)
+
 private enum class Etapa { DETALHE, CORRIGIR, ESCOLHER }
 
 private enum class Estilo { SUAVE, PERIGO, NEUTRO, DESLIGADO }
@@ -422,14 +431,15 @@ internal fun ClienteDetalheSheet(
     val ocupadoAgora by rememberUpdatedState(host.busy)
     val onErroMudouAgora by rememberUpdatedState(onErroMudou)
     val executionState = LocalOperationalExecutionState.current
+    val executionStateNow by rememberUpdatedState(executionState)
     val isOverlayActive = rememberOverlayMounted()
     val pendingNotificationNavigationNow by rememberUpdatedState(LocalPendingNotificationNavigation.current)
     val executionFailureSeq = executionState?.failureSeq ?: 0
     var corrigindo by rememberSaveable { mutableStateOf<String?>(null) }
     var escolhendo by rememberSaveable { mutableStateOf<String?>(null) }
     var escolhido by rememberSaveable { mutableStateOf<String?>(null) }
-    var pedindoBloquear by rememberSaveable { mutableStateOf(false) }
-    var pedindoDesbloquear by rememberSaveable { mutableStateOf(false) }
+    var pedindoBloquear by rememberSaveable(saver = BooleanStateSaver) { mutableStateOf(false) }
+    var pedindoDesbloquear by rememberSaveable(saver = BooleanStateSaver) { mutableStateOf(false) }
     var separando by rememberSaveable { mutableStateOf<String?>(null) }
     var erro by rememberSaveable { mutableStateOf<String?>(null) }
     fun atualizarErro(mensagem: String?) {
@@ -459,7 +469,7 @@ internal fun ClienteDetalheSheet(
             acaoEmCurso = null
             acaoAlvos = null
             if (!pendingNotificationNavigationNow) {
-                executionState?.claimFailure()?.let { atualizarErro(it) }
+                executionStateNow?.claimFailure()?.let { atualizarErro(it) }
             }
             return@LaunchedEffect
         }
@@ -516,7 +526,7 @@ internal fun ClienteDetalheSheet(
                     atualizarErro(it)
                 },
                 isActive = isOverlayActive,
-                shouldShowInHost = { pendingNotificationNavigationNow || executionState?.pendingNotificationNavigation == true },
+                shouldShowInHost = { pendingNotificationNavigationNow || executionStateNow?.pendingNotificationNavigation == true },
                 block = bloco,
             )
         }
@@ -540,13 +550,13 @@ internal fun ClienteDetalheSheet(
 
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { alvo -> alvo != SheetValue.Hidden || canDismissClientesSheet(ocupadoAgora) },
+        confirmValueChange = { alvo -> alvo != SheetValue.Hidden || canDismissClientesSheet(ocupadoAgora || executionStateNow?.busy == true) },
     )
     val fechamento = rememberFechamentoDaFolha(
         sheetState = sheetState,
         podeFechar = canDismissClientesSheet(host.busy),
-        onFechar = { if (canDismissClientesSheet(ocupadoAgora)) onFechar() },
-        podeFecharAoVivo = { canDismissClientesSheet(ocupadoAgora || executionState?.busy == true) },
+        onFechar = { if (canDismissClientesSheet(ocupadoAgora || executionStateNow?.busy == true)) onFechar() },
+        podeFecharAoVivo = { canDismissClientesSheet(ocupadoAgora || executionStateNow?.busy == true) },
     )
     ModalBottomSheet(
         onDismissRequest = fechamento.aoDispensar,

@@ -65,7 +65,9 @@ import androidx.compose.ui.unit.sp
 import com.barberflow.app.instalacao.GuiaButtonShape
 import com.barberflow.app.ui.TelaCheiaDialog
 import com.barberflow.app.ui.theme.BarberColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 private val WhatsAppHeaderGreen = Color(0xFF075E54)
@@ -137,7 +139,7 @@ internal fun ExemploConversaDialog(
             return@LaunchedEffect
         }
         while (revealedCount < baloes.size) {
-            delay(BUBBLE_REVEAL_DELAY_MS)
+            withContext(Dispatchers.Main.immediate) { delay(BUBBLE_REVEAL_DELAY_MS) }
             revealedCount += 1
         }
     }

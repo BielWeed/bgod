@@ -29,7 +29,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** Quanto a faixa fica no ar, no mínimo (um toque de dedo hesitante e um leitor de tela precisam de tempo). */
 internal const val AVISO_DESFAZER_MS = 10_000L
@@ -52,7 +54,7 @@ internal fun FabOuAvisoDesfazer(
     avisoId: Int = 0,
     ocupado: Boolean = false,
     rearmarKey: Int = 0,
-    esperar: suspend (Long) -> Unit = { delay(it) },
+    esperar: suspend (Long) -> Unit = { withContext(Dispatchers.Main.immediate) { delay(it) } },
 ) {
     Box(modifier) {
         if (aviso != null) {
@@ -88,7 +90,7 @@ internal fun AvisoDesfazer(
     modifier: Modifier = Modifier,
     ocupado: Boolean = false,
     rearmarKey: Int = 0,
-    esperar: suspend (Long) -> Unit = { delay(it) },
+    esperar: suspend (Long) -> Unit = { withContext(Dispatchers.Main.immediate) { delay(it) } },
 ) {
     val cores = MaterialTheme.colorScheme
     val sumir by rememberUpdatedState(onSumir)

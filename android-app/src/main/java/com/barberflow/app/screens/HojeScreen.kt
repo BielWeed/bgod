@@ -95,7 +95,9 @@ import com.barberflow.app.ui.shell.TabHeader
 import com.barberflow.app.ui.theme.BarberColors
 import com.barberflow.app.update.UPDATE_BANNER_TITLE
 import com.barberflow.app.update.rememberAvailableUpdate
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicLong
 
@@ -143,7 +145,7 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             while (true) {
                 val now = hojeNowEpochMs()
                 nowEpochMs = now
-                delay(delayUntilNextMinuteMs(now))
+                withContext(Dispatchers.Main.immediate) { delay(delayUntilNextMinuteMs(now)) }
             }
         }
     }

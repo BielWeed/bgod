@@ -43,7 +43,9 @@ import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.rememberOverlayMounted
 import com.barberflow.app.ui.updateScreenAfterSave
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -258,7 +260,7 @@ fun TeamSchedulePanel(
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 nowEpochMs = agendaNowEpochMs()
-                delay(CLOCK_REFRESH_MS)
+                withContext(Dispatchers.Main.immediate) { delay(CLOCK_REFRESH_MS) }
             }
         }
     }

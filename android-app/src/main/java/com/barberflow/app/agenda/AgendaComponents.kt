@@ -491,6 +491,21 @@ internal fun AppointmentCard(
     }
 }
 
+/** Faixa de anos do seletor da Agenda: cobre 1900..2100 e a última semana do pager (2169). */
+internal val AGENDA_YEAR_RANGE: IntRange =
+    1900..maxOf(
+        2100,
+        AGENDA_WEEK_ANCHOR.plusWeeks((AGENDA_WEEK_PAGE_COUNT - 1).toLong()).plusDays(6).year,
+    )
+internal val AGENDA_MIN_DATE: LocalDate = LocalDate.of(AGENDA_YEAR_RANGE.first, 1, 1)
+internal val AGENDA_MAX_DATE: LocalDate = LocalDate.of(AGENDA_YEAR_RANGE.last, 12, 31)
+
+internal fun clampAgendaDate(date: LocalDate): LocalDate = when {
+    date.isBefore(AGENDA_MIN_DATE) -> AGENDA_MIN_DATE
+    date.isAfter(AGENDA_MAX_DATE) -> AGENDA_MAX_DATE
+    else -> date
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 private val ALL_SELECTABLE_DATES = object : SelectableDates {}
 
@@ -522,11 +537,23 @@ internal fun AgendaDatePickerDialog(
         val seedDate = parseIsoDateOrNull(currentDateIso)?.let { picked ->
             if (minDate != null && picked.isBefore(minDate)) minDate else picked
         }
+        val clampedSeedDate = seedDate
+            ?.let(::clampAgendaDate)
+            ?.takeIf { minDate == null || !it.isBefore(minDate) }
+        val initialDisplayDate = clampedSeedDate ?: clampAgendaDate(minDate ?: initialDate)
         val selectableDates = remember(minDate) { minDateSelectableDates(minDate) }
         // key(minDate) renova o estado e as células do DatePicker na virada do dia (Material3 guarda enabled por dia em cache).
         val state = key(minDate) {
             rememberDatePickerState(
-                initialSelectedDateMillis = seedDate?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
+                initialSelectedDateMillis = clampedSeedDate
+                    ?.atStartOfDay(ZoneOffset.UTC)
+                    ?.toInstant()
+                    ?.toEpochMilli(),
+                initialDisplayedMonthMillis = initialDisplayDate
+                    .atStartOfDay(ZoneOffset.UTC)
+                    .toInstant()
+                    .toEpochMilli(),
+                yearRange = AGENDA_YEAR_RANGE,
                 selectableDates = selectableDates,
             )
         }
