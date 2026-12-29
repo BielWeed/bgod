@@ -199,7 +199,7 @@ internal object RobotWatchdog {
                 watchState.keepAliveStoppedForLicense = false
                 watchState.keepAliveStartRefused = false
                 // Robô desligado de vez (ou dados apagados): um aviso de parada que sobrou na bandeja perdeu o sentido.
-                RobotAlerts(app).clear()
+                RobotAlerts(app, now = clock).clear()
                 BatteryReminder.cancel(app)
                 return
             }
@@ -221,7 +221,7 @@ internal object RobotWatchdog {
                             view?.paidExpired == true -> RobotAlertKind.PLANO_VENCIDO
                             else -> RobotAlertKind.ATIVACAO
                         }
-                        RobotAlerts(app).raise(kind) {
+                        RobotAlerts(app, now = clock).raise(kind) {
                             settings.alertStillApplies(kind) &&
                                 (!settings.paused || settings.pausedOnlyForHourlyLimit()) &&
                                 !robotLicenseProvider(app)
@@ -251,7 +251,7 @@ internal object RobotWatchdog {
                 // mesmo com ouvinte caído ou na pausa da hora, e religa o modo "robô ligado" se o dono não pausou.
                 val stoppedForLicense = watchState.keepAliveStoppedForLicense ||
                     RobotAlerts.isActivationKind(watchState.activeAlertKind)
-                RobotAlerts(app).clearActivationAlert()
+                RobotAlerts(app, now = clock).clearActivationAlert()
                 if (stoppedForLicense) {
                     // Limpa ANTES de start(): se o serviço subir já sem licença e religar a marca, não a apaga.
                     watchState.keepAliveStoppedForLicense = false
@@ -348,7 +348,7 @@ internal object RobotWatchdog {
         if (batteryFree == true) BatteryReminder.cancel(app)
         // Confere pausa da hora vencida antes de drenar sinais e decidir se PAUSA_HORA segue valendo.
         val pausedNow = settings.paused
-        val alerts = RobotAlerts(app)
+        val alerts = RobotAlerts(app, now = clock)
         // Algum aviso que ficou gravado sem ninguém entregar (o processo morreu entre a pausa e o aviso).
         alerts.drain(settings)
         // Parado por segurança: o sinal do aviso é consumido uma vez só e a bandeja some no reinício do celular, então um
@@ -364,9 +364,9 @@ internal object RobotWatchdog {
             state.disconnectedStrikes = 0
             // O robô responde: um aviso de queda ou de permissão que ficou na bandeja (postado numa corrida com a
             // reconexão) perdeu o sentido. Pausado: o aviso continua valendo, `clearIfRunning` confere.
-            RobotAlerts(app).clearIfRunning(settings, licensed = licensed)
+            RobotAlerts(app, now = clock).clearIfRunning(settings, licensed = licensed)
             // Versão simples sem "robô ligado": bateria com otimização é o que mais mata o robô (Xiaomi). Nunca lança.
-            if (!settings.paused && batteryFree != true) BatteryReminder(app).check(batteryFree)
+            if (!settings.paused && batteryFree != true) BatteryReminder(app, now = clock).check(batteryFree)
             return
         }
         when (listenerAccess(app)) {
@@ -375,7 +375,7 @@ internal object RobotWatchdog {
                 // Robô ligado e sem permissão: parado para sempre até a dona liberar. Pausado: ela já sabe. A pausa da hora
                 // volta sozinha (ela espera o robô às HH:mm), então sem permissão o robô voltaria calado: avisa.
                 if (!settings.paused || settings.pausedOnlyForHourlyLimit()) {
-                    RobotAlerts(app).raise(RobotAlertKind.PERMISSAO) { settings.alertStillApplies(RobotAlertKind.PERMISSAO) }
+                    RobotAlerts(app, now = clock).raise(RobotAlertKind.PERMISSAO) { settings.alertStillApplies(RobotAlertKind.PERMISSAO) }
                 }
                 return
             }
@@ -391,13 +391,13 @@ internal object RobotWatchdog {
         }
         if (settings.listenerConnected) {
             state.disconnectedStrikes = 0
-            RobotAlerts(app).clearIfRunning(settings, licensed = licensed)
+            RobotAlerts(app, now = clock).clearIfRunning(settings, licensed = licensed)
             return
         }
         // Pausada pela dona ou por segurança: ela já sabe, e não é queda. Só religa, em silêncio. A pausa da hora volta
         // sozinha: o ouvinte caído a deixaria voltar calada, então avisa.
         if (countsAsRound && strikes >= 1 && (!settings.paused || settings.pausedOnlyForHourlyLimit())) {
-            RobotAlerts(app).raise(RobotAlertKind.DESCONECTADO) { settings.alertStillApplies(RobotAlertKind.DESCONECTADO) }
+            RobotAlerts(app, now = clock).raise(RobotAlertKind.DESCONECTADO) { settings.alertStillApplies(RobotAlertKind.DESCONECTADO) }
         }
     }
 
@@ -434,7 +434,7 @@ internal object RobotWatchdog {
             val settings = MessagingSettings(app, now = clock)
             if (state.activeAlertKind == RobotAlertKind.PAUSA_HORA.name || settings.pausedOnlyForHourlyLimit()) {
                 val pausedNow = settings.paused
-                val alerts = RobotAlerts(app)
+                val alerts = RobotAlerts(app, now = clock)
                 alerts.drain(settings)
                 alerts.clearIfRunning(settings)
                 if (!pausedNow || !settings.pausedOnlyForHourlyLimit()) {
@@ -483,7 +483,7 @@ internal object RobotWatchdog {
         if (trayCleared) {
             try {
                 if (!StoppedWithoutWarning.hasHandledTrayClear(app, packageReplaced)) {
-                    RobotAlerts(app).forgetAfterReboot()
+                    RobotAlerts(app, now = clock).forgetAfterReboot()
                     StoppedWithoutWarning.markTrayCleared(app, packageReplaced)
                 }
             } catch (error: Exception) {
