@@ -899,9 +899,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
     internal var operationalAttemptHandler: (suspend (QueuedOperationalWork) -> RetryDirective?)? = null
     internal var rebindRequester: ((ComponentName) -> Unit)? = null
     /** Costura de teste: relógio usado pelo sinal de vida, janela de cegueira, fila e processador. */
-    internal var clock: () -> Long = System::currentTimeMillis
+    @Volatile internal var clock: () -> Long = System::currentTimeMillis
     /** Costura de teste: relógio monotônico usado para medir esperas de cadência sem salto de hora de parede. */
-    internal var elapsedClock: () -> Long = SystemClock::elapsedRealtime
+    @Volatile internal var elapsedClock: () -> Long = SystemClock::elapsedRealtime
 
     private fun watchState(): RobotWatchState = RobotWatchState(applicationContext, now = { clock() })
 

@@ -111,7 +111,7 @@ internal object RobotWatchdog {
         val app = context.applicationContext
         try {
             synchronized(alarmLock) {
-                if (!MessagingSettings(app).operationalEnabled) return
+                if (!MessagingSettings(app, now = clock).operationalEnabled) return
                 val now = clock()
                 val elapsedNow = elapsedClock()
                 val state = RobotWatchState(app)
@@ -192,7 +192,7 @@ internal object RobotWatchdog {
             // Sem horário: o relógio é lido dentro da trava (como recordAlive), sem regredir a liberação de uma pausa.
             watchState.clearBlindWindowIfExpired()
             reconcileStaleMaintenancePause(app)
-            val settings = MessagingSettings(app)
+            val settings = MessagingSettings(app, now = clock)
             if (!settings.operationalEnabled) {
                 cancel(app)
                 KeepAlive.stop(app)
@@ -341,7 +341,7 @@ internal object RobotWatchdog {
     }
 
     private fun runRobotChecks(app: Context, licensed: Boolean, countsAsRound: Boolean) {
-        val settings = MessagingSettings(app)
+        val settings = MessagingSettings(app, now = clock)
         val state = RobotWatchState(app)
         val batteryFree = RobotDiary.readBatteryFree(app)
         // Bateria liberada: o lembrete sai da bandeja mesmo com o robô pausado ou o ouvinte desconectado.
@@ -431,7 +431,7 @@ internal object RobotWatchdog {
                 run(app, countsAsRound = false)
                 return
             }
-            val settings = MessagingSettings(app)
+            val settings = MessagingSettings(app, now = clock)
             if (state.activeAlertKind == RobotAlertKind.PAUSA_HORA.name || settings.pausedOnlyForHourlyLimit()) {
                 val pausedNow = settings.paused
                 val alerts = RobotAlerts(app)
@@ -492,7 +492,7 @@ internal object RobotWatchdog {
         }
         try {
             reconcileStaleMaintenancePause(app)
-            val settings = MessagingSettings(app)
+            val settings = MessagingSettings(app, now = clock)
             if (!settings.operationalEnabled) {
                 RobotWatchState(app).keepAliveStartRefused = false
                 return

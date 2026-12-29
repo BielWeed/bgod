@@ -212,6 +212,7 @@ object OperationalNotificationParser {
             val hasMediaData = message.dataMimeType != null || message.dataUri != null || rawMime != null || rawUri != null
             if (message.timestamp <= 0) return null
             val person = message.person
+            if (person != null && hasInvalidIdentity(person)) return null
             val identity = person?.let { personIdentity(it) }
             val senderName = person?.name?.toString()?.let(::contactDisplayName)?.takeIf(::hasVisibleContent)
             val own = person == null ||
@@ -289,12 +290,18 @@ object OperationalNotificationParser {
             MEDIA_REACTION_PREFIX.containsMatchIn(normalized)
     }
 
-    internal fun personIdentity(person: Person): Pair<OperationalIdentitySource, String>? {
-        // Do not synthesize Person's legacy name URI: display names are never stable identity.
+    private fun hasInvalidIdentity(person: Person): Boolean {
         val key = person.key
         val uri = person.uri
-        if ((key != null && (key.isBlank() || key.length > MAX_IDENTITY)) ||
-            (uri != null && (uri.isBlank() || uri.length > MAX_IDENTITY))) return null
+        return (key != null && (key.isBlank() || key.length > MAX_IDENTITY)) ||
+            (uri != null && (uri.isBlank() || uri.length > MAX_IDENTITY))
+    }
+
+    internal fun personIdentity(person: Person): Pair<OperationalIdentitySource, String>? {
+        // Do not synthesize Person's legacy name URI: display names are never stable identity.
+        if (hasInvalidIdentity(person)) return null
+        val key = person.key
+        val uri = person.uri
         return when {
             key != null -> OperationalIdentitySource.PERSON_KEY to key
             uri != null && !uri.startsWith("name:", ignoreCase = true) -> OperationalIdentitySource.PERSON_URI to uri
