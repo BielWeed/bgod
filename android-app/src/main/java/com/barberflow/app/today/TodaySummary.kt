@@ -48,6 +48,7 @@ internal data class TodayDayEntry(
     val appointment: AppointmentEntity,
     val item: TodayAppointment,
     val servicePriceCents: Long,
+    val hasService: Boolean = false,
 )
 
 internal data class TodaySummaryResult(
@@ -150,6 +151,7 @@ internal fun buildTodaySummaryWithEntries(
                 appointment = appointment,
                 item = item,
                 servicePriceCents = effectivePriceCents(appointment, service),
+                hasService = service != null,
             )
         }
         .sortedWith(compareBy<TodayDayEntry>({ it.appointment.startsAtEpochMs }, { it.appointment.id }))

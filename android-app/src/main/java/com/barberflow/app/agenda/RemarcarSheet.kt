@@ -447,12 +447,15 @@ internal fun RemarcarSheet(
     val busyNow by rememberUpdatedState(host.busy)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { target -> target != SheetValue.Hidden || canDismissRemarcarSheet(busyNow) },
+        confirmValueChange = { target ->
+            target != SheetValue.Hidden || canDismissRemarcarSheet(busyNow || executionState?.busy == true)
+        },
     )
     val fechamento = rememberFechamentoDaFolha(
         sheetState = sheetState,
-        podeFechar = canDismissRemarcarSheet(host.busy),
-        onFechar = { dispatchRemarcarSheetDismiss(busyNow, onDismiss) },
+        podeFechar = canDismissRemarcarSheet(host.busy || executionState?.busy == true),
+        onFechar = { dispatchRemarcarSheetDismiss(busyNow || executionState?.busy == true, onDismiss) },
+        podeFecharAoVivo = { canDismissRemarcarSheet(busyNow || executionState?.busy == true) },
     )
 
     val backFromRescheduleToSummary = {
@@ -1363,7 +1366,11 @@ private fun RemarcarDialogTitleText(text: String) {
         val fittedStyle = remember(text, style, availablePx, density, measurer) {
             estiloSemPartirPalavra(text, style, availablePx, measurer)
         }
-        Text(text = text, style = fittedStyle)
+        Text(
+            text = text,
+            style = fittedStyle,
+            modifier = Modifier.semantics { heading() },
+        )
     }
 }
 

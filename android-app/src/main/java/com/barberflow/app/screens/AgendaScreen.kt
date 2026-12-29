@@ -93,6 +93,7 @@ import com.barberflow.app.agenda.agendaHeaderOverline
 import com.barberflow.app.agenda.agendaNowEpochMs
 import com.barberflow.app.agenda.buildAgendaWeekStrip
 import com.barberflow.app.agenda.buildDayTimeline
+import com.barberflow.app.agenda.confirmedDatesInWeek
 import com.barberflow.app.agenda.filterAgendaAppointments
 import com.barberflow.app.agenda.formatFriendlyDate
 import com.barberflow.app.agenda.formatWeekRangeLabel
@@ -273,7 +274,7 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item(key = "header") {
+            item(key = "header", contentType = "header") {
                 TabHeader(
                     overline = agendaHeaderOverline(selectedDate),
                     title = "Agenda",
@@ -281,14 +282,14 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 )
             }
 
-            item(key = "mode-selector") {
+            item(key = "mode-selector", contentType = "mode-selector") {
                 AgendaModeSelector(
                     selectedMode = viewMode,
                     onSelect = { viewModeName = it.name },
                 )
             }
 
-            item(key = "day-strip") {
+            item(key = "day-strip", contentType = "day-strip") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -299,21 +300,30 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         modifier = Modifier.weight(1f),
                     ) { page ->
                         val weekStart = weekMondayForPage(page)
+                        val confirmedDates = remember(
+                            weekStart,
+                            data.appointments,
+                            zone,
+                            effectiveFilterId,
+                        ) {
+                            confirmedDatesInWeek(
+                                weekStart = weekStart,
+                                appointments = data.appointments,
+                                zone = zone,
+                                professionalFilterId = effectiveFilterId,
+                            )
+                        }
                         val weekChips = remember(
                             weekStart,
                             selectedDate,
                             today,
-                            data.appointments,
-                            zone,
-                            effectiveFilterId,
+                            confirmedDates,
                         ) {
                             buildAgendaWeekStrip(
                                 weekStart = weekStart,
                                 selectedDate = selectedDate,
                                 today = today,
-                                appointments = data.appointments,
-                                zone = zone,
-                                professionalFilterId = effectiveFilterId,
+                                datesWithConfirmed = confirmedDates,
                             )
                         }
                         val scrollableStrip = LocalDensity.current.fontScale >= 1.3f ||
@@ -384,7 +394,7 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             }
 
             if (selectedDate != today) {
-                item(key = "back-to-today") {
+                item(key = "back-to-today", contentType = "back-to-today") {
                     AoLadoOuEmbaixo(
                         principal = {
                             Text(
@@ -419,7 +429,7 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     )
                 }
             } else if (viewMode == AgendaViewMode.WEEK) {
-                item(key = "week-range") {
+                item(key = "week-range", contentType = "week-range") {
                     Text(
                         text = formatWeekRangeLabel(selectedDate),
                         style = MaterialTheme.typography.bodySmall,
@@ -429,12 +439,12 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             }
 
             if (activeProfessionals.size >= 2) {
-                item(key = "professional-filter") {
+                item(key = "professional-filter", contentType = "professional-filter") {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        item(key = "all-professionals") {
+                        item(key = "all-professionals", contentType = "professional-chip") {
                             SelectableChip(
                                 label = "Todos",
                                 selected = effectiveFilterId == null,
@@ -442,7 +452,11 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                                 onClick = { selectedProfessionalId = "" },
                             )
                         }
-                        items(activeProfessionals, key = { it.id }) { professional ->
+                        items(
+                            items = activeProfessionals,
+                            key = { it.id },
+                            contentType = { "professional-chip" },
+                        ) { professional ->
                             SelectableChip(
                                 label = professional.name,
                                 selected = effectiveFilterId == professional.id,
@@ -457,7 +471,7 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             if (viewMode == AgendaViewMode.DAY) {
                 if (dayTimeline.isEmpty()) {
                     if (data.appointmentsLoaded) {
-                        item(key = "empty-day") {
+                        item(key = "empty-day", contentType = "empty") {
                             EmptyAgendaCard("Nenhum agendamento neste dia.")
                         }
                     }
@@ -468,6 +482,12 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                             when (row) {
                                 is AgendaTimelineRow.Booked -> "booked-${row.item.id}"
                                 is AgendaTimelineRow.FreeSlot -> "free-${row.date}-${row.time}-${row.professionalId}"
+                            }
+                        },
+                        contentType = { row ->
+                            when (row) {
+                                is AgendaTimelineRow.Booked -> "booked"
+                                is AgendaTimelineRow.FreeSlot -> "free-slot"
                             }
                         },
                     ) { row ->
@@ -499,19 +519,23 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             } else {
                 if (weekGroups.isEmpty()) {
                     if (data.appointmentsLoaded) {
-                        item(key = "empty-week") {
+                        item(key = "empty-week", contentType = "empty") {
                             EmptyAgendaCard("Nenhum agendamento nesta semana.")
                         }
                     }
                 } else {
                     weekGroups.forEach { (date, dayItems) ->
-                        item(key = "week-day-$date") {
+                        item(key = "week-day-$date", contentType = "week-day-header") {
                             AgendaSectionLabel(
                                 text = formatFriendlyDate(date, today),
                                 modifier = Modifier.padding(top = 4.dp),
                             )
                         }
-                        items(dayItems, key = { "week-booked-${it.id}" }) { item ->
+                        items(
+                            items = dayItems,
+                            key = { "week-booked-${it.id}" },
+                            contentType = { "booked" },
+                        ) { item ->
                             AppointmentCard(
                                 item = item,
                                 enabled = !host.busy,

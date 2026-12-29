@@ -94,8 +94,9 @@ internal fun AvisoDesfazer(
     val sumir by rememberUpdatedState(onSumir)
     val acessibilidade = LocalAccessibilityManager.current
     var usado by remember(mensagem) { mutableStateOf(false) }
+    var expirado by remember(mensagem) { mutableStateOf(false) }
     // Um toque que o host recusou (já havia outra gravação) deixa a faixa no ar: quando a fila esvazia ela volta a valer.
-    LaunchedEffect(ocupado, rearmarKey) { if (!ocupado) usado = false }
+    LaunchedEffect(ocupado, rearmarKey) { if (!ocupado && !expirado) usado = false }
     LaunchedEffect(mensagem) {
         val espera = acessibilidade?.calculateRecommendedTimeoutMillis(
             AVISO_DESFAZER_MS,
@@ -104,6 +105,7 @@ internal fun AvisoDesfazer(
             containsControls = true,
         ) ?: AVISO_DESFAZER_MS
         esperar(espera)
+        expirado = true
         sumir()
     }
     Surface(
@@ -128,9 +130,9 @@ internal fun AvisoDesfazer(
             Box(
                 modifier = Modifier
                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                    .clickable(enabled = !usado && !ocupado, role = Role.Button) {
-                        // Também aqui, não só no enabled: duas batidas no mesmo quadro chegam antes de a tela recompor.
-                        if (!usado && !ocupado) {
+                    .clickable(enabled = !usado && !expirado && !ocupado, role = Role.Button) {
+                        // Também aqui, não só no enabled: duas batidas no mesmo quadro (ou no último após expirar) chegam antes de recompor.
+                        if (!usado && !expirado && !ocupado) {
                             usado = true
                             onDesfazer()
                         }
@@ -141,7 +143,7 @@ internal fun AvisoDesfazer(
                 Text(
                     text = ClientesTextos.DESFAZER,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                    color = cores.primaryContainer.copy(alpha = if (ocupado) 0.5f else 1f),
+                    color = cores.primaryContainer.copy(alpha = if (ocupado || expirado) 0.5f else 1f),
                 )
             }
         }

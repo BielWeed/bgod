@@ -744,6 +744,7 @@ internal fun ClientesTela(
                         return@FabOuAvisoDesfazer
                     }
                     val paraDesfazer = fotos
+                    if (aviso == null || paraDesfazer.isEmpty()) return@FabOuAvisoDesfazer
                     // A faixa só sai quando o host de fato RODA o bloco: se havia outra gravação em andamento o toque é recusado em
                     // silêncio, e apagar a faixa antes deixaria a pessoa bloqueada sem aviso e sem como desfazer.
                     host.execute {

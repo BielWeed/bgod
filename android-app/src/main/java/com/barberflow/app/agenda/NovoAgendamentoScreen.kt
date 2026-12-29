@@ -307,7 +307,10 @@ internal fun NovoAgendamentoScreen(
     // Só reconcilia depois que o expediente do profissional chegou do banco: os Flows de serviços, equipe e
     // expediente não têm ordem garantida (ex.: o app volta depois de o Android matá-lo), e com o expediente ainda
     // ausente a lista de livres é vazia e apagaria o horário que o toque de origem já trazia.
-    val hoursLoaded = selectedProfessional != null && data.workingHours.any { it.professionalId == selectedProfessional.id }
+    val hoursLoaded = selectedProfessional != null &&
+        data.timeBlocksLoaded &&
+        data.appointmentsLoaded &&
+        data.workingHours.any { it.professionalId == selectedProfessional.id }
     LaunchedEffect(
         data.servicesLoaded,
         data.professionalsLoaded,
@@ -1022,7 +1025,7 @@ internal fun NovoAgendamentoScreen(
     if (showNewClientDialog) {
         val duplicateNewClient = duplicateNewClientId?.let { id -> allSortedClients.find { it.id == id } }
         fun saveNewClient() {
-            if (host.busy || executionState?.inFlight?.get() == true) return
+            if (host.busy || executionState?.inFlight?.get() == true || !data.clientsLoaded) return
             val trimmedName = sanitizeClientName(newClientName)
             val trimmedPhone = newClientPhone.trim()
             newClientSaveError = null
@@ -1095,7 +1098,7 @@ internal fun NovoAgendamentoScreen(
                     pendingNewClientId = UUID.randomUUID().toString()
                 }
             },
-            title = { Text("Novo cliente") },
+            title = { Text("Novo cliente", modifier = Modifier.semantics { heading() }) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1198,7 +1201,7 @@ internal fun NovoAgendamentoScreen(
                                     Text("Usar esse cliente", style = MaterialTheme.typography.labelLarge)
                                 }
                                 OutlinedButton(
-                                    enabled = !host.busy && sanitizeClientName(newClientName).isNotEmpty(),
+                                    enabled = !host.busy && data.clientsLoaded && sanitizeClientName(newClientName).isNotEmpty(),
                                     onClick = { saveNewClient() },
                                     shape = MaterialTheme.shapes.medium,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
@@ -1217,9 +1220,10 @@ internal fun NovoAgendamentoScreen(
             confirmButton = {
                 if (duplicateNewClient == null) {
                     TextButton(
-                        enabled = !host.busy && sanitizeClientName(newClientName).isNotEmpty(),
+                        enabled = !host.busy && data.clientsLoaded && sanitizeClientName(newClientName).isNotEmpty(),
+                        modifier = Modifier.heightIn(min = 48.dp),
                         onClick = {
-                            if (host.busy) return@TextButton
+                            if (host.busy || !data.clientsLoaded) return@TextButton
                             if (sanitizeClientName(newClientName).isEmpty()) return@TextButton
                             val trimmedPhone = newClientPhone.trim()
                             newClientSaveError = null
@@ -1241,6 +1245,7 @@ internal fun NovoAgendamentoScreen(
             dismissButton = {
                 TextButton(
                     enabled = !host.busy,
+                    modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
                         if (host.busy) return@TextButton
                         showNewClientDialog = false

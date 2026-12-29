@@ -518,7 +518,7 @@ internal fun TrocarClienteConfirmDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { AgendaDialogTitleText("Trocar cliente?") },
+        title = { AgendaDialogTitleText("Trocar cliente?", textModifier = Modifier.semantics { heading() }) },
         text = {
             Text(
                 text = formatChangeClientConfirmMessage(

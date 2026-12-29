@@ -167,15 +167,15 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     }
 
     val enableAlerts = rememberEnableAlerts()
-    val openAtivacao = { host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)) }
+    val openAtivacao = { if (!host.busy) host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)) }
     // As conversas moraram na Instalação; agora ficam em Clientes. O cartão "Conversas esperando você" abre o filtro "Com você" (o
     // número que ele anuncia). O banner do robô desligado abre a lista inteira: em "Com você" estaria vazio, com "o robô está
     // cuidando de tudo" logo abaixo do aviso de que ele está desligado.
-    val openClientesComVoce = host.openClientesComVoce
-    val openClientes = { host.navigate(Destination.Tab(MainTab.CLIENTES)) }
-    val openBarbearia = { host.navigate(Destination.Tab(MainTab.BARBEARIA)) }
-    val openRoboGuia = { host.navigate(Destination.RoboGuia) }
-    val openAtualizacoes = { host.navigate(Destination.InstalacaoItem(InstallItem.ATUALIZACOES)) }
+    val openClientesComVoce = { if (!host.busy) host.openClientesComVoce() }
+    val openClientes = { if (!host.busy) host.navigate(Destination.Tab(MainTab.CLIENTES)) }
+    val openBarbearia = { if (!host.busy) host.navigate(Destination.Tab(MainTab.BARBEARIA)) }
+    val openRoboGuia = { if (!host.busy) host.navigate(Destination.RoboGuia) }
+    val openAtualizacoes = { if (!host.busy) host.navigate(Destination.InstalacaoItem(InstallItem.ATUALIZACOES)) }
     val attention = buildConversationsAttention(robot)
     // Só avalia falta de cadastro depois de serviços, equipe e jornadas chegarem do banco (evita piscar aviso falso).
     val bookingGapMessage = remember(
@@ -228,7 +228,8 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     onOpenBarbearia = openBarbearia,
                     onOpenConversas = openClientes,
                     onOpenRoboGuia = openRoboGuia,
-                    onEnableAlerts = enableAlerts,
+                    onEnableAlerts = { if (!host.busy) enableAlerts() },
+                    enabled = !host.busy,
                 )
             }
 
@@ -236,13 +237,20 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             // Plano pago: a mesma faixa, só nos últimos 5 dias e sempre em destaque.
             buildTrialBanner(robot, data.zone)?.let { banner ->
                 item(key = "trial-banner") {
-                    TrialBanner(model = banner, onClick = openAtivacao)
+                    TrialBanner(
+                        model = banner,
+                        onClick = openAtivacao,
+                        enabled = !host.busy,
+                    )
                 }
             }
 
             if (availableUpdate != null) {
                 item(key = "update-available") {
-                    UpdateAvailableBanner(onClick = openAtualizacoes)
+                    UpdateAvailableBanner(
+                        onClick = openAtualizacoes,
+                        enabled = !host.busy,
+                    )
                 }
             }
 
@@ -254,6 +262,7 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                             is ConversationsAttentionModel.Pending -> openClientesComVoce
                             ConversationsAttentionModel.Unchecked -> openClientes
                         },
+                        enabled = !host.busy,
                     )
                 }
             }
@@ -438,6 +447,7 @@ private fun RobotStatusBanner(
     onOpenConversas: () -> Unit,
     onOpenRoboGuia: () -> Unit,
     onEnableAlerts: () -> Unit,
+    enabled: Boolean,
 ) {
     val model = buildRobotBannerModel(status, zone, bookingGapMessage = bookingGapMessage)
     val context = LocalContext.current
@@ -533,7 +543,11 @@ private fun RobotStatusBanner(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        TextButton(onClick = onEnableAlerts, modifier = Modifier.heightIn(min = 48.dp)) {
+                        TextButton(
+                            onClick = { if (enabled) onEnableAlerts() },
+                            enabled = enabled,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
                             Text(text = alertsActionLabel, style = MaterialTheme.typography.labelLarge)
                         }
                     }
@@ -555,7 +569,7 @@ private fun RobotStatusBanner(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .clickable(role = Role.Button, onClick = onOpenBarbearia)
+                            .clickable(enabled = enabled, role = Role.Button, onClick = { if (enabled) onOpenBarbearia() })
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
@@ -604,7 +618,8 @@ private fun RobotStatusBanner(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
                             TextButton(
-                                onClick = onEnableAlerts,
+                                onClick = { if (enabled) onEnableAlerts() },
+                                enabled = enabled,
                                 colors = ButtonDefaults.textButtonColors(
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                 ),
@@ -621,6 +636,7 @@ private fun RobotStatusBanner(
         RobotBannerKind.MISSING_ACTIVATION -> {
             Surface(
                 onClick = {
+                    if (!enabled) return@Surface
                     val code = status?.deviceCode
                     if (model.sharesDeviceCode && code != null) {
                         if (!tryAcquireShareDeviceCodeWindow(lastShareClickMs, SystemClock.elapsedRealtime())) {
@@ -632,6 +648,7 @@ private fun RobotStatusBanner(
                         onOpenAtivacao()
                     }
                 },
+                enabled = enabled,
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier
@@ -680,7 +697,8 @@ private fun RobotStatusBanner(
 
         RobotBannerKind.MISSING_WHATSAPP_BUSINESS -> {
             Surface(
-                onClick = onOpenRoboGuia,
+                onClick = { if (enabled) onOpenRoboGuia() },
+                enabled = enabled,
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier
@@ -729,7 +747,8 @@ private fun RobotStatusBanner(
 
         RobotBannerKind.OFF -> {
             Surface(
-                onClick = onOpenConversas,
+                onClick = { if (enabled) onOpenConversas() },
+                enabled = enabled,
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier
@@ -779,9 +798,13 @@ private fun RobotStatusBanner(
 }
 
 @Composable
-private fun UpdateAvailableBanner(onClick: () -> Unit) {
+private fun UpdateAvailableBanner(
+    onClick: () -> Unit,
+    enabled: Boolean,
+) {
     Surface(
-        onClick = onClick,
+        onClick = { if (enabled) onClick() },
+        enabled = enabled,
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -834,9 +857,14 @@ internal fun buildConversationsAttention(status: RobotStatus?): ConversationsAtt
 }
 
 @Composable
-private fun ConversationsAttentionCard(model: ConversationsAttentionModel, onClick: () -> Unit) {
+private fun ConversationsAttentionCard(
+    model: ConversationsAttentionModel,
+    onClick: () -> Unit,
+    enabled: Boolean,
+) {
     Surface(
-        onClick = onClick,
+        onClick = { if (enabled) onClick() },
+        enabled = enabled,
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -1498,10 +1526,15 @@ private fun EmptyUpcomingCard(hasAppointmentsToday: Boolean) {
 }
 
 @Composable
-private fun TrialBanner(model: TrialBannerModel, onClick: () -> Unit) {
+private fun TrialBanner(
+    model: TrialBannerModel,
+    onClick: () -> Unit,
+    enabled: Boolean,
+) {
     val highlighted = model.highlighted
     Surface(
-        onClick = onClick,
+        onClick = { if (enabled) onClick() },
+        enabled = enabled,
         shape = RoundedCornerShape(24.dp),
         color = if (highlighted) BarberColors.WaitingCard else MaterialTheme.colorScheme.primaryContainer,
         border = if (highlighted) BorderStroke(1.5.dp, BarberColors.WaitingBorder) else null,
