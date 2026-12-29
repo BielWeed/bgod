@@ -179,7 +179,8 @@ internal object RobotWatchdog {
                 batteryFree = RobotDiary.readBatteryFree(app),
                 listenerUp = listenerUp,
             )
-            watchState.clearBlindWindowIfExpired(currentTime)
+            // Sem horário: o relógio é lido dentro da trava (como recordAlive), sem regredir a liberação de uma pausa.
+            watchState.clearBlindWindowIfExpired()
             reconcileStaleMaintenancePause(app)
             val settings = MessagingSettings(app)
             if (!settings.operationalEnabled) {
@@ -283,7 +284,7 @@ internal object RobotWatchdog {
         }
     }
 
-    private fun expiredByUnconfirmedClock(app: Context): Boolean = try {
+    internal fun expiredByUnconfirmedClock(app: Context): Boolean = try {
         ActivationRuntime.get(app).expiredByUnconfirmedClock()
     } catch (_: Exception) {
         false
@@ -487,14 +488,10 @@ internal object RobotWatchdog {
                 return
             }
             val state = RobotWatchState(app)
-            // Só conta a primeira "queda" se o ouvinte realmente não voltou: o Android costuma religá-lo ANTES de o
-            // aviso de boot/atualização chegar aqui, e contar 1 com ele já conectado tiraria a tolerância de duas rodadas.
-            val disconnectedWithAccess = listenerAccess(app) == true && !settings.listenerConnected
-            state.disconnectedStrikes = if (disconnectedWithAccess) 1 else 0
-            arm(app)
             // No reinício com data errada o serviço morreria logo em seguida; marcar aqui garante que onClockChanged o religue.
             when (readRobotLicenseStatus(app)) {
                 RobotLicenseRead.VALID -> {
+                    arm(app)
                     // Limpa ANTES de start(): se o serviço subir já sem licença e religar a marca, não a apaga.
                     state.keepAliveStoppedForLicense = false
                     // Tenta mesmo na pausa da dona, que não desliga este modo. Se recusado pelo Android, KeepAlive.start
@@ -502,6 +499,7 @@ internal object RobotWatchdog {
                     KeepAlive.start(app)
                 }
                 RobotLicenseRead.UNREADABLE -> {
+                    arm(app)
                     // Erro passageiro de leitura no boot: nunca apaga keepAliveStoppedForLicense nem religa um serviço
                     // parado por licença, para que a mudança de hora e a próxima rodada ainda saibam recuperá-lo.
                     if (state.keepAliveStoppedForLicense) {
@@ -513,8 +511,18 @@ internal object RobotWatchdog {
                 RobotLicenseRead.INVALID -> {
                     state.keepAliveStoppedForLicense = true
                     state.keepAliveStartRefused = false
+                    if (expiredByUnconfirmedClock(app)) {
+                        arm(app)
+                    } else {
+                        cancel(app)
+                    }
+                    return
                 }
             }
+            // Só conta a primeira "queda" se o ouvinte realmente não voltou: o Android costuma religá-lo ANTES de o
+            // aviso de boot/atualização chegar aqui, e contar 1 com ele já conectado tiraria a tolerância de duas rodadas.
+            val disconnectedWithAccess = listenerAccess(app) == true && !settings.listenerConnected
+            state.disconnectedStrikes = if (disconnectedWithAccess) 1 else 0
             if (disconnectedWithAccess) {
                 AppStartup.recover(app)
                 if (settings.listenerConnected) {

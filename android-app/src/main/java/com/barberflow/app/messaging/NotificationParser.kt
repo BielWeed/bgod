@@ -5,11 +5,14 @@ import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.Intent
 import android.content.Context
+import android.os.Build
 import kotlinx.coroutines.CancellationException
 import android.os.Bundle
 import android.os.Parcelable
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.core.os.BundleCompat
+import com.barberflow.app.contatos.contactDisplayName
 import java.security.MessageDigest
 
 internal const val MAX_OUTBOUND_BODY_LENGTH = 4000
@@ -190,8 +193,87 @@ internal fun truncateOutboundBody(body: String): String =
     truncateWithEllipsis(body, MAX_OUTBOUND_BODY_LENGTH)
 
 object NotificationParser {
+    private data class SelfProfile(
+        val keys: Set<String>,
+        val uris: Set<String>,
+        val displayName: String?,
+    )
+
+    private sealed interface PlatformUserOutcome {
+        data class Ok(val user: Person?) : PlatformUserOutcome
+        data object InvalidType : PlatformUserOutcome
+    }
+
+    private fun readPlatformUser(notification: Notification): PlatformUserOutcome =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val extras = notification.extras
+            if (extras != null && extras.containsKey(Notification.EXTRA_MESSAGING_PERSON)) {
+                @Suppress("DEPRECATION")
+                val rawUser = extras.get(Notification.EXTRA_MESSAGING_PERSON)
+                if (rawUser != null && rawUser !is android.app.Person) {
+                    PlatformUserOutcome.InvalidType
+                } else {
+                    val platformUser = BundleCompat.getParcelable(
+                        extras,
+                        Notification.EXTRA_MESSAGING_PERSON,
+                        android.app.Person::class.java,
+                    )
+                    PlatformUserOutcome.Ok(
+                        if (platformUser == null) {
+                            null
+                        } else {
+                            Person.Builder()
+                                .setName(platformUser.name)
+                                .setKey(platformUser.key)
+                                .setUri(platformUser.uri)
+                                .build()
+                        },
+                    )
+                }
+            } else {
+                PlatformUserOutcome.Ok(null)
+            }
+        } else {
+            PlatformUserOutcome.Ok(null)
+        }
+
+    private fun validIdentityKey(key: String?): String? =
+        key?.takeIf { it.isNotBlank() }
+
+    private fun validIdentityUri(uri: String?): String? =
+        uri?.takeIf { it.isNotBlank() && !it.startsWith("name:", ignoreCase = true) }
+
+    private fun normalizedVisibleName(raw: CharSequence?): String? =
+        raw?.toString()?.let(::contactDisplayName)?.takeIf(::hasVisibleContent)
+
+    private fun selfProfile(style: NotificationCompat.MessagingStyle, platformUser: Person?): SelfProfile {
+        val compatUser = style.user
+        val keys = setOfNotNull(
+            validIdentityKey(platformUser?.key),
+            validIdentityKey(compatUser.key),
+        )
+        val uris = setOfNotNull(
+            validIdentityUri(platformUser?.uri),
+            validIdentityUri(compatUser.uri),
+        )
+        val displayName = normalizedVisibleName(platformUser?.name) ?: normalizedVisibleName(compatUser.name)
+        return SelfProfile(keys, uris, displayName)
+    }
+
+    private fun isOwnPerson(person: Person, self: SelfProfile): Boolean {
+        val key = validIdentityKey(person.key)
+        if (key != null && key in self.keys) return true
+        val uri = validIdentityUri(person.uri)
+        if (uri != null && uri in self.uris) return true
+        if ((key != null && self.keys.isNotEmpty()) || (uri != null && self.uris.isNotEmpty())) {
+            return false
+        }
+        val name = normalizedVisibleName(person.name)
+        return self.displayName != null && name == self.displayName
+    }
+
     /** Fail closed when a notification cannot distinguish inbound messages from our own replies. */
-    @Suppress("DEPRECATION", "UNUSED_PARAMETER")
+    @Suppress("UNUSED_PARAMETER")
     fun parse(packageName: String, key: String, notification: Notification, postedAt: Long): IncomingMessage? {
         if (packageName != "com.whatsapp.w4b" || key.isBlank()) return null
         if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
@@ -203,10 +285,41 @@ object NotificationParser {
         if (style.isGroupConversation) return null
         if (style.conversationTitle != null) return null
         val latest = style.messages.lastOrNull() ?: return null
-        val sender = latest.sender?.toString()?.trim().orEmpty()
+        val platformUser = when (
+            val outcome = try {
+                readPlatformUser(notification)
+            } catch (_: RuntimeException) {
+                return null
+            }
+        ) {
+            is PlatformUserOutcome.Ok -> outcome.user
+            PlatformUserOutcome.InvalidType -> return null
+        }
+        val self = selfProfile(style, platformUser)
+        val peers = mutableSetOf<Pair<OperationalIdentitySource, String>>()
+        var anonymousName: String? = null
+        for (message in style.messages) {
+            val person = message.person ?: continue
+            if (isOwnPerson(person, self)) continue
+            val identity = OperationalNotificationParser.personIdentity(person)
+            if (identity != null) {
+                peers += identity
+            } else {
+                val msgSender = normalizedVisibleName(person.name) ?: return null
+                if (anonymousName != null && anonymousName != msgSender) {
+                    return null
+                }
+                anonymousName = msgSender
+            }
+            if (peers.size > 1 || (anonymousName != null && peers.isNotEmpty())) {
+                return null
+            }
+        }
+        val latestPerson = latest.person ?: return null
+        if (isOwnPerson(latestPerson, self)) return null
+        val sender = normalizedVisibleName(latestPerson.name) ?: return null
         val body = latest.text?.toString()?.trim().orEmpty()
-        if (!hasVisibleContent(sender) || !hasVisibleContent(body) || latest.timestamp <= 0) return null
-        if (sender == style.userDisplayName?.toString()?.trim()) return null
+        if (!hasVisibleContent(body) || latest.timestamp <= 0) return null
         val conversation = notification.shortcutId?.takeIf { it.isNotBlank() } ?: key
         // Length prefixes make the encoding unambiguous even if a message includes separators.
         val identity = listOf(conversation, sender, body, latest.timestamp.toString())
@@ -225,19 +338,24 @@ object NotificationParser {
         }.orEmpty()
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
         val last = style?.messages?.lastOrNull()
+        val self = if (style != null) {
+            val platformUser = (readPlatformUser(notification) as? PlatformUserOutcome.Ok)?.user
+            selfProfile(style, platformUser)
+        } else {
+            null
+        }
         fun command(value: CharSequence?) = value?.toString()?.trim()?.lowercase(java.util.Locale.ROOT) == "teste barber flow"
         fun yes(value: Boolean) = if (value) "sim" else "não"
         val rawLast = raw.lastOrNull() as? Bundle
-        val sender = last?.sender?.toString()?.trim().orEmpty()
-        val rawOwn = sender.isNotBlank() && sender == style?.userDisplayName?.toString()
-        val trimmedOwn = sender.isNotBlank() && sender == style?.userDisplayName?.toString()?.trim()
-        val text = "Leitura segura: ${if (parsed != null) "aceita" else "recusada"}. " +
+        val lastPerson = last?.person
+        val sender = normalizedVisibleName(lastPerson?.name)
+        val own = lastPerson != null && self != null && isOwnPerson(lastPerson, self)
+        "Leitura segura: ${if (parsed != null) "aceita" else "recusada"}. " +
             "Comando reconhecido: ${yes(command(parsed?.body))}. " +
             "Mensagens Android/compat: ${raw.size}/${style?.messages?.size ?: 0}. " +
             "Último comando Android/compat: ${yes(command(rawLast?.get("text") as? CharSequence))}/${yes(command(last?.text))}. " +
             "Grupo: ${yes(style?.isGroupConversation == true)}; título: ${yes(style?.conversationTitle != null)}; " +
-            "remetente ausente: ${yes(sender.isBlank())}; próprio: ${yes(sender.isNotBlank() && sender == style?.userDisplayName?.toString())}."
-        if (trimmedOwn && !rawOwn) text.dropLast(4) + yes(true) + "." else text
+            "remetente ausente: ${yes(sender == null)}; próprio: ${yes(own)}."
     } catch (_: RuntimeException) {
         "Metadados de notificação incompatíveis; conteúdo omitido."
     }

@@ -11,7 +11,7 @@ import android.os.UserHandle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.os.BundleCompat
-import com.barberflow.app.conversation.normalizeUnicodeSpaces
+import com.barberflow.app.contatos.contactDisplayName
 import kotlinx.coroutines.CancellationException
 import java.security.MessageDigest
 import java.util.Locale
@@ -47,12 +47,6 @@ internal fun isInvisibleChar(ch: Char): Boolean =
         ch in '\u200B'..'\u200F' || ch in '\u202A'..'\u202E' || ch == '\u2060' ||
         ch in '\u2061'..'\u2065' || ch in '\u2066'..'\u2069' ||
         ch in '\uFE00'..'\uFE0F' || ch == '\uFEFF'
-
-private val PARSER_WHITESPACE_REGEX = Regex("\\s+")
-
-private fun normalizePersonName(raw: CharSequence?): String? = raw?.toString()?.let { value ->
-    stripInvisibleChars(normalizeUnicodeSpaces(value)).replace(PARSER_WHITESPACE_REGEX, " ").trim()
-}
 
 internal fun hasVisibleContent(text: String): Boolean =
     text.any { !it.isWhitespace() && !isInvisibleChar(it) }
@@ -190,7 +184,7 @@ object OperationalNotificationParser {
                 .setKey(platformUser.key).setUri(platformUser.uri).build()
         } else style.user
         val self = personIdentity(identityUser)
-        val selfName = normalizePersonName(identityUser.name)
+        val selfName = identityUser.name?.toString()?.let(::contactDisplayName)?.takeIf(::hasVisibleContent)
         val peers = mutableSetOf<Pair<OperationalIdentitySource, String>>()
         var label = "Conversa"
         val parsed = mutableListOf<ParsedMessage>()
@@ -219,7 +213,7 @@ object OperationalNotificationParser {
             if (message.timestamp <= 0) return null
             val person = message.person
             val identity = person?.let { personIdentity(it) }
-            val senderName = normalizePersonName(person?.name)
+            val senderName = person?.name?.toString()?.let(::contactDisplayName)?.takeIf(::hasVisibleContent)
             val own = person == null ||
                 (self != null && identity == self) ||
                 (identity == null && !selfName.isNullOrEmpty() && senderName == selfName)
@@ -238,7 +232,7 @@ object OperationalNotificationParser {
                     peers += identity
                 }
                 if (peers.size > 1 || (anonymousName != null && peers.isNotEmpty())) return null
-                label = person?.name?.toString()?.let { safeTake(it, 160) }?.takeIf(::hasVisibleContent) ?: "Conversa"
+                person?.name?.toString()?.let { safeTake(it, 160) }?.takeIf(::hasVisibleContent)?.let { label = it }
             }
             val fullBody = message.text?.toString()
             // Mensagem do cliente acima de MAX_BODY é ignorada sozinha, sem derrubar o lote nem as mensagens curtas dele.
@@ -295,7 +289,7 @@ object OperationalNotificationParser {
             MEDIA_REACTION_PREFIX.containsMatchIn(normalized)
     }
 
-    private fun personIdentity(person: Person): Pair<OperationalIdentitySource, String>? {
+    internal fun personIdentity(person: Person): Pair<OperationalIdentitySource, String>? {
         // Do not synthesize Person's legacy name URI: display names are never stable identity.
         val key = person.key
         val uri = person.uri
