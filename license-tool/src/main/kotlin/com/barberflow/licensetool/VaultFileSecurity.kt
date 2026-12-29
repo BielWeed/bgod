@@ -324,8 +324,10 @@ internal object VaultFileSecurity {
      * Em POSIX/Linux, [LinkOption.NOFOLLOW_LINKS] envia `O_NOFOLLOW` ao `open()` (atômico).
      * Em Windows NTFS, o `WindowsChannelFactory` usa `FILE_FLAG_OPEN_REPARSE_POINT` e este
      * método faz reconferência explícita via `safeIsSymbolicLink(path)` após a abertura.
-     * Arquivos regulares de pastas comuns (inclusive placeholders OneDrive Files On-Demand com
-     * `isRegularFile == true` e `isSymbolicLink == false`) continuam sendo aceitos.
+     * No OpenJDK Windows, arquivos com `FILE_ATTRIBUTE_REPARSE_POINT` — inclusive placeholders
+     * OneDrive Files On-Demand (`IO_REPARSE_TAG_CLOUD`) — são reportados como `isOther = true`
+     * e `isRegularFile = false`, sendo recusados por segurança; o cofre e o `registro.csv` devem
+     * ficar em pasta local fora do OneDrive Files On-Demand.
      */
     fun openRegularFileNoFollow(path: Path, maxBytes: Long): RegularFileOpenResult {
         require(maxBytes >= 0L) { "Limite de leitura inválido." }
@@ -342,7 +344,7 @@ internal object VaultFileSecurity {
             }
         }
         if (attrs.isSymbolicLink) return RegularFileOpenResult.SymbolicLink
-        if (!attrs.isRegularFile) return RegularFileOpenResult.NotRegular
+        if (!attrs.isRegularFile || attrs.isOther) return RegularFileOpenResult.NotRegular
         if (attrs.size() > maxBytes) return RegularFileOpenResult.TooLarge
 
         val channel = try {

@@ -171,8 +171,8 @@ class LicenseToolHardening0586Test {
         val realUpdateVault = UpdateKeyVault(realVaultDir)
         realUpdateVault.create()
 
-        val secretMarker = "alvo-secreto-0586"
-        val secretFile = File(tempFolder.root, secretMarker).apply { writeText("conteudo", Charsets.UTF_8) }
+        val targetDirName = "pasta-alvo-do-teste"
+        val targetFile = File(tempFolder.root, targetDirName).apply { writeText("conteudo", Charsets.UTF_8) }
 
         val symlinkVaultDir = File(tempFolder.root, "link-vault").apply { mkdirs() }
         val linkKid = symlinkVaultDir.toPath().resolve(KeyVault.KID_FILE)
@@ -184,28 +184,28 @@ class LicenseToolHardening0586Test {
         Assume.assumeTrue("Ambiente não permite criar symlink", tryCreateSymbolicLink(linkKid, realVaultDir.toPath().resolve(KeyVault.KID_FILE)))
         try {
             assertTrue(tryCreateSymbolicLink(linkPk8, realVaultDir.toPath().resolve(KeyVault.PRIVATE_KEY_FILE)))
-            assertTrue(tryCreateSymbolicLink(linkUpdatePk8, secretFile.toPath()))
-            assertTrue(tryCreateSymbolicLink(linkUpdatePub, secretFile.toPath()))
-            assertTrue(tryCreateSymbolicLink(linkCsv, secretFile.toPath()))
+            assertTrue(tryCreateSymbolicLink(linkUpdatePk8, targetFile.toPath()))
+            assertTrue(tryCreateSymbolicLink(linkUpdatePub, targetFile.toPath()))
+            assertTrue(tryCreateSymbolicLink(linkCsv, targetFile.toPath()))
 
             val keyVaultErr = assertThrows(IllegalStateException::class.java) {
                 KeyVault(symlinkVaultDir).load()
             }
             assertTrue(keyVaultErr.message.orEmpty().contains("link simbólico"))
-            assertFalse(keyVaultErr.message.orEmpty().contains(secretMarker))
+            assertFalse(keyVaultErr.message.orEmpty().contains(targetDirName))
 
             val updatePrivErr = assertThrows(IllegalStateException::class.java) {
                 UpdateKeyVault(symlinkVaultDir).loadPrivateKey()
             }
             assertTrue(updatePrivErr.message.orEmpty().contains("link simbólico"))
-            assertFalse(updatePrivErr.message.orEmpty().contains(secretMarker))
+            assertFalse(updatePrivErr.message.orEmpty().contains(targetDirName))
 
             val realPriv = realUpdateVault.loadPrivateKey()
             val updatePubErr = assertThrows(IllegalStateException::class.java) {
                 UpdateKeyVault(symlinkVaultDir).loadPublicKey(realPriv)
             }
             assertTrue(updatePubErr.message.orEmpty().contains("link simbólico"))
-            assertFalse(updatePubErr.message.orEmpty().contains(secretMarker))
+            assertFalse(updatePubErr.message.orEmpty().contains(targetDirName))
 
             val scan = RegisterCsvReader.scanTokens(linkCsv, failOnLongLine = true, failOnOversizedToken = true) {}
             assertTrue(scan is RegisterCsvReader.ScanOutcome.Unreadable)
@@ -214,7 +214,7 @@ class LicenseToolHardening0586Test {
                 KeyVault(symlinkVaultDir).record(deviceCode, "lic-1", "tok-1")
             }
             assertTrue(recordErr.message.orEmpty().contains("link simbólico"))
-            assertFalse(recordErr.message.orEmpty().contains(secretMarker))
+            assertFalse(recordErr.message.orEmpty().contains(targetDirName))
         } finally {
             for (p in listOf(linkKid, linkPk8, linkUpdatePk8, linkUpdatePub, linkCsv)) {
                 Files.deleteIfExists(p)

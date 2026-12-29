@@ -285,6 +285,10 @@ class KeyVault internal constructor(
                         "O arquivo $REGISTER_FILE não pode ser um link simbólico. Nada foi gravado.",
                     )
                 }
+                // No OpenJDK Windows, arquivos com FILE_ATTRIBUTE_REPARSE_POINT (inclusive placeholders
+                // OneDrive Files On-Demand com IO_REPARSE_TAG_CLOUD) são reportados como isOther = true
+                // e isRegularFile = false e são recusados por segurança (cofre/CSV deve ficar em pasta
+                // local fora do OneDrive Files On-Demand).
                 if (!attrs.isRegularFile || attrs.isOther) {
                     throw AccessDeniedException(registerPath.toString())
                 }
