@@ -80,16 +80,16 @@ class OperationalMessageProcessor(
         check(!DataMaintenanceLock.isHoldingProcessingLock(coroutineContext)) {
             "OperationalMessageProcessor.process não pode rodar dentro de withProcessingIfIdle"
         }
-        return processorMutex.withLock outerLock@{
+        return processorMutex.withLock<SendResult?> outerLock@{
             val initialStep = DataMaintenanceLock.withProcessingIfIdle<DispatchStep> {
                 val capturedEpoch = DataMaintenanceLock.currentMaintenanceEpoch
                 runPhaseA(capturedEpoch, batch, receivedAt, carriedOwnEvents)
             } ?: return@outerLock null
 
             var step: DispatchStep = initialStep
-            while (true) {
+            while (step !is DispatchStep.Finished) {
                 step = when (val current = step) {
-                    is DispatchStep.Finished -> return@outerLock current.result
+                    is DispatchStep.Finished -> current
                     is DispatchStep.NeedsPacing -> {
                         // Aguarda fora de processingMutex (mantendo processorMutex) e antes de reivindicar a outbox
                         // para que manutenção, devolução ao robô ou cancelamento não fiquem bloqueados no pacing.
@@ -129,8 +129,7 @@ class OperationalMessageProcessor(
                     }
                 }
             }
-            @Suppress("UNREACHABLE_CODE")
-            null
+            step.result
         }
     }
 
@@ -503,6 +502,8 @@ class OperationalMessageProcessor(
                 currentTime,
             )
             TransactionOutcome.Nothing
+        } finally {
+            observedLeftWaiting.clear()
         }
 
         return when (outcome) {
@@ -1872,39 +1873,39 @@ class OperationalMessageProcessor(
     ) {
         var observeCancelled: CancellationException? = null
         try {
-            observe()
-        } catch (cancelled: CancellationException) {
-            observeCancelled = cancelled
-        }
-        var primaryError: Throwable? = observeCancelled
-        val blocked = labelBlockedConfirmations()
-        if (blocked.isNotEmpty()) {
-            var warnError: Throwable? = null
-            val vmError: VirtualMachineError? = withContextExactVm(NonCancellable) {
-                try {
-                    val unwarned = blocked
-                        .filter { settings?.isConfirmationWarningRecorded(it.id) != true }
-                        .map { it.id }
-                        .distinct()
-                    if (unwarned.isNotEmpty()) {
-                        recordUnsentConfirmationWarning(labelBlockedClientId()?.takeIf { it.isNotBlank() }, unwarned)
-                    }
-                    null
-                } catch (vm: VirtualMachineError) {
-                    vm
-                } catch (error: Throwable) {
-                    warnError = error
-                    null
-                }
+            try {
+                observe()
+            } catch (cancelled: CancellationException) {
+                observeCancelled = cancelled
             }
-            if (vmError != null) throw vmError
-            warnError?.let { error -> primaryError = mergePostCommitError(primaryError, error) }
-        }
-        if (observedLeftWaiting.isNotEmpty()) {
-            val leftWaitingNotices = observedLeftWaiting.map { OwnerNotice.LeftWaiting(it, resetThrottle = true) }
-            var noticeError: Throwable? = null
-            val vmError: VirtualMachineError? = try {
-                withContextExactVm(NonCancellable) {
+            var primaryError: Throwable? = observeCancelled
+            val blocked = labelBlockedConfirmations()
+            if (blocked.isNotEmpty()) {
+                var warnError: Throwable? = null
+                val vmError: VirtualMachineError? = withContextExactVm(NonCancellable) {
+                    try {
+                        val unwarned = blocked
+                            .filter { settings?.isConfirmationWarningRecorded(it.id) != true }
+                            .map { it.id }
+                            .distinct()
+                        if (unwarned.isNotEmpty()) {
+                            recordUnsentConfirmationWarning(labelBlockedClientId()?.takeIf { it.isNotBlank() }, unwarned)
+                        }
+                        null
+                    } catch (vm: VirtualMachineError) {
+                        vm
+                    } catch (error: Throwable) {
+                        warnError = error
+                        null
+                    }
+                }
+                if (vmError != null) throw vmError
+                warnError?.let { error -> primaryError = mergePostCommitError(primaryError, error) }
+            }
+            if (observedLeftWaiting.isNotEmpty()) {
+                val leftWaitingNotices = observedLeftWaiting.map { OwnerNotice.LeftWaiting(it, resetThrottle = true) }
+                var noticeError: Throwable? = null
+                val vmError: VirtualMachineError? = withContextExactVm(NonCancellable) {
                     try {
                         deliverOwnerNotices(leftWaitingNotices)
                         null
@@ -1915,14 +1916,14 @@ class OperationalMessageProcessor(
                         null
                     }
                 }
-            } finally {
-                observedLeftWaiting.clear()
+                if (vmError != null) throw vmError
+                noticeError?.let { error -> primaryError = mergePostCommitError(primaryError, error) }
             }
-            if (vmError != null) throw vmError
-            noticeError?.let { error -> primaryError = mergePostCommitError(primaryError, error) }
+            val error = primaryError
+            if (error != null) throw error
+        } finally {
+            observedLeftWaiting.clear()
         }
-        val error = primaryError
-        if (error != null) throw error
     }
 
     /**

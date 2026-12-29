@@ -266,16 +266,17 @@ object NotificationParser {
         return SelfProfile(keys, uris, displayName)
     }
 
-    private fun isOwnPerson(person: Person, self: SelfProfile): Boolean {
+    private fun hasInvalidIdentity(person: Person): Boolean {
         val key = person.key
         val uri = person.uri
-        val validKey = validIdentityKey(key)
-        val validUri = validIdentityUri(uri)
-        if ((key != null && validKey == null) ||
-            (uri != null && validUri == null && (uri.length > MAX_IDENTITY || !uri.startsWith("name:", ignoreCase = true)))
-        ) {
-            return false
-        }
+        return (key != null && (key.isBlank() || key.length > MAX_IDENTITY)) ||
+            (uri != null && (uri.isBlank() || uri.length > MAX_IDENTITY))
+    }
+
+    private fun isOwnPerson(person: Person, self: SelfProfile): Boolean {
+        if (hasInvalidIdentity(person)) return false
+        val validKey = validIdentityKey(person.key)
+        val validUri = validIdentityUri(person.uri)
         if (validKey != null && self.keys.isNotEmpty() && validKey !in self.keys) return false
         if (validUri != null && self.uris.isNotEmpty() && validUri !in self.uris) return false
         if (validKey != null && validKey in self.keys) return true
@@ -313,6 +314,7 @@ object NotificationParser {
         var anonymousName: String? = null
         for (message in style.messages) {
             val person = message.person ?: return null
+            if (hasInvalidIdentity(person)) return null
             if (isOwnPerson(person, self)) continue
             val identity = OperationalNotificationParser.personIdentity(person)
             if (identity != null) {
