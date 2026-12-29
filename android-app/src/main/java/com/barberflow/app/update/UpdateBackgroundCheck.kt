@@ -216,7 +216,7 @@ internal object UpdateBackgroundCheck {
                         val remainingAfterFetchMs = maxTimeoutMs - (elapsedClock() - runStartedElapsed).coerceAtLeast(0L)
                         if (remainingAfterFetchMs < MIN_PUBLISH_BUDGET_MS) {
                             Log.w(TAG, "publicação de atualização adiada: restam ${remainingAfterFetchMs.coerceAtLeast(0L)}ms")
-                            null
+                            throw StaleManifestReadingException()
                         } else if (!UpdateRuntime.admitReading(appContext, fetched.issuedAt)) {
                             runCatching { store.writeLastBackgroundDiagnostic("stale_manifest") }
                             throw StaleManifestReadingException()
@@ -227,18 +227,26 @@ internal object UpdateBackgroundCheck {
                         }
                     },
                 )
+                val previousLastCheckMs = store.readLastBackgroundCheckMs()
+                val previousLastFailureMs = store.readLastBackgroundFailureMs()
                 val candidate = checker.checkIfDue()
                 if (!fetchSucceeded) return false
 
+                val remainingBeforePublishMs = maxTimeoutMs - (elapsedClock() - runStartedElapsed).coerceAtLeast(0L)
+                if (remainingBeforePublishMs < MIN_PUBLISH_BUDGET_MS) {
+                    Log.w(TAG, "publicação de atualização adiada: restam ${remainingBeforePublishMs.coerceAtLeast(0L)}ms")
+                    runCatching {
+                        store.writeLastBackgroundCheckMs(previousLastCheckMs)
+                        if (previousLastFailureMs != 0L) {
+                            store.writeLastBackgroundFailureMs(previousLastFailureMs)
+                        }
+                    }
+                    return false
+                }
                 val nowMs = clock()
                 runCatching { store.writeLastBackgroundSuccessMs(nowMs) }
                 val validCandidate = candidate?.takeIf {
                     it.versionCode > installedVersion && !isUpdateExpired(it, nowMs)
-                }
-                val remainingBeforePublishMs = maxTimeoutMs - (elapsedClock() - runStartedElapsed).coerceAtLeast(0L)
-                if (remainingBeforePublishMs < MIN_PUBLISH_BUDGET_MS) {
-                    Log.w(TAG, "publicação de atualização adiada: restam ${remainingBeforePublishMs.coerceAtLeast(0L)}ms")
-                    return false
                 }
                 if (validCandidate != null) {
                     // K4o: só uma oferta ACEITA vira aviso e diagnóstico; uma leitura atrasada que a K4d/K4j/K4l recusou não grava nada.

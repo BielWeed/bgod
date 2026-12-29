@@ -16,6 +16,7 @@ import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.RobotStatusAttentionRow
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.update.ManifestReading
+import com.barberflow.app.update.SharedPrefsUpdateCheckStore
 import com.barberflow.app.update.UpdateBackgroundCheck
 import com.barberflow.app.update.UpdateCheckReceiver
 import com.barberflow.app.update.UpdateConfiguration
@@ -209,6 +210,48 @@ class EstabilidadeIpcAtivacao0583Test {
     }
 
     @Test
+    fun `UpdateBackgroundCheck does not advance check or success timestamps when budget ends after fetch`() {
+        val store = SharedPrefsUpdateCheckStore(context)
+        val initialCheckMs = 1_800_000_000_000L
+        val initialSuccessMs = 1_800_000_000_000L
+        val initialFailureMs = 1_799_999_000_000L
+        store.writeLastBackgroundCheckMs(initialCheckMs)
+        store.writeLastBackgroundSuccessMs(initialSuccessMs)
+        store.writeLastBackgroundFailureMs(initialFailureMs)
+
+        UpdateRuntime.selfUpdateEnabled = { true }
+        UpdateRuntime.configProvider = { testUpdateConfig() }
+        UpdateRuntime.clockMillis = { initialCheckMs + 2 * UpdateBackgroundCheck.INTERVAL_MS }
+        UpdateRuntime.installedVersionCodeProvider = { 1 }
+
+        // Caso 1 (:217-219): orçamento acaba logo após o fetch (antes de admitReading / checkIfDue concluir).
+        val elapsed1 = AtomicLong(0L)
+        UpdateBackgroundCheck.elapsedClock = { elapsed1.get() }
+        UpdateBackgroundCheck.manifestReader = { _, _, _ ->
+            elapsed1.set(800L) // restam 200 ms < MIN_PUBLISH_BUDGET_MS (250 ms)
+            ManifestReading.withoutStamp(null)
+        }
+        assertFalse(UpdateBackgroundCheck.runIfDue(context, maxTimeoutMs = 1_000L))
+        assertEquals(initialCheckMs, store.readLastBackgroundCheckMs())
+        assertEquals(initialSuccessMs, store.readLastBackgroundSuccessMs())
+        assertEquals(initialFailureMs, store.readLastBackgroundFailureMs())
+
+        // Caso 2 (:233-241): orçamento passa em remainingAfterFetchMs, mas acaba em remainingBeforePublishMs.
+        val clockCalls = AtomicInteger(0)
+        UpdateBackgroundCheck.elapsedClock = {
+            when (clockCalls.incrementAndGet()) {
+                1, 2 -> 0L // runStartedElapsed e remainingAfterFetchMs (1000 ms >= 250 ms)
+                else -> 800L // remainingBeforePublishMs (200 ms < 250 ms)
+            }
+        }
+        UpdateBackgroundCheck.manifestReader = { _, _, _ -> ManifestReading.withoutStamp(null) }
+        assertFalse(UpdateBackgroundCheck.runIfDue(context, maxTimeoutMs = 1_000L))
+        assertEquals(initialCheckMs, store.readLastBackgroundCheckMs())
+        assertEquals(initialSuccessMs, store.readLastBackgroundSuccessMs())
+        assertEquals(initialFailureMs, store.readLastBackgroundFailureMs())
+    }
+
+    @Test
     fun `RobotWatchdogReceiver discounts queue wait from update budget while still running watchdog`() {
         val elapsed = AtomicLong(2_000L)
         val fetches = AtomicInteger(0)
@@ -267,6 +310,13 @@ class EstabilidadeIpcAtivacao0583Test {
         assertFalse(notice.retryPending())
         val prefs = context.getSharedPreferences(BlindWindowNotice.PREFS_FILE, Context.MODE_PRIVATE)
         assertFalse(prefs.getBoolean("post_pending", true))
+
+        // Relógio negativo extremo / zero: descarta sem overflow.
+        assertTrue(notice.record(windowFrom = 1_000_000_000L, conversationId = "wa:" + "b".repeat(64), displayName = "Ana"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(BlindWindowNotice.POST_DELAY_MS))
+        clockMs.set(Long.MIN_VALUE)
+        assertFalse(notice.retryPending())
+        assertFalse(prefs.getBoolean("post_pending", true))
     }
 
     @Test
@@ -298,6 +348,43 @@ class EstabilidadeIpcAtivacao0583Test {
                 now = largeRollbackNow,
                 blindFrom = from,
                 blindUntil = until,
+            ),
+        )
+
+        // Com blindSegments: recuo pequeno aceita no segmento cujo segUntil > now; sem recuo (now >= segUntil) mantém estrito.
+        val seg1 = from to (from + 15 * 60_000L)
+        val seg2 = (from + 20 * 60_000L) to until
+        val segments = listOf(seg1, seg2)
+        assertTrue(
+            OperationalEventAge.bornInBlindWindow(
+                timestamp = seg2.first + 60_000L,
+                receivedAt = smallRollbackNow,
+                now = smallRollbackNow,
+                blindFrom = from,
+                blindUntil = until,
+                blindSegments = segments,
+            ),
+        )
+        // Segmento 1 já terminou antes de smallRollbackNow (smallRollbackNow >= seg1.second): mantém exigência firstSeen >= seg1.second.
+        assertFalse(
+            OperationalEventAge.bornInBlindWindow(
+                timestamp = seg1.first + 60_000L,
+                receivedAt = seg1.second - 60_000L,
+                now = smallRollbackNow,
+                blindFrom = from,
+                blindUntil = until,
+                blindSegments = segments,
+            ),
+        )
+        // Sem recuo (now >= blindUntil): segmento 2 mantém exigência estrita firstSeen >= seg2.second (H5).
+        assertFalse(
+            OperationalEventAge.bornInBlindWindow(
+                timestamp = seg2.first + 60_000L,
+                receivedAt = seg2.second - 60_000L,
+                now = until,
+                blindFrom = from,
+                blindUntil = until,
+                blindSegments = segments,
             ),
         )
     }

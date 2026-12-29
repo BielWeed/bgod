@@ -92,8 +92,8 @@ internal class BlindWindowNotice internal constructor(
             val windowFrom = preferences.getLong(KEY_WINDOW_FROM, 0L)
             val currentNow = now()
             val tooOld = currentNow > windowFrom && currentNow - windowFrom > PENDING_MAX_AGE_MS
-            val farInFuture = windowFrom > currentNow && windowFrom - currentNow > FUTURE_GENERATION_TOLERANCE_MS
-            if (windowFrom <= 0L || tooOld || farInFuture) {
+            val farInFuture = currentNow > 0L && windowFrom > currentNow && windowFrom - currentNow > FUTURE_GENERATION_TOLERANCE_MS
+            if (windowFrom <= 0L || currentNow <= 0L || tooOld || farInFuture) {
                 cancelScheduledPostLocked()
                 preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()
                 return@synchronized false

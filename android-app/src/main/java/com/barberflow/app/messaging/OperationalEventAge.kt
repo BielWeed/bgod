@@ -63,11 +63,16 @@ internal object OperationalEventAge {
         val firstSeen = receivedAt ?: now
         if (blindSegments.isNotEmpty()) {
             return blindSegments.any { (segFrom, segUntil) ->
+                val segSeenFrom = if (now < segUntil) {
+                    minOf(segUntil, maxOf(segFrom, segUntil - FUTURE_GENERATION_TOLERANCE_MS))
+                } else {
+                    segUntil
+                }
                 segFrom >= blindFrom &&
                     segUntil > segFrom &&
                     segUntil <= blindUntil &&
                     timestamp in segFrom..segUntil &&
-                    firstSeen >= segUntil
+                    firstSeen >= segSeenFrom
             }
         }
         // So vale para quem nasceu ate a 1a reconexao: depois dela o robo estava vivo, e a mensagem recusada ao vivo (velha
