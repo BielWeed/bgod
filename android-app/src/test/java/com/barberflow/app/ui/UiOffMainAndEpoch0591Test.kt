@@ -22,6 +22,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -116,6 +117,7 @@ private class TrackingSharedPreferences0591(
     private val blockCommitValue: Boolean = true,
     private val commitStarted: CountDownLatch? = null,
     private val allowCommit: CountDownLatch? = null,
+    private val commitResult: Boolean = true,
     private val blockFirstCommit: AtomicBoolean = AtomicBoolean(true),
 ) : SharedPreferences by delegate {
     override fun registerOnSharedPreferenceChangeListener(
@@ -184,6 +186,7 @@ private class TrackingSharedPreferences0591(
             if (matchedTarget && blockFirstCommit.compareAndSet(true, false)) {
                 commitStarted?.countDown()
                 allowCommit?.await(5, TimeUnit.SECONDS)
+                if (!commitResult) return false
             }
             return realEditor.commit()
         }
@@ -337,6 +340,21 @@ class UiOffMainAndEpoch0591Test {
     private fun walk(node: SemanticsNode): Sequence<SemanticsNode> = sequence {
         yield(node)
         node.children.forEach { yieldAll(walk(it)) }
+    }
+
+    @OptIn(InternalComposeUiApi::class)
+    private fun findButton(activity: ComponentActivity, label: String): SemanticsNode? {
+        val windows = listOf(activity.window.decorView) +
+            ShadowDialog.getShownDialogs().filter { it.isShowing }.mapNotNull { it.window?.decorView }
+        return windows.asReversed()
+            .mapNotNull { findRoot(it)?.semanticsOwner?.rootSemanticsNode }
+            .flatMap { root -> walk(root).toList() }
+            .firstOrNull { node ->
+                node.config.contains(SemanticsActions.OnClick) &&
+                    walk(node).any { child ->
+                        child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
+                    }
+            }
     }
 
     private fun awaitUntil(description: String, timeoutMs: Long = 10_000L, condition: () -> Boolean) {
@@ -544,6 +562,107 @@ class UiOffMainAndEpoch0591Test {
         assertNull(vm.pendingResult)
 
         assertEquals(4L, vm.mutationGeneration.get())
+    }
+
+    @Test(timeout = 30_000L)
+    fun `robo guia keeps ligar robo card across rotation during flight and shows RoboErro without waiting poll`() {
+        val keysDir = File(context.cacheDir, "test-keys-0591-rot-ligar-${System.nanoTime()}").apply { mkdirs() }
+        val commitStarted = CountDownLatch(1)
+        val allowCommit = CountDownLatch(1)
+        val mainThreadOpens = CopyOnWriteArrayList<String>()
+        val sawStep1 = AtomicBoolean(false)
+        try {
+            shadowOf(ApplicationProvider.getApplicationContext<Application>())
+                .grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "0123456789abcdef")
+            val keys = TestKeys(keysDir)
+            val deviceId = DeviceCode.deviceIdFor("0123456789abcdef", context.packageName)
+            val token = keys.issuer().issue(deviceId)
+            ActivationRuntime.setForTest(
+                ActivationController(MemoryActivationStore(token), keys.verifier, { deviceId }, MemoryClockStore()),
+            )
+            Settings.Secure.putString(
+                context.contentResolver,
+                "enabled_notification_listeners",
+                "${context.packageName}/com.barberflow.app.messaging.WhatsAppNotificationService",
+            )
+            installFakePackage(WHATSAPP_BUSINESS_PACKAGE)
+            MessagingSettings(context).apply {
+                operationalEnabled = true
+                paused = true
+                setListenerConnected(true)
+            }
+
+            val realPrefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+            val tracking = TrackingSharedPreferences0591(
+                delegate = realPrefs,
+                blockCommitKey = "paused",
+                blockCommitValue = false,
+                commitStarted = commitStarted,
+                allowCommit = allowCommit,
+                commitResult = false,
+            )
+
+            UiOffMainAndEpoch0591Activity.body = { base ->
+                val wrapped = trackingWrapper(
+                    base = base,
+                    watchedNames = setOf("messaging_safety", "robot_watch"),
+                    mainThreadOpens = mainThreadOpens,
+                    overridePrefs = mapOf("messaging_safety" to tracking),
+                )
+                CompositionLocalProvider(LocalContext provides wrapped) {
+                    RoboGuiaScreen(onBack = {})
+                }
+            }
+            val started = Robolectric.buildActivity(UiOffMainAndEpoch0591Activity::class.java).setup()
+            controller = started
+            val activity = started.get()
+
+            awaitUntil("esperava botao Ligar o robo agora habilitado") {
+                val btn = findButton(activity, "Ligar o robô agora")
+                btn != null && SemanticsProperties.Disabled !in btn.config
+            }
+            val vmBefore = ViewModelProvider(activity, roboGuiaActionViewModelFactory)[RoboGuiaActionViewModel::class.java]
+            assertEquals(true, vmBefore.ultimoTermoAceito)
+            assertEquals(true, vmBefore.ultimoPausado)
+
+            val button = requireNotNull(findButton(activity, "Ligar o robô agora"))
+            check(button.config[SemanticsActions.OnClick].action!!.invoke()) { "botao Ligar o robo agora recusou toque" }
+            assertTrue("ligarRobo deve alcancar commit de paused=false", commitStarted.await(5, TimeUnit.SECONDS))
+
+            // Rotaciona com ligarRobo em voo: deve permanecer no card Ligar o robo agora (desabilitado), nunca Passo 1.
+            started.recreate()
+            val rotated = started.get()
+            if (texts(rotated).any { it.contains("Passo 1 de 3") }) sawStep1.set(true)
+            settle()
+            val vmAfter = ViewModelProvider(rotated, roboGuiaActionViewModelFactory)[RoboGuiaActionViewModel::class.java]
+            assertTrue(vmAfter.ligandoRobo)
+            assertTrue(vmAfter.inFlight.get())
+            if (texts(rotated).any { it.contains("Passo 1 de 3") }) sawStep1.set(true)
+            val rotatedButton = requireNotNull(findButton(rotated, "Ligar o robô agora"))
+            assertTrue("botao Ligar o robo agora deve seguir desabilitado durante voo", SemanticsProperties.Disabled in rotatedButton.config)
+            assertFalse("Passo 1 de 3 nao pode aparecer na rotacao durante ligarRobo", sawStep1.get())
+
+            // Libera commit falhando (dispara RoboErro): erroLigar deve aparecer imediatamente ao concluir sem aguardar 1,5 s.
+            allowCommit.countDown()
+            awaitUntil("RoboErro deve concluir e mostrar erroLigar imediatamente") {
+                val on = texts(rotated)
+                if (on.any { it.contains("Passo 1 de 3") }) sawStep1.set(true)
+                !vmAfter.ligandoRobo &&
+                    !vmAfter.inFlight.get() &&
+                    on.contains("Ligar o robô agora") &&
+                    on.contains("Não foi possível ligar agora. Tente de novo.")
+            }
+            assertFalse("Passo 1 de 3 nunca pode piscar antes ou depois de RoboErro", sawStep1.get())
+            assertEquals(
+                "RoboGuiaScreen nao pode abrir messaging_safety nem robot_watch na Main Thread na rotacao",
+                emptyList<String>(),
+                mainThreadOpens.toList(),
+            )
+        } finally {
+            allowCommit.countDown()
+            keysDir.deleteRecursively()
+        }
     }
 
     // ---- 2) EncaixePrefs ----

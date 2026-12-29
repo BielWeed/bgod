@@ -14,9 +14,9 @@ import java.io.File
  * Antes, a cada 1,5 s do polling e a cada retomada ela lia `operationalEnabled` na thread principal, e a cada recomposicao chamava
  * `currentAlertsAction`, que le `RobotWatchState.permissionRequests` (cria o `RobotWatchState` e le o `SharedPreferences` toda vez).
  *
- * Decisao registrada: o PRIMEIRO quadro continua lendo `operationalEnabled` e o pedido de permissao uma vez, como estao gravados (sem
- * trava, sem gravar nada; e o mesmo padrao de `pausedAsStored` do K3e). Trocar por um valor padrao faria a tela piscar o passo 1 para
- * quem ja aceitou o termo. O que sai da thread principal e o que se repete: o polling, a retomada e a recomposicao.
+ * Decisao registrada (atualizada na 0.5.91): nem o primeiro quadro nem as leituras repetidas abrem SharedPreferences na thread
+ * principal. A tela inicia a partir do snapshot em memoria do ViewModel (em rotacao) ou neutra (escondendo os cards ate `estadosLidos`)
+ * e le `operationalEnabled`, `MessagingSettings` e `currentAlertsAction` em `Dispatchers.IO`.
  */
 class CacaK4iTest {
     private val moduleDir: File = listOf(File("."), File("android-app")).first { File(it, "src/main/AndroidManifest.xml").isFile }
@@ -68,8 +68,8 @@ class CacaK4iTest {
             screen.contains("val settings = remember(context) { MessagingSettings(context) }"),
         )
         assertTrue(
-            "acaoAvisos inicia neutro antes do snapshot inicial de IO",
-            screen.contains("var acaoAvisos by remember(context) { mutableStateOf(AlertsAction.NONE) }"),
+            "acaoAvisos reaproveita snapshot em memoria do ViewModel ou inicia neutro antes do snapshot inicial de IO",
+            screen.contains("var acaoAvisos by remember(context) { mutableStateOf(vm.ultimaAcaoAvisos ?: AlertsAction.NONE) }"),
         )
         assertTrue(
             "settings e instanciado fora da thread principal",

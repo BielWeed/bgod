@@ -20,8 +20,8 @@ import org.junit.Test
  *   ClienteEditarSheet, FilePickerGuard, RemarcarSheet e RoboGuiaScreen;
  * - Delays de UI/polling em OnboardingPanel, RobotStatus e OperationalApp.feedbackDelay usando
  *   withContext(Dispatchers.Main.immediate);
- * - EncaixePrefs mantendo o primeiro quadro via remember (sem piscada) e tirando leituras repetidas
- *   da thread principal via Dispatchers.IO com protecao contra sobrescrita por leitura atrasada.
+ * - EncaixePrefs iniciando com valor padrao (sem abrir SharedPreferences na main thread) e movendo
+ *   abertura, registro de listener e leituras para Dispatchers.IO com protecao contra sobrescrita atrasada.
  */
 class UiDelaysSaversEncaixe0587Test {
     private val moduleDir: File =
@@ -167,6 +167,7 @@ class UiDelaysSaversEncaixe0587Test {
     }
 
     @Test
+    // Contrato atualizado na 0.5.91: abertura, registro e leituras iniciais saem da main thread para Dispatchers.IO.
     fun `encaixe prefs keeps first frame read and moves repeated reads off main thread`() {
         val src = read("src/main/java/com/barberflow/app/agenda/EncaixePrefs.kt")
         assertFalse(

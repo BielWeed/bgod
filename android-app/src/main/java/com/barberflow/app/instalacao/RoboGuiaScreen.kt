@@ -175,12 +175,79 @@ internal class RoboGuiaActionViewModel : ViewModel() {
     // Mantido em sincronia com screenEpoch para preservar contratos de EncaixeRoboGuiaOrder0588Test.
     private var discardPending = false
 
+    // Snapshot em memória para sobreviver à rotação sem ler SharedPreferences na Main Thread (0.5.91).
+    @Volatile
+    var ultimoTermoAceito: Boolean? = null
+        private set
+
+    @Volatile
+    var ultimoPausado: Boolean? = null
+        private set
+
+    @Volatile
+    var ultimoServicoConectado: Boolean? = null
+        private set
+
+    @Volatile
+    var ultimaAcaoAvisos: AlertsAction? = null
+        private set
+
+    @Volatile
+    var ultimasNotificacoesLiberadas: Boolean? = null
+        private set
+
+    @Volatile
+    var ultimoWhatsappBusinessInstalado: Boolean? = null
+        private set
+
+    @Volatile
+    var ultimosAvisosLigados: Boolean? = null
+        private set
+
+    @Volatile
+    var ultimaLicencaAtiva: Boolean? = null
+        private set
+
+    fun temSnapshotMutavel(): Boolean =
+        ultimoTermoAceito != null && ultimoPausado != null
+
+    fun registrarSnapshotMutavel(termo: Boolean, pausado: Boolean) {
+        ultimoTermoAceito = termo
+        ultimoPausado = pausado
+    }
+
+    fun registrarSnapshotEstavel(
+        servicoConectado: Boolean,
+        acaoAvisos: AlertsAction,
+        notificacoesLiberadas: Boolean,
+        whatsappBusinessInstalado: Boolean,
+        avisosLigados: Boolean,
+    ) {
+        ultimoServicoConectado = servicoConectado
+        ultimaAcaoAvisos = acaoAvisos
+        ultimasNotificacoesLiberadas = notificacoesLiberadas
+        ultimoWhatsappBusinessInstalado = whatsappBusinessInstalado
+        ultimosAvisosLigados = avisosLigados
+    }
+
+    fun registrarLicencaAtiva(licenca: Boolean?) {
+        ultimaLicencaAtiva = licenca
+    }
+
     fun onScreenEntered() {
         discardPending = false
     }
 
     fun onScreenExited() {
         pendingResult = null
+        ultimoTermoAceito = null
+        ultimoPausado = null
+        ultimoServicoConectado = null
+        ultimaAcaoAvisos = null
+        ultimasNotificacoesLiberadas = null
+        ultimoWhatsappBusinessInstalado = null
+        ultimosAvisosLigados = null
+        ultimaLicencaAtiva = null
         screenEpoch.incrementAndGet()
         if (salvandoTermo || ligandoRobo || inFlight.get()) {
             discardPending = true
@@ -445,16 +512,16 @@ fun RoboGuiaScreen(
     val scope = rememberCoroutineScope()
     val vm = rememberRoboGuiaActionViewModel()
 
-    // Sem leitura síncrona de SharedPreferences na composição: inicia neutro e carrega em Dispatchers.IO (0.5.91).
-    var termoAceito by remember(context) { mutableStateOf(false) }
-    var notificacoesLiberadas by remember(context) { mutableStateOf(false) }
-    var servicoConectado by remember(context) { mutableStateOf(false) }
-    var pausado by remember(context) { mutableStateOf(true) }
-    var licencaAtiva by remember(context) { mutableStateOf<Boolean?>(null) }
-    var whatsappBusinessInstalado by remember(context) { mutableStateOf(true) }
-    var avisosLigados by remember(context) { mutableStateOf(true) }
-    var acaoAvisos by remember(context) { mutableStateOf(AlertsAction.NONE) }
-    var estadosLidos by remember(context) { mutableStateOf(false) }
+    // Sem leitura síncrona de SharedPreferences na composição: reaproveita snapshot do ViewModel (rotação) ou inicia neutro (0.5.91).
+    var termoAceito by remember(context) { mutableStateOf(vm.ultimoTermoAceito ?: false) }
+    var notificacoesLiberadas by remember(context) { mutableStateOf(vm.ultimasNotificacoesLiberadas ?: false) }
+    var servicoConectado by remember(context) { mutableStateOf(vm.ultimoServicoConectado ?: false) }
+    var pausado by remember(context) { mutableStateOf(vm.ultimoPausado ?: true) }
+    var licencaAtiva by remember(context) { mutableStateOf(vm.ultimaLicencaAtiva) }
+    var whatsappBusinessInstalado by remember(context) { mutableStateOf(vm.ultimoWhatsappBusinessInstalado ?: true) }
+    var avisosLigados by remember(context) { mutableStateOf(vm.ultimosAvisosLigados ?: true) }
+    var acaoAvisos by remember(context) { mutableStateOf(vm.ultimaAcaoAvisos ?: AlertsAction.NONE) }
+    var estadosLidos by remember(context) { mutableStateOf(vm.temSnapshotMutavel()) }
     val salvandoTermo = vm.salvandoTermo
     val ligandoRobo = vm.ligandoRobo
     val ocupado = salvandoTermo || ligandoRobo
@@ -505,13 +572,23 @@ fun RoboGuiaScreen(
                     if (semMutacaoConcorrente) {
                         termoAceito = termoAgora
                         pausado = pausadoAgora
+                        vm.registrarSnapshotMutavel(termoAgora, pausadoAgora)
                     }
                     notificacoesLiberadas = notificacoesAgora
                     servicoConectado = servicoAgora
                     whatsappBusinessInstalado = whatsappAgora
                     avisosLigados = avisosAgora
                     acaoAvisos = acaoAgora
-                    estadosLidos = true
+                    vm.registrarSnapshotEstavel(
+                        servicoConectado = servicoAgora,
+                        acaoAvisos = acaoAgora,
+                        notificacoesLiberadas = notificacoesAgora,
+                        whatsappBusinessInstalado = whatsappAgora,
+                        avisosLigados = avisosAgora,
+                    )
+                    if (semMutacaoConcorrente || vm.temSnapshotMutavel() || !(gravandoAntes && vm.ligandoRobo)) {
+                        estadosLidos = true
+                    }
                 }
             } finally {
                 atualizarMutex.unlock()
@@ -538,7 +615,9 @@ fun RoboGuiaScreen(
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 atualizarEstados()
-                licencaAtiva = lerLicencaAtiva(context)
+                val licencaAgora = lerLicencaAtiva(context)
+                licencaAtiva = licencaAgora
+                vm.registrarLicencaAtiva(licencaAgora)
                 withContext(Dispatchers.Main.immediate) { delay(POLL_INTERVAL_MS) }
             }
         }
@@ -552,6 +631,7 @@ fun RoboGuiaScreen(
                 is RoboGuiaPendingResult.TermoSalvo -> {
                     termoAceito = consumed.termoAceito
                     pausado = consumed.pausado
+                    vm.registrarSnapshotMutavel(consumed.termoAceito, consumed.pausado)
                     erroPasso = null
                 }
                 is RoboGuiaPendingResult.TermoErro -> {
@@ -566,10 +646,20 @@ fun RoboGuiaScreen(
                     pausado = resultado.pausado
                     licencaAtiva = resultado.licencaAtiva
                     whatsappBusinessInstalado = resultado.whatsappBusinessInstalado
+                    vm.registrarSnapshotMutavel(resultado.termo, resultado.pausado)
+                    vm.registrarSnapshotEstavel(
+                        servicoConectado = resultado.servico,
+                        acaoAvisos = acaoAvisos,
+                        notificacoesLiberadas = resultado.notificacoes,
+                        whatsappBusinessInstalado = resultado.whatsappBusinessInstalado,
+                        avisosLigados = avisosLigados,
+                    )
+                    vm.registrarLicencaAtiva(resultado.licencaAtiva)
                     erroLigar = resultado.erro
                 }
                 is RoboGuiaPendingResult.RoboErro -> {
                     erroLigar = consumed.erroLigar
+                    scope.launch { atualizarEstados() }
                 }
             }
         }
