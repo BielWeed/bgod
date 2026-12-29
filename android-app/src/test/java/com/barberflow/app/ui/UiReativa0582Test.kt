@@ -42,6 +42,7 @@ import com.barberflow.app.ui.shell.MainTab
 import com.barberflow.app.ui.theme.BarberTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
@@ -65,7 +66,7 @@ import org.robolectric.annotation.Config
 import java.time.Duration
 import java.time.ZoneId
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executors
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -380,9 +381,8 @@ class UiReativa0582Test : ShellHarness() {
     fun `hasClientsFlow uses SELECT 1 LIMIT 1 and tracks insert and delete`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val queries = CopyOnWriteArrayList<String>()
-        val executor = Executors.newSingleThreadExecutor()
         val observedDb = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
-            .setQueryCallback({ sql, _ -> queries.add(sql) }, executor)
+            .setQueryCallback({ sql, _ -> queries.add(sql) }, Executor { it.run() })
             .build()
         try {
             val emissions = Channel<Boolean>(Channel.UNLIMITED)
@@ -397,7 +397,7 @@ class UiReativa0582Test : ShellHarness() {
                 observedDb.invalidationTracker.refreshVersionsAsync()
                 assertFalse(withTimeout(5_000L) { emissions.receive() })
             } finally {
-                collector.cancel()
+                collector.cancelAndJoin()
             }
 
             assertTrue(
@@ -410,7 +410,6 @@ class UiReativa0582Test : ShellHarness() {
             )
         } finally {
             observedDb.close()
-            executor.shutdownNow()
         }
     }
 
