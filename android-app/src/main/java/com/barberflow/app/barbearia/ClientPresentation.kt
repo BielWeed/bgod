@@ -113,6 +113,17 @@ internal const val MIN_PHONE_DIGITS = 8
 internal const val MAX_PHONE_DIGITS = 15
 private const val BRAZIL_COMPLETE_PHONE_DIGITS = 10
 
+/** Retorna verdadeiro se o texto contiver ao menos uma letra Unicode (incluindo pares substitutos UTF-16). */
+internal fun hasSearchTextLetter(value: String): Boolean {
+    var index = 0
+    while (index < value.length) {
+        val codePoint = Character.codePointAt(value, index)
+        if (Character.isLetter(codePoint)) return true
+        index += Character.charCount(codePoint)
+    }
+    return false
+}
+
 /**
  * Valida o telefone do cliente: vazio continua permitido; se preenchido, não aceita letras
  * e exige de 8 a 15 dígitos (0-9). Quando começa explicitamente com `+55`, exige DDD
@@ -123,7 +134,7 @@ internal fun isValidClientPhone(raw: String): Boolean {
     if (rawTrimmed.isEmpty()) return true
     val trimmed = stripPhoneInvisibleAndControls(rawTrimmed).trim(::isPhoneWhitespace)
     if (trimmed.isEmpty()) return false
-    if (trimmed.any { it.isLetter() }) return false
+    if (hasSearchTextLetter(trimmed)) return false
     val digits = digitsOnly(trimmed)
     if (startsWithExplicitBrazilDdi(trimmed, digits)) {
         return hasValidExplicitBrazilDdiDigits(digits)
@@ -135,7 +146,7 @@ internal fun isValidClientPhone(raw: String): Boolean {
 internal fun clientPhoneErrorText(raw: String): String {
     val trimmed = stripPhoneInvisibleAndControls(raw.trim(::isPhoneWhitespace)).trim(::isPhoneWhitespace)
     val digits = digitsOnly(trimmed)
-    return if (trimmed.none { it.isLetter() } && startsWithExplicitBrazilDdi(trimmed, digits) && !hasValidExplicitBrazilDdiDigits(digits)) {
+    return if (!hasSearchTextLetter(trimmed) && startsWithExplicitBrazilDdi(trimmed, digits) && !hasValidExplicitBrazilDdiDigits(digits)) {
         "Com +55, coloque o DDD: por exemplo +55 34 99999-9999."
     } else {
         "Informe de 8 a 15 dígitos, sem letras, ou deixe em branco."
@@ -494,7 +505,7 @@ internal fun filterClients(clients: List<ClientEntity>, query: String): List<Cli
     if (trimmed.isEmpty()) return clients
     val normalizedQuery = normalizeSearchText(trimmed)
     val queryDigits = digitsOnly(trimmed)
-    val matchByPhoneDigits = queryDigits.isNotEmpty() && normalizedQuery.none { it.isLetter() }
+    val matchByPhoneDigits = queryDigits.isNotEmpty() && !hasSearchTextLetter(normalizedQuery)
     return clients.filter { client ->
         normalizeSearchText(client.name).contains(normalizedQuery) ||
             normalizeSearchText(client.phone).contains(normalizedQuery) ||
@@ -506,7 +517,7 @@ internal fun filterClients(clients: List<ClientEntity>, query: String): List<Cli
 internal fun formatPhone(raw: String): String {
     val trimmed = stripPhoneInvisibleAndControls(raw).trim(::isPhoneWhitespace)
     if (trimmed.isEmpty()) return ""
-    if (trimmed.any { it.isLetter() }) return trimmed
+    if (hasSearchTextLetter(trimmed)) return trimmed
     val digits = digitsOnly(trimmed)
     if (trimmed.startsWith("+")) {
         if (!startsWithExplicitBrazilDdi(trimmed, digits) || !hasValidExplicitBrazilDdiDigits(digits)) {

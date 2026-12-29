@@ -100,11 +100,15 @@ function Read-BoundedBody($req, [int]$maxBytes = 65536) {
   }
 }
 function Assert-NotReparsePoint([string]$path) {
-  if ([System.IO.File]::Exists($path) -or [System.IO.Directory]::Exists($path)) {
+  try {
     $attrs = [System.IO.File]::GetAttributes($path)
-    if ($attrs -band [System.IO.FileAttributes]::ReparsePoint) {
-      throw "Caminho nao pode ser reparse point: $path"
-    }
+  } catch [System.IO.FileNotFoundException] {
+    return
+  } catch [System.IO.DirectoryNotFoundException] {
+    return
+  }
+  if ($attrs -band [System.IO.FileAttributes]::ReparsePoint) {
+    throw "Caminho nao pode ser reparse point: $path"
   }
 }
 function New-OwnerOnlyFileSecurity {
@@ -135,8 +139,8 @@ function Write-AtomicFile([string]$destPath, [string]$content, [bool]$restrictAc
   $fullDest = [System.IO.Path]::GetFullPath($destPath)
   $dir = [System.IO.Path]::GetDirectoryName($fullDest)
   if (-not [string]::IsNullOrEmpty($dir)) {
+    Assert-NotReparsePoint $dir
     if ([System.IO.File]::Exists($dir) -or [System.IO.Directory]::Exists($dir)) {
-      Assert-NotReparsePoint $dir
       if (-not [System.IO.Directory]::Exists($dir)) {
         throw "Diretorio pai nao e uma pasta: $dir"
       }

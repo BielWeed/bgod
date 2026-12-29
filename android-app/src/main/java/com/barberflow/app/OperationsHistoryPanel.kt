@@ -381,7 +381,7 @@ internal fun OperationsHistoryPanel(
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 refreshNow()
-                delay(AUTO_REFRESH_INTERVAL_MS)
+                withContext(Dispatchers.Main.immediate) { delay(AUTO_REFRESH_INTERVAL_MS) }
             }
         }
     }

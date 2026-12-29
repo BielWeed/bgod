@@ -23,11 +23,15 @@ if ([string]::IsNullOrWhiteSpace($CsrfToken)) {
   throw "CsrfToken invalido: esperado hexadecimal de 32 a 128 caracteres."
 }
 function Assert-NotReparsePoint([string]$path) {
-  if ([System.IO.File]::Exists($path) -or [System.IO.Directory]::Exists($path)) {
+  try {
     $attrs = [System.IO.File]::GetAttributes($path)
-    if ($attrs -band [System.IO.FileAttributes]::ReparsePoint) {
-      throw "Caminho nao pode ser reparse point: $path"
-    }
+  } catch [System.IO.FileNotFoundException] {
+    return
+  } catch [System.IO.DirectoryNotFoundException] {
+    return
+  }
+  if ($attrs -band [System.IO.FileAttributes]::ReparsePoint) {
+    throw "Caminho nao pode ser reparse point: $path"
   }
 }
 function New-OwnerOnlyFileSecurity {
@@ -58,8 +62,8 @@ function Write-AtomicFile([string]$destPath, [string]$content, [bool]$restrictAc
   $fullDest = [System.IO.Path]::GetFullPath($destPath)
   $dir = [System.IO.Path]::GetDirectoryName($fullDest)
   if (-not [string]::IsNullOrEmpty($dir)) {
+    Assert-NotReparsePoint $dir
     if ([System.IO.File]::Exists($dir) -or [System.IO.Directory]::Exists($dir)) {
-      Assert-NotReparsePoint $dir
       if (-not [System.IO.Directory]::Exists($dir)) {
         throw "Diretorio pai nao e uma pasta: $dir"
       }
@@ -221,18 +225,34 @@ function Grava-Chave([string]$chave) {
   if ([System.IO.Directory]::Exists($fullEnvPath)) {
     throw "Caminho do .env e um diretorio: $fullEnvPath"
   }
-  $linhas = @()
-  if ([System.IO.File]::Exists($fullEnvPath)) {
+  $conteudoOriginal = $null
+  $existeOriginal = $false
+  try {
     $conteudoOriginal = [System.IO.File]::ReadAllText($fullEnvPath, $utf8)
+    $existeOriginal = $true
+  } catch [System.IO.FileNotFoundException] {
+    $existeOriginal = $false
+  } catch [System.IO.DirectoryNotFoundException] {
+    $existeOriginal = $false
+  }
+  $linhas = New-Object 'System.Collections.Generic.List[string]'
+  if ($existeOriginal) {
     Assert-NotReparsePoint ($fullEnvPath + ".bak")
     Write-AtomicFile ($fullEnvPath + ".bak") $conteudoOriginal $true
-    $linhas = [System.IO.File]::ReadAllLines($fullEnvPath, $utf8)
+    $reader = New-Object System.IO.StringReader($conteudoOriginal)
+    try {
+      while ($null -ne ($linha = $reader.ReadLine())) {
+        $linhas.Add($linha)
+      }
+    } finally {
+      $reader.Dispose()
+    }
   }
   $achou = $false
   for ($i = 0; $i -lt $linhas.Count; $i++) {
     if ($linhas[$i] -like "SUPABASE_SERVICE_ROLE_KEY=*") { $linhas[$i] = "SUPABASE_SERVICE_ROLE_KEY=$chave"; $achou = $true }
   }
-  if (-not $achou) { $linhas += "SUPABASE_SERVICE_ROLE_KEY=$chave" }
+  if (-not $achou) { $linhas.Add("SUPABASE_SERVICE_ROLE_KEY=$chave") }
   $novoConteudo = if ($linhas.Count -gt 0) { ($linhas -join [Environment]::NewLine) + [Environment]::NewLine } else { "" }
   Write-AtomicFile $fullEnvPath $novoConteudo $true
 }
