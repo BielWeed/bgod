@@ -19,6 +19,37 @@ internal data class PendingPermissionReturn(
     val requestedAtMs: Long,
 )
 
+/**
+ * Marca completa do pedido de permissão com âncora monotônica ([requestedElapsedMs]) e [bootCount] opcional.
+ * No mesmo boot (`bootCount >= 0` e igual ao atual), a janela de retorno ignora saltos do relógio de parede.
+ * Em marcas legadas (sem os campos novos), `BOOT_COUNT` indisponível ou após reinício do aparelho, usa o relógio de parede.
+ */
+internal data class PendingPermissionReturnRecord(
+    val pending: PendingPermissionReturn,
+    val requestedElapsedMs: Long = -1L,
+    val bootCount: Int = -1,
+) {
+    fun isWithinWindow(
+        nowMs: Long,
+        nowElapsedMs: Long,
+        currentBootCount: Int,
+        timeoutMs: Long,
+    ): Boolean {
+        if (timeoutMs <= 0L) return false
+        val sameBootMonotonic =
+            requestedElapsedMs >= 0L &&
+                nowElapsedMs >= 0L &&
+                bootCount >= 0 &&
+                currentBootCount >= 0 &&
+                bootCount == currentBootCount
+        return if (sameBootMonotonic) {
+            nowElapsedMs >= requestedElapsedMs && (nowElapsedMs - requestedElapsedMs) < timeoutMs
+        } else {
+            nowMs >= pending.requestedAtMs && (nowMs - pending.requestedAtMs) < timeoutMs
+        }
+    }
+}
+
 class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore {
     private val prefs = (context.applicationContext ?: context)
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -208,24 +239,72 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
         return PendingPermissionReturn(versionCode = versionCode, requestedAtMs = requestedAtMs)
     }
 
+    internal fun readPendingPermissionReturnRecord(): PendingPermissionReturnRecord? {
+        val pending = readPendingPermissionReturn() ?: return null
+        val requestedElapsedMs = if (prefs.contains(KEY_PENDING_PERMISSION_ELAPSED_MS)) {
+            prefs.getLong(KEY_PENDING_PERMISSION_ELAPSED_MS, -1L)
+        } else {
+            -1L
+        }
+        val bootCount = if (prefs.contains(KEY_PENDING_PERMISSION_BOOT_COUNT)) {
+            prefs.getInt(KEY_PENDING_PERMISSION_BOOT_COUNT, -1)
+        } else {
+            -1
+        }
+        return PendingPermissionReturnRecord(
+            pending = pending,
+            requestedElapsedMs = requestedElapsedMs,
+            bootCount = bootCount,
+        )
+    }
+
     fun writePendingPermissionReturn(versionCode: Int, requestedAtMs: Long) {
+        writePendingPermissionReturn(
+            versionCode = versionCode,
+            requestedAtMs = requestedAtMs,
+            requestedElapsedMs = -1L,
+            bootCount = -1,
+        )
+    }
+
+    fun writePendingPermissionReturn(
+        versionCode: Int,
+        requestedAtMs: Long,
+        requestedElapsedMs: Long,
+        bootCount: Int,
+    ) {
         if (versionCode <= 0 || requestedAtMs <= 0L) {
             clearPendingPermissionReturn()
             return
         }
-        prefs.edit()
+        val editor = prefs.edit()
             .putInt(KEY_PENDING_PERMISSION_VERSION_CODE, versionCode)
             .putLong(KEY_PENDING_PERMISSION_AT_MS, requestedAtMs)
-            .apply()
+        if (requestedElapsedMs >= 0L && bootCount >= 0) {
+            editor
+                .putLong(KEY_PENDING_PERMISSION_ELAPSED_MS, requestedElapsedMs)
+                .putInt(KEY_PENDING_PERMISSION_BOOT_COUNT, bootCount)
+        } else {
+            editor
+                .remove(KEY_PENDING_PERMISSION_ELAPSED_MS)
+                .remove(KEY_PENDING_PERMISSION_BOOT_COUNT)
+        }
+        editor.apply()
     }
 
     fun clearPendingPermissionReturn() {
-        if (!prefs.contains(KEY_PENDING_PERMISSION_VERSION_CODE) && !prefs.contains(KEY_PENDING_PERMISSION_AT_MS)) {
+        if (!prefs.contains(KEY_PENDING_PERMISSION_VERSION_CODE) &&
+            !prefs.contains(KEY_PENDING_PERMISSION_AT_MS) &&
+            !prefs.contains(KEY_PENDING_PERMISSION_ELAPSED_MS) &&
+            !prefs.contains(KEY_PENDING_PERMISSION_BOOT_COUNT)
+        ) {
             return
         }
         prefs.edit()
             .remove(KEY_PENDING_PERMISSION_VERSION_CODE)
             .remove(KEY_PENDING_PERMISSION_AT_MS)
+            .remove(KEY_PENDING_PERMISSION_ELAPSED_MS)
+            .remove(KEY_PENDING_PERMISSION_BOOT_COUNT)
             .apply()
     }
 
@@ -262,6 +341,8 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
         internal const val KEY_MAX_MANIFEST_ISSUED_AT: String = "max_manifest_issued_at"
         internal const val KEY_PENDING_PERMISSION_VERSION_CODE: String = "pending_permission_version_code"
         internal const val KEY_PENDING_PERMISSION_AT_MS: String = "pending_permission_at_ms"
+        internal const val KEY_PENDING_PERMISSION_ELAPSED_MS: String = "pending_permission_elapsed_ms"
+        internal const val KEY_PENDING_PERMISSION_BOOT_COUNT: String = "pending_permission_boot_count"
         private const val MAX_DIAGNOSTIC_LENGTH: Int = 120
         private val VERSION_NAME_REGEX = Regex("[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}")
         private val SHA256_REGEX = Regex("[a-f0-9]{64}")

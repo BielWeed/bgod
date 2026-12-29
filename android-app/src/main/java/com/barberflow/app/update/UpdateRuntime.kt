@@ -2,6 +2,8 @@ package com.barberflow.app.update
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -128,6 +130,18 @@ object UpdateRuntime {
 
     @Volatile
     internal var clockMillis: () -> Long = System::currentTimeMillis
+
+    @Volatile
+    internal var elapsedClockMillis: () -> Long = SystemClock::elapsedRealtime
+
+    @Volatile
+    internal var bootCountProvider: (Context) -> Int = ::defaultBootCount
+
+    private fun defaultBootCount(context: Context): Int = try {
+        Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+    } catch (_: Exception) {
+        -1
+    }
 
     @Volatile
     internal var installedVersionCodeProvider: () -> Int = { BuildConfig.VERSION_CODE }
@@ -746,9 +760,22 @@ object UpdateRuntime {
         }
     }
 
-    private fun savePendingPermissionReturn(context: Context?, versionCode: Int, requestedAtMs: Long) {
+    private fun savePendingPermissionReturn(
+        context: Context?,
+        versionCode: Int,
+        requestedAtMs: Long,
+        requestedElapsedMs: Long = -1L,
+        bootCount: Int = -1,
+    ) {
         val target = context?.let { it.applicationContext ?: it } ?: lastAppContext ?: return
-        runCatching { SharedPrefsUpdateCheckStore(target).writePendingPermissionReturn(versionCode, requestedAtMs) }
+        runCatching {
+            SharedPrefsUpdateCheckStore(target).writePendingPermissionReturn(
+                versionCode = versionCode,
+                requestedAtMs = requestedAtMs,
+                requestedElapsedMs = requestedElapsedMs,
+                bootCount = bootCount,
+            )
+        }
     }
 
     private fun clearPendingPermissionReturn(context: Context?) {
@@ -1014,7 +1041,15 @@ object UpdateRuntime {
             if (awaitingPermissionSettingsReturn) return
             val state = _state.value as? UpdateCheckState.NeedsPermission ?: return
             awaitingPermissionSettingsReturn = true
-            savePendingPermissionReturn(appContext, state.update.versionCode, clockMillis())
+            val bootCount = runCatching { bootCountProvider(appContext) }.getOrDefault(-1)
+            val requestedElapsedMs = if (bootCount >= 0) elapsedClockMillis() else -1L
+            savePendingPermissionReturn(
+                context = appContext,
+                versionCode = state.update.versionCode,
+                requestedAtMs = clockMillis(),
+                requestedElapsedMs = requestedElapsedMs,
+                bootCount = bootCount,
+            )
             state
         }
         val opened = try {
@@ -1106,11 +1141,23 @@ object UpdateRuntime {
                 return
             }
             val store = storeFor(appContext) ?: return
-            val pending = runCatching { store.readPendingPermissionReturn() }.getOrNull() ?: return
+            val pendingRecord = runCatching { store.readPendingPermissionReturnRecord() }.getOrNull() ?: return
+            val pending = pendingRecord.pending
             val nowMs = clockMillis()
+            val needsMonotonicCheck = pendingRecord.requestedElapsedMs >= 0L && pendingRecord.bootCount >= 0
+            val nowElapsedMs = if (needsMonotonicCheck) elapsedClockMillis() else -1L
+            val currentBootCount = if (needsMonotonicCheck) {
+                runCatching { bootCountProvider(appContext) }.getOrDefault(-1)
+            } else {
+                -1
+            }
             val available = (_state.value as? UpdateCheckState.Available)?.update
-            val withinWindow = nowMs >= pending.requestedAtMs &&
-                (nowMs - pending.requestedAtMs) < PERMISSION_RETURN_TIMEOUT_MS
+            val withinWindow = pendingRecord.isWithinWindow(
+                nowMs = nowMs,
+                nowElapsedMs = nowElapsedMs,
+                currentBootCount = currentBootCount,
+                timeoutMs = PERMISSION_RETURN_TIMEOUT_MS,
+            )
             // Consome a marca uma única vez: usada, velha, permissão negada ou oferta trocada, nunca fica pendente.
             runCatching { store.clearPendingPermissionReturn() }
             if (!withinWindow || available == null || available.versionCode != pending.versionCode) {
@@ -1526,6 +1573,8 @@ object UpdateRuntime {
         sessionAbandoner = UpdateInstaller::abandonSession
         apkInstaller = ::defaultInstallApk
         clockMillis = System::currentTimeMillis
+        elapsedClockMillis = SystemClock::elapsedRealtime
+        bootCountProvider = ::defaultBootCount
         installedVersionCodeProvider = { BuildConfig.VERSION_CODE }
         cleanupRunner = UpdateCleanup::cleanOldUpdates
         _availableBannerUpdate.value = null

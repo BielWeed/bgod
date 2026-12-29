@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.os.PowerManager
 import android.os.Process
 import android.os.RemoteException
+import android.os.SystemClock
 import android.os.UserHandle
 import android.os.UserManager
 import android.service.notification.NotificationListenerService
@@ -66,6 +67,7 @@ internal data class RetryDirective(
     val nextAttemptAt: Long,
     val futureSkew: Boolean = false,
     val trayRetry: Boolean = false,
+    val delayMs: Long? = null,
 )
 
 /**
@@ -586,20 +588,17 @@ internal class OperationalEventDispatcher(
     private fun scheduleRetry(nextWork: QueuedOperationalWork, retry: RetryDirective) {
         val conversationId = nextWork.batch.identityHash
         val retryAt = retry.nextAttemptAt
-        val maxDelayMs = if (retry.futureSkew) {
-            MAX_RETRY_DELAY_MS + OperationalMessageProcessor.FUTURE_SKEW_BUFFER_MS
-        } else {
-            MAX_RETRY_DELAY_MS
-        }
-        val waitMs = (retryAt - now()).coerceIn(1L, maxDelayMs)
+        val waitMs = computeRetryWaitMs(retry, now())
         val retryJob = scope.launch(start = CoroutineStart.LAZY) {
             val self = coroutineContext[Job]
             try {
                 keepAwake(waitMs + RETRY_WAKE_LOCK_BUFFER_MS) {
                     delay(waitMs)
                     // Guard against minor nanoTime vs wall-clock skew so claimOutbox sees now() >= nextAttemptAt.
-                    val remaining = retryAt - now()
-                    if (remaining in 1L..50L) delay(remaining)
+                    if (retry.delayMs == null) {
+                        val remaining = retryAt - now()
+                        if (remaining in 1L..50L) delay(remaining)
+                    }
                 }
                 val deliveredWork = if (!retry.futureSkew && !retry.trayRetry) {
                     nextWork.copy(backoffElapsed = true)
@@ -675,7 +674,40 @@ internal class OperationalEventDispatcher(
         private const val MAX_RECEIPTS = 65_536
         /** Conversations whose own events are remembered after the worker took them; each is forgotten after 30 min. */
         private const val MAX_REMEMBERED_CONVERSATIONS = 256
+
+        internal fun computeRetryWaitMs(retry: RetryDirective, nowMs: Long): Long {
+            val maxDelayMs = if (retry.futureSkew) {
+                MAX_RETRY_DELAY_MS + OperationalMessageProcessor.FUTURE_SKEW_BUFFER_MS
+            } else {
+                MAX_RETRY_DELAY_MS
+            }
+            val rawDelay = retry.delayMs ?: run {
+                if (retry.nextAttemptAt <= nowMs) {
+                    1L
+                } else {
+                    val diff = retry.nextAttemptAt - nowMs
+                    if (diff < 0L) maxDelayMs else diff
+                }
+            }
+            return rawDelay.coerceIn(1L, maxDelayMs)
+        }
     }
+}
+
+internal suspend fun measurePacingWaitMs(
+    elapsedClock: () -> Long,
+    beforeSend: suspend () -> Unit,
+): Long {
+    val started = elapsedClock()
+    beforeSend()
+    val finished = elapsedClock()
+    val raw = if (finished < started) {
+        0L
+    } else {
+        val diff = finished - started
+        if (diff < 0L) Long.MAX_VALUE else diff
+    }
+    return raw.coerceIn(0L, ReplyPacing.MAX_DELAY_MS + 1_000L)
 }
 
 internal suspend fun deliverOperationalReply(
@@ -868,6 +900,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
     internal var rebindRequester: ((ComponentName) -> Unit)? = null
     /** Costura de teste: relógio usado pelo sinal de vida, janela de cegueira, fila e processador. */
     internal var clock: () -> Long = System::currentTimeMillis
+    /** Costura de teste: relógio monotônico usado para medir esperas de cadência sem salto de hora de parede. */
+    internal var elapsedClock: () -> Long = SystemClock::elapsedRealtime
 
     private fun watchState(): RobotWatchState = RobotWatchState(applicationContext, now = { clock() })
 
@@ -1299,7 +1333,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             // Na última tentativa o despachante descarta o pedido de nova leitura: segue o caminho normal, senão a fala do dono
             // nunca chega ao banco e confirmações já gravadas ficariam PENDING para sempre.
             if (trayUnreadableSeen.get() && work.trayAttempt < OperationalEventDispatcher.MAX_TRAY_RETRIES) {
-                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true)
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true, delayMs = TRAY_UNREADABLE_RETRY_MS)
             }
             // Notificação dispensada ou trocada antes do robô chegar: não responde, mas a fala do dono nela precisa pausar a
             // conversa NO BANCO (a memória da fila some se o serviço for recriado).
@@ -1312,14 +1346,14 @@ class WhatsAppNotificationService : NotificationListenerService() {
             if (missingFromTray && work.trayAttempt == 0 && settings.listenerConnected &&
                 hasPendingConfirmationForConversation(batch.identityHash)
             ) {
-                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true)
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true, delayMs = TRAY_UNREADABLE_RETRY_MS)
             }
             // Nas novas tentativas espera aqui mesmo: elas são contadas, e a última não ganha outra passada.
             val waitsReturn = missingFromTray && work.trayAttempt > 0 && settings.listenerConnected &&
                 hasPendingConfirmationForConversation(batch.identityHash)
             val notificationMissing = waitsReturn && stillGoneFromTray()
             if (trayUnreadableSeen.get() && work.trayAttempt < OperationalEventDispatcher.MAX_TRAY_RETRIES) {
-                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true)
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true, delayMs = TRAY_UNREADABLE_RETRY_MS)
             }
             // Voltou a mesma notificação durante a espera: segue atendendo. Desistir aqui deixaria a confirmação parada.
             val cameBack = waitsReturn && !notificationMissing && currentMatches()
@@ -1341,9 +1375,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         var expectedBinding: ConversationBinding? = null
         var pacingElapsedMs = 0L
         val pacedRunner = ReplyPacing {
-            val started = System.currentTimeMillis()
-            replyPacing.beforeSend()
-            val waited = (System.currentTimeMillis() - started).coerceIn(0L, ReplyPacing.MAX_DELAY_MS + 1_000L)
+            val waited = measurePacingWaitMs(elapsedClock) { replyPacing.beforeSend() }
             pacingElapsedMs = (pacingElapsedMs + waited).coerceAtMost(OperationalAndroidAdapter.MAX_PACING_EXTENSION_MS)
         }
         // Capturado fora de qualquer transação SQLite para não reexecutar limpeza/IPC se instance ainda for null.
@@ -1435,7 +1467,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             work.trayAttempt < OperationalEventDispatcher.MAX_TRAY_RETRIES &&
             authorized()
         ) {
-            return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true)
+            return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true, delayMs = TRAY_UNREADABLE_RETRY_MS)
         }
         val directive = finalizeOperationalAttempt(
             result = result,
@@ -1468,7 +1500,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             val canScheduleRetry = work.trayAttempt < OperationalEventDispatcher.MAX_TRAY_RETRIES && authorized()
             val needsRetry = result == null || (result == SendResult.Sent && hasPendingConfirmationForBatch(batch)) || unreadableInSend
             if (needsRetry && canScheduleRetry) {
-                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true)
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true, delayMs = TRAY_UNREADABLE_RETRY_MS)
             }
             if (!canScheduleRetry && settings.listenerConnected) {
                 if (redeliverableOutcome) {
@@ -1510,7 +1542,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             if (trayUnreadableSeen.get()) {
                 val canScheduleRetry = work.trayAttempt < OperationalEventDispatcher.MAX_TRAY_RETRIES && authorized()
                 if (canScheduleRetry) {
-                    return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true)
+                    return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true, delayMs = TRAY_UNREADABLE_RETRY_MS)
                 }
                 if (settings.listenerConnected) {
                     cancelPendingConfirmationsOfStaleWork(work, allInConversation = false)
@@ -1521,7 +1553,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                     cancelPendingConfirmationsOfStaleWork(work, allInConversation = true)
                 }
             } else if (work.trayAttempt < OperationalEventDispatcher.MAX_TRAY_RETRIES && authorized() && currentMatches()) {
-                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true)
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, trayRetry = true, delayMs = TRAY_UNREADABLE_RETRY_MS)
             }
         }
         return directive
