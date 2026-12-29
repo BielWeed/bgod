@@ -229,6 +229,16 @@ internal fun allCodePointsAreNameChars(text: String): Boolean {
     return true
 }
 
+internal fun hasAnyDigitCodePoint(text: String): Boolean {
+    var index = 0
+    while (index < text.length) {
+        val cp = Character.codePointAt(text, index)
+        if (Character.isDigit(cp)) return true
+        index += Character.charCount(cp)
+    }
+    return false
+}
+
 private fun countLetterCodePoints(text: String): Int {
     var count = 0
     var index = 0
@@ -286,7 +296,7 @@ internal fun parseClientName(raw: String): String? {
     if (collapsed.isEmpty()) return null
     val cleaned = stripIntroPhrase(collapsed)
     if (cleaned.codePointCount(0, cleaned.length) !in 2..40) return null
-    if (!hasSearchTextLetter(cleaned) || cleaned.any { it.isDigit() }) return null
+    if (!hasSearchTextLetter(cleaned) || hasAnyDigitCodePoint(cleaned)) return null
     val rawWords = cleaned.split(" ")
     if (rawWords.size > 4) return null
     var hasAllowedDottedWord = false

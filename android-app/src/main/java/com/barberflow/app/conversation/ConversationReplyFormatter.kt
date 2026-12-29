@@ -35,7 +35,7 @@ internal fun extractFirstName(raw: String): String? {
     if (PHONE_DIGIT_RUN.containsMatchIn(cleaned)) return null
     val first = cleaned.substringBefore(" ").trim { it == '-' || it == '\'' }
     if (first.codePointCount(0, first.length) !in 2..40) return null
-    if (!hasSearchTextLetter(first) || first.any { it.isDigit() }) return null
+    if (!hasSearchTextLetter(first) || hasAnyDigitCodePoint(first)) return null
     if (!allCodePointsAreNameChars(first)) return null
     val lower = first.lowercase(PT_BR_LOCALE)
     return lower.replaceFirstChar { ch ->

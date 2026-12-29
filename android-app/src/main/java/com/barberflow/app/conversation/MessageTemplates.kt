@@ -1,12 +1,39 @@
 package com.barberflow.app.conversation
 
 import com.barberflow.app.messaging.WHATSAPP_NON_TEXT_EXACT_BODIES
+import com.barberflow.app.messaging.safeTake
+import com.barberflow.app.messaging.truncateDisplayLabel
 import java.text.Normalizer
 import java.util.Locale
 
 data class MessageTemplateDefinition(val key: String, val label: String, val body: String, val tags: Set<String>)
 data class MessageDraft(val body: String, val baseline: String) {
     fun refresh(saved: String): MessageDraft = if (body != baseline) this else MessageDraft(saved, saved)
+}
+
+/**
+ * Corta um valor de template para no máximo [maxChars] unidades UTF-16 sem reticências,
+ * preservando grafemas (pares substitutos, bandeiras, ZWJ e marcas combinantes). Quando há
+ * corte ou remoção de high surrogate isolado na ponta, remove também high surrogates, ZWJ
+ * (`\u200D`) e espaços que sobrarem no fim até estabilizar; valores válidos já `<= maxChars`
+ * sem high surrogate isolado na ponta permanecem intactos.
+ */
+internal fun truncateTemplateValue(raw: String, maxChars: Int = 240): String {
+    if (maxChars <= 0 || raw.isEmpty()) return ""
+    var result = safeTake(truncateDisplayLabel(raw, maxChars), maxChars)
+    if (result.length < raw.length) {
+        var end = result.length
+        while (end > 0) {
+            val ch = result[end - 1]
+            if (ch.isHighSurrogate() || ch == '\u200D' || ch.isWhitespace()) {
+                end -= 1
+            } else {
+                break
+            }
+        }
+        result = result.substring(0, end)
+    }
+    return result
 }
 
 object MessageTemplates {
@@ -146,7 +173,7 @@ object MessageTemplates {
         }
         // Tag-bearing factory bodies (promoted frozen copy) must never leak braces when a value is missing.
         val chosen = prepare(candidate) ?: prepare(default) ?: ""
-        return token.replace(chosen) { values.getValue(it.groupValues[1]).take(240) }
+        return token.replace(chosen) { truncateTemplateValue(values.getValue(it.groupValues[1]), 240) }
     }
 }
 
