@@ -318,9 +318,9 @@ class ActivationClockBootCount0581Test {
         val callsAfterInit = bootCalls.get()
         assertEquals(1, callsAfterInit)
 
-        // Múltiplas chamadas de view() (inclusive após salto futuro) não podem chamar bootCount (Binder IPC).
+        // Múltiplas chamadas de view() (inclusive após salto futuro além da validade de 10 dias) não podem chamar bootCount (Binder IPC).
         repeat(5) { assertTrue(c.view().trialActive) }
-        nowMs.set(t0.toEpochMilli() + jumpMs)
+        nowMs.set(t0.toEpochMilli() + 11L * 24 * 60 * 60 * 1000L)
         repeat(5) { assertFalse(c.view().trialActive) }
         assertEquals("view() não pode invocar bootCount", callsAfterInit, bootCalls.get())
 

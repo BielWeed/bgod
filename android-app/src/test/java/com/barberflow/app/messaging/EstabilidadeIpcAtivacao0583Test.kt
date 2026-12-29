@@ -126,7 +126,7 @@ class EstabilidadeIpcAtivacao0583Test {
             assertEquals(0, readConversationStatusCounts(db, now = 20_000L, monotonicNowMs = 2_000L, fetchRows = fetch).needsYou)
             assertEquals(2, fetchCalls.get())
 
-            // 4) Reset concorrente durante fetch impede gravação de valor obsoleto no cache.
+            // 4) Reset concorrente durante fetch (após TTL da leitura anterior) impede gravação de valor obsoleto no cache.
             val staleRows = listOf(
                 RobotStatusAttentionRow(
                     blocked = false,
@@ -138,10 +138,11 @@ class EstabilidadeIpcAtivacao0583Test {
                     rowCount = 3,
                 ),
             )
+            val afterTtl = 2_000L + STATUS_COUNTS_CACHE_MAX_TTL_MS
             val racing = readConversationStatusCounts(
                 db = db,
                 now = 20_000L,
-                monotonicNowMs = 2_500L,
+                monotonicNowMs = afterTtl,
                 fetchRows = {
                     fetchCalls.incrementAndGet()
                     DataMaintenanceLock.notifyMaintenanceReset()
@@ -151,7 +152,7 @@ class EstabilidadeIpcAtivacao0583Test {
             assertEquals(3, racing.needsYou)
             assertEquals(3, fetchCalls.get())
 
-            assertEquals(0, readConversationStatusCounts(db, now = 20_000L, monotonicNowMs = 2_600L, fetchRows = fetch).needsYou)
+            assertEquals(0, readConversationStatusCounts(db, now = 20_000L, monotonicNowMs = afterTtl + 100L, fetchRows = fetch).needsYou)
             assertEquals(4, fetchCalls.get())
         } finally {
             db.close()
@@ -311,8 +312,10 @@ class EstabilidadeIpcAtivacao0583Test {
         val prefs = context.getSharedPreferences(BlindWindowNotice.PREFS_FILE, Context.MODE_PRIVATE)
         assertFalse(prefs.getBoolean("post_pending", true))
 
-        // Relógio negativo extremo / zero: descarta sem overflow.
-        assertTrue(notice.record(windowFrom = 1_000_000_000L, conversationId = "wa:" + "b".repeat(64), displayName = "Ana"))
+        // Relógio negativo extremo / zero (nova janela para não cair no curto-circuito de janela já registrada): descarta sem overflow.
+        val secondWindow = 1_000_000_000L + 60_000L
+        clockMs.set(secondWindow)
+        assertTrue(notice.record(windowFrom = secondWindow, conversationId = "wa:" + "b".repeat(64), displayName = "Ana"))
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(BlindWindowNotice.POST_DELAY_MS))
         clockMs.set(Long.MIN_VALUE)
         assertFalse(notice.retryPending())
