@@ -169,8 +169,70 @@ internal class RoboGuiaActionViewModel : ViewModel() {
 
     private var nextSeq = 0L
 
+    private val screenEpoch = AtomicLong(0L)
+
     @Volatile
+    // Mantido em sincronia com screenEpoch para preservar contratos de EncaixeRoboGuiaOrder0588Test.
     private var discardPending = false
+
+    // Snapshot em memória para sobreviver à rotação sem ler SharedPreferences na Main Thread (0.5.91).
+    @Volatile
+    var ultimoTermoAceito: Boolean? = null
+        private set
+
+    @Volatile
+    var ultimoPausado: Boolean? = null
+        private set
+
+    @Volatile
+    var ultimoServicoConectado: Boolean? = null
+        private set
+
+    @Volatile
+    var ultimaAcaoAvisos: AlertsAction? = null
+        private set
+
+    @Volatile
+    var ultimasNotificacoesLiberadas: Boolean? = null
+        private set
+
+    @Volatile
+    var ultimoWhatsappBusinessInstalado: Boolean? = null
+        private set
+
+    @Volatile
+    var ultimosAvisosLigados: Boolean? = null
+        private set
+
+    @Volatile
+    var ultimaLicencaAtiva: Boolean? = null
+        private set
+
+    fun temSnapshotMutavel(): Boolean =
+        ultimoTermoAceito != null && ultimoPausado != null
+
+    fun registrarSnapshotMutavel(termo: Boolean, pausado: Boolean) {
+        ultimoTermoAceito = termo
+        ultimoPausado = pausado
+    }
+
+    fun registrarSnapshotEstavel(
+        servicoConectado: Boolean,
+        acaoAvisos: AlertsAction,
+        notificacoesLiberadas: Boolean,
+        whatsappBusinessInstalado: Boolean,
+        avisosLigados: Boolean,
+    ) {
+        ultimoServicoConectado = servicoConectado
+        ultimaAcaoAvisos = acaoAvisos
+        ultimasNotificacoesLiberadas = notificacoesLiberadas
+        ultimoWhatsappBusinessInstalado = whatsappBusinessInstalado
+        ultimosAvisosLigados = avisosLigados
+    }
+
+    fun registrarLicencaAtiva(licenca: Boolean?) {
+        ultimaLicencaAtiva = licenca
+    }
 
     fun onScreenEntered() {
         discardPending = false
@@ -178,18 +240,31 @@ internal class RoboGuiaActionViewModel : ViewModel() {
 
     fun onScreenExited() {
         pendingResult = null
+        ultimoTermoAceito = null
+        ultimoPausado = null
+        ultimoServicoConectado = null
+        ultimaAcaoAvisos = null
+        ultimasNotificacoesLiberadas = null
+        ultimoWhatsappBusinessInstalado = null
+        ultimosAvisosLigados = null
+        ultimaLicencaAtiva = null
+        screenEpoch.incrementAndGet()
         if (salvandoTermo || ligandoRobo || inFlight.get()) {
             discardPending = true
         }
     }
 
+    private fun shouldPublish(startedEpoch: Long): Boolean =
+        !discardPending && screenEpoch.get() == startedEpoch
+
     fun salvarTermo(appContext: Context, passoAtual: Int?) {
         if (!inFlight.compareAndSet(false, true)) return
         val cleaned = AtomicBoolean(false)
-        mutationGeneration.incrementAndGet()
-        salvandoTermo = true
-        discardPending = false
+        val startedEpoch = screenEpoch.get()
         val job = try {
+            mutationGeneration.incrementAndGet()
+            salvandoTermo = true
+            discardPending = false
             viewModelScope.launch {
                 try {
                     val (atualizado, pausadoAgora) = finishDespiteRotation {
@@ -199,8 +274,8 @@ internal class RoboGuiaActionViewModel : ViewModel() {
                             appSettings.operationalEnabled to appSettings.paused
                         }
                     }
-                    if (!discardPending) {
-                        publishResult { seq ->
+                    if (shouldPublish(startedEpoch)) {
+                        publishResult(startedEpoch) { seq ->
                             RoboGuiaPendingResult.TermoSalvo(
                                 seq = seq,
                                 termoAceito = atualizado,
@@ -211,8 +286,8 @@ internal class RoboGuiaActionViewModel : ViewModel() {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    if (!discardPending) {
-                        publishResult { seq ->
+                    if (shouldPublish(startedEpoch)) {
+                        publishResult(startedEpoch) { seq ->
                             RoboGuiaPendingResult.TermoErro(
                                 seq = seq,
                                 erroPasso = "Não foi possível salvar agora. Tente de novo.",
@@ -222,28 +297,37 @@ internal class RoboGuiaActionViewModel : ViewModel() {
                     }
                 } finally {
                     if (cleaned.compareAndSet(false, true)) {
-                        salvandoTermo = false
-                        discardPending = false
-                        mutationGeneration.incrementAndGet()
-                        inFlight.set(false)
+                        try {
+                            salvandoTermo = false
+                            discardPending = false
+                            mutationGeneration.incrementAndGet()
+                        } finally {
+                            inFlight.set(false)
+                        }
                     }
                 }
             }
         } catch (failure: Throwable) {
             if (cleaned.compareAndSet(false, true)) {
-                salvandoTermo = false
-                discardPending = false
-                mutationGeneration.incrementAndGet()
-                inFlight.set(false)
+                try {
+                    salvandoTermo = false
+                    discardPending = false
+                    mutationGeneration.incrementAndGet()
+                } finally {
+                    inFlight.set(false)
+                }
             }
             throw failure
         }
         job.invokeOnCompletion {
             if (cleaned.compareAndSet(false, true)) {
-                salvandoTermo = false
-                discardPending = false
-                mutationGeneration.incrementAndGet()
-                inFlight.set(false)
+                try {
+                    salvandoTermo = false
+                    discardPending = false
+                    mutationGeneration.incrementAndGet()
+                } finally {
+                    inFlight.set(false)
+                }
             }
         }
     }
@@ -251,10 +335,11 @@ internal class RoboGuiaActionViewModel : ViewModel() {
     fun ligarRobo(appContext: Context) {
         if (!inFlight.compareAndSet(false, true)) return
         val cleaned = AtomicBoolean(false)
-        mutationGeneration.incrementAndGet()
-        ligandoRobo = true
-        discardPending = false
+        val startedEpoch = screenEpoch.get()
         val job = try {
+            mutationGeneration.incrementAndGet()
+            ligandoRobo = true
+            discardPending = false
             viewModelScope.launch {
                 try {
                     val resultado = finishDespiteRotation {
@@ -309,16 +394,16 @@ internal class RoboGuiaActionViewModel : ViewModel() {
                             }
                         }
                     }
-                    if (!discardPending) {
-                        publishResult { seq ->
+                    if (shouldPublish(startedEpoch)) {
+                        publishResult(startedEpoch) { seq ->
                             RoboGuiaPendingResult.RoboLigado(seq = seq, resultado = resultado)
                         }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    if (!discardPending) {
-                        publishResult { seq ->
+                    if (shouldPublish(startedEpoch)) {
+                        publishResult(startedEpoch) { seq ->
                             RoboGuiaPendingResult.RoboErro(
                                 seq = seq,
                                 erroLigar = "Não foi possível ligar agora. Tente de novo.",
@@ -327,33 +412,43 @@ internal class RoboGuiaActionViewModel : ViewModel() {
                     }
                 } finally {
                     if (cleaned.compareAndSet(false, true)) {
-                        ligandoRobo = false
-                        discardPending = false
-                        mutationGeneration.incrementAndGet()
-                        inFlight.set(false)
+                        try {
+                            ligandoRobo = false
+                            discardPending = false
+                            mutationGeneration.incrementAndGet()
+                        } finally {
+                            inFlight.set(false)
+                        }
                     }
                 }
             }
         } catch (failure: Throwable) {
             if (cleaned.compareAndSet(false, true)) {
-                ligandoRobo = false
-                discardPending = false
-                mutationGeneration.incrementAndGet()
-                inFlight.set(false)
+                try {
+                    ligandoRobo = false
+                    discardPending = false
+                    mutationGeneration.incrementAndGet()
+                } finally {
+                    inFlight.set(false)
+                }
             }
             throw failure
         }
         job.invokeOnCompletion {
             if (cleaned.compareAndSet(false, true)) {
-                ligandoRobo = false
-                discardPending = false
-                mutationGeneration.incrementAndGet()
-                inFlight.set(false)
+                try {
+                    ligandoRobo = false
+                    discardPending = false
+                    mutationGeneration.incrementAndGet()
+                } finally {
+                    inFlight.set(false)
+                }
             }
         }
     }
 
-    private fun publishResult(build: (Long) -> RoboGuiaPendingResult) {
+    private fun publishResult(startedEpoch: Long, build: (Long) -> RoboGuiaPendingResult) {
+        if (!shouldPublish(startedEpoch)) return
         nextSeq += 1L
         pendingResult = build(nextSeq)
     }
@@ -416,21 +511,17 @@ fun RoboGuiaScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val vm = rememberRoboGuiaActionViewModel()
-    val settings = remember(context) { MessagingSettings(context) }
 
-    var termoAceito by remember(context) { mutableStateOf(settings.operationalEnabled) }
-    var notificacoesLiberadas by remember(context) { mutableStateOf(false) }
-    var servicoConectado by remember(context) { mutableStateOf(settings.listenerConnected) }
-    // Último valor gravado, sem o getter: `settings.paused` pode soltar uma pausa vencida (dois commit() síncronos), e aqui é a thread
-    // principal. A leitura de verdade vem logo depois, fora dela, em `atualizarEstados` (caça K3e).
-    var pausado by remember(context) { mutableStateOf(settings.pausedAsStored) }
-    var licencaAtiva by remember(context) { mutableStateOf<Boolean?>(null) }
-    var whatsappBusinessInstalado by remember(context) { mutableStateOf(true) }
-    var avisosLigados by remember(context) { mutableStateOf(true) }
-    // O que um toque em "Ligar o robô agora" faz com os avisos. Lido uma vez no primeiro quadro (como está gravado) e depois só em
-    // `atualizarEstados`, fora da thread principal: antes era recalculado a cada recomposição e lia o SharedPreferences toda vez (K4i).
-    var acaoAvisos by remember(context) { mutableStateOf(currentAlertsAction(context, avisosLigados)) }
-    var estadosLidos by remember(context) { mutableStateOf(false) }
+    // Sem leitura síncrona de SharedPreferences na composição: reaproveita snapshot do ViewModel (rotação) ou inicia neutro (0.5.91).
+    var termoAceito by remember(context) { mutableStateOf(vm.ultimoTermoAceito ?: false) }
+    var notificacoesLiberadas by remember(context) { mutableStateOf(vm.ultimasNotificacoesLiberadas ?: false) }
+    var servicoConectado by remember(context) { mutableStateOf(vm.ultimoServicoConectado ?: false) }
+    var pausado by remember(context) { mutableStateOf(vm.ultimoPausado ?: true) }
+    var licencaAtiva by remember(context) { mutableStateOf(vm.ultimaLicencaAtiva) }
+    var whatsappBusinessInstalado by remember(context) { mutableStateOf(vm.ultimoWhatsappBusinessInstalado ?: true) }
+    var avisosLigados by remember(context) { mutableStateOf(vm.ultimosAvisosLigados ?: true) }
+    var acaoAvisos by remember(context) { mutableStateOf(vm.ultimaAcaoAvisos ?: AlertsAction.NONE) }
+    var estadosLidos by remember(context) { mutableStateOf(vm.temSnapshotMutavel()) }
     val salvandoTermo = vm.salvandoTermo
     val ligandoRobo = vm.ligandoRobo
     val ocupado = salvandoTermo || ligandoRobo
@@ -461,6 +552,7 @@ fun RoboGuiaScreen(
                 while (atualizarPendente.getAndSet(false)) {
                     val genAntes = vm.mutationGeneration.get()
                     val gravandoAntes = vm.ligandoRobo || vm.salvandoTermo || vm.inFlight.get()
+                    val settings = lerForaDaThreadPrincipal { MessagingSettings(context) }
                     val pausadoAgora = lerPausadoForaDaThreadPrincipal { settings.paused }
                     val (notificacoesAgora, whatsappAgora, avisosAgora) = lerForaDaThreadPrincipal {
                         Triple(
@@ -480,13 +572,23 @@ fun RoboGuiaScreen(
                     if (semMutacaoConcorrente) {
                         termoAceito = termoAgora
                         pausado = pausadoAgora
+                        vm.registrarSnapshotMutavel(termoAgora, pausadoAgora)
                     }
                     notificacoesLiberadas = notificacoesAgora
                     servicoConectado = servicoAgora
                     whatsappBusinessInstalado = whatsappAgora
                     avisosLigados = avisosAgora
                     acaoAvisos = acaoAgora
-                    estadosLidos = true
+                    vm.registrarSnapshotEstavel(
+                        servicoConectado = servicoAgora,
+                        acaoAvisos = acaoAgora,
+                        notificacoesLiberadas = notificacoesAgora,
+                        whatsappBusinessInstalado = whatsappAgora,
+                        avisosLigados = avisosAgora,
+                    )
+                    if (semMutacaoConcorrente || vm.temSnapshotMutavel() || !(gravandoAntes && vm.ligandoRobo)) {
+                        estadosLidos = true
+                    }
                 }
             } finally {
                 atualizarMutex.unlock()
@@ -513,7 +615,9 @@ fun RoboGuiaScreen(
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 atualizarEstados()
-                licencaAtiva = lerLicencaAtiva(context)
+                val licencaAgora = lerLicencaAtiva(context)
+                licencaAtiva = licencaAgora
+                vm.registrarLicencaAtiva(licencaAgora)
                 withContext(Dispatchers.Main.immediate) { delay(POLL_INTERVAL_MS) }
             }
         }
@@ -527,6 +631,7 @@ fun RoboGuiaScreen(
                 is RoboGuiaPendingResult.TermoSalvo -> {
                     termoAceito = consumed.termoAceito
                     pausado = consumed.pausado
+                    vm.registrarSnapshotMutavel(consumed.termoAceito, consumed.pausado)
                     erroPasso = null
                 }
                 is RoboGuiaPendingResult.TermoErro -> {
@@ -541,10 +646,20 @@ fun RoboGuiaScreen(
                     pausado = resultado.pausado
                     licencaAtiva = resultado.licencaAtiva
                     whatsappBusinessInstalado = resultado.whatsappBusinessInstalado
+                    vm.registrarSnapshotMutavel(resultado.termo, resultado.pausado)
+                    vm.registrarSnapshotEstavel(
+                        servicoConectado = resultado.servico,
+                        acaoAvisos = acaoAvisos,
+                        notificacoesLiberadas = resultado.notificacoes,
+                        whatsappBusinessInstalado = resultado.whatsappBusinessInstalado,
+                        avisosLigados = avisosLigados,
+                    )
+                    vm.registrarLicencaAtiva(resultado.licencaAtiva)
                     erroLigar = resultado.erro
                 }
                 is RoboGuiaPendingResult.RoboErro -> {
                     erroLigar = consumed.erroLigar
+                    scope.launch { atualizarEstados() }
                 }
             }
         }
@@ -569,7 +684,8 @@ fun RoboGuiaScreen(
         if (estadosLidos && whatsappBusinessInstalado) erroLoja = null
     }
 
-    LaunchedEffect(progresso.passoAtual, androidSuportado) {
+    LaunchedEffect(estadosLidos, progresso.passoAtual, androidSuportado) {
+        if (!estadosLidos) return@LaunchedEffect
         if (passoDoErro != progresso.passoAtual) erroPasso = null
         if (androidSuportado && progresso.passoAtual == 3) {
             demorandoConectar = false
@@ -705,6 +821,10 @@ fun RoboGuiaScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
+                if (!estadosLidos) {
+                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.navigationBarsPadding())
+                } else {
                 Spacer(Modifier.height(16.dp))
                 GuiaProgressHeader(
                     states = progresso.estados,
@@ -735,7 +855,7 @@ fun RoboGuiaScreen(
                         actionContent = {
                             GuiaPrimaryStepButton(
                                 label = "Aceito",
-                                enabled = !ocupado,
+                                enabled = estadosLidos && !ocupado,
                                 onClick = {
                                     vm.salvarTermo(appContext, progresso.passoAtual)
                                 },
@@ -914,10 +1034,11 @@ fun RoboGuiaScreen(
                     Spacer(Modifier.height(16.dp))
                 }
                 }
+                }
             }
         }
 
-        if (progresso.tudoPronto && etapasPendentes != null) {
+        if (estadosLidos && progresso.tudoPronto && etapasPendentes != null) {
             val proxima = if (onProximo != null) proximaEtapa(etapasPendentes, atual = EtapaInstalacao.ROBO) else null
             Box(
                 modifier = Modifier

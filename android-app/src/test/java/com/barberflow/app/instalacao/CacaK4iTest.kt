@@ -14,9 +14,9 @@ import java.io.File
  * Antes, a cada 1,5 s do polling e a cada retomada ela lia `operationalEnabled` na thread principal, e a cada recomposicao chamava
  * `currentAlertsAction`, que le `RobotWatchState.permissionRequests` (cria o `RobotWatchState` e le o `SharedPreferences` toda vez).
  *
- * Decisao registrada: o PRIMEIRO quadro continua lendo `operationalEnabled` e o pedido de permissao uma vez, como estao gravados (sem
- * trava, sem gravar nada; e o mesmo padrao de `pausedAsStored` do K3e). Trocar por um valor padrao faria a tela piscar o passo 1 para
- * quem ja aceitou o termo. O que sai da thread principal e o que se repete: o polling, a retomada e a recomposicao.
+ * Decisao registrada (atualizada na 0.5.91): nem o primeiro quadro nem as leituras repetidas abrem SharedPreferences na thread
+ * principal. A tela inicia a partir do snapshot em memoria do ViewModel (em rotacao) ou neutra (escondendo os cards ate `estadosLidos`)
+ * e le `operationalEnabled`, `MessagingSettings` e `currentAlertsAction` em `Dispatchers.IO`.
  */
 class CacaK4iTest {
     private val moduleDir: File = listOf(File("."), File("android-app")).first { File(it, "src/main/AndroidManifest.xml").isFile }
@@ -58,8 +58,23 @@ class CacaK4iTest {
             "as leituras repetidas passam pelo leitor fora da thread principal",
             screen.contains("lerForaDaThreadPrincipal { settings.operationalEnabled to currentAlertsAction(context, avisosAgora) }"),
         )
-        // O primeiro quadro: so a leitura pontual, uma vez, dentro de `remember` (nao a cada recomposicao).
-        assertTrue(screen.contains("var acaoAvisos by remember(context) { mutableStateOf(currentAlertsAction(context, avisosLigados)) }"))
+        // Sem leitura sincrona na composicao: inicia neutro e carrega em IO junto com os demais estados (0.5.91).
+        assertFalse(
+            "currentAlertsAction nao deve ser lido na composicao inicial",
+            screen.contains("mutableStateOf(currentAlertsAction(context, avisosLigados))"),
+        )
+        assertFalse(
+            "MessagingSettings nao deve ser aberto na composicao inicial",
+            screen.contains("val settings = remember(context) { MessagingSettings(context) }"),
+        )
+        assertTrue(
+            "acaoAvisos reaproveita snapshot em memoria do ViewModel ou inicia neutro antes do snapshot inicial de IO",
+            screen.contains("var acaoAvisos by remember(context) { mutableStateOf(vm.ultimaAcaoAvisos ?: AlertsAction.NONE) }"),
+        )
+        assertTrue(
+            "settings e instanciado fora da thread principal",
+            screen.contains("val settings = lerForaDaThreadPrincipal { MessagingSettings(context) }"),
+        )
         assertTrue("a retomada atualiza os estados", screen.contains("scope.launch { atualizarEstados() }"))
         val polling = screen.substringAfter("repeatOnLifecycle(Lifecycle.State.RESUMED)").substringBefore("delay(POLL_INTERVAL_MS)")
         assertTrue("o polling atualiza os estados", polling.contains("atualizarEstados()"))

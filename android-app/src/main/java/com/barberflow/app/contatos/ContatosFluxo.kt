@@ -27,6 +27,8 @@ import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.ui.TelaCheiaDialog
 import java.util.UUID
 import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.launch
 
 /** Em que passo está o caminho "Trazer dos contatos" / "Bloquear dos contatos" (telas 07 a 10b). */
@@ -90,6 +92,8 @@ internal class ContatosFluxo : ViewModel() {
      * A dona SAIU da tela com a gravação rodando: o que a gravação gravar FICA gravado (cancelar depois do commit perderia o recibo
      * e deixaria a escrita), mas o resultado não chega à tela e o Desfazer não fica vivo para depois (F1). Zerado a cada gravação.
      */
+    private val screenEpoch = AtomicLong(0L)
+
     @Volatile private var descartarAoTerminar = false
     private var importacao: ContatosImportacao? = null
     private var importacaoDoBanco: AppDatabase? = null
@@ -162,12 +166,16 @@ internal class ContatosFluxo : ViewModel() {
      * nada do que a gravação trouxer pode aparecer depois (o recibo velho, com o Desfazer, reabriria a tela de resultado).
      */
     private fun encerrarTudo() {
+        screenEpoch.incrementAndGet()
         if (salvando) descartarAoTerminar = true
         etapa = EtapaContatos.FECHADO
         recibo = null
         falhouAoSalvar = false
         ultimasEscolhas = null
     }
+
+    private fun devePublicar(startedEpoch: Long): Boolean =
+        !descartarAoTerminar && screenEpoch.get() == startedEpoch
 
     fun fecharAvisoDeFalha() {
         falhouAoSalvar = false
@@ -176,34 +184,61 @@ internal class ContatosFluxo : ViewModel() {
     /** "Salvar escolhas". O segundo toque, enquanto grava, não faz nada. */
     fun salvar(escolhas: ContatosEscolhas, importacao: ContatosImportacao) {
         if (salvando || etapa != EtapaContatos.LISTA) return
-        salvando = true
-        descartarAoTerminar = false
-        falhouAoSalvar = false
-        ultimasEscolhas = escolhas
-        viewModelScope.launch {
-            try {
-                val r = importacao.gravar(escolhas)
-                // A dona saiu da tela no meio: o que foi gravado fica, e nada disso vai à tela (nem o recibo, nem o aviso de falha).
-                if (!descartarAoTerminar) {
-                    when (r) {
-                        is ResultadoGravacao.Gravado -> {
-                            recibo = r.recibo
-                            etapa = EtapaContatos.RESULTADO
+        val cleaned = AtomicBoolean(false)
+        val startedEpoch = screenEpoch.get()
+        val job = try {
+            salvando = true
+            descartarAoTerminar = false
+            falhouAoSalvar = false
+            ultimasEscolhas = escolhas
+            viewModelScope.launch {
+                try {
+                    val r = importacao.gravar(escolhas)
+                    // A dona saiu da tela no meio: o que foi gravado fica, e nada disso vai à tela (nem o recibo, nem o aviso de falha).
+                    if (devePublicar(startedEpoch)) {
+                        when (r) {
+                            is ResultadoGravacao.Gravado -> {
+                                recibo = r.recibo
+                                etapa = EtapaContatos.RESULTADO
+                            }
+                            // Já havia uma gravação rodando (outra instância): nada foi feito aqui, e a que roda mostrará o dela.
+                            ResultadoGravacao.EmAndamento -> Unit
+                            // A permissão foi tirada no meio: nada foi lido nem gravado. A tela de permissão explica o que fazer.
+                            ResultadoGravacao.SemPermissao -> etapa = EtapaContatos.PERMISSAO
+                            ResultadoGravacao.Falhou -> falhouAoSalvar = true
                         }
-                        // Já havia uma gravação rodando (outra instância): nada foi feito aqui, e a que roda mostrará o dela.
-                        ResultadoGravacao.EmAndamento -> Unit
-                        // A permissão foi tirada no meio: nada foi lido nem gravado. A tela de permissão explica o que fazer.
-                        ResultadoGravacao.SemPermissao -> etapa = EtapaContatos.PERMISSAO
-                        ResultadoGravacao.Falhou -> falhouAoSalvar = true
+                    }
+                } catch (cancelado: CancellationException) {
+                    throw cancelado
+                } catch (_: Exception) {
+                    if (devePublicar(startedEpoch)) falhouAoSalvar = true
+                } finally {
+                    if (cleaned.compareAndSet(false, true)) {
+                        try {
+                            descartarAoTerminar = false
+                        } finally {
+                            salvando = false
+                        }
                     }
                 }
-            } catch (cancelado: CancellationException) {
-                throw cancelado
-            } catch (_: Exception) {
-                if (!descartarAoTerminar) falhouAoSalvar = true
-            } finally {
-                salvando = false
-                descartarAoTerminar = false
+            }
+        } catch (failure: Throwable) {
+            if (cleaned.compareAndSet(false, true)) {
+                try {
+                    descartarAoTerminar = false
+                } finally {
+                    salvando = false
+                }
+            }
+            throw failure
+        }
+        job.invokeOnCompletion {
+            if (cleaned.compareAndSet(false, true)) {
+                try {
+                    descartarAoTerminar = false
+                } finally {
+                    salvando = false
+                }
             }
         }
     }

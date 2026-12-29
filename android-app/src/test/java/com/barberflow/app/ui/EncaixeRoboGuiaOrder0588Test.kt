@@ -197,14 +197,38 @@ class EncaixeRoboGuiaOrder0588Test {
         for ((section, segment) in segments) {
             val matches = Regex(Regex.escape(guard)).findAll(segment).count()
             assertEquals("$label.$section deve conter exatamente um guard cleaned.compareAndSet", 1, matches)
-            val block = segment.substringAfter(guard).substringBefore("}")
+            val openIdx = segment.indexOf(guard) + guard.length - 1
+            val block = extractBraceBlock(segment, openIdx)
             val flagIdx = block.indexOf("$flagName = false")
             val discardIdx = block.indexOf("discardPending = false")
             val genIdx = block.indexOf("mutationGeneration.incrementAndGet()")
+            val innerFinallyIdx = block.indexOf("} finally {")
             val inFlightIdx = block.indexOf("inFlight.set(false)")
             assertTrue("$label.$section deve limpar $flagName antes de discardPending", flagIdx in 0 until discardIdx)
             assertTrue("$label.$section deve limpar discardPending antes de mutationGeneration", discardIdx < genIdx)
-            assertTrue("$label.$section deve incrementar mutationGeneration antes de liberar inFlight", genIdx < inFlightIdx)
+            assertTrue(
+                "$label.$section deve incrementar mutationGeneration antes de liberar inFlight em finally interno",
+                genIdx < innerFinallyIdx && innerFinallyIdx < inFlightIdx,
+            )
         }
+    }
+
+    private fun extractBraceBlock(source: String, openBraceIdx: Int): String {
+        require(openBraceIdx in source.indices && source[openBraceIdx] == '{') {
+            "indice de abertura invalido: $openBraceIdx"
+        }
+        var depth = 0
+        for (i in openBraceIdx until source.length) {
+            when (source[i]) {
+                '{' -> depth += 1
+                '}' -> {
+                    depth -= 1
+                    if (depth == 0) {
+                        return source.substring(openBraceIdx, i + 1)
+                    }
+                }
+            }
+        }
+        error("bloco nao fechado a partir de $openBraceIdx")
     }
 }
