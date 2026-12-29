@@ -42,7 +42,7 @@ internal data class DispatcherCacheSnapshot(
 internal interface DispatcherCacheStore {
     fun read(): DispatcherCacheSnapshot
     fun write(snapshot: DispatcherCacheSnapshot, capturedEpoch: Long): Boolean
-    fun clear()
+    fun clear(): Boolean
     fun currentClearEpoch(): Long = 0L
 
     companion object {
@@ -301,11 +301,14 @@ internal class FileDispatcherCacheStore internal constructor(
         }
     }
 
-    override fun clear() {
-        synchronized(FILE_LOCK) {
-            clearEpoch.incrementAndGet()
-            runCatching { File(file.path + TMP_SUFFIX).delete() }
-            runCatching { file.delete() }
+    override fun clear(): Boolean = synchronized(FILE_LOCK) {
+        clearEpoch.incrementAndGet()
+        runCatching { File(file.path + TMP_SUFFIX).delete() }
+        try {
+            !file.exists() || file.delete()
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "dispatcher_cache_clear_failed:${errorSimpleName(error)}")
+            false
         }
     }
 
@@ -486,8 +489,6 @@ internal class FileDispatcherCacheStore internal constructor(
             return FileDispatcherCacheStore(File(app.noBackupFilesDir, FILE_NAME))
         }
 
-        fun clear(context: Context) {
-            forContext(context).clear()
-        }
+        fun clear(context: Context): Boolean = forContext(context).clear()
     }
 }

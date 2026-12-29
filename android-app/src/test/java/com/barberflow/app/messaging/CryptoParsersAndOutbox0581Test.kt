@@ -882,4 +882,49 @@ class CryptoParsersAndOutbox0581Test {
             db.close()
         }
     }
+
+    @Test
+    fun `outbox dispatcher rethrows cancellation after post-send NonCancellable block`() = runBlocking {
+        val db = newMemoryDb()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            db.dao().saveSettings(BotSettingsEntity(singleton = 1, paused = false))
+            db.dao().enqueue(OutboxEntity("o-post-cancel", "wa:c1", "Oi", "reply:o-post-cancel"))
+            val nowCalls = AtomicInteger(0)
+            lateinit var job: kotlinx.coroutines.Job
+            val cancellationSeen = CompletableDeferred<CancellationException?>()
+            val dispatcher = OutboxDispatcher(
+                db = db,
+                adapter = object : MessagingAdapter {
+                    override suspend fun send(conversationId: String, body: String): SendResult =
+                        SendResult.Unavailable("Notificação substituída")
+                },
+                retryUnavailable = true,
+                now = {
+                    if (nowCalls.incrementAndGet() == 2) {
+                        // Ocorre dentro de withContext(NonCancellable) pós-envio, após adapter.send() retornar normalmente.
+                        job.cancel(CancellationException("cancel-post-send"))
+                    }
+                    10_500L
+                },
+            )
+            job = scope.launch {
+                try {
+                    dispatcher.dispatch("o-post-cancel")
+                    cancellationSeen.complete(null)
+                } catch (cancelled: CancellationException) {
+                    cancellationSeen.complete(cancelled)
+                }
+            }
+            val thrown = withTimeout(10_000L) { cancellationSeen.await() }
+            assertNotNull("cancelamento durante NonCancellable pós-envio não pode ser engolido", thrown)
+            assertEquals("cancel-post-send", thrown!!.message)
+            val row = db.dao().outboxMessage("o-post-cancel")!!
+            assertEquals("PENDING", row.state)
+            assertEquals(1, row.attempts)
+        } finally {
+            scope.cancel()
+            db.close()
+        }
+    }
 }

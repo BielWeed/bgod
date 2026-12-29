@@ -124,6 +124,28 @@ internal class RobotAlerts(
     /** Tira o aviso da tela e esquece que ele estava ativo (a próxima parada toca de novo). */
     fun clear() = synchronized(LOCK) { clearLocked() }
 
+    /**
+     * Tira o aviso da tela e confirma em disco com `commit()` (usar apenas fora da thread principal).
+     * Devolve `false` se a limpeza persistente falhar. Nunca lança.
+     */
+    fun clearCommit(): Boolean = synchronized(LOCK) {
+        try {
+            context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        } catch (error: Exception) {
+            Log.w(TAG, "não consegui limpar o aviso: ${error.javaClass.simpleName}")
+        }
+        try {
+            context.getSharedPreferences(WATCH_PREFS_FILE, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_ACTIVE_KIND)
+                .putLong(KEY_ACTIVE_RESUME_AT, 0L)
+                .commit()
+        } catch (error: Exception) {
+            Log.w(TAG, "não consegui limpar o estado do aviso: ${error.javaClass.simpleName}")
+            false
+        }
+    }
+
     /** Tira só a pausa da hora. O sinal de "a pausa da hora acabou" nunca pode apagar um aviso de OUTRO tipo (Gemini 1 e 2). */
     internal fun clearHourlyPauseOnly() = synchronized(LOCK) {
         if (state.activeAlertKind == RobotAlertKind.PAUSA_HORA.name) clearLocked()
@@ -310,6 +332,9 @@ internal class RobotAlerts(
                 kindName == RobotAlertKind.TESTE_VENCIDO.name ||
                 kindName == RobotAlertKind.PLANO_VENCIDO.name
         private val LOCK = Any()
+        private const val WATCH_PREFS_FILE = "robot_watch"
+        private const val KEY_ACTIVE_KIND = "alert_active_kind"
+        private const val KEY_ACTIVE_RESUME_AT = "alert_active_resume_at"
         const val CHANNEL_PARADO = "robo_parado"
         const val CHANNEL_PAUSA = "robo_pausa"
         private const val CHANNEL_PARADO_NAME = "Robô parou"

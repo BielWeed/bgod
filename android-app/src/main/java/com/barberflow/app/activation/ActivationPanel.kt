@@ -29,6 +29,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -162,6 +163,7 @@ internal data class ActivationOutcome(
     val isError: Boolean,
     val clearInput: Boolean,
     val view: ActivationView,
+    val zoneId: String? = null,
 )
 
 internal class ActivationPanelViewModel : ViewModel() {
@@ -231,6 +233,7 @@ internal class ActivationPanelViewModel : ViewModel() {
                             isError = result != ActivationResult.ACTIVATED,
                             clearInput = result == ActivationResult.ACTIVATED,
                             view = updatedView,
+                            zoneId = zone.id,
                         )
                     }
                 } catch (cancelled: CancellationException) {
@@ -269,6 +272,7 @@ internal class ActivationPanelViewModel : ViewModel() {
         isError: Boolean,
         clearInput: Boolean,
         view: ActivationView,
+        zoneId: String? = null,
     ) {
         nextSeq += 1L
         pendingOutcome = ActivationOutcome(
@@ -277,6 +281,7 @@ internal class ActivationPanelViewModel : ViewModel() {
             isError = isError,
             clearInput = clearInput,
             view = view,
+            zoneId = zoneId,
         )
     }
 
@@ -346,8 +351,12 @@ fun ActivationPanel(
     BackHandler(enabled = busy) {}
     LaunchedEffect(busy) { currentOnBusyChange(busy) }
     DisposableEffect(Unit) { onDispose { currentOnBusyChange(false) } }
+    val currentZone by rememberUpdatedState(zone)
     var feedback by rememberSaveable { mutableStateOf("") }
     var feedbackIsError by rememberSaveable { mutableStateOf(false) }
+    var activationBaselineReady by rememberSaveable { mutableStateOf(false) }
+    var lastActiveLicenseKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastFeedbackZoneId by rememberSaveable { mutableStateOf(zone.id) }
 
     LaunchedEffect(lifecycleOwner, vm.pendingOutcome) {
         val outcome = vm.pendingOutcome ?: return@LaunchedEffect
@@ -356,7 +365,13 @@ fun ActivationPanel(
             feedback = consumed.feedback
             feedbackIsError = consumed.isError
             if (consumed.clearInput) {
+                lastActiveLicenseKey = consumed.view.activeLicenseKey()
+                lastFeedbackZoneId = currentZone.id
+                activationBaselineReady = true
                 input = ""
+                if (consumed.zoneId != null && consumed.zoneId != currentZone.id) {
+                    feedback = ""
+                }
             }
             view = consumed.view
         }
@@ -386,6 +401,29 @@ fun ActivationPanel(
             )
             Text("Lendo a ativação deste aparelho…")
             return@Column
+        }
+        val activeLicenseKey = state.activeLicenseKey()
+        LaunchedEffect(activeLicenseKey) {
+            if (!activationBaselineReady) {
+                lastActiveLicenseKey = activeLicenseKey
+                activationBaselineReady = true
+            } else if (activeLicenseKey != lastActiveLicenseKey) {
+                lastActiveLicenseKey = activeLicenseKey
+                if (!feedbackIsError) {
+                    feedback = ""
+                }
+                if (activeLicenseKey != null) {
+                    input = ""
+                }
+            }
+        }
+        LaunchedEffect(zone.id) {
+            if (zone.id != lastFeedbackZoneId) {
+                lastFeedbackZoneId = zone.id
+                if (!feedbackIsError) {
+                    feedback = ""
+                }
+            }
         }
         Text(activationStatusLine(state, zone))
         val deviceCode = state.deviceCode
@@ -492,6 +530,7 @@ fun ActivationPanel(
         if (feedback.isNotBlank()) {
             Text(
                 text = feedback,
+                color = if (feedbackIsError) MaterialTheme.colorScheme.error else Color.Unspecified,
                 modifier = Modifier.semantics {
                     liveRegion = if (feedbackIsError) LiveRegionMode.Assertive else LiveRegionMode.Polite
                 },
@@ -516,3 +555,6 @@ fun ActivationPanel(
         Text("Guarde o código de ativação: se reinstalar o app neste celular, ele vale de novo.")
     }
 }
+
+private fun ActivationView.activeLicenseKey(): String? =
+    if (!activated) null else "${plan?.name}:$licenseId:${expiresAt?.toEpochMilli()}"
