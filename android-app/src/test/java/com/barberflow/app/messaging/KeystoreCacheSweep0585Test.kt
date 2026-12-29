@@ -666,33 +666,79 @@ class KeystoreCacheSweep0585Test {
             "permanent",
         )
 
-        for (blocked in listOf(
+        val blockedCases = listOf(
             transientEx,
+            java.security.KeyStoreException("wrap-transient", transientEx),
+            ProviderException("wrap-transient-provider", transientEx),
             authEx,
             java.security.KeyStoreException("wrap-auth", authEx),
+            ProviderException("wrap-auth-provider", authEx),
             UserNotAuthenticatedException("api33-direct-auth"),
-        )) {
-            val bridge = FakeKeyStoreBridge(initialKey = newAesKey()).apply {
+        )
+        for (blocked in blockedCases) {
+            val getBridge = FakeKeyStoreBridge(initialKey = newAesKey()).apply {
                 onGetKey = { throw blocked }
             }
-            assertNull(newSecretBox(bridge).encrypt("texto"))
-            assertEquals(0, bridge.deleteCalls.get())
-            assertEquals(0, bridge.generateCalls.get())
+            assertNull(newSecretBox(getBridge).encrypt("texto"))
+            assertEquals(0, getBridge.deleteCalls.get())
+            assertEquals(0, getBridge.generateCalls.get())
+
+            val encBridge = FakeKeyStoreBridge(initialKey = newAesKey()).apply {
+                onEncryptInit = { throw blocked }
+            }
+            assertNull(newSecretBox(encBridge).encrypt("texto"))
+            assertEquals(0, encBridge.deleteCalls.get())
+            assertEquals(0, encBridge.generateCalls.get())
         }
 
-        var failOnce = true
-        val permanentBridge = FakeKeyStoreBridge(initialKey = newAesKey()).apply {
-            onGetKey = {
-                if (failOnce) {
-                    failOnce = false
-                    throw permanentEx
+        // Permanente: direta e embrulhada devem recuperar com 1 deleteEntry + 1 generateKey em getKey e encryptInit.
+        val recoverableCases = listOf(
+            permanentEx,
+            java.security.KeyStoreException("wrap-permanent", permanentEx),
+            ProviderException("wrap-permanent-provider", permanentEx),
+        )
+        for (recoverable in recoverableCases) {
+            var failOnceGet = true
+            val getBridge = FakeKeyStoreBridge(initialKey = newAesKey()).apply {
+                onGetKey = {
+                    if (failOnceGet) {
+                        failOnceGet = false
+                        throw recoverable
+                    }
+                    currentKey
                 }
-                currentKey
             }
+            assertNotNull(newSecretBox(getBridge).encrypt("texto-get-ok"))
+            assertEquals(1, getBridge.deleteCalls.get())
+            assertEquals(1, getBridge.generateCalls.get())
+
+            val staleKey = newAesKey()
+            val encBridge = FakeKeyStoreBridge(initialKey = staleKey).apply {
+                onEncryptInit = { key ->
+                    if (key === staleKey) throw recoverable
+                }
+            }
+            assertNotNull(newSecretBox(encBridge).encrypt("texto-enc-ok"))
+            assertEquals(1, encBridge.deleteCalls.get())
+            assertEquals(1, encBridge.generateCalls.get())
         }
-        assertNotNull(newSecretBox(permanentBridge).encrypt("texto-ok"))
-        assertEquals(1, permanentBridge.deleteCalls.get())
-        assertEquals(1, permanentBridge.generateCalls.get())
+
+        // Permanente embrulhando auth na cadeia de causas continua fail-closed.
+        val permanentWrappingAuth = instantiateApi33KeyStoreException(permanentEx.errorCode, "perm-wrap-auth").apply {
+            initCause(authEx)
+        }
+        val wrappedAuthGetBridge = FakeKeyStoreBridge(initialKey = newAesKey()).apply {
+            onGetKey = { throw permanentWrappingAuth }
+        }
+        assertNull(newSecretBox(wrappedAuthGetBridge).encrypt("texto"))
+        assertEquals(0, wrappedAuthGetBridge.deleteCalls.get())
+        assertEquals(0, wrappedAuthGetBridge.generateCalls.get())
+        val wrappedAuthEncBridge = FakeKeyStoreBridge(initialKey = newAesKey()).apply {
+            onEncryptInit = { throw permanentWrappingAuth }
+        }
+        assertNull(newSecretBox(wrappedAuthEncBridge).encrypt("texto"))
+        assertEquals(0, wrappedAuthEncBridge.deleteCalls.get())
+        assertEquals(0, wrappedAuthEncBridge.generateCalls.get())
     }
 
     @Test(timeout = 20_000)
@@ -944,6 +990,9 @@ class KeystoreCacheSweep0585Test {
                     } else {
                         null
                     }
+                }
+                if (i > WhatsAppNotificationService.MAX_GLOBAL_CONSECUTIVE_SWEEPS) {
+                    settings.diagnostic("Limpo")
                 }
                 service.onNotificationPosted(sbn)
                 if (i <= WhatsAppNotificationService.MAX_GLOBAL_CONSECUTIVE_SWEEPS) {

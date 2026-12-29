@@ -80,6 +80,11 @@ private object Api33KeyStoreFailureInspector {
     fun isNodeTransientOrUserAuth(error: Throwable): Boolean =
         error is android.security.KeyStoreException &&
             (error.isTransientFailure || error.requiresUserAuthentication())
+
+    fun isPermanentKeyStoreException(error: Throwable): Boolean =
+        error is android.security.KeyStoreException &&
+            !error.isTransientFailure &&
+            !error.requiresUserAuthentication()
 }
 
 internal class AndroidKeyStoreSecretBox(
@@ -321,13 +326,18 @@ internal class AndroidKeyStoreSecretBox(
         return false
     }
 
+    private fun isApi33PermanentKeyStoreException(error: Throwable): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            Api33KeyStoreFailureInspector.isPermanentKeyStoreException(error)
+
     private fun isRecoverableGetKeyFailure(error: Throwable): Boolean {
         if (isTransientOrUserAuthFailure(error)) return false
         return error is UnrecoverableKeyException ||
             error is UnrecoverableEntryException ||
             error is java.security.KeyStoreException ||
             error is InvalidKeyException ||
-            error is ProviderException
+            error is ProviderException ||
+            isApi33PermanentKeyStoreException(error)
     }
 
     private fun isRecoverableEncryptKeyFailure(error: Throwable): Boolean {
@@ -346,7 +356,8 @@ internal class AndroidKeyStoreSecretBox(
             error is UnrecoverableKeyException ||
             error is UnrecoverableEntryException ||
             error is ProviderException ||
-            error is java.security.KeyStoreException
+            error is java.security.KeyStoreException ||
+            isApi33PermanentKeyStoreException(error)
     }
 
     private fun getOrCreateTestOnlyKey(): SecretKey {
