@@ -272,7 +272,8 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             item(key = "upcoming-header") {
                 Spacer(Modifier.height(8.dp))
                 UpcomingSectionHeader(
-                    onOpenAgenda = { host.navigate(Destination.Tab(MainTab.AGENDA)) },
+                    onOpenAgenda = { if (!host.busy) host.navigate(Destination.Tab(MainTab.AGENDA)) },
+                    enabled = !host.busy,
                 )
             }
 
@@ -293,8 +294,9 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         }
 
         NovoAgendamentoFab(
-            onClick = { host.navigate(Destination.NovoAgendamento()) },
+            onClick = { if (!host.busy) host.navigate(Destination.NovoAgendamento()) },
             modifier = Modifier.align(Alignment.BottomEnd),
+            enabled = !host.busy,
         )
     }
 }
@@ -1172,7 +1174,10 @@ private fun SummaryDarkCard(
 }
 
 @Composable
-private fun UpcomingSectionHeader(onOpenAgenda: () -> Unit) {
+private fun UpcomingSectionHeader(
+    onOpenAgenda: () -> Unit,
+    enabled: Boolean = true,
+) {
     AoLadoOuEmbaixo(
         principal = {
             Text(
@@ -1188,14 +1193,14 @@ private fun UpcomingSectionHeader(onOpenAgenda: () -> Unit) {
                     .heightIn(min = 48.dp)
                     .widthIn(min = 48.dp)
                     .clip(MaterialTheme.shapes.small)
-                    .clickable(role = Role.Button, onClick = onOpenAgenda)
+                    .clickable(enabled = enabled, role = Role.Button, onClick = { if (enabled) onOpenAgenda() })
                     .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "Ver agenda",
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },

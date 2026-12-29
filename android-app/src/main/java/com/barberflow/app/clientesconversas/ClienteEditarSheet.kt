@@ -138,8 +138,10 @@ internal fun ClienteEditarSheet(
     onFechar: () -> Unit,
     onUsarCliente: (String) -> Unit,
     nowEpochMs: Long = clientesNowEpochMs(),
+    onErroMudou: (String?) -> Unit = {},
 ) {
     val ocupadoAgora by rememberUpdatedState(host.busy)
+    val onErroMudouAgora by rememberUpdatedState(onErroMudou)
     val executionState = LocalOperationalExecutionState.current
     val isOverlayActive = rememberOverlayMounted()
     val pendingNotificationNavigationNow by rememberUpdatedState(LocalPendingNotificationNavigation.current)
@@ -185,8 +187,10 @@ internal fun ClienteEditarSheet(
                         (mensagem == ClientesTextos.REMOVER_RECUSADO_HISTORICO || mensagem.startsWith("Tem horário em "))
                     ) {
                         recusaAgora = mensagem
+                        onErroMudouAgora(mensagem.takeIf { it == CLIENT_DELETED_ERROR_MESSAGE })
                     } else {
                         erro = mensagem
+                        onErroMudouAgora(mensagem)
                     }
                 }
             }
@@ -213,6 +217,7 @@ internal fun ClienteEditarSheet(
         if (concluida) {
             salvandoAcao = null
             salvandoAlvoId = null
+            onErroMudouAgora(null)
             onFechar()
         }
     }
@@ -226,6 +231,7 @@ internal fun ClienteEditarSheet(
         erroNome = !nomeOk
         erroTelefone = !telefoneOk
         erro = null
+        onErroMudouAgora(null)
         if (!nomeOk || !telefoneOk) return
         val existenteId = cliente?.id
         val alvoId = existenteId ?: idNovo
@@ -241,6 +247,7 @@ internal fun ClienteEditarSheet(
                     salvandoAcao = null
                     salvandoAlvoId = null
                     erro = it
+                    onErroMudouAgora(it)
                 },
                 isActive = isOverlayActive,
                 shouldShowInHost = { pendingNotificationNavigationNow || executionState?.pendingNotificationNavigation == true },
@@ -263,6 +270,7 @@ internal fun ClienteEditarSheet(
                 updateScreenAfterSave(isActive = isOverlayActive) {
                     salvandoAcao = null
                     salvandoAlvoId = null
+                    onErroMudouAgora(null)
                     onFechar()
                 }
                 ClientesTextos.CLIENTE_SALVO
@@ -278,6 +286,7 @@ internal fun ClienteEditarSheet(
         erroNome = !nomeOk
         erroTelefone = !telefoneOk
         erro = null
+        onErroMudouAgora(null)
         if (!nomeOk || !telefoneOk) return
         val outro = findDuplicateClientByPhone(
             phone = telefoneLimpo,
@@ -331,6 +340,7 @@ internal fun ClienteEditarSheet(
                     nome = it
                     if (erroNome && sanitizeClientName(it).isNotEmpty()) erroNome = false
                     erro = null
+                    onErroMudouAgora(null)
                 },
                 readOnly = host.busy,
                 label = { Text(ClientesTextos.CAMPO_NOME) },
@@ -353,6 +363,7 @@ internal fun ClienteEditarSheet(
                     duplicadoId = null
                     if (erroTelefone && isValidClientPhone(it)) erroTelefone = false
                     erro = null
+                    onErroMudouAgora(null)
                 },
                 readOnly = host.busy,
                 label = { Text(ClientesTextos.CAMPO_TELEFONE) },
@@ -487,6 +498,7 @@ internal fun ClienteEditarSheet(
                 if (host.busy || executionState?.inFlight?.get() == true) return@confirmarRemocao
                 confirmandoRemocao = false
                 erro = null
+                onErroMudouAgora(null)
                 falhaSeqAoIniciar = executionState?.failureSeq ?: 0
                 salvandoAcao = "remover"
                 salvandoAlvoId = cliente.id
@@ -496,6 +508,7 @@ internal fun ClienteEditarSheet(
                             salvandoAcao = null
                             salvandoAlvoId = null
                             erro = it
+                            onErroMudouAgora(it)
                         },
                         isActive = isOverlayActive,
                         shouldShowInHost = { pendingNotificationNavigationNow || executionState?.pendingNotificationNavigation == true },
@@ -506,6 +519,7 @@ internal fun ClienteEditarSheet(
                                 updateScreenAfterSave(isActive = isOverlayActive) {
                                     salvandoAcao = null
                                     salvandoAlvoId = null
+                                    onErroMudouAgora(null)
                                     onFechar()
                                 }
                                 ClientesTextos.CLIENTE_REMOVIDO
@@ -516,6 +530,7 @@ internal fun ClienteEditarSheet(
                                     salvandoAcao = null
                                     salvandoAlvoId = null
                                     recusaAgora = texto
+                                    onErroMudouAgora(texto?.takeIf { it == CLIENT_DELETED_ERROR_MESSAGE })
                                 }
                                 if (!atualizou && !texto.isNullOrBlank()) throw FeedbackNotice(texto)
                                 ""

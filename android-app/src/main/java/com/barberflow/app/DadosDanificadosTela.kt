@@ -15,12 +15,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.barberflow.app.agenda.limparPermitirEncaixe
 import com.barberflow.app.agenda.salvarPermitirEncaixe
@@ -32,6 +37,7 @@ import com.barberflow.app.instalacao.GuiaPrimaryStepButton
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.RobotWatchState
 import com.barberflow.app.messaging.clearLocalDataAndStopRobotExtras
+import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.rememberFilePickerGuard
 import kotlinx.coroutines.CancellationException
@@ -234,7 +240,16 @@ internal fun DadosDanificadosTela(
                 style = MaterialTheme.typography.bodyLarge,
                 textAlign = TextAlign.Center,
             )
-            if (ocupado) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (ocupado) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                            contentDescription = if (reconciliando) "Conferindo recuperação…" else "Processando…"
+                        },
+                )
+            }
             if (aviso.isNotEmpty()) {
                 Text(
                     aviso,
@@ -268,12 +283,19 @@ internal fun DadosDanificadosTela(
     if (confirmar) {
         AlertDialog(
             onDismissRequest = { if (!ocupado) confirmar = false },
-            title = { Text("Começar do zero?") },
-            text = { Text("A agenda, os clientes e os serviços começam vazios. O arquivo danificado continua guardado.") },
+            title = { DadosDanificadosDialogTitle("Começar do zero?") },
+            text = {
+                Text(
+                    text = "A agenda, os clientes e os serviços começam vazios. O arquivo danificado continua guardado.",
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
             confirmButton = {
                 TextButton(
                     enabled = !ocupado,
+                    modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
+                        if (ocupado || !confirmar) return@TextButton
                         confirmar = false
                         sair(
                             trabalho = { vistaAtual ->
@@ -283,13 +305,52 @@ internal fun DadosDanificadosTela(
                             falha = { "Não deu para começar do zero. Tente de novo." },
                         )
                     },
-                ) { Text("Sim, começar do zero") }
+                ) { DadosDanificadosDialogButtonText("Sim, começar do zero") }
             },
             dismissButton = {
-                TextButton(enabled = !ocupado, onClick = { confirmar = false }) { Text("Voltar") }
+                TextButton(
+                    enabled = !ocupado,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = { if (!ocupado) confirmar = false },
+                ) { DadosDanificadosDialogButtonText("Voltar") }
             },
         )
     }
+}
+
+@Composable
+private fun DadosDanificadosDialogTitle(text: String) {
+    BoxWithConstraints {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val baseStyle = LocalTextStyle.current
+        val availablePx = if (constraints.hasBoundedWidth) constraints.maxWidth else Constraints.Infinity
+        val fittedStyle = remember(text, baseStyle, availablePx, density, measurer) {
+            estiloSemPartirPalavra(text, baseStyle, availablePx, measurer)
+        }
+        Text(
+            text = text,
+            style = fittedStyle,
+            maxLines = Int.MAX_VALUE,
+            modifier = Modifier.semantics { heading() },
+        )
+    }
+}
+
+@Composable
+private fun DadosDanificadosDialogButtonText(text: String) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val baseStyle = LocalTextStyle.current
+    val maxTextWidthDp = (LocalConfiguration.current.screenWidthDp.dp - 112.dp).coerceIn(160.dp, 488.dp)
+    val availablePx = with(density) { maxTextWidthDp.roundToPx() }
+    val fittedStyle = remember(text, baseStyle, availablePx, density, measurer) {
+        estiloSemPartirPalavra(text, baseStyle, availablePx, measurer)
+    }
+    Text(
+        text = text,
+        style = fittedStyle,
+    )
 }
 
 /** Sem falar em dados preservados (não há o que preservar aqui) nem em termo técnico. */

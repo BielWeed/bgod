@@ -39,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -94,8 +95,8 @@ import com.barberflow.app.messaging.RobotStatus
 import com.barberflow.app.messaging.desligarRobo
 import com.barberflow.app.messaging.ligarRobo
 import com.barberflow.app.messaging.readRobotStatus
-import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.ui.FeedbackNotice
+import com.barberflow.app.ui.rememberOverlayMounted
 import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.shell.BarbeariaSection
 import com.barberflow.app.ui.shell.Destination
@@ -121,6 +122,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicLong
 
 internal const val PRIVACY_POLICY_URL = "https://bielweed.github.io/privacidade/"
 private const val PRIVACY_POLICY_FALLBACK_MESSAGE = "Abra no navegador: bielweed.github.io/privacidade"
@@ -146,6 +148,57 @@ private data class DeviceHealthState(
     val failed: Boolean = false,
     val loaded: Boolean = false,
 )
+
+internal data class InstalacaoRobotStatusSample(
+    val pollTick: Long = 0L,
+    val status: RobotStatus? = null,
+)
+
+private class InstalacaoRobotStatusPollState(
+    val sample: MutableState<InstalacaoRobotStatusSample>,
+    private val startedSeq: AtomicLong,
+) {
+    fun currentStartedSeq(): Long = startedSeq.get()
+}
+
+internal data class ToggledRobotOverride(
+    val clearAfterPollSeq: Long,
+    val status: RobotStatus,
+)
+
+internal fun shouldClearToggledRobot(
+    polledSample: InstalacaoRobotStatusSample,
+    currentToggle: ToggledRobotOverride?,
+): Boolean {
+    val toggle = currentToggle ?: return false
+    return polledSample.status != null && polledSample.pollTick > toggle.clearAfterPollSeq
+}
+
+@Composable
+private fun rememberInstalacaoRobotStatusSamples(db: AppDatabase): InstalacaoRobotStatusPollState {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    val sample = remember(db) { mutableStateOf(InstalacaoRobotStatusSample()) }
+    val startedSeq = remember(db) { AtomicLong(0L) }
+    val pollState = remember(db) { InstalacaoRobotStatusPollState(sample = sample, startedSeq = startedSeq) }
+    LaunchedEffect(db, owner) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val seq = startedSeq.incrementAndGet()
+                val read = try {
+                    readRobotStatus(context, db)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                sample.value = InstalacaoRobotStatusSample(pollTick = seq, status = read)
+                delay(1500)
+            }
+        }
+    }
+    return pollState
+}
 
 internal fun readDeviceHealthSnapshot(context: Context): DeviceHealthSnapshot {
     val unrestrictedBattery = try {
@@ -230,13 +283,17 @@ internal fun InstalacaoScreen(
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val storeZoneLoaded = LocalStoreZoneLoaded.current
+    val isOverlayActive = rememberOverlayMounted()
 
-    val polledRobot by rememberRobotStatus(db)
-    var toggledRobot by remember(db) { mutableStateOf<RobotStatus?>(null) }
-    LaunchedEffect(polledRobot) {
-        if (polledRobot != null) toggledRobot = null
+    val robotPoll = rememberInstalacaoRobotStatusSamples(db)
+    val polledSample by robotPoll.sample
+    var toggledRobot by remember(db) { mutableStateOf<ToggledRobotOverride?>(null) }
+    LaunchedEffect(polledSample, toggledRobot) {
+        if (shouldClearToggledRobot(polledSample, toggledRobot)) {
+            toggledRobot = null
+        }
     }
-    val robot = toggledRobot ?: polledRobot
+    val robot = toggledRobot?.status ?: polledSample.status
 
     var outboxState by remember(db) { mutableStateOf(OutboxHealthState()) }
     var deviceState by remember(db, context) { mutableStateOf(DeviceHealthState()) }
@@ -402,8 +459,13 @@ internal fun InstalacaoScreen(
             } catch (_: Exception) {
                 null
             }
-            updateScreenAfterSave {
-                toggledRobot = refreshed
+            updateScreenAfterSave(isActive = isOverlayActive) {
+                toggledRobot = refreshed?.let {
+                    ToggledRobotOverride(
+                        clearAfterPollSeq = robotPoll.currentStartedSeq(),
+                        status = it,
+                    )
+                }
                 healthRefresh++
             }
             if (resultado.aviso) throw FeedbackNotice(resultado.mensagem)

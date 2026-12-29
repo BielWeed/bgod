@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,16 +15,19 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -42,12 +46,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -67,6 +75,7 @@ import com.barberflow.app.saveBusinessTimezone
 import com.barberflow.app.screens.Execute
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.askOnScreen
+import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.rememberOverlayMounted
 import com.barberflow.app.ui.updateScreenAfterSave
@@ -482,7 +491,9 @@ internal fun FuncionamentoPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 56.dp)
-                    .clickable(role = Role.Button) { supportToolsOpen = !supportToolsOpen }
+                    .clickable(enabled = !busy, role = Role.Button) {
+                        if (!busy) supportToolsOpen = !supportToolsOpen
+                    }
                     .semantics { stateDescription = if (supportToolsOpen) "Expandido" else "Recolhido" }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -548,12 +559,19 @@ internal fun FuncionamentoPanel(
         )
         AlertDialog(
             onDismissRequest = { if (!busy) pendingTimezoneId = null },
-            title = { Text("Trocar o fuso?") },
-            text = { Text(timezoneChangeConfirmationMessage(impact)) },
+            title = { FuncionamentoDialogTitle("Trocar o fuso?") },
+            text = {
+                Text(
+                    text = timezoneChangeConfirmationMessage(impact),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
             confirmButton = {
                 TextButton(
                     enabled = !busy,
+                    modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
+                        if (busy || pendingTimezoneId == null) return@TextButton
                         pendingTimezoneId = null
                         execute {
                             val validZone = ZoneId.of(targetZoneId)
@@ -567,16 +585,52 @@ internal fun FuncionamentoPanel(
                             formatTimezoneSaveMessage(adjustedBlocks)
                         }
                     },
-                ) { Text("Trocar") }
+                ) { FuncionamentoDialogButtonText("Trocar") }
             },
             dismissButton = {
                 TextButton(
                     enabled = !busy,
-                    onClick = { pendingTimezoneId = null },
-                ) { Text("Voltar") }
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = { if (!busy) pendingTimezoneId = null },
+                ) { FuncionamentoDialogButtonText("Voltar") }
             },
         )
     }
+}
+
+@Composable
+private fun FuncionamentoDialogTitle(text: String) {
+    BoxWithConstraints {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val baseStyle = LocalTextStyle.current
+        val availablePx = if (constraints.hasBoundedWidth) constraints.maxWidth else Constraints.Infinity
+        val fittedStyle = remember(text, baseStyle, availablePx, density, measurer) {
+            estiloSemPartirPalavra(text, baseStyle, availablePx, measurer)
+        }
+        Text(
+            text = text,
+            style = fittedStyle,
+            maxLines = Int.MAX_VALUE,
+            modifier = Modifier.semantics { heading() },
+        )
+    }
+}
+
+@Composable
+private fun FuncionamentoDialogButtonText(text: String) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val baseStyle = LocalTextStyle.current
+    val maxTextWidthDp = (LocalConfiguration.current.screenWidthDp.dp - 112.dp).coerceIn(160.dp, 488.dp)
+    val availablePx = with(density) { maxTextWidthDp.roundToPx() }
+    val fittedStyle = remember(text, baseStyle, availablePx, density, measurer) {
+        estiloSemPartirPalavra(text, baseStyle, availablePx, measurer)
+    }
+    Text(
+        text = text,
+        style = fittedStyle,
+    )
 }
 
 private val DIAGNOSTIC_LOCALE: Locale = Locale.forLanguageTag("pt-BR")
