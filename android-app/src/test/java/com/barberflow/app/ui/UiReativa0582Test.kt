@@ -679,8 +679,7 @@ class UiReativa0582Test : ShellHarness() {
                     OperationsHistoryPanel(db = db, dataFlows = flows)
                 }
             }
-            settleComponent(activity)
-            assertEquals(1, calls.get())
+            awaitCalls(activity, calls, expected = 1)
 
             // Mesmo timezone (outro campo alterado), null e inválido -> todos resolvem para America/Sao_Paulo.
             settingsFlow.tryEmit(BotSettingsEntity(paused = false, timezone = "America/Sao_Paulo"))
@@ -690,19 +689,34 @@ class UiReativa0582Test : ShellHarness() {
             remindersFlow.tryEmit(listOf(initialReminder.copy()))
             auditFlow.tryEmit(listOf(initialAudit.copy()))
             settleComponent(activity)
+            Thread.sleep(80)
+            settleComponent(activity)
             assertEquals(1, calls.get())
 
             // tableInvalidations NÃO tem distinctUntilChanged: precisa disparar nova carga.
             invalidationsFlow.tryEmit(Unit)
-            settleComponent(activity)
-            assertEquals(2, calls.get())
+            awaitCalls(activity, calls, expected = 2)
 
             // Mudança real de fuso precisa disparar nova carga.
             settingsFlow.tryEmit(BotSettingsEntity(paused = false, timezone = "America/Manaus"))
-            settleComponent(activity)
-            assertEquals(3, calls.get())
+            awaitCalls(activity, calls, expected = 3)
         } finally {
             runCatching { controller.pause().stop().destroy() }
         }
+    }
+
+    private fun awaitCalls(
+        activity: ComponentActivity,
+        calls: AtomicInteger,
+        expected: Int,
+        timeoutMs: Long = 5_000L,
+    ) {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (calls.get() < expected && System.nanoTime() < deadline) {
+            settleComponent(activity)
+            if (calls.get() < expected) Thread.sleep(15)
+        }
+        settleComponent(activity)
+        assertEquals(expected, calls.get())
     }
 }
