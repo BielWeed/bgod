@@ -57,11 +57,68 @@ import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.safeBottomBarPadding
 import com.barberflow.app.ui.theme.BarberColors
 import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /** Há o que desfazer? Só quem criou, completou ou bloqueou agora (o que já estava bloqueado ou ficou de fora não conta). */
 internal val ReciboImportacao.temOQueDesfazer: Boolean
     get() = linhas.any { it is LinhaImportacao.ClienteNovo || it is LinhaImportacao.TelefoneCompletado || (it is LinhaImportacao.Bloqueado && !it.jaEstava) }
+
+/** Dispara o Desfazer no [escopoDesfazer] com limpeza unica por chamada, evitando que uma conclusao atrasada destrave um novo toque. */
+internal fun executarConfirmarDesfazer(
+    escopoDesfazer: CoroutineScope,
+    recibo: ReciboImportacao,
+    desfazer: suspend () -> ResultadoDesfazer,
+) {
+    val cleaned = AtomicBoolean(false)
+    // Roda no viewModelScope (sobrevive à rotação) e grava o estado no recibo para a tela recriada continuar travada e mostrar o fim.
+    val job = try {
+        recibo.desfazerFalhou = false
+        recibo.desfazendo = true
+        escopoDesfazer.launch {
+            try {
+                when (val r = desfazer()) {
+                    is ResultadoDesfazer.Desfeito -> {
+                        recibo.desfeito = r
+                        recibo.desfazerFalhou = false
+                    }
+                    ResultadoDesfazer.Falhou -> recibo.desfazerFalhou = true
+                    ResultadoDesfazer.EmAndamento -> Unit
+                }
+            } catch (cancelado: CancellationException) {
+                throw cancelado
+            } catch (_: RuntimeException) {
+                recibo.desfazerFalhou = true
+            } finally {
+                if (cleaned.compareAndSet(false, true)) {
+                    recibo.desfazendo = false
+                }
+            }
+        }
+    } catch (cancelado: CancellationException) {
+        if (cleaned.compareAndSet(false, true)) {
+            recibo.desfazendo = false
+        }
+        throw cancelado
+    } catch (_: Exception) {
+        if (cleaned.compareAndSet(false, true)) {
+            recibo.desfazendo = false
+        }
+        recibo.desfazerFalhou = true
+        return
+    } catch (erro: Error) {
+        if (cleaned.compareAndSet(false, true)) {
+            recibo.desfazendo = false
+        }
+        throw erro
+    }
+    job.invokeOnCompletion {
+        if (cleaned.compareAndSet(false, true)) {
+            recibo.desfazendo = false
+        }
+    }
+}
 
 /**
  * O resultado da importação (tela 10) e o pedido de confirmação do Desfazer (10b). A tela não grava nada: quem a monta passa
@@ -121,27 +178,7 @@ internal fun ContatosResultadoTela(
     fun confirmar() {
         if (estaOcupado() || recibo.desfeito != null) return
         fecharPergunta()
-        recibo.desfazerFalhou = false
-        recibo.desfazendo = true
-        // Roda no viewModelScope (sobrevive à rotação) e grava o estado no recibo para a tela recriada continuar travada e mostrar o fim.
-        escopoDesfazer.launch {
-            try {
-                when (val r = desfazer()) {
-                    is ResultadoDesfazer.Desfeito -> {
-                        recibo.desfeito = r
-                        recibo.desfazerFalhou = false
-                    }
-                    ResultadoDesfazer.Falhou -> recibo.desfazerFalhou = true
-                    ResultadoDesfazer.EmAndamento -> Unit
-                }
-            } catch (cancelado: CancellationException) {
-                throw cancelado
-            } catch (_: RuntimeException) {
-                recibo.desfazerFalhou = true
-            } finally {
-                recibo.desfazendo = false
-            }
-        }.invokeOnCompletion { recibo.desfazendo = false }
+        executarConfirmarDesfazer(escopoDesfazer, recibo, desfazer)
     }
 
     // Girar não fecha a pergunta: o recibo lembra que ela estava aberta, e a previsão é lida de novo (o banco pode ter mudado).

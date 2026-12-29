@@ -66,6 +66,7 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /** Texto mostrado depois de tentar ativar. Função pura: os textos são congelados em teste. */
 internal fun activationMessage(result: ActivationResult): String = when (result) {
@@ -175,7 +176,10 @@ internal class ActivationPanelViewModel : ViewModel() {
 
     private var nextSeq = 0L
 
+    private val screenEpoch = AtomicLong(0L)
+
     @Volatile
+    // Mantido em sincronia com screenEpoch para preservar o contrato textual de UiInflightErrors0589Test (fora do escopo).
     private var discardPending = false
 
     fun onScreenEntered() {
@@ -184,6 +188,7 @@ internal class ActivationPanelViewModel : ViewModel() {
 
     fun onScreenExited() {
         pendingOutcome = null
+        screenEpoch.incrementAndGet()
         if (busy || inFlight.get()) {
             discardPending = true
         }
@@ -197,9 +202,10 @@ internal class ActivationPanelViewModel : ViewModel() {
     ) {
         if (!inFlight.compareAndSet(false, true)) return
         val cleaned = AtomicBoolean(false)
-        busy = true
-        discardPending = false
+        val startedEpoch = screenEpoch.get()
         val job = try {
+            busy = true
+            discardPending = false
             viewModelScope.launch {
                 try {
                     val result = finishDespiteRotation {
@@ -223,9 +229,10 @@ internal class ActivationPanelViewModel : ViewModel() {
                         }
                         outcome
                     }
-                    if (!discardPending) {
+                    if (shouldPublish(startedEpoch)) {
                         val updatedView = active.view()
                         publishOutcome(
+                            startedEpoch = startedEpoch,
                             feedback = if (result == ActivationResult.ACTIVATED) {
                                 activationSuccessMessage(updatedView, zone)
                             } else {
@@ -240,8 +247,9 @@ internal class ActivationPanelViewModel : ViewModel() {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    if (!discardPending) {
+                    if (shouldPublish(startedEpoch)) {
                         publishOutcome(
+                            startedEpoch = startedEpoch,
                             feedback = activationMessage(ActivationResult.STORAGE),
                             isError = true,
                             clearInput = false,
@@ -282,13 +290,18 @@ internal class ActivationPanelViewModel : ViewModel() {
         }
     }
 
+    private fun shouldPublish(startedEpoch: Long): Boolean =
+        !discardPending && screenEpoch.get() == startedEpoch
+
     private fun publishOutcome(
+        startedEpoch: Long,
         feedback: String,
         isError: Boolean,
         clearInput: Boolean,
         view: ActivationView,
         zoneId: String? = null,
     ) {
+        if (!shouldPublish(startedEpoch)) return
         nextSeq += 1L
         pendingOutcome = ActivationOutcome(
             seq = nextSeq,
