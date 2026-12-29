@@ -88,12 +88,13 @@ internal class ContatosFluxo : ViewModel() {
 
     private var ultimasEscolhas: ContatosEscolhas? = null
 
+    /** Muda a cada saída da tela: resultado de uma visita anterior não chega à visita atual. */
+    private val screenEpoch = AtomicLong(0L)
+
     /**
      * A dona SAIU da tela com a gravação rodando: o que a gravação gravar FICA gravado (cancelar depois do commit perderia o recibo
      * e deixaria a escrita), mas o resultado não chega à tela e o Desfazer não fica vivo para depois (F1). Zerado a cada gravação.
      */
-    private val screenEpoch = AtomicLong(0L)
-
     @Volatile private var descartarAoTerminar = false
     private var importacao: ContatosImportacao? = null
     private var importacaoDoBanco: AppDatabase? = null

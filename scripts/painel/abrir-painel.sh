@@ -278,7 +278,8 @@ sleep 2
 # Servidor vinculado a loopback (127.0.0.1); abre no navegador local apenas se continuar vivo.
 URL_PAINEL="http://127.0.0.1:8777/"
 WAIT_EXIT=0
-DECISAO_OUT="$(BF_ROOT="$ROOTW" BF_SCRIPTS="$SCRIPTSW" BF_PAINEL_DIR="$PAINEL_DIRW" PAINEL_CHECK_ADB="$ADB_DIRW" PAINEL_CHECK_DIR="$DIRW" PAINEL_JSONW="$JSONW" BF_PID="$SERVER_PID" BF_TIMEOUT="$TIMEOUT_MIN" BF_URL="$URL_PAINEL" "$PS" -NoProfile -Command '
+# A espera roda em segundo plano com `wait`: assim INT/TERM disparam a limpeza na hora, e nao so no fim do tempo limite.
+exec 3< <(BF_ROOT="$ROOTW" BF_SCRIPTS="$SCRIPTSW" BF_PAINEL_DIR="$PAINEL_DIRW" PAINEL_CHECK_ADB="$ADB_DIRW" PAINEL_CHECK_DIR="$DIRW" PAINEL_JSONW="$JSONW" BF_PID="$SERVER_PID" BF_TIMEOUT="$TIMEOUT_MIN" BF_URL="$URL_PAINEL" "$PS" -NoProfile -Command '
   $ErrorActionPreference = "Stop"
   [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
   if ([string]::IsNullOrEmpty($env:PAINEL_JSONW)) { throw "Caminho de decisao.json vazio." }
@@ -352,7 +353,10 @@ DECISAO_OUT="$(BF_ROOT="$ROOTW" BF_SCRIPTS="$SCRIPTSW" BF_PAINEL_DIR="$PAINEL_DI
     }
   }
   exit 3
-')" || WAIT_EXIT=$?
+')
+wait "$!" || WAIT_EXIT=$?
+DECISAO_OUT="$(cat <&3)"
+exec 3<&-
 if [[ "$WAIT_EXIT" -eq 0 ]]; then
   printf '%s' "$DECISAO_OUT"
 elif [[ "$WAIT_EXIT" -eq 2 ]]; then

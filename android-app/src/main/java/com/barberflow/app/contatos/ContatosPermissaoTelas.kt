@@ -109,6 +109,12 @@ internal fun ContatosPermissaoConteudo(
         if (tela == ContatosPermissaoTela.LIBERADA) aoLiberar()
     }
 
+    // Ainda não se sabe se a dona já negou de vez: fundo liso, para a explicação não piscar antes dos passos das configurações.
+    if (controle.aguardandoPediuAntes) {
+        Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        return
+    }
+
     when (tela) {
         ContatosPermissaoTela.EXPLICACAO -> ContatosExplicacaoTela(
             caminho = caminho,

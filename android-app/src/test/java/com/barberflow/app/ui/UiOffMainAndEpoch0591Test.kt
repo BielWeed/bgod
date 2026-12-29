@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.node.RootForTest
@@ -716,6 +717,91 @@ class UiOffMainAndEpoch0591Test {
         controller = null
         started.pause().stop().destroy()
         assertEquals("dispose deve desregistrar listener exatamente uma vez", 1, unregisterCount.get())
+    }
+
+    @Test(timeout = 30_000L)
+    fun `encaixe desligado never flashes on when the screen opens`() {
+        val aberturasNaMain = CopyOnWriteArrayList<String>()
+        val gravando = AtomicBoolean(true)
+        // O mesmo contexto de app grava (chave desligada, ou leitura ao abrir o app) e depois desenha a tela.
+        val wrapped = trackingWrapper(
+            base = context,
+            watchedNames = setOf("barber_flow_agenda"),
+            mainThreadOpens = CopyOnWriteArrayList(),
+            onOpen = { name, isMain -> if (isMain && !gravando.get()) aberturasNaMain += name },
+        )
+        assertTrue(salvarPermitirEncaixe(wrapped, false))
+        gravando.set(false)
+
+        val vistos = CopyOnWriteArrayList<Boolean>()
+        UiOffMainAndEpoch0591Activity.body = { _ ->
+            CompositionLocalProvider(LocalContext provides wrapped) {
+                val permitir by rememberPermitirEncaixe()
+                vistos += permitir
+                Text(if (permitir) "ENCAIXE_LIGADO" else "ENCAIXE_DESLIGADO")
+            }
+        }
+        val started = Robolectric.buildActivity(UiOffMainAndEpoch0591Activity::class.java).setup()
+        controller = started
+        awaitUntil("esperava o encaixe desligado") { texts(started.get()).contains("ENCAIXE_DESLIGADO") }
+        repeat(5) { settle() }
+
+        assertTrue("a tela precisa ter sido desenhada", vistos.isNotEmpty())
+        assertFalse("nenhum quadro pode mostrar ligado; veio: $vistos", vistos.any { it })
+        assertEquals(emptyList<String>(), aberturasNaMain.toList())
+    }
+
+    @Test(timeout = 30_000L)
+    fun `robo guia reentered during a write never offers step 1 with the terms already accepted`() {
+        Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners", "")
+        MessagingSettings(context).apply {
+            operationalEnabled = true
+            setListenerConnected(false)
+        }
+        val gravando = CountDownLatch(1)
+        val liberar = CountDownLatch(1)
+        val gravador = trackingWrapper(
+            base = context,
+            watchedNames = setOf("messaging_safety"),
+            mainThreadOpens = CopyOnWriteArrayList(),
+            overridePrefs = mapOf(
+                "messaging_safety" to TrackingSharedPreferences0591(
+                    delegate = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE),
+                    blockCommitKey = "operational",
+                    blockCommitValue = true,
+                    commitStarted = gravando,
+                    allowCommit = liberar,
+                ),
+            ),
+        )
+        val mostrar = mutableStateOf(false)
+        UiOffMainAndEpoch0591Activity.body = { _ -> if (mostrar.value) RoboGuiaScreen(onBack = {}) }
+        try {
+            val started = Robolectric.buildActivity(UiOffMainAndEpoch0591Activity::class.java).setup()
+            controller = started
+            val activity = started.get()
+            val vm = ViewModelProvider(activity, roboGuiaActionViewModelFactory)[RoboGuiaActionViewModel::class.java]
+            vm.salvarTermo(gravador, 1)
+            assertTrue("a gravacao deve estar em voo", gravando.await(5, TimeUnit.SECONDS))
+
+            // Saiu (a epoca muda: o resultado desta gravacao sera descartado) e voltou com ela em voo.
+            vm.onScreenExited()
+            mostrar.value = true
+            repeat(10) { settle() }
+            assertTrue("a leitura da tela precisa comecar com a gravacao em voo", vm.inFlight.get())
+
+            // A gravacao termina durante a leitura: a leitura tambem e descartada e a tela segue sem saber do termo.
+            val viuPasso1 = AtomicBoolean(false)
+            liberar.countDown()
+            awaitUntil("a tela deve abrir no passo certo depois da gravacao") {
+                val naTela = texts(activity)
+                if (naTela.any { it.contains("Passo 1 de 3") }) viuPasso1.set(true)
+                naTela.any { it.contains("Passo 2 de 3") }
+            }
+            assertFalse("Passo 1 com o termo ja aceito: tocar em Aceito pausaria o robo", viuPasso1.get())
+        } finally {
+            liberar.countDown()
+        }
     }
 
     @Test(timeout = 30_000L)

@@ -48,8 +48,9 @@ class PainelScripts0591Test {
     fun `abrir painel sh checks server liveness before browser launch and during wait loop`() {
         val sh = readRepoFile("scripts/painel/abrir-painel.sh")
         val waitSection = sh.substringAfter("WAIT_EXIT=0")
-        val psWaitBlock = waitSection.substringBefore("\n'\" ) || WAIT_EXIT=\$?")
-            .substringBefore("\n')\" || WAIT_EXIT=\$?")
+        val fimDaEspera = "\n')\nwait \"\$!\" || WAIT_EXIT=\$?"
+        assertTrue("a espera deve usar wait, para INT/TERM limparem na hora", waitSection.contains(fimDaEspera))
+        val psWaitBlock = waitSection.substringBefore(fimDaEspera)
 
         assertFalse("bloco PowerShell de espera nao deve conter operador &&", psWaitBlock.contains(" && "))
         for (token in listOf(

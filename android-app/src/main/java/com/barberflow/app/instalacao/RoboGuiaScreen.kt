@@ -586,7 +586,9 @@ fun RoboGuiaScreen(
                         whatsappBusinessInstalado = whatsappAgora,
                         avisosLigados = avisosAgora,
                     )
-                    if (semMutacaoConcorrente || vm.temSnapshotMutavel() || !(gravandoAntes && vm.ligandoRobo)) {
+                    // Leitura descartada e nada em memória: o termo ainda é desconhecido. Liberar agora mostraria "Passo 1" com o
+                    // robô já ligado, e tocar em "Aceito" o pausaria. A próxima leitura (1,5 s) libera a tela.
+                    if (semMutacaoConcorrente || vm.temSnapshotMutavel()) {
                         estadosLidos = true
                     }
                 }

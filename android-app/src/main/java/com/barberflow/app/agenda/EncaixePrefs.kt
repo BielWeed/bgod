@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -38,14 +39,48 @@ internal val encaixeWriteCyclesForTest = AtomicInteger(0)
 private fun encaixePrefs(context: Context): SharedPreferences =
     (context.applicationContext ?: context).getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+/** Último valor lido ou gravado neste processo, preso ao contexto do app de onde veio (sem segurá-lo na memória). */
+private class EncaixeConhecido(contexto: Context, val valor: Boolean) {
+    private val dono = WeakReference(contexto)
+    fun vale(contexto: Context): Boolean = dono.get() === contexto
+}
+
+@Volatile
+private var encaixeConhecido: EncaixeConhecido? = null
+
+private fun lembrarEncaixe(context: Context, valor: Boolean) {
+    encaixeConhecido = EncaixeConhecido(context.applicationContext ?: context, valor)
+}
+
+/** O valor do primeiro quadro, sem abrir arquivo: quem desligou o encaixe não vê a chave ligada enquanto a leitura não chega. */
+private fun encaixeDoPrimeiroQuadro(appContext: Context): Boolean =
+    encaixeConhecido?.takeIf { it.vale(appContext) }?.valor ?: DEFAULT_PERMITIR_ENCAIXE
+
+/** Lê o valor em segundo plano ao abrir o app, para a primeira tela já nascer com ele. Nunca lança. */
+internal fun aquecerPermitirEncaixe(context: Context) {
+    ENCAIXE_WRITE_SCOPE.launch {
+        try {
+            permitirEncaixe(context)
+        } catch (cancelado: CancellationException) {
+            throw cancelado
+        } catch (_: Exception) {
+            // Preferências indisponíveis agora; a tela lê de novo ao abrir.
+        }
+    }
+}
+
 fun permitirEncaixe(context: Context): Boolean =
     encaixePrefs(context).getBoolean(KEY_PERMITIR_ENCAIXE, DEFAULT_PERMITIR_ENCAIXE)
+        .also { lembrarEncaixe(context, it) }
 
 fun salvarPermitirEncaixe(context: Context, v: Boolean): Boolean = synchronized(ENCAIXE_LOCK) {
     val prefs = encaixePrefs(context)
     val tinhaChave = prefs.contains(KEY_PERMITIR_ENCAIXE)
     val anterior = prefs.getBoolean(KEY_PERMITIR_ENCAIXE, DEFAULT_PERMITIR_ENCAIXE)
-    if (prefs.edit().putBoolean(KEY_PERMITIR_ENCAIXE, v).commit()) return@synchronized true
+    if (prefs.edit().putBoolean(KEY_PERMITIR_ENCAIXE, v).commit()) {
+        lembrarEncaixe(context, v)
+        return@synchronized true
+    }
     val rollback = prefs.edit()
     if (tinhaChave) rollback.putBoolean(KEY_PERMITIR_ENCAIXE, anterior) else rollback.remove(KEY_PERMITIR_ENCAIXE)
     rollback.apply()
@@ -56,7 +91,10 @@ fun limparPermitirEncaixe(context: Context): Boolean = synchronized(ENCAIXE_LOCK
     val prefs = encaixePrefs(context)
     val tinhaChave = prefs.contains(KEY_PERMITIR_ENCAIXE)
     val anterior = prefs.getBoolean(KEY_PERMITIR_ENCAIXE, DEFAULT_PERMITIR_ENCAIXE)
-    if (prefs.edit().clear().commit()) return@synchronized true
+    if (prefs.edit().clear().commit()) {
+        lembrarEncaixe(context, DEFAULT_PERMITIR_ENCAIXE)
+        return@synchronized true
+    }
     val rollback = prefs.edit()
     if (tinhaChave) rollback.putBoolean(KEY_PERMITIR_ENCAIXE, anterior) else rollback.remove(KEY_PERMITIR_ENCAIXE)
     rollback.apply()
@@ -86,9 +124,10 @@ internal suspend fun <T> lerEncaixeForaDaThreadPrincipal(leitura: () -> T): T =
 private fun rememberPermitirEncaixeHolder(context: Context): EncaixeStateHolder {
     val appContext = context.applicationContext ?: context
     val lifecycleOwner = LocalLifecycleOwner.current
-    // Inicia com o padrão sem abrir SharedPreferences na thread principal; a leitura real chega em Dispatchers.IO.
+    // Inicia com o último valor conhecido em memória (ou o padrão), sem abrir SharedPreferences na thread principal; a leitura
+    // real chega em Dispatchers.IO.
     val holder = remember(appContext) {
-        EncaixeStateHolder(mutableStateOf(DEFAULT_PERMITIR_ENCAIXE))
+        EncaixeStateHolder(mutableStateOf(encaixeDoPrimeiroQuadro(appContext)))
     }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     DisposableEffect(appContext, lifecycleOwner, holder) {
