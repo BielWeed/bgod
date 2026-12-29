@@ -45,6 +45,33 @@ jobs:
           # O pacote padrão 'tools' não existe mais no sdkmanager (falha com exit 1).
           packages: 'platform-tools'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Configurar heap do daemon Kotlin no CI
+        # Kotlin 2.0.21 le kotlin.daemon.jvmargs como propriedade Gradle (PropertiesBuildService),
+        # nao como -Dkotlin.daemon.jvmargs. android-tests usa -Xmx3g porque roda maxParallelForks=2
+        # (no run 52615409656, fatia 2 chegou a 13109 MB usados / 2873 MB livres com Kotlin em 2g).
+        run: |
+          GRADLE_HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$GRADLE_HOME_DIR"
+          PROPS="$GRADLE_HOME_DIR/gradle.properties"
+          TMP_PROPS="${PROPS}.tmp"
+          if [ -f "$PROPS" ]; then
+            if grep -v '^[[:space:]]*kotlin\.daemon\.jvmargs=' "$PROPS" > "$TMP_PROPS"; then
+              :
+            else
+              rc=$?
+              if [ "$rc" -ne 1 ]; then exit "$rc"; fi
+            fi
+            if [ -s "$TMP_PROPS" ]; then
+              if [ "$(tail -c1 "$TMP_PROPS" | wc -l)" -eq 0 ]; then
+                printf '\n' >> "$TMP_PROPS"
+              fi
+            fi
+          else
+            : > "$TMP_PROPS"
+          fi
+          printf 'kotlin.daemon.jvmargs=-Xmx3g\n' >> "$TMP_PROPS"
+          mv "$TMP_PROPS" "$PROPS"
+          grep '^kotlin\.daemon\.jvmargs=' "$PROPS"
       - name: Baixar as imagens do Robolectric (com repeticao)
         run: bash scripts/robolectric-ci.sh
       - name: Make scripts executable
@@ -93,6 +120,33 @@ jobs:
           # O pacote padrão 'tools' não existe mais no sdkmanager (falha com exit 1).
           packages: 'platform-tools'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Configurar heap do daemon Kotlin no CI
+        # Kotlin 2.0.21 le kotlin.daemon.jvmargs como propriedade Gradle (PropertiesBuildService),
+        # nao como -Dkotlin.daemon.jvmargs. Gravar em GRADLE_USER_HOME preserva gradle.properties
+        # local (-Xmx2g) e alcanca scripts/test.sh (nativo roda 1 JVM de teste por vez, com folga).
+        run: |
+          GRADLE_HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$GRADLE_HOME_DIR"
+          PROPS="$GRADLE_HOME_DIR/gradle.properties"
+          TMP_PROPS="${PROPS}.tmp"
+          if [ -f "$PROPS" ]; then
+            if grep -v '^[[:space:]]*kotlin\.daemon\.jvmargs=' "$PROPS" > "$TMP_PROPS"; then
+              :
+            else
+              rc=$?
+              if [ "$rc" -ne 1 ]; then exit "$rc"; fi
+            fi
+            if [ -s "$TMP_PROPS" ]; then
+              if [ "$(tail -c1 "$TMP_PROPS" | wc -l)" -eq 0 ]; then
+                printf '\n' >> "$TMP_PROPS"
+              fi
+            fi
+          else
+            : > "$TMP_PROPS"
+          fi
+          printf 'kotlin.daemon.jvmargs=-Xmx4g\n' >> "$TMP_PROPS"
+          mv "$TMP_PROPS" "$PROPS"
+          grep '^kotlin\.daemon\.jvmargs=' "$PROPS"
       - name: Baixar as imagens do Robolectric (com repeticao)
         run: bash scripts/robolectric-ci.sh
       - name: Make scripts executable
@@ -237,6 +291,33 @@ jobs:
           # O pacote padrão 'tools' não existe mais no sdkmanager (falha com exit 1).
           packages: 'platform-tools'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Configurar heap do daemon Kotlin no CI
+        # Kotlin 2.0.21 le kotlin.daemon.jvmargs como propriedade Gradle (PropertiesBuildService),
+        # nao como -Dkotlin.daemon.jvmargs. Gravar em GRADLE_USER_HOME preserva gradle.properties
+        # local (-Xmx2g) e alcanca scripts/test.sh, scripts/lint.sh e scripts/build.sh.
+        run: |
+          GRADLE_HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$GRADLE_HOME_DIR"
+          PROPS="$GRADLE_HOME_DIR/gradle.properties"
+          TMP_PROPS="${PROPS}.tmp"
+          if [ -f "$PROPS" ]; then
+            if grep -v '^[[:space:]]*kotlin\.daemon\.jvmargs=' "$PROPS" > "$TMP_PROPS"; then
+              :
+            else
+              rc=$?
+              if [ "$rc" -ne 1 ]; then exit "$rc"; fi
+            fi
+            if [ -s "$TMP_PROPS" ]; then
+              if [ "$(tail -c1 "$TMP_PROPS" | wc -l)" -eq 0 ]; then
+                printf '\n' >> "$TMP_PROPS"
+              fi
+            fi
+          else
+            : > "$TMP_PROPS"
+          fi
+          printf 'kotlin.daemon.jvmargs=-Xmx4g\n' >> "$TMP_PROPS"
+          mv "$TMP_PROPS" "$PROPS"
+          grep '^kotlin\.daemon\.jvmargs=' "$PROPS"
       - name: Make scripts executable
         run: |
           chmod +x scripts/*.sh
@@ -280,6 +361,33 @@ jobs:
         with:
           packages: 'platform-tools'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Configurar heap do daemon Kotlin no CI
+        # Kotlin 2.0.21 le kotlin.daemon.jvmargs como propriedade Gradle (PropertiesBuildService),
+        # nao como -Dkotlin.daemon.jvmargs. Mantem o mesmo heap (4g) que play ja herdava do Gradle
+        # 4g e evita divergencia/segundo daemon Kotlin entre os dois steps do job play.
+        run: |
+          GRADLE_HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$GRADLE_HOME_DIR"
+          PROPS="$GRADLE_HOME_DIR/gradle.properties"
+          TMP_PROPS="${PROPS}.tmp"
+          if [ -f "$PROPS" ]; then
+            if grep -v '^[[:space:]]*kotlin\.daemon\.jvmargs=' "$PROPS" > "$TMP_PROPS"; then
+              :
+            else
+              rc=$?
+              if [ "$rc" -ne 1 ]; then exit "$rc"; fi
+            fi
+            if [ -s "$TMP_PROPS" ]; then
+              if [ "$(tail -c1 "$TMP_PROPS" | wc -l)" -eq 0 ]; then
+                printf '\n' >> "$TMP_PROPS"
+              fi
+            fi
+          else
+            : > "$TMP_PROPS"
+          fi
+          printf 'kotlin.daemon.jvmargs=-Xmx4g\n' >> "$TMP_PROPS"
+          mv "$TMP_PROPS" "$PROPS"
+          grep '^kotlin\.daemon\.jvmargs=' "$PROPS"
       - name: Baixar as imagens do Robolectric (com repeticao)
         run: bash scripts/robolectric-ci.sh
       - name: Resolver os plugins do Gradle (com repeticao)
@@ -294,6 +402,7 @@ jobs:
           TEST_GRUPO: comum
         run: |
           chmod +x gradlew
+          ./gradlew --stop
           bash scripts/memoria-ci.sh &
           MEM_PID=$!
           trap 'kill "$MEM_PID" 2>/dev/null || true' EXIT
