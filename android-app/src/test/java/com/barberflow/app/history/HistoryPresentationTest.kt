@@ -222,7 +222,19 @@ class HistoryPresentationTest {
         assertEquals(100, model.reminders.size)
         assertTrue(model.hasMoreReminders)
         assertEquals(100, model.events.size)
-        assertTrue(model.hasMoreEvents)
+        assertFalse(model.hasMoreEvents)
+
+        val audits101 = audits + AuditEventEntity("e-101", "BOOKED", "a-1", now - 101 * 60_000L)
+        val model101 = buildHistoryScreenModel(
+            appointments = bookings,
+            reminders = reminders,
+            audit = audits101,
+            clients = listOf(client),
+            nowEpochMs = now,
+            zone = zone,
+        )
+        assertEquals(100, model101.events.size)
+        assertTrue(model101.hasMoreEvents)
     }
 
     @Test

@@ -365,6 +365,20 @@ class OnboardingAndHistoryDefectsTest : ShellHarness() {
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.HISTORICO)))
         activity.shows("Lembretes e histórico", "Histórico", "100 registros · toque para ver")
         activity.click("Histórico")
+        activity.shows("Registra marcações, remarcações e cancelamentos feitos neste aparelho.")
+        activity.doesNotShow("Mostrando os 100 registros mais recentes.")
+
+        runBlocking {
+            db.dao().insertAuditEvent(
+                AuditEventEntity(
+                    id = "audit-101",
+                    kind = "BOOKED",
+                    appointmentId = null,
+                    occurredAt = baseTime + 101 * 1_000L,
+                ),
+            )
+        }
+        settle()
         activity.shows("Mostrando os 100 registros mais recentes.")
 
         val allTexts = texts(activity)

@@ -6,6 +6,7 @@ import com.barberflow.app.barbearia.digitsOnly
 import com.barberflow.app.barbearia.filterClients
 import com.barberflow.app.barbearia.formatPhone
 import com.barberflow.app.barbearia.formatShortDayMonth
+import com.barberflow.app.barbearia.hasSearchTextLetter
 import com.barberflow.app.barbearia.nameInitials
 import com.barberflow.app.barbearia.normalizeSearchText
 import com.barberflow.app.barbearia.phoneMatchesDigitQuery
@@ -491,7 +492,7 @@ private fun construirBusca(termo: String, clientes: List<ClientEntity>): (Pessoa
     if (termo.isEmpty()) return { true }
     val idsQueCasam = filterClients(clientes, termo).mapTo(HashSet()) { it.id }
     val consulta = normalizeSearchText(termo)
-    val porDigitos = digitsOnly(termo).isNotEmpty() && consulta.none { it.isLetter() }
+    val porDigitos = digitsOnly(termo).isNotEmpty() && !hasSearchTextLetter(consulta)
     fun rotuloCasa(rotulo: String) =
         normalizeSearchText(rotulo).contains(consulta) || (porDigitos && phoneMatchesDigitQuery(rotulo, termo))
     return { p -> (p.clientId != null && p.clientId in idsQueCasam) || p.busca.any(::rotuloCasa) }
