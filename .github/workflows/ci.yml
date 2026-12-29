@@ -315,6 +315,7 @@ jobs:
             rm -rf android-app/build/test-results/play-comum
             cp -r android-app/build/test-results/testDebugUnitTest android-app/build/test-results/play-comum
           fi
+          ./gradlew --stop
       - name: Play native UI distribution test
         env:
           TEST_GRUPO: nativo
