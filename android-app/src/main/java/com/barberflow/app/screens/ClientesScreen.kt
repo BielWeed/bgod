@@ -152,6 +152,7 @@ import com.barberflow.app.ui.shell.TabHeader
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -356,9 +357,14 @@ internal fun ClientesTela(
     }
     // O MESMO caminho seguro do botão da notificação; devolver também tira o aviso desta conversa do celular.
     val alerts = remember(appContext) { BarberRequestAlerts(appContext) }
-    val settings = remember(appContext) { MessagingSettings(appContext) }
-    val onCancelledConfirmations: suspend (String?, List<OutboxEntity>) -> Unit = remember(db, settings) {
-        { clientId, confirmations -> recordUnsentConfirmationWarning(db, settings, clientId, confirmations) }
+    val onCancelledConfirmations: suspend (String?, List<OutboxEntity>) -> Unit = remember(db, appContext) {
+        { clientId, confirmations ->
+            if (confirmations.isNotEmpty()) {
+                withContext(Dispatchers.IO + NonCancellable) {
+                    recordUnsentConfirmationWarning(db, MessagingSettings(appContext), clientId, confirmations)
+                }
+            }
+        }
     }
     val returnBindings = remember(db, alerts, onCancelledConfirmations) {
         ConversationBindings(

@@ -12,10 +12,15 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** A Activity por trás do contexto do Compose (que pode vir embrulhado), ou `null`. */
 private fun Context.findActivity(): Activity? {
@@ -63,12 +68,29 @@ internal fun openAppNotificationSettings(context: Context): Boolean {
 @Composable
 internal fun rememberAskAlertsPermission(onAnswered: () -> Unit = {}): () -> Boolean {
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext ?: context }
+    val preloadedWatchState = remember(appContext) { AtomicReference<RobotWatchState?>(null) }
+    LaunchedEffect(appContext) {
+        if (preloadedWatchState.get() == null) {
+            try {
+                withContext(Dispatchers.IO) {
+                    val loaded = RobotWatchState(appContext).also { it.permissionRequests }
+                    preloadedWatchState.compareAndSet(null, loaded)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Fallback síncrono no toque preserva o contrato dos chamadores.
+            }
+        }
+    }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onAnswered() }
-    return remember(context, launcher) {
+    return remember(context, launcher, preloadedWatchState) {
         {
             try {
                 launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                RobotWatchState(context).let { it.permissionRequests = it.permissionRequests + 1 }
+                val watchState = preloadedWatchState.get() ?: RobotWatchState(context)
+                watchState.permissionRequests = watchState.permissionRequests + 1
                 true
             } catch (_: ActivityNotFoundException) {
                 false
