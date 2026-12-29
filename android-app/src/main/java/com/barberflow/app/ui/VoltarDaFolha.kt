@@ -6,8 +6,10 @@ import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +42,7 @@ internal val FolhaSemVoltarProprio = ModalBottomSheetProperties(shouldDismissOnB
  *    permite consultar o estado vivo (ex.: `State` de `busy`) imediatamente, inclusive dentro do `snapshotFlow` de [vigiar].
  */
 @OptIn(ExperimentalMaterial3Api::class)
+@Stable
 internal class FechamentoDaFolha internal constructor(
     private val sheetState: SheetState,
     private val escopo: CoroutineScope,
@@ -57,31 +60,37 @@ internal class FechamentoDaFolha internal constructor(
     private var gravacoesNaDescida: Int? = null
     private var descidaRecusada = false
     private var fechou = false
+    private var voltarJob: Job? = null
     private var reabrirJob: Job? = null
+    private var descartado = false
 
     private fun podeFecharEfetivo(): Boolean =
         podeFecharAgora && (podeFecharAoVivo?.invoke() ?: true)
 
     val aoDispensar: () -> Unit = {
-        val interrompida = descidaRecusada || (gravacoesNaDescida != null && gravacoesNaDescida != gravacoesIniciadas)
-        if (!podeFecharEfetivo() || interrompida) {
-            descidaRecusada = true
-            reabrir()
-        } else {
-            fecharUmaVez()
+        if (!descartado) {
+            val interrompida = descidaRecusada || (gravacoesNaDescida != null && gravacoesNaDescida != gravacoesIniciadas)
+            if (!podeFecharEfetivo() || interrompida) {
+                descidaRecusada = true
+                reabrir()
+            } else {
+                fecharUmaVez()
+            }
         }
     }
 
     internal fun voltar(passoAnterior: (() -> Unit)?) {
         when {
-            !podeFecharEfetivo() -> Unit
+            descartado || !podeFecharEfetivo() -> Unit
             passoAnterior != null -> passoAnterior()
             else -> {
                 val base = gravacoesIniciadas
-                escopo.launch {
-                    if (!podeFecharEfetivo() || gravacoesIniciadas != base) return@launch
+                voltarJob?.cancel()
+                voltarJob = escopo.launch {
+                    if (descartado || !podeFecharEfetivo() || gravacoesIniciadas != base) return@launch
                     gravacoesNaDescida = base
                     sheetState.hide()
+                    if (descartado) return@launch
                     if (!podeFecharEfetivo() || descidaRecusada || gravacoesIniciadas != base) {
                         descidaRecusada = true
                         reabrir()
@@ -101,6 +110,7 @@ internal class FechamentoDaFolha internal constructor(
                 gravacoes = gravacoesIniciadas,
             )
         }.collect { estado ->
+            if (descartado) return@collect
             if (!estado.indoEsconder) {
                 jaAbriu = true
                 gravacoesNaDescida = null
@@ -117,13 +127,19 @@ internal class FechamentoDaFolha internal constructor(
         }
     }
 
+    internal fun descartar() {
+        descartado = true
+        voltarJob?.cancel()
+        reabrirJob?.cancel()
+    }
+
     private fun reabrir() {
-        if (reabrirJob?.isActive == true) return
+        if (descartado || reabrirJob?.isActive == true) return
         reabrirJob = escopo.launch { sheetState.show() }
     }
 
     private fun fecharUmaVez() {
-        if (fechou) return
+        if (descartado || fechou) return
         fechou = true
         fecharAgora()
     }
@@ -156,6 +172,7 @@ internal fun rememberFechamentoDaFolha(
         fechamento.fecharAgora = onFechar
     }
     LaunchedEffect(fechamento) { fechamento.vigiar() }
+    DisposableEffect(fechamento) { onDispose { fechamento.descartar() } }
     return fechamento
 }
 
