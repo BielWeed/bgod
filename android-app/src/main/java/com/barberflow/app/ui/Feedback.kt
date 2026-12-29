@@ -219,7 +219,15 @@ internal fun operationalExecute(
     inFlight: AtomicBoolean = AtomicBoolean(false),
 ): (suspend () -> String) -> Unit = execute@{ block ->
     if (!inFlight.compareAndSet(false, true)) return@execute
-    onBusyChange(true)
+    val cleaned = AtomicBoolean(false)
+    try {
+        onBusyChange(true)
+    } catch (failure: Throwable) {
+        if (cleaned.compareAndSet(false, true)) {
+            inFlight.set(false)
+        }
+        throw failure
+    }
     val job = try {
         scope.launch {
             var finished: String? = null
@@ -252,20 +260,32 @@ internal fun operationalExecute(
             } catch (error: Exception) {
                 onFeedback(feedbackErrorMessage(error), FeedbackKind.ERROR)
             } finally {
-                if (inFlight.compareAndSet(true, false)) {
-                    onBusyChange(false)
+                if (cleaned.compareAndSet(false, true)) {
+                    try {
+                        onBusyChange(false)
+                    } finally {
+                        inFlight.set(false)
+                    }
                 }
             }
         }
     } catch (failure: Throwable) {
-        if (inFlight.compareAndSet(true, false)) {
-            onBusyChange(false)
+        if (cleaned.compareAndSet(false, true)) {
+            try {
+                onBusyChange(false)
+            } finally {
+                inFlight.set(false)
+            }
         }
         throw failure
     }
     job.invokeOnCompletion {
-        if (inFlight.compareAndSet(true, false)) {
-            onBusyChange(false)
+        if (cleaned.compareAndSet(false, true)) {
+            try {
+                onBusyChange(false)
+            } finally {
+                inFlight.set(false)
+            }
         }
     }
 }

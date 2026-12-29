@@ -160,7 +160,7 @@ internal fun rememberPermitirEncaixeControl(): Pair<Boolean, (Boolean) -> Unit> 
     return state.value to { novoValor ->
         if (inFlight.compareAndSet(false, true)) {
             val valorAnterior = state.value
-            val launched = runCatching {
+            try {
                 ENCAIXE_WRITE_SCOPE.launch {
                     var handedOffToMain = false
                     try {
@@ -199,10 +199,13 @@ internal fun rememberPermitirEncaixeControl(): Pair<Boolean, (Boolean) -> Unit> 
                         }
                     }
                 }
-            }
-            if (launched.isFailure) {
+            } catch (_: Exception) {
                 inFlight.set(false)
                 encaixeWriteCyclesForTest.incrementAndGet()
+            } catch (error: Error) {
+                inFlight.set(false)
+                encaixeWriteCyclesForTest.incrementAndGet()
+                throw error
             }
         }
     }

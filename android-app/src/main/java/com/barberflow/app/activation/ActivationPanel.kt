@@ -196,6 +196,7 @@ internal class ActivationPanelViewModel : ViewModel() {
         zone: ZoneId,
     ) {
         if (!inFlight.compareAndSet(false, true)) return
+        val cleaned = AtomicBoolean(false)
         busy = true
         discardPending = false
         val job = try {
@@ -248,21 +249,35 @@ internal class ActivationPanelViewModel : ViewModel() {
                         )
                     }
                 } finally {
-                    busy = false
-                    discardPending = false
-                    inFlight.set(false)
+                    if (cleaned.compareAndSet(false, true)) {
+                        try {
+                            busy = false
+                            discardPending = false
+                        } finally {
+                            inFlight.set(false)
+                        }
+                    }
                 }
             }
         } catch (failure: Throwable) {
-            busy = false
-            discardPending = false
-            inFlight.set(false)
+            if (cleaned.compareAndSet(false, true)) {
+                try {
+                    busy = false
+                    discardPending = false
+                } finally {
+                    inFlight.set(false)
+                }
+            }
             throw failure
         }
         job.invokeOnCompletion {
-            if (inFlight.compareAndSet(true, false)) {
-                busy = false
-                discardPending = false
+            if (cleaned.compareAndSet(false, true)) {
+                try {
+                    busy = false
+                    discardPending = false
+                } finally {
+                    inFlight.set(false)
+                }
             }
         }
     }
