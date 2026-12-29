@@ -3,7 +3,7 @@
 # Uso: bash scripts/painel/abrir-painel.sh "Pergunta?" "Opção 1" "Opção 2" ... [--timeout N(min)]
 # Saída: JSON {"decisao": "...", "hora": "..."} (ou TIMEOUT). A decisão fica em .adb/painel/decisao.json.
 set -Eeuo pipefail
-_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 PERGUNTA="${1:?uso: abrir-painel.sh \"Pergunta?\" \"Op 1\" \"Op 2\" ... [--timeout N]}"; shift
 TIMEOUT_MIN=10
 OPS=()
@@ -261,10 +261,7 @@ esc() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/
 PS1W="$(cygpath -w "$_ROOT/scripts/painel/servir-painel-tcp.ps1")"
 JSONW="$(cygpath -w "$DIR/decisao.json")"
 ENVW="$(cygpath -w "$_ROOT/.env")"
-if [[ ! -f "$_ROOT/scripts/painel/servir-painel-tcp.ps1" || -L "$_ROOT/scripts/painel/servir-painel-tcp.ps1" ]]; then
-  echo "ERRO: servidor do painel não encontrado ou inválido em $_ROOT/scripts/painel/servir-painel-tcp.ps1." >&2
-  exit 1
-fi
+# Validacao de diretorios, arquivos opcionais e servir-painel-tcp.ps1 via PowerShell GetAttributes (sem depender de flag de symlink do MSYS2).
 PS_CMD='$ErrorActionPreference = '\''Stop'\''; foreach ($raw in @($env:BF_ROOT, $env:BF_SCRIPTS, $env:BF_PAINEL_DIR, $env:PAINEL_CHECK_ADB, $env:PAINEL_CHECK_DIR)) { if ([string]::IsNullOrEmpty($raw)) { throw "Pasta do painel vazia." }; $d = [System.IO.Path]::GetFullPath($raw); $da = [System.IO.File]::GetAttributes($d); if (($da -band [System.IO.FileAttributes]::ReparsePoint) -or -not ($da -band [System.IO.FileAttributes]::Directory)) { throw "Pasta do painel invalida." } }; foreach ($raw in @($env:BF_ENV, $env:BF_JSON)) { if ([string]::IsNullOrEmpty($raw)) { throw "Caminho do painel vazio." }; $f = [System.IO.Path]::GetFullPath($raw); try { $fa = [System.IO.File]::GetAttributes($f); if (($fa -band [System.IO.FileAttributes]::ReparsePoint) -or ($fa -band [System.IO.FileAttributes]::Directory)) { throw "Arquivo do painel invalido." } } catch [System.IO.FileNotFoundException] { } catch [System.IO.DirectoryNotFoundException] { } }; if ([string]::IsNullOrEmpty($env:BF_PS1)) { throw "Script do servidor vazio." }; $s = [System.IO.Path]::GetFullPath($env:BF_PS1); $sa = [System.IO.File]::GetAttributes($s); if (($sa -band [System.IO.FileAttributes]::ReparsePoint) -or ($sa -band [System.IO.FileAttributes]::Directory)) { throw "Script do servidor invalido." }; function Q([string]$s) { [char]34 + $s.Replace([string][char]34, [string][char]92 + [char]34) + [char]34 }; $a = @('\''-NoProfile'\'', '\''-ExecutionPolicy'\'', '\''Bypass'\'', '\''-File'\'', (Q $env:BF_PS1), '\''-HtmlPath'\'', (Q $env:BF_HTML), '\''-JsonPath'\'', (Q $env:BF_JSON), '\''-EnvPath'\'', (Q $env:BF_ENV), '\''-TimeoutMin'\'', $env:BF_TIMEOUT); $p = Start-Process -PassThru -FilePath '\''C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'\'' -ArgumentList $a; Write-Output $p.Id'
 if ! SERVER_PID="$(BF_ROOT="$ROOTW" BF_SCRIPTS="$SCRIPTSW" BF_PAINEL_DIR="$PAINEL_DIRW" PAINEL_CHECK_ADB="$ADB_DIRW" PAINEL_CHECK_DIR="$DIRW" BF_PS1="$PS1W" BF_HTML="$HTMLW" BF_JSON="$JSONW" BF_ENV="$ENVW" BF_TIMEOUT="$TIMEOUT_MIN" BF_CSRF_TOKEN="$CSRF_TOKEN" \
   "$PS" -NoProfile -Command "$PS_CMD" | tr -d '\r' | tail -n 1)"; then
@@ -278,24 +275,92 @@ if [[ ! "$SERVER_PID" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 sleep 2
-# Servidor vinculado a loopback (127.0.0.1); abre no navegador local do PC.
+# Servidor vinculado a loopback (127.0.0.1); abre no navegador local apenas se continuar vivo.
 URL_PAINEL="http://127.0.0.1:8777/"
-BF_URL="$URL_PAINEL" "$PS" -NoProfile -Command '$ErrorActionPreference = '\''Stop'\''; Start-Process -FilePath $env:BF_URL' >/dev/null
-for _ in $(seq 1 $((TIMEOUT_MIN*120))); do
-  [[ -f "$DIR/decisao.json" && ! -L "$DIR/decisao.json" ]] && break
-  sleep 0.5
-done
-if [[ -f "$DIR/decisao.json" && ! -L "$DIR/decisao.json" ]]; then
-  PAINEL_JSONW="$JSONW" "$PS" -NoProfile -Command '
-    $ErrorActionPreference = "Stop"
-    $p = [System.IO.Path]::GetFullPath($env:PAINEL_JSONW)
-    $a = [System.IO.File]::GetAttributes($p)
-    if (($a -band [System.IO.FileAttributes]::ReparsePoint) -or ($a -band [System.IO.FileAttributes]::Directory)) {
+WAIT_EXIT=0
+DECISAO_OUT="$(BF_ROOT="$ROOTW" BF_SCRIPTS="$SCRIPTSW" BF_PAINEL_DIR="$PAINEL_DIRW" PAINEL_CHECK_ADB="$ADB_DIRW" PAINEL_CHECK_DIR="$DIRW" PAINEL_JSONW="$JSONW" BF_PID="$SERVER_PID" BF_TIMEOUT="$TIMEOUT_MIN" BF_URL="$URL_PAINEL" "$PS" -NoProfile -Command '
+  $ErrorActionPreference = "Stop"
+  [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+  if ([string]::IsNullOrEmpty($env:PAINEL_JSONW)) { throw "Caminho de decisao.json vazio." }
+  if ([string]::IsNullOrEmpty($env:BF_URL)) { throw "URL do painel vazia." }
+  if ($env:BF_PID -notmatch "^\d+$") { throw "PID do servidor invalido." }
+  if ($env:BF_TIMEOUT -notmatch "^[1-9][0-9]*$") { throw "Timeout invalido." }
+  function Assert-PanelDirs {
+    foreach ($raw in @($env:BF_ROOT, $env:BF_SCRIPTS, $env:BF_PAINEL_DIR, $env:PAINEL_CHECK_ADB, $env:PAINEL_CHECK_DIR)) {
+      if ([string]::IsNullOrEmpty($raw)) { throw "Pasta do painel vazia." }
+      $d = [System.IO.Path]::GetFullPath($raw)
+      $da = [System.IO.File]::GetAttributes($d)
+      if (($da -band [System.IO.FileAttributes]::ReparsePoint) -or -not ($da -band [System.IO.FileAttributes]::Directory)) {
+        throw "Pasta do painel invalida."
+      }
+    }
+  }
+  function Get-AttrsOrNull([string]$path) {
+    try {
+      return [System.IO.File]::GetAttributes($path)
+    } catch [System.IO.FileNotFoundException] {
+      return $null
+    } catch [System.IO.DirectoryNotFoundException] {
+      return $null
+    }
+  }
+  function Test-ServerAlive([int]$procId) {
+    try {
+      $proc = [System.Diagnostics.Process]::GetProcessById($procId)
+      return (-not $proc.HasExited)
+    } catch [System.ArgumentException] {
+      return $false
+    } catch [System.InvalidOperationException] {
+      return $false
+    }
+  }
+  function Read-DecisaoIfPresent([string]$path) {
+    $attrs = Get-AttrsOrNull $path
+    if ($null -eq $attrs) {
+      return $null
+    }
+    if (($attrs -band [System.IO.FileAttributes]::ReparsePoint) -or ($attrs -band [System.IO.FileAttributes]::Directory)) {
       throw "decisao.json invalido."
     }
-    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-    [Console]::Write([System.IO.File]::ReadAllText($p, [System.Text.UTF8Encoding]::new($false)))
-  '
-else
+    return [System.IO.File]::ReadAllText($path, [System.Text.UTF8Encoding]::new($false))
+  }
+  $serverPid = [int]$env:BF_PID
+  $maxTicks = ([int]$env:BF_TIMEOUT) * 120
+  $jsonPath = [System.IO.Path]::GetFullPath($env:PAINEL_JSONW)
+  $browserOpened = $false
+  for ($tick = 0; $tick -le $maxTicks; $tick++) {
+    Assert-PanelDirs
+    $decisao = Read-DecisaoIfPresent $jsonPath
+    if ($null -ne $decisao) {
+      [Console]::Write($decisao)
+      exit 0
+    }
+    if (-not (Test-ServerAlive $serverPid)) {
+      $decisao = Read-DecisaoIfPresent $jsonPath
+      if ($null -ne $decisao) {
+        [Console]::Write($decisao)
+        exit 0
+      }
+      exit 2
+    }
+    if (-not $browserOpened) {
+      Start-Process -FilePath $env:BF_URL | Out-Null
+      $browserOpened = $true
+    }
+    if ($tick -lt $maxTicks) {
+      Start-Sleep -Milliseconds 500
+    }
+  }
+  exit 3
+')" || WAIT_EXIT=$?
+if [[ "$WAIT_EXIT" -eq 0 ]]; then
+  printf '%s' "$DECISAO_OUT"
+elif [[ "$WAIT_EXIT" -eq 2 ]]; then
+  SERVER_PID=""
+  echo "ERRO: servidor do painel encerrou antes de gravar decisao.json (verifique se a porta 8777 está ocupada)." >&2
+  exit 1
+elif [[ "$WAIT_EXIT" -eq 3 ]]; then
   echo '{"decisao": "TIMEOUT — sem resposta do Gabriel", "hora": "'$(date +%H:%M:%S)'"}'
+else
+  exit "$WAIT_EXIT"
 fi
