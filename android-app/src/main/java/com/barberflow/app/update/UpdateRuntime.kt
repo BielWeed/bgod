@@ -282,15 +282,17 @@ object UpdateRuntime {
             } else {
                 // Só retira o que a leitura PROVA retirado (K3b): a abertura que leu o manifesto velho enquanto o vigia anunciava o novo
                 // não apaga a oferta, o cache nem o APK dele.
+                var shouldClearNotice = false
                 synchronized(scopeLock) {
                     if (admitReading(appContext, readingStamp)) {
+                        shouldClearNotice = true
                         applyNoUpdateAvailable(appContext, nowMs, readingStamp)
                         clearCachedOfferIfWithdrawn(appContext, readingStamp)
                     }
                 }
                 // A consulta deu certo e o canal não oferece versão válida: o aviso da versão retirada sai da bandeja, como no
                 // vigia. Sem isto a consulta gravava `last_check`, o vigia pulava a rede e o aviso ficava até 1 h a mais.
-                clearWithdrawnNotice(appContext, readingStamp)
+                if (shouldClearNotice) clearWithdrawnNotice(appContext, readingStamp)
             }
         } else {
             synchronized(scopeLock) {
@@ -605,6 +607,35 @@ object UpdateRuntime {
     }
 
     /**
+     * Decide sob [scopeLock] se a retirada detectada em [hydrateCachedUpdate] deve agendar
+     * [clearWithdrawnNotice] fora da trava, preservando aviso de outra oferta ainda válida
+     * (ou de versão válida em tela/banner com carimbo >= [watermark]). Zero IPC e zero
+     * `UpdateNotification.LOCK`.
+     */
+    private fun shouldClearWithdrawnNoticeInHydrateLocked(
+        store: SharedPrefsUpdateCheckStore,
+        installedVersion: Int,
+        nowMs: Long,
+        watermark: Long,
+    ): Boolean {
+        if (watermark <= ManifestReading.UNKNOWN_ISSUED_AT) return false
+        val notifiedVersion = store.readLastNotifiedVersionCode()
+        if (notifiedVersion <= 0 || notifiedVersion <= installedVersion) return false
+        if (store.isNotificationCleared()) return false
+        val noticeIssuedAt = store.readLastNotifiedManifestIssuedAt()
+        if (noticeIssuedAt <= ManifestReading.UNKNOWN_ISSUED_AT || noticeIssuedAt >= watermark) {
+            return false
+        }
+        val hasValidOfferOnScreen = listOfNotNull(offerOnScreen(_state.value), _availableBannerUpdate.value)
+            .any { candidate ->
+                candidate.versionCode > installedVersion &&
+                    !isUpdateExpired(candidate, nowMs) &&
+                    offerIssuedAtLocked(store, candidate) >= watermark
+            }
+        return !hasValidOfferOnScreen
+    }
+
+    /**
      * Traz a oferta do cache para a tela. Ler, decidir e gravar rodam sob [scopeLock], a mesma trava de quem grava e retira a oferta (K4p):
      * antes a leitura ficava fora dela, e uma oferta retirada no meio voltava para a tela, ou o `null` de uma oferta vencida apagava a versão
      * válida que o vigia gravou no meio. O `null` só vale para a versão que foi lida.
@@ -616,7 +647,8 @@ object UpdateRuntime {
             val store = SharedPrefsUpdateCheckStore(appContext)
             val cached = runCatching { store.readCachedUpdate() }.getOrNull() ?: return
             val nowMs = clockMillis()
-            if (cached.versionCode <= installedVersionCodeProvider() || isUpdateExpired(cached, nowMs)) {
+            val installedVersion = installedVersionCodeProvider()
+            if (cached.versionCode <= installedVersion || isUpdateExpired(cached, nowMs)) {
                 clearCachedUpdateIfVersion(appContext, cached.versionCode)
                 clearPendingPermissionReturnIfVersion(appContext, cached.versionCode)
                 if (_availableBannerUpdate.value == cached) {
@@ -636,7 +668,9 @@ object UpdateRuntime {
                 stamp > ManifestReading.UNKNOWN_ISSUED_AT && stamp < watermark
             ) {
                 discardWithdrawnOffer(appContext, cached)
-                withdrawnWatermark = watermark
+                if (shouldClearWithdrawnNoticeInHydrateLocked(store, installedVersion, nowMs, watermark)) {
+                    withdrawnWatermark = watermark
+                }
                 return@synchronized
             }
             when (val current = _state.value) {

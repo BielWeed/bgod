@@ -7,9 +7,10 @@
   [string]$CsrfToken = $env:BF_CSRF_TOKEN
 )
 # R13/R15 — painel de decisão + recepção de chave service_role.
-# TcpListener cru em 127.0.0.1 (loopback): GET / serve o HTML; POST /decidir (com Origin loopback
-# e header X-Painel-Token valido) grava a decisão; POST /chave grava a chave
-# SUPABASE_SERVICE_ROLE_KEY= no .env (com backup). Encerra sozinho.
+# TcpListener cru em 127.0.0.1 (loopback): GET / serve o HTML; POST /decidir e POST /chave
+# (ambos com Origin loopback, Sec-Fetch-Site: same-origin quando presente e header X-Painel-Token
+# valido) gravam respectivamente a decisão e a chave SUPABASE_SERVICE_ROLE_KEY= no .env (com backup).
+# Encerra sozinho.
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 if ([string]::IsNullOrWhiteSpace($CsrfToken)) {
   $tokenBytes = New-Object byte[] 32
@@ -201,7 +202,11 @@ try {
       $metodo = $reqObj.Metodo
       $alvo = $reqObj.Alvo
       $corpo = $null
-      if ($metodo -eq "POST" -and $alvo -like "/chave*") {
+      if ($alvo -eq "/chave" -or $alvo -like "/chave?*" -or $alvo -like "/chave/*") {
+        if ($metodo -ne "POST" -or -not (Test-DecidirCsrf $reqObj.Headers $boundPort $effectiveCsrfToken)) {
+          Send-Body $client "<html><body style='font-family:system-ui,sans-serif;background:#0f1220;color:#f5c26b;text-align:center;padding-top:20vh'><h1>403 Forbidden</h1><p>Requisicao de chave recusada.</p></body></html>" 403 "Forbidden"
+          continue
+        }
         $chave = $reqObj.Body.Trim()
         if ($chave.Length -ge 20 -and $chave -notmatch '\s') {
           Grava-Chave $chave
