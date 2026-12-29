@@ -55,7 +55,7 @@ function Set-OwnerOnlyAcl([string]$filePath) {
   if ($PSVersionTable.PSVersion.Major -ge 6) {
     [System.IO.FileSystemAclExtensions]::SetAccessControl([System.IO.FileInfo]::new($filePath), $acl)
   } else {
-    Set-Acl -LiteralPath $filePath -AclObject $acl -ErrorAction Stop
+    [System.IO.File]::SetAccessControl($filePath, $acl)
   }
 }
 function Write-AtomicFile([string]$destPath, [string]$content, [bool]$restrictAcl = $false) {
@@ -156,6 +156,10 @@ function Write-AtomicFile([string]$destPath, [string]$content, [bool]$restrictAc
   }
 }
 $fullHtmlPath = [System.IO.Path]::GetFullPath($HtmlPath)
+$htmlDir = [System.IO.Path]::GetDirectoryName($fullHtmlPath)
+if (-not [string]::IsNullOrEmpty($htmlDir)) {
+  Assert-NotReparsePoint $htmlDir
+}
 Assert-NotReparsePoint $fullHtmlPath
 if ([System.IO.Directory]::Exists($fullHtmlPath) -or -not [System.IO.File]::Exists($fullHtmlPath)) {
   throw "Arquivo HTML do painel invalido ou ausente: $fullHtmlPath"
@@ -221,6 +225,10 @@ function Test-DecidirCsrf($headers, [int]$boundPort, [string]$expectedToken) {
 }
 function Grava-Chave([string]$chave) {
   $fullEnvPath = [System.IO.Path]::GetFullPath($EnvPath)
+  $envDir = [System.IO.Path]::GetDirectoryName($fullEnvPath)
+  if (-not [string]::IsNullOrEmpty($envDir)) {
+    Assert-NotReparsePoint $envDir
+  }
   Assert-NotReparsePoint $fullEnvPath
   if ([System.IO.Directory]::Exists($fullEnvPath)) {
     throw "Caminho do .env e um diretorio: $fullEnvPath"
