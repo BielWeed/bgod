@@ -34,6 +34,15 @@ function Assert-NotReparsePoint([string]$path) {
     throw "Caminho nao pode ser reparse point: $path"
   }
 }
+function Get-AttributesOrNull([string]$path) {
+  try {
+    return [System.IO.File]::GetAttributes($path)
+  } catch [System.IO.FileNotFoundException] {
+    return $null
+  } catch [System.IO.DirectoryNotFoundException] {
+    return $null
+  }
+}
 function New-OwnerOnlyFileSecurity {
   $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
   if ($null -eq $sid) {
@@ -62,19 +71,33 @@ function Write-AtomicFile([string]$destPath, [string]$content, [bool]$restrictAc
   $fullDest = [System.IO.Path]::GetFullPath($destPath)
   $dir = [System.IO.Path]::GetDirectoryName($fullDest)
   if (-not [string]::IsNullOrEmpty($dir)) {
-    Assert-NotReparsePoint $dir
-    if ([System.IO.File]::Exists($dir) -or [System.IO.Directory]::Exists($dir)) {
-      if (-not [System.IO.Directory]::Exists($dir)) {
+    $dirAttrs = Get-AttributesOrNull $dir
+    if ($null -ne $dirAttrs) {
+      if ($dirAttrs -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "Caminho nao pode ser reparse point: $dir"
+      }
+      if (-not ($dirAttrs -band [System.IO.FileAttributes]::Directory)) {
         throw "Diretorio pai nao e uma pasta: $dir"
       }
     } else {
       [System.IO.Directory]::CreateDirectory($dir) | Out-Null
-      Assert-NotReparsePoint $dir
+      $createdDirAttrs = [System.IO.File]::GetAttributes($dir)
+      if ($createdDirAttrs -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "Caminho nao pode ser reparse point: $dir"
+      }
+      if (-not ($createdDirAttrs -band [System.IO.FileAttributes]::Directory)) {
+        throw "Diretorio pai nao e uma pasta: $dir"
+      }
     }
   }
-  Assert-NotReparsePoint $fullDest
-  if ([System.IO.Directory]::Exists($fullDest)) {
-    throw "Caminho de destino e um diretorio: $fullDest"
+  $destAttrs = Get-AttributesOrNull $fullDest
+  if ($null -ne $destAttrs) {
+    if ($destAttrs -band [System.IO.FileAttributes]::ReparsePoint) {
+      throw "Caminho nao pode ser reparse point: $fullDest"
+    }
+    if ($destAttrs -band [System.IO.FileAttributes]::Directory) {
+      throw "Caminho de destino e um diretorio: $fullDest"
+    }
   }
   $bytes = $utf8.GetBytes($content)
   $tmpPath = "$fullDest.tmp." + [guid]::NewGuid().ToString('N')
@@ -138,20 +161,50 @@ function Write-AtomicFile([string]$destPath, [string]$content, [bool]$restrictAc
       Set-OwnerOnlyAcl $tmpPath
     }
     if (-not [string]::IsNullOrEmpty($dir)) {
-      Assert-NotReparsePoint $dir
+      $dirAttrs = Get-AttributesOrNull $dir
+      if ($null -eq $dirAttrs) {
+        throw "Diretorio pai ausente: $dir"
+      }
+      if ($dirAttrs -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "Caminho nao pode ser reparse point: $dir"
+      }
+      if (-not ($dirAttrs -band [System.IO.FileAttributes]::Directory)) {
+        throw "Diretorio pai nao e uma pasta: $dir"
+      }
     }
-    Assert-NotReparsePoint $fullDest
-    if ([System.IO.Directory]::Exists($fullDest)) {
-      throw "Caminho de destino e um diretorio: $fullDest"
+    $destAttrs = Get-AttributesOrNull $fullDest
+    if ($null -ne $destAttrs) {
+      if ($destAttrs -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "Caminho nao pode ser reparse point: $fullDest"
+      }
+      if ($destAttrs -band [System.IO.FileAttributes]::Directory) {
+        throw "Caminho de destino e um diretorio: $fullDest"
+      }
     }
     Move-Item -LiteralPath $tmpPath -Destination $fullDest -Force -ErrorAction Stop
+    $tmpCreated = $false
     if ($restrictAcl) {
       Assert-NotReparsePoint $fullDest
       Set-OwnerOnlyAcl $fullDest
     }
   } finally {
-    if ($tmpCreated -and (Test-Path -LiteralPath $tmpPath)) {
-      Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
+    if ($tmpCreated) {
+      try {
+        $parentOk = $true
+        if (-not [string]::IsNullOrEmpty($dir)) {
+          $parentAttrs = Get-AttributesOrNull $dir
+          if ($null -eq $parentAttrs -or ($parentAttrs -band [System.IO.FileAttributes]::ReparsePoint) -or -not ($parentAttrs -band [System.IO.FileAttributes]::Directory)) {
+            $parentOk = $false
+          }
+        }
+        if ($parentOk) {
+          $tmpAttrs = Get-AttributesOrNull $tmpPath
+          if ($null -ne $tmpAttrs -and -not ($tmpAttrs -band [System.IO.FileAttributes]::ReparsePoint) -and -not ($tmpAttrs -band [System.IO.FileAttributes]::Directory)) {
+            [System.IO.File]::Delete($tmpPath)
+          }
+        }
+      } catch {
+      }
     }
   }
 }
@@ -161,7 +214,8 @@ if (-not [string]::IsNullOrEmpty($htmlDir)) {
   Assert-NotReparsePoint $htmlDir
 }
 Assert-NotReparsePoint $fullHtmlPath
-if ([System.IO.Directory]::Exists($fullHtmlPath) -or -not [System.IO.File]::Exists($fullHtmlPath)) {
+$htmlAttrs = Get-AttributesOrNull $fullHtmlPath
+if ($null -eq $htmlAttrs -or ($htmlAttrs -band [System.IO.FileAttributes]::ReparsePoint) -or ($htmlAttrs -band [System.IO.FileAttributes]::Directory)) {
   throw "Arquivo HTML do painel invalido ou ausente: $fullHtmlPath"
 }
 $html = [System.IO.File]::ReadAllText($fullHtmlPath, $utf8)
@@ -230,8 +284,14 @@ function Grava-Chave([string]$chave) {
     Assert-NotReparsePoint $envDir
   }
   Assert-NotReparsePoint $fullEnvPath
-  if ([System.IO.Directory]::Exists($fullEnvPath)) {
-    throw "Caminho do .env e um diretorio: $fullEnvPath"
+  $envAttrs = Get-AttributesOrNull $fullEnvPath
+  if ($null -ne $envAttrs) {
+    if ($envAttrs -band [System.IO.FileAttributes]::ReparsePoint) {
+      throw "Caminho nao pode ser reparse point: $fullEnvPath"
+    }
+    if ($envAttrs -band [System.IO.FileAttributes]::Directory) {
+      throw "Caminho do .env e um diretorio: $fullEnvPath"
+    }
   }
   $conteudoOriginal = $null
   $existeOriginal = $false

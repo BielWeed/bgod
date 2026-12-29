@@ -247,12 +247,26 @@ class HistoryUnicodeScripts0587Test {
             )
             val writeAtomic = src.substringAfter("function Write-AtomicFile(")
                 .substringBefore("\nfunction ")
-            val assertDirIdx = writeAtomic.indexOf("Assert-NotReparsePoint \$dir")
-            val existsDirIdx = writeAtomic.indexOf("if ([System.IO.File]::Exists(\$dir)")
-            assertTrue(
-                "$path: Write-AtomicFile deve validar Assert-NotReparsePoint \$dir antes de testar existencia",
-                assertDirIdx in 0 until existsDirIdx,
-            )
+            if (path == "scripts/painel/servir-painel-tcp.ps1") {
+                val getDirIdx = writeAtomic.indexOf("Get-AttributesOrNull \$dir")
+                val reparseDirIdx = writeAtomic.indexOf("[System.IO.FileAttributes]::ReparsePoint", startIndex = getDirIdx)
+                val isDirIdx = writeAtomic.indexOf("[System.IO.FileAttributes]::Directory", startIndex = reparseDirIdx)
+                assertTrue(
+                    "$path: Write-AtomicFile deve validar \$dir via Get-AttributesOrNull, ReparsePoint e Directory",
+                    getDirIdx in 0 until reparseDirIdx && reparseDirIdx < isDirIdx,
+                )
+                assertFalse(
+                    "$path: Write-AtomicFile nao deve usar File::Exists ou Directory::Exists",
+                    writeAtomic.contains("File]::Exists") || writeAtomic.contains("Directory]::Exists"),
+                )
+            } else {
+                val assertDirIdx = writeAtomic.indexOf("Assert-NotReparsePoint \$dir")
+                val existsDirIdx = writeAtomic.indexOf("if ([System.IO.File]::Exists(\$dir)")
+                assertTrue(
+                    "$path: Write-AtomicFile deve validar Assert-NotReparsePoint \$dir antes de testar existencia",
+                    assertDirIdx in 0 until existsDirIdx,
+                )
+            }
             assertFalse(
                 "$path: script PowerShell 5.1 nao pode conter operador &&",
                 src.contains(" && "),
