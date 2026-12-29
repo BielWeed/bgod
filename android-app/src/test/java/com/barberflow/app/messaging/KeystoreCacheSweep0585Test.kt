@@ -1,5 +1,6 @@
 package com.barberflow.app.messaging
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Person
@@ -7,13 +8,11 @@ import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.os.Build
 import android.os.Process
 import android.provider.Settings
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.UserNotAuthenticatedException
 import android.service.notification.StatusBarNotification
-import androidx.annotation.RequiresApi
 import androidx.room.Room
 import com.barberflow.app.activation.ActivationResult
 import com.barberflow.app.activation.ActivationRuntime
@@ -256,7 +255,7 @@ class KeystoreCacheSweep0585Test {
         useTestEphemeralFallback = useTestEphemeralFallback,
     )
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    @SuppressLint("NewApi")
     private fun instantiateApi33KeyStoreException(
         errorCode: Int,
         message: String = "segredo_keystore",
@@ -282,17 +281,17 @@ class KeystoreCacheSweep0585Test {
         return threeArg.newInstance(errorCode, message, 0) as android.security.KeyStoreException
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    @SuppressLint("NewApi")
     private fun findApi33KeyStoreException(
         predicate: (android.security.KeyStoreException) -> Boolean,
         description: String,
-    ): android.security.KeyStoreException {
+    ): Pair<Int, android.security.KeyStoreException> {
         val candidates = listOf(18, 2, 7, 4, 3, 6, 16, 17, 22, 23, 24, 25, 26, -26, -31, -41, -48, -1000) +
             (1..40).toList() +
             (-100..-1).toList()
         for (code in candidates) {
             val candidate = runCatching { instantiateApi33KeyStoreException(code) }.getOrNull() ?: continue
-            if (predicate(candidate)) return candidate
+            if (predicate(candidate)) return code to candidate
         }
         error("Nenhum android.security.KeyStoreException encontrado para: $description")
     }
@@ -430,8 +429,10 @@ class KeystoreCacheSweep0585Test {
         val keys = TestKeys(keysDir)
         val deviceId = DeviceCode.deviceIdFor("0123456789abcdef", context.packageName)
         val activation = ActivationRuntime.newController(context, keys.verifier)
-        activation.initialize()
-        assertEquals(ActivationResult.ACTIVATED, activation.activate(keys.issuer().issue(deviceId)))
+        runBlocking {
+            activation.initialize()
+            assertEquals(ActivationResult.ACTIVATED, activation.activate(keys.issuer().issue(deviceId)))
+        }
         ActivationRuntime.setForTest(activation)
         return keysDir
     }
@@ -657,11 +658,11 @@ class KeystoreCacheSweep0585Test {
 
     @Test(timeout = 15_000)
     @Config(sdk = [33])
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    @SuppressLint("NewApi")
     fun `api 33 blocks transient and auth KeyStoreException and recovers permanent KeyStoreException`() {
-        val transientEx = findApi33KeyStoreException({ it.isTransientFailure }, "isTransientFailure")
-        val authEx = findApi33KeyStoreException({ it.requiresUserAuthentication() }, "requiresUserAuthentication")
-        val permanentEx = findApi33KeyStoreException(
+        val transientEx = findApi33KeyStoreException({ it.isTransientFailure }, "isTransientFailure").second
+        val authEx = findApi33KeyStoreException({ it.requiresUserAuthentication() }, "requiresUserAuthentication").second
+        val (permanentRawCode, permanentEx) = findApi33KeyStoreException(
             { !it.isTransientFailure && !it.requiresUserAuthentication() },
             "permanent",
         )
@@ -724,9 +725,11 @@ class KeystoreCacheSweep0585Test {
         }
 
         // Permanente embrulhando auth na cadeia de causas continua fail-closed.
-        val permanentWrappingAuth = instantiateApi33KeyStoreException(permanentEx.errorCode, "perm-wrap-auth").apply {
+        val permanentWrappingAuth = instantiateApi33KeyStoreException(permanentRawCode, "perm-wrap-auth").apply {
             initCause(authEx)
         }
+        assertFalse(permanentWrappingAuth.isTransientFailure)
+        assertFalse(permanentWrappingAuth.requiresUserAuthentication())
         val wrappedAuthGetBridge = FakeKeyStoreBridge(initialKey = newAesKey()).apply {
             onGetKey = { throw permanentWrappingAuth }
         }
