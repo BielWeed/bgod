@@ -102,6 +102,7 @@ fun BateriaScreen(
     val scope = rememberCoroutineScope()
     var prefsRef by remember(appContext) { mutableStateOf<SharedPreferences?>(null) }
     val writeSeq = remember(appContext) { AtomicLong(0L) }
+    val readSeq = remember(appContext) { AtomicLong(0L) }
 
     val manufacturer = remember { bateriaManufacturerProvider() }
     val marca = remember(manufacturer) { marcaDe(manufacturer) }
@@ -158,6 +159,7 @@ fun BateriaScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 aplicarEstadoPasso2(aoVoltarNoPasso2(lerEstadoPasso2()))
                 val seqAtStart = writeSeq.get()
+                val readAtStart = readSeq.incrementAndGet()
                 scope.launch {
                     val snapshot = try {
                         withContext(Dispatchers.IO) {
@@ -178,7 +180,7 @@ fun BateriaScreen(
                     } catch (_: Exception) {
                         null
                     }
-                    if (snapshot != null) {
+                    if (snapshot != null && readSeq.get() == readAtStart) {
                         prefsRef = snapshot.prefs
                         bateriaLivre = snapshot.bateriaLivre
                         if (snapshot.bateriaLivre == true) {

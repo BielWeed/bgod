@@ -280,6 +280,10 @@ class UpdateAndActivationR7UiTest {
             intArrayOf(PackageManager.PERMISSION_GRANTED),
         )
         settle(firstActivity)
+        awaitCondition(firstActivity) {
+            val current = texts(firstActivity)
+            current.none { it.contains(UPDATE_ALERTS_OFF_TEXT) || it.contains(UPDATE_ALERTS_ACTION_LABEL) }
+        }
         doesNotShow(firstActivity, UPDATE_ALERTS_OFF_TEXT, UPDATE_ALERTS_ACTION_LABEL)
 
         first.pause().stop().destroy()
@@ -313,6 +317,10 @@ class UpdateAndActivationR7UiTest {
         notifications.deleteNotificationChannel(UpdateNotification.CHANNEL_ID)
         second.resume()
         settle(secondActivity)
+        awaitCondition(secondActivity) {
+            val current = texts(secondActivity)
+            current.none { it.contains(UPDATE_ALERTS_OFF_TEXT) || it.contains(UPDATE_ALERTS_ACTION_LABEL) }
+        }
         doesNotShow(secondActivity, UPDATE_ALERTS_OFF_TEXT, UPDATE_ALERTS_ACTION_LABEL)
     }
 

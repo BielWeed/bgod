@@ -658,12 +658,15 @@ internal fun OperationalApp(
                 prefs.edit().putBoolean("completed", true).apply()
             }
         } else {
-            scope.launch(Dispatchers.IO) {
-                val loadedPrefs = context.getSharedPreferences("onboarding", Context.MODE_PRIVATE)
-                onboardingPrefsRef = loadedPrefs
-                if (!loadedPrefs.getBoolean("completed", false)) {
-                    loadedPrefs.edit().putBoolean("completed", true).apply()
+            scope.launch {
+                val loadedPrefs = withContext(Dispatchers.IO) {
+                    val prefsOnDisk = context.getSharedPreferences("onboarding", Context.MODE_PRIVATE)
+                    if (!prefsOnDisk.getBoolean("completed", false)) {
+                        prefsOnDisk.edit().putBoolean("completed", true).apply()
+                    }
+                    prefsOnDisk
                 }
+                onboardingPrefsRef = loadedPrefs
             }
         }
     }
