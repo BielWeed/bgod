@@ -105,16 +105,16 @@ internal fun FuncionamentoPanel(
     execute: Execute,
 ) {
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext ?: context }
     val owner = LocalLifecycleOwner.current
     BackHandler(enabled = busy) {}
-    val settings = remember(context) { MessagingSettings(context) }
     val isOverlayActive = rememberOverlayMounted()
 
     val robot by rememberRobotStatus(db)
     var health by remember(db) { mutableStateOf(InstallationHealth()) }
-    var lastDiagnostic by remember(settings) { mutableStateOf("") }
-    var lastDiagnosticAt by remember(settings) { mutableStateOf(0L) }
-    var dismissedWarnings by remember(settings) {
+    var lastDiagnostic by remember(appContext) { mutableStateOf("") }
+    var lastDiagnosticAt by remember(appContext) { mutableStateOf(0L) }
+    var dismissedWarnings by remember(appContext) {
         mutableStateOf<List<DismissedConfirmationWarning>>(emptyList())
     }
     var diagnosticNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -122,7 +122,7 @@ internal fun FuncionamentoPanel(
     var refreshTick by remember { mutableIntStateOf(0) }
     var healthPanelRefresh by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(db, owner, settings, refreshTick) {
+    LaunchedEffect(db, owner, appContext, refreshTick) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 health = try {
@@ -134,6 +134,7 @@ internal fun FuncionamentoPanel(
                 }
                 try {
                     val (diagnostic, diagnosticAt, dismissed) = withContext(Dispatchers.IO) {
+                        val settings = MessagingSettings(appContext)
                         Triple(
                             settings.lastDiagnostic,
                             settings.lastDiagnosticAt,
@@ -300,6 +301,7 @@ internal fun FuncionamentoPanel(
                                         } ?: throw FeedbackNotice(
                                             "Não foi possível marcar como conferido agora. Tente novamente.",
                                         )
+                                        val settings = MessagingSettings(appContext)
                                         val clearedCount = settings.clearDismissedConfirmationWarnings()
                                         (ack to clearedCount) to Triple(
                                             settings.dismissedConfirmationWarnings,

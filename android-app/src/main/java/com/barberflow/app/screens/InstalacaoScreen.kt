@@ -46,6 +46,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,6 +119,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -311,25 +313,60 @@ internal fun InstalacaoScreen(
     }
     var healthRefresh by remember { mutableIntStateOf(0) }
     val deviceRefresh = remember(db, context) { Channel<Unit>(Channel.CONFLATED) }
+    val scope = rememberCoroutineScope()
     var deviceZone by remember { mutableStateOf(ZoneId.systemDefault()) }
     var timezoneCheckAt by remember { mutableStateOf(Instant.now()) }
 
     DisposableEffect(context, deviceRefresh) {
         val appContext = context.applicationContext ?: context
-        val registered: Pair<SharedPreferences, SharedPreferences.OnSharedPreferenceChangeListener>? = try {
-            val prefs = appContext.getSharedPreferences(MESSAGING_SAFETY_PREFS, Context.MODE_PRIVATE)
-            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                if (key == null || key == MESSAGING_DISMISSED_CONFIRMATIONS_KEY) {
+        val lock = Any()
+        var messagingPrefs: SharedPreferences? = null
+        var disposed = false
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == MESSAGING_DISMISSED_CONFIRMATIONS_KEY) {
+                deviceRefresh.trySend(Unit)
+            }
+        }
+        val registerJob = scope.launch {
+            try {
+                val registered = withContext(Dispatchers.IO) {
+                    if (synchronized(lock) { disposed || !isActive }) return@withContext false
+                    val prefs = appContext.getSharedPreferences(MESSAGING_SAFETY_PREFS, Context.MODE_PRIVATE)
+                    if (synchronized(lock) { disposed || !isActive }) return@withContext false
+                    prefs.registerOnSharedPreferenceChangeListener(listener)
+                    val keep = synchronized(lock) {
+                        if (disposed || !isActive) {
+                            false
+                        } else {
+                            messagingPrefs = prefs
+                            true
+                        }
+                    }
+                    if (!keep) {
+                        try {
+                            prefs.unregisterOnSharedPreferenceChangeListener(listener)
+                        } catch (_: Exception) {
+                            // Contexto já encerrado; nada a desregistrar.
+                        }
+                    }
+                    keep
+                }
+                if (registered && synchronized(lock) { !disposed }) {
                     deviceRefresh.trySend(Unit)
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Contexto indisponível; mantém leitura na retomada sem derrubar a tela.
             }
-            prefs.registerOnSharedPreferenceChangeListener(listener)
-            prefs to listener
-        } catch (_: Exception) {
-            null
         }
         onDispose {
-            registered?.let { (prefs, listener) ->
+            val toUnregister = synchronized(lock) {
+                disposed = true
+                messagingPrefs.also { messagingPrefs = null }
+            }
+            registerJob.cancel()
+            toUnregister?.let { prefs ->
                 try {
                     prefs.unregisterOnSharedPreferenceChangeListener(listener)
                 } catch (_: Exception) {
