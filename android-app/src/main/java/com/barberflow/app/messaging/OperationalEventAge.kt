@@ -104,19 +104,24 @@ internal object OperationalEventAge {
         blindUntil: Long = 0L,
         seenInDb: Boolean = false,
     ): Boolean {
+        if (timestamp <= 0L || now < timestamp || extraMs < 0L) return false
         val regular = run {
             val limit = if (receivedAt == null) {
                 ARRIVAL_LIMIT_MS
             } else {
-                if (receivedAt - timestamp > ARRIVAL_LIMIT_MS) return@run false
+                if (receivedAt <= 0L) return@run false
+                if (receivedAt >= timestamp && receivedAt - timestamp > ARRIVAL_LIMIT_MS) return@run false
                 ANSWER_LIMIT_MS
             }
-            now - timestamp <= limit + extraMs
+            now - timestamp <= addClamped(limit, extraMs)
         }
         if (regular) return true
         return bornInBlindWindow(timestamp, receivedAt, now, blindFrom, blindUntil, seenInDb, extraMs) &&
-            now - timestamp <= BLIND_ANSWER_LIMIT_MS + extraMs
+            now - timestamp <= addClamped(BLIND_ANSWER_LIMIT_MS, extraMs)
     }
+
+    private fun addClamped(base: Long, extra: Long): Long =
+        if (extra > Long.MAX_VALUE - base) Long.MAX_VALUE else base + extra
 
     /**
      * Fala própria ("Você"): dispensa a regra de chegada de 5 min (se o ouvinte ficou fora e voltou depois, o robô

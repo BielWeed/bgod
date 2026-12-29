@@ -190,6 +190,9 @@ object KeepAlive {
                 watchState.keepAliveStartRefused = false
                 watchState.keepAliveStoppedForLicense = true
                 stop(app)
+                if (!RobotWatchdog.expiredByUnconfirmedClock(app)) {
+                    RobotWatchdog.cancel(app)
+                }
             }
         }
     }

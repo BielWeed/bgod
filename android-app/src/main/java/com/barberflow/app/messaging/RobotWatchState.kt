@@ -281,6 +281,10 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
         ListenerHeartbeat(opened = opened, at = at)
     }
 
+    // Sinal ou janela gravados com relógio adiantado além da tolerância ficam presos no futuro até o relógio alcançá-los.
+    private fun isFutureBeyondTolerance(stamp: Long, at: Long): Boolean =
+        stamp > 0L && at > 0L && stamp > at && stamp - at > FUTURE_GENERATION_TOLERANCE_MS
+
     // Janela gravada com relógio adiantado além da tolerância é limpa ao voltar o relógio, para não "acordar" horas depois.
     private fun isBlindWindowStale(until: Long, at: Long): Boolean =
         until > 0L && at > 0L && (
@@ -288,48 +292,66 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
                 until - at > FUTURE_GENERATION_TOLERANCE_MS
             )
 
-    /** Limpa a janela se já passou mais de 60 min desde `blindUntil` ou se o fim ficou no futuro além da tolerância. Devolve `true` se limpou. */
-    fun clearBlindWindowIfExpired(at: Long = now()): Boolean = synchronized(BLIND_LOCK) {
+    /**
+     * Limpa a janela se já passou mais de 60 min desde `blindUntil` ou se o fim ficou no futuro além da tolerância, e
+     * puxa `lastAliveAt` para o instante lido sob a trava se ficou no futuro além da tolerância (num único `apply()`).
+     * Sem [at], o relógio é lido DENTRO da trava (como [recordAlive] na caça K2a). Devolve `true` se limpou a janela.
+     */
+    fun clearBlindWindowIfExpired(at: Long? = null): Boolean = synchronized(BLIND_LOCK) {
+        val stamp = at ?: now()
+        if (stamp <= 0L) return@synchronized false
         val until = blindUntil
-        if (isBlindWindowStale(until, at)) {
-            preferences.edit().putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L)
-                .remove(KEY_BLIND_SEGMENTS).apply()
-            true
-        } else {
-            false
+        val staleWindow = isBlindWindowStale(until, stamp)
+        val staleAlive = isFutureBeyondTolerance(lastAliveAt, stamp)
+        if (!staleWindow && !staleAlive) return@synchronized false
+        val editor = preferences.edit()
+        if (staleWindow) {
+            editor.putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L)
+                .remove(KEY_BLIND_SEGMENTS)
         }
+        if (staleAlive) {
+            editor.putLong(KEY_LAST_ALIVE_AT, stamp)
+        }
+        editor.apply()
+        staleWindow
     }
 
-    /** Devolve a janela `(blindFrom, blindUntil)` ativa em [at], limpando-a em disco se venceu ou ficou no futuro além da tolerância. */
-    fun activeBlindWindow(at: Long = now()): Pair<Long, Long> = synchronized(BLIND_LOCK) {
+    /** Devolve a janela `(blindFrom, blindUntil)` ativa em [at] (ou `now()` sob a trava), limpando-a em disco se venceu ou ficou no futuro além da tolerância. */
+    fun activeBlindWindow(at: Long? = null): Pair<Long, Long> = synchronized(BLIND_LOCK) {
+        val stamp = at ?: now()
+        if (stamp <= 0L) return@synchronized 0L to 0L
         val from = blindFrom
         val until = blindUntil
-        if (isBlindWindowStale(until, at)) {
+        if (isBlindWindowStale(until, stamp)) {
             preferences.edit().putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L)
                 .remove(KEY_BLIND_SEGMENTS).apply()
             return@synchronized 0L to 0L
         }
-        if (OperationalEventAge.blindWindowActive(from, until, at)) from to until else 0L to 0L
+        if (OperationalEventAge.blindWindowActive(from, until, stamp)) from to until else 0L to 0L
     }
 
-    /** Primeira reconexão da janela ativa em [at] (ver [blindResumeAt]); `blindUntil` quando não há registro; 0 sem janela. */
-    fun activeBlindResumeAt(at: Long = now()): Long = synchronized(BLIND_LOCK) {
+    /** Primeira reconexão da janela ativa em [at] (ou `now()` sob a trava; ver [blindResumeAt]); `blindUntil` quando não há registro; 0 sem janela. */
+    fun activeBlindResumeAt(at: Long? = null): Long = synchronized(BLIND_LOCK) {
+        val stamp = at ?: now()
+        if (stamp <= 0L) return@synchronized 0L
         val from = blindFrom
         val until = blindUntil
-        if (!OperationalEventAge.blindWindowActive(from, until, at)) return@synchronized 0L
+        if (!OperationalEventAge.blindWindowActive(from, until, stamp)) return@synchronized 0L
         blindResumeAt.takeIf { it in from..until } ?: until
     }
 
-    /** Segmentos reais `(from, until)` da janela ativa em [at] (janelas juntadas); lista vazia sem janela ou sem registro. */
-    fun activeBlindSegments(at: Long = now()): List<Pair<Long, Long>> = synchronized(BLIND_LOCK) {
+    /** Segmentos reais `(from, until)` da janela ativa em [at] (ou `now()` sob a trava; janelas juntadas); lista vazia sem janela ou sem registro. */
+    fun activeBlindSegments(at: Long? = null): List<Pair<Long, Long>> = synchronized(BLIND_LOCK) {
+        val stamp = at ?: now()
+        if (stamp <= 0L) return@synchronized emptyList()
         val from = blindFrom
         val until = blindUntil
-        if (isBlindWindowStale(until, at)) {
+        if (isBlindWindowStale(until, stamp)) {
             preferences.edit().putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L)
                 .remove(KEY_BLIND_SEGMENTS).apply()
             return@synchronized emptyList()
         }
-        if (!OperationalEventAge.blindWindowActive(from, until, at)) return@synchronized emptyList()
+        if (!OperationalEventAge.blindWindowActive(from, until, stamp)) return@synchronized emptyList()
         decodeBlindSegments(preferences.getString(KEY_BLIND_SEGMENTS, null))
             .filter { (segFrom, segUntil) -> segFrom >= from && segUntil > segFrom && segUntil <= until }
     }
