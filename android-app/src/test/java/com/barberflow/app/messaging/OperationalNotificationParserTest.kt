@@ -692,4 +692,49 @@ class OperationalNotificationParserTest {
         val other = person("Outro", "other")
         assertNull(parse(notification(listOf(message("\u3000", 1000, other), message("oi", 2000, peer)))))
     }
+
+    @Test fun `extended invisible chars and nbsp are normalized in blank filtering and anonymous name comparison`() {
+        val extraInvisibles = listOf("\u00AD", "\u034F", "\u061C", "\u180E", "\u2061", "\u2062", "\u2063", "\u2064", "\u2065")
+        val mixedMessages = buildList {
+            add(message("oi", 1000, peer))
+            extraInvisibles.forEachIndexed { idx, ch -> add(message(ch, 1100L + idx, peer)) }
+            add(message("2", 2000, peer))
+        }
+        assertEquals(listOf("oi", "2"), requireBatch(notification(mixedMessages)).events.map { it.body })
+
+        for (ch in extraInvisibles) {
+            assertNull("Só invisível '$ch' deve devolver null", parse(notification(listOf(message(ch, 1000, peer)))))
+            val labelBatch = requireBatch(notification(listOf(message("oi", 1000, person(ch, "peer")))))
+            assertEquals("Conversa", labelBatch.displayLabel)
+        }
+
+        // Comparação entre selfName e senderName anônimo normaliza NBSP e invisíveis.
+        val selfAnon = person("Barbearia\u00A0VIP", key = null)
+        val sameOwner = person("\u200BBarbearia\u061C VIP", key = null)
+        val clientA = person("Cliente\u00A0A", key = null)
+        val clientASame = person("\u00ADCliente\u034F A\u180E\u2061", key = null)
+        val parsed = requireBatch(
+            notification(
+                messages = listOf(
+                    message("Oi", 1000, clientA),
+                    message("Tudo bem?", 1500, clientASame),
+                    message("Já respondo", 2000, sameOwner),
+                ),
+                shortcut = "anon-chat",
+                user = selfAnon,
+            ),
+        )
+        assertEquals(listOf(false, false, true), parsed.events.map { it.own })
+
+        // Remetente anônimo cujo nome contém só invisíveis falha fechado.
+        assertNull(
+            parse(
+                notification(
+                    messages = listOf(message("Oi", 1000, person("\u061C\u00AD\u200B", key = null))),
+                    shortcut = "anon-inv",
+                    user = selfAnon,
+                ),
+            ),
+        )
+    }
 }

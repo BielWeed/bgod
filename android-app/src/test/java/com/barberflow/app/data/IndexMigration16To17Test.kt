@@ -346,26 +346,35 @@ class IndexMigration16To17Test {
         try {
             val dao = db.dao()
             val chatHuman = "wa:" + "1".repeat(64)
-            val chatNormal = "wa:" + "2".repeat(64)
+            val chatComplete = "wa:" + "2".repeat(64)
             val chatPaused = "wa:" + "3".repeat(64)
+            val chatAskName = "wa:" + "4".repeat(64)
+            val chatService = "wa:" + "5".repeat(64)
+            val chatStart = "wa:" + "6".repeat(64)
             val cutoff = 10_000L
 
             dao.saveConversation(ConversationSessionEntity(chatHuman, "c1", "HUMAN", null, null, null, null, false, 1L, "k1"))
-            dao.saveConversation(ConversationSessionEntity(chatNormal, "c2", "MENU", null, null, null, null, false, 1L, "k2"))
-            dao.saveConversation(ConversationSessionEntity(chatPaused, "c3", "MENU", null, null, null, null, true, 1L, "k3"))
+            dao.saveConversation(ConversationSessionEntity(chatComplete, "c2", "COMPLETE", null, null, null, null, false, 1L, "k2"))
+            dao.saveConversation(ConversationSessionEntity(chatPaused, "c3", "COMPLETE", null, null, null, null, true, 1L, "k3"))
+            dao.saveConversation(ConversationSessionEntity(chatAskName, "c4", "ASK_NAME", null, null, null, null, false, 1L, "k4"))
+            dao.saveConversation(ConversationSessionEntity(chatService, "c5", "SERVICE", null, null, null, null, false, 1L, "k5"))
+            dao.saveConversation(ConversationSessionEntity(chatStart, "c6", "START", null, null, null, null, false, 1L, "k6"))
 
             // Linhas antigas protegidas em outbox.
-            dao.enqueue(OutboxEntity("o-pending", chatNormal, "p", "d-pending", state = "PENDING"))
-            dao.enqueue(OutboxEntity("o-uncertain", chatNormal, "u", "d-uncertain", state = "UNCERTAIN"))
-            dao.enqueue(OutboxEntity("o-ack-failed", chatNormal, "f", "d-ack", state = "FAILED", nextAttemptAt = -1L))
+            dao.enqueue(OutboxEntity("o-pending", chatComplete, "p", "d-pending", state = "PENDING"))
+            dao.enqueue(OutboxEntity("o-uncertain", chatComplete, "u", "d-uncertain", state = "UNCERTAIN"))
+            dao.enqueue(OutboxEntity("o-ack-failed", chatComplete, "f", "d-ack", state = "FAILED", nextAttemptAt = -1L))
             dao.enqueue(OutboxEntity("o-human-sent", chatHuman, "h", "d-human", state = "SENT"))
-            // Linhas terminais antigas removiveis.
-            dao.enqueue(OutboxEntity("o-old-sent", chatNormal, "s", "d-s", state = "SENT"))
-            dao.enqueue(OutboxEntity("o-old-cancel", chatNormal, "c", "d-c", state = "CANCELLED"))
-            dao.enqueue(OutboxEntity("o-old-fail", chatNormal, "x", "d-x", state = "FAILED", nextAttemptAt = 0L))
+            dao.enqueue(OutboxEntity("o-ask-name-sent", chatAskName, "a", "d-ask", state = "SENT"))
+            dao.enqueue(OutboxEntity("o-service-sent", chatService, "sv", "d-sv", state = "SENT"))
+            dao.enqueue(OutboxEntity("o-paused-sent", chatPaused, "ps", "d-ps", state = "SENT"))
+            // Linhas terminais antigas removiveis (sessões encerradas: COMPLETE e START não pausadas).
+            dao.enqueue(OutboxEntity("o-old-sent", chatComplete, "s", "d-s", state = "SENT"))
+            dao.enqueue(OutboxEntity("o-old-cancel", chatStart, "c", "d-c", state = "CANCELLED"))
+            dao.enqueue(OutboxEntity("o-old-fail", chatComplete, "x", "d-x", state = "FAILED", nextAttemptAt = 0L))
             // Linhas recentes mantidas pelo keepRecent = 2.
-            dao.enqueue(OutboxEntity("o-recent-1", chatNormal, "r1", "d-r1", state = "SENT"))
-            dao.enqueue(OutboxEntity("o-recent-2", chatNormal, "r2", "d-r2", state = "SENT"))
+            dao.enqueue(OutboxEntity("o-recent-1", chatComplete, "r1", "d-r1", state = "SENT"))
+            dao.enqueue(OutboxEntity("o-recent-2", chatComplete, "r2", "d-r2", state = "SENT"))
 
             // Falha fechado para keepRecent < 0.
             assertEquals(0, dao.pruneOldTerminalOutbox(-1))
@@ -374,16 +383,22 @@ class IndexMigration16To17Test {
             assertNotNull(dao.outboxMessage("o-uncertain"))
             assertNotNull(dao.outboxMessage("o-ack-failed"))
             assertNotNull(dao.outboxMessage("o-human-sent"))
+            assertNotNull(dao.outboxMessage("o-ask-name-sent"))
+            assertNotNull(dao.outboxMessage("o-service-sent"))
+            assertNotNull(dao.outboxMessage("o-paused-sent"))
             assertNotNull(dao.outboxMessage("o-recent-1"))
             assertNotNull(dao.outboxMessage("o-recent-2"))
             assertNull(dao.outboxMessage("o-old-sent"))
             assertNull(dao.outboxMessage("o-old-cancel"))
             assertNull(dao.outboxMessage("o-old-fail"))
 
-            assertEquals(1, dao.pruneOldNonHumanSessions(cutoff))
+            assertEquals(4, dao.pruneOldNonHumanSessions(cutoff))
             assertNotNull(dao.conversation(chatHuman))
             assertNotNull(dao.conversation(chatPaused))
-            assertNull(dao.conversation(chatNormal))
+            assertNull(dao.conversation(chatComplete))
+            assertNull(dao.conversation(chatStart))
+            assertNull(dao.conversation(chatAskName))
+            assertNull(dao.conversation(chatService))
 
             dao.insertAuditEvent(AuditEventEntity("au-1", "BOOKED", null, 100L))
             dao.insertAuditEvent(AuditEventEntity("au-2", "BOOKED", null, 200L))

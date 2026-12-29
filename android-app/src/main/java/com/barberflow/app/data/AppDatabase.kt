@@ -253,14 +253,14 @@ data class ConversationSessionEntity(
             "AND NOT (eventKey >= 'dano_recuperado:' AND eventKey < 'dano_recuperado;')",
     )
     suspend fun pruneOldInboundEvents(before: Long): Int
-    /** Remove envios terminais antigos mantendo os [keepRecent] mais recentes, `FAILED` reconhecidos (`nextAttemptAt = -1`) e conversas em `HUMAN`. */
+    /** Remove envios terminais antigos mantendo os [keepRecent] mais recentes, `FAILED` reconhecidos (`nextAttemptAt = -1`) e conversas com sessão ativa (`step NOT IN ('START', 'COMPLETE')`) ou pausada (`paused = 1`). */
     @Query(
         "DELETE FROM outbox " +
             "WHERE :keepRecent >= 0 " +
             "AND state IN ('SENT', 'CANCELLED', 'FAILED') " +
             "AND NOT (state = 'FAILED' AND nextAttemptAt = -1) " +
             "AND rowid <= (SELECT rowid FROM outbox ORDER BY rowid DESC LIMIT 1 OFFSET :keepRecent) " +
-            "AND NOT EXISTS (SELECT 1 FROM conversation_sessions s WHERE s.conversationId = outbox.conversationId AND s.step = 'HUMAN')",
+            "AND NOT EXISTS (SELECT 1 FROM conversation_sessions s WHERE s.conversationId = outbox.conversationId AND (s.step NOT IN ('START', 'COMPLETE') OR s.paused = 1))",
     )
     suspend fun pruneOldTerminalOutbox(keepRecent: Int = 1_000): Int
     /** Remove sessões não-`HUMAN` não pausadas mais antigas que [before]. */
@@ -304,7 +304,7 @@ data class ConversationSessionEntity(
     suspend fun confirmedAppointmentsOverlapping(start: Long, end: Long): List<AppointmentEntity>
     @Query("SELECT * FROM appointments WHERE id=:id") suspend fun appointment(id: String): AppointmentEntity?
     @Query("SELECT * FROM appointments WHERE clientId=:clientId AND status='CONFIRMED' AND startsAtEpochMs>=:now ORDER BY startsAtEpochMs") suspend fun upcoming(clientId: String, now: Long): List<AppointmentEntity>
-    @Query("SELECT COUNT(*) FROM appointments WHERE id != :exceptId AND professionalId=:professionalId AND status='CONFIRMED' AND startsAtEpochMs<:end AND endsAtEpochMs>:start") suspend fun conflicting(professionalId: String, start: Long, end: Long, exceptId: String): Int
+    @Query("SELECT COUNT(*) FROM appointments WHERE id != :exceptId AND professionalId=:professionalId AND status='CONFIRMED' AND +startsAtEpochMs<:end AND endsAtEpochMs>:start") suspend fun conflicting(professionalId: String, start: Long, end: Long, exceptId: String): Int
     @Update suspend fun updateAppointment(value: AppointmentEntity)
     @Query("SELECT * FROM services ORDER BY name") fun services(): Flow<List<ServiceEntity>>
     @Query("SELECT * FROM services WHERE active=1 ORDER BY name,id") suspend fun activeServices(): List<ServiceEntity>
@@ -322,13 +322,13 @@ data class ConversationSessionEntity(
     @Query("SELECT * FROM working_hours ORDER BY dayOfWeek,startMinute") suspend fun allWorkingHours(): List<WorkingHoursEntity>
     @Query("SELECT * FROM time_blocks ORDER BY startsAtEpochMs") fun timeBlocks(): Flow<List<TimeBlockEntity>>
     @Query("SELECT * FROM time_blocks ORDER BY startsAtEpochMs") suspend fun allTimeBlocks(): List<TimeBlockEntity>
-    @Query("SELECT * FROM time_blocks WHERE startsAtEpochMs < :end AND endsAtEpochMs > :start ORDER BY startsAtEpochMs")
+    @Query("SELECT * FROM time_blocks WHERE +startsAtEpochMs < :end AND endsAtEpochMs > :start ORDER BY startsAtEpochMs")
     suspend fun timeBlocksOverlapping(start: Long, end: Long): List<TimeBlockEntity>
     @Query("SELECT * FROM services WHERE id=:id") suspend fun service(id: String): ServiceEntity?
     @Query("SELECT * FROM professionals WHERE id=:id") suspend fun professional(id: String): ProfessionalEntity?
     @Query("SELECT * FROM clients WHERE id=:id") suspend fun client(id: String): ClientEntity?
     @Query("SELECT * FROM working_hours WHERE professionalId=:id AND dayOfWeek=:day") suspend fun workingHoursFor(id: String, day: Int): List<WorkingHoursEntity>
-    @Query("SELECT COUNT(*) FROM time_blocks WHERE professionalId=:id AND startsAtEpochMs<:end AND endsAtEpochMs>:start") suspend fun blocked(id: String, start: Long, end: Long): Int
+    @Query("SELECT COUNT(*) FROM time_blocks WHERE professionalId=:id AND +startsAtEpochMs<:end AND endsAtEpochMs>:start") suspend fun blocked(id: String, start: Long, end: Long): Int
     @Upsert suspend fun saveService(value: ServiceEntity)
     @Upsert suspend fun saveProfessional(value: ProfessionalEntity)
     @Upsert suspend fun saveClient(value: ClientEntity)

@@ -297,8 +297,12 @@ class OperationalMessageProcessor(
         settings?.releaseExpiredHourlyLimitPauseIfNeeded()
         val wasEnabled = enabled()
         // Ouvinte caiu entre a checagem do serviço e aqui: a bandeja não está legível, então "robô desligado" seria falso e
-        // queimaria a mensagem em inbound_events. Nada é gravado; a releitura da bandeja na reconexão traz a mensagem de volta.
-        if (!wasEnabled && listenerDroppedWhileOn()) return@withLock null
+        // queimaria a mensagem em inbound_events. Só a fala do dono pausa a conversa (caso a notificação tenha sido dispensada);
+        // a mensagem do cliente volta na releitura da bandeja após a reconexão.
+        if (!wasEnabled && listenerDroppedWhileOn()) {
+            pauseForOwnerSpeechOfStaleBatch(batch.identityHash, batch.displayLabel, eventsAndCarried.filter { it.own }, currentTime)
+            return@withLock null
+        }
         // Só cria vínculo novo quando o cliente mandou texto: contatos que enviam só mídia/reação não podem ocupar o teto de 100 desconhecidos.
         // Conversa já conhecida continua atualizando nome/lastSeenAt; fala do dono sem vínculo continua pausando dentro da transação.
         if (wasEnabled && (events.any { !it.own && !it.media } || bindings.get(batch.identityHash) != null)) {
@@ -826,6 +830,7 @@ class OperationalMessageProcessor(
                     val visible = stripInvisibleChars(
                         normalizeUnicodeSpaces(batch.displayLabel).replace('\u0085', ' '),
                         keepZwj = true,
+                        keepVariationSelectors = true,
                     ).trim { it.isWhitespace() || it == '\u200D' }
                     if (!hasVisibleContent(visible)) {
                         "Cliente WhatsApp"

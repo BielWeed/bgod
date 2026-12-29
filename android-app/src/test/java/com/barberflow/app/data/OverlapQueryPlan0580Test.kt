@@ -98,4 +98,65 @@ class OverlapQueryPlan0580Test {
         assertEquals(0, dao.overlapCount("p1", end + 1_800_000L, end + 1_800_001L))
         assertTrue(dao.confirmedAppointmentsOverlapping(start - 1_800_001L, start - 1_800_000L).isEmpty())
     }
+
+    @Test(timeout = 30_000)
+    fun `timeBlocksOverlapping blocked and conflicting use endsAtEpochMs indices and preserve boundaries`() = runBlocking {
+        val timeBlocksPlan = explainPlan(
+            "SELECT * FROM time_blocks WHERE +startsAtEpochMs < ? AND endsAtEpochMs > ? ORDER BY startsAtEpochMs",
+            arrayOf(2000L, 1000L),
+        )
+        assertTrue(
+            "esperado index_time_blocks_endsAtEpochMs, obtido: $timeBlocksPlan",
+            timeBlocksPlan.contains("index_time_blocks_endsAtEpochMs"),
+        )
+        assertFalse(
+            "não deve usar índice startsAtEpochMs: $timeBlocksPlan",
+            timeBlocksPlan.contains("startsAtEpochMs_endsAtEpochMs"),
+        )
+
+        val blockedPlan = explainPlan(
+            "SELECT COUNT(*) FROM time_blocks WHERE professionalId=? AND +startsAtEpochMs<? AND endsAtEpochMs>?",
+            arrayOf("p1", 2000L, 1000L),
+        )
+        assertTrue(
+            "esperado index_time_blocks_professionalId_endsAtEpochMs, obtido: $blockedPlan",
+            blockedPlan.contains("index_time_blocks_professionalId_endsAtEpochMs"),
+        )
+        assertFalse(
+            "não deve usar índice startsAtEpochMs: $blockedPlan",
+            blockedPlan.contains("startsAtEpochMs_endsAtEpochMs"),
+        )
+
+        val conflictingPlan = explainPlan(
+            "SELECT COUNT(*) FROM appointments WHERE id != ? AND professionalId=? AND status='CONFIRMED' " +
+                "AND +startsAtEpochMs<? AND endsAtEpochMs>?",
+            arrayOf("except", "p1", 2000L, 1000L),
+        )
+        assertTrue(
+            "esperado index_appointments_professionalId_status_endsAtEpochMs, obtido: $conflictingPlan",
+            conflictingPlan.contains("index_appointments_professionalId_status_endsAtEpochMs"),
+        )
+        assertFalse(
+            "não deve usar índice startsAtEpochMs: $conflictingPlan",
+            conflictingPlan.contains("index_appointments_professionalId_status_startsAtEpochMs"),
+        )
+
+        val start = 1_700_000_000_000L
+        val end = start + 1_800_000L
+        dao.saveTimeBlock(TimeBlockEntity("tb-before", "p1", start - 1_800_000L, start, "Almoço"))
+        dao.saveTimeBlock(TimeBlockEntity("tb-after", "p1", end, end + 1_800_000L, "Folga"))
+        dao.saveTimeBlock(TimeBlockEntity("tb-overlap", "p1", start + 600_000L, end + 600_000L, "Pausa"))
+        dao.saveTimeBlock(TimeBlockEntity("tb-other", "p2", start, end, "Reunião"))
+
+        assertEquals(listOf("tb-other", "tb-overlap"), dao.timeBlocksOverlapping(start, end).map { it.id })
+        assertEquals(1, dao.blocked("p1", start, end))
+        assertEquals(1, dao.blocked("p2", start, end))
+        assertEquals(0, dao.blocked("p1", end + 1_800_000L, end + 1_800_001L))
+
+        dao.insertAppointment(AppointmentEntity("a-1", "c1", "p1", "s1", start, end, "CONFIRMED"))
+        dao.insertAppointment(AppointmentEntity("a-2", "c1", "p1", "s1", start + 600_000L, end + 600_000L, "CONFIRMED"))
+        assertEquals(1, dao.conflicting("p1", start, end, exceptId = "a-1"))
+        assertEquals(2, dao.conflicting("p1", start, end, exceptId = "other"))
+        assertEquals(0, dao.conflicting("p2", start, end, exceptId = "other"))
+    }
 }
