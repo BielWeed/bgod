@@ -47,12 +47,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -131,7 +129,6 @@ import com.barberflow.app.ui.askOnScreen
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.shell.BarbeariaSection
-import com.barberflow.app.ui.shell.LocalBottomBarBlocked
 import com.barberflow.app.ui.shell.ScreenColumn
 import com.barberflow.app.ui.shell.SubHeader
 import com.barberflow.app.ui.shell.TabHeader
@@ -1023,11 +1020,10 @@ private fun BarbeariaSectionAndProEffects(
     val data = ctx.data
     val host = ctx.host
     val executionState = ctx.executionState
-    val bottomBarBlocked = LocalBottomBarBlocked.current
-    SideEffect { bottomBarBlocked?.value = derived.detailBackBlocked }
-    DisposableEffect(bottomBarBlocked) { onDispose { bottomBarBlocked?.value = false } }
-    // Mantém enabled durante host.busy e no quadro 0 pós-rotação (professionalsLoaded == false)
-    // para que o Voltar não vaze para AppShell nem libere a barra inferior.
+    // Mantém o BackHandler ativo durante host.busy e no quadro 0 pós-rotação (professionalsLoaded == false)
+    // para que o Voltar não vaze para AppShell nem engula confirmações NeedsConfirmation.
+    // Não bloqueia LocalBottomBarBlocked aqui: trocar de aba durante checagens de conflito ou gravações
+    // de TeamSchedulePanel precisa continuar livre para exibir QUESTION_LOST_NOTICE (BarbeariaAbasEInvisiveisTest).
     BackHandler(enabled = derived.detailActiveOnScreen) {
         requestCloseProfessionalDetail(ctx, proDetail, nav, derived)
     }

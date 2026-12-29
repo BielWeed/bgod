@@ -480,7 +480,7 @@ class UiDelayRotacao0586Test : ClientesHarness() {
     }
 
     @Test(timeout = 60_000L)
-    fun `BarbeariaScreen segura Voltar e barra inferior no quadro 0 pos-rotacao`() {
+    fun `BarbeariaScreen segura Voltar no quadro 0 pos-rotacao mantendo barra inferior livre`() {
         val rafael = ProfessionalEntity("p1", "Rafael")
         runBlocking { db.dao().saveProfessional(rafael) }
         var loaded by mutableStateOf(true)
@@ -512,24 +512,24 @@ class UiDelayRotacao0586Test : ClientesHarness() {
         settle()
         recriar()
 
-        // Quadro 0 pós-rotação com professionalsLoaded = false e busy = true: Voltar não vaza para AppShell.
+        // Quadro 0 pós-rotação com professionalsLoaded = false e busy = true: Voltar não vaza para AppShell,
+        // mas a barra inferior segue livre para preservar QUESTION_LOST_NOTICE (BarbeariaAbasEInvisiveisTest).
         val beforeBack = leakedBack
         dispatchBackAndSettle()
         assertEquals("Voltar não pode vazar para AppShell no quadro 0 pós-rotação", beforeBack, leakedBack)
-
-        // Barra inferior também deve estar bloqueada enquanto o profissional não carrega em busy.
-        assertFalse(
-            "troca de aba deve estar desabilitada no quadro 0 pós-rotação",
+        assertTrue(
+            "troca de aba deve seguir habilitada para preservar QUESTION_LOST_NOTICE",
             clickableWithText("Hoje").isEnabled(),
         )
-        assertEquals("troca de aba deve estar bloqueada no quadro 0 pós-rotação", MainTab.BARBEARIA, (nav.destination as Destination.Tab).tab)
 
-        // Profissional excluído quando professionalsLoaded vira true: bloqueio cai imediatamente mesmo com busy = true.
+        // Profissional excluído quando professionalsLoaded vira true: sai do detalhe imediatamente mesmo com busy = true.
         professionals = emptyList()
         loaded = true
         settle()
+        mostra("Serviços")
+        naoMostra("Salvar nome")
         clicar("Hoje")
-        assertEquals("troca de aba deve liberar quando o profissional carregou ausente", MainTab.HOJE, (nav.destination as Destination.Tab).tab)
+        assertEquals("troca de aba deve navegar para Hoje", MainTab.HOJE, (nav.destination as Destination.Tab).tab)
     }
 
     @Test(timeout = 60_000L)
