@@ -112,6 +112,13 @@ object OperationalNotificationParser {
         val mediaFromBodyOnly: Boolean,
     )
 
+    private data class SelfIdentity(
+        val keys: Set<String>,
+        val uris: Set<String>,
+    ) {
+        val isNotEmpty: Boolean get() = keys.isNotEmpty() || uris.isNotEmpty()
+    }
+
     private const val DELETED_PREFIX = "\uD83D\uDEAB" // 🚫 Mensagem apagada
 
     private val NON_TEXT_PREFIXES = listOf(
@@ -183,7 +190,7 @@ object OperationalNotificationParser {
             if (platformUser == null) style.user else Person.Builder().setName(platformUser.name)
                 .setKey(platformUser.key).setUri(platformUser.uri).build()
         } else style.user
-        val self = personIdentity(identityUser)
+        val self = selfIdentities(identityUser)
         val selfName = identityUser.name?.toString()?.let(::contactDisplayName)?.takeIf(::hasVisibleContent)
         val peers = mutableSetOf<Pair<OperationalIdentitySource, String>>()
         var label = "Conversa"
@@ -215,16 +222,14 @@ object OperationalNotificationParser {
             if (person != null && hasInvalidIdentity(person)) return null
             val identity = person?.let { personIdentity(it) }
             val senderName = person?.name?.toString()?.let(::contactDisplayName)?.takeIf(::hasVisibleContent)
-            val own = person == null ||
-                (self != null && identity == self) ||
-                (identity == null && !selfName.isNullOrEmpty() && senderName == selfName)
+            val own = person == null || isOwnPerson(person, self, selfName, senderName)
             if (!own) {
                 if (identity == null) {
                     // WhatsApp omits key/uri for a sender it has not linked to a phonebook contact (new chats),
                     // and may also omit key/uri on the self Person (leaving only its display name, e.g. "Você").
                     // The conversation shortcut still identifies the 1:1 chat while our own messages stay
                     // distinguishable through either a self identity or a non-empty self display name.
-                    if (shortcut == null || (self == null && selfName.isNullOrEmpty())) return null
+                    if (shortcut == null || (!self.isNotEmpty && selfName.isNullOrEmpty())) return null
                     // One anonymous sender per batch, always named and never with our own name: anything else is ambiguous.
                     if (selfName.isNullOrEmpty() || senderName.isNullOrEmpty() || senderName == selfName) return null
                     if (anonymousName != null && anonymousName != senderName) return null
@@ -272,11 +277,21 @@ object OperationalNotificationParser {
         return OperationalBatch(conversation, source, label, events)
     }
 
+    private fun hasLetterOrDigit(text: String): Boolean {
+        var index = 0
+        while (index < text.length) {
+            val cp = Character.codePointAt(text, index)
+            if (Character.isLetterOrDigit(cp)) return true
+            index += Character.charCount(cp)
+        }
+        return false
+    }
+
     /** "🚫 hoje não consigo ir" é recado do cliente. Só é mensagem apagada o 🚫 sozinho ou com uma frase que fala de apagar mensagem. */
     private fun isTypedForbiddenSign(trimmed: String): Boolean {
         if (!trimmed.startsWith(DELETED_PREFIX)) return false
         val rest = stripInvisibleChars(trimmed.removePrefix(DELETED_PREFIX)).trim().lowercase(Locale.ROOT)
-        return rest.any { it.isLetterOrDigit() } && !(SPEAKS_OF_DELETING.containsMatchIn(rest) && SPEAKS_OF_MESSAGE.containsMatchIn(rest))
+        return hasLetterOrDigit(rest) && !(SPEAKS_OF_DELETING.containsMatchIn(rest) && SPEAKS_OF_MESSAGE.containsMatchIn(rest))
     }
 
     private fun isNonTextBody(body: String, own: Boolean): Boolean {
@@ -288,6 +303,38 @@ object OperationalNotificationParser {
         val normalized = stripInvisibleChars(trimmed).trimEnd('.').lowercase(Locale.ROOT)
         return normalized in WHATSAPP_NON_TEXT_EXACT_BODIES || REACTION_PREFIX.containsMatchIn(normalized) ||
             MEDIA_REACTION_PREFIX.containsMatchIn(normalized)
+    }
+
+    private fun validIdentityKey(key: String?): String? =
+        key?.takeIf { it.isNotBlank() && it.length <= MAX_IDENTITY }
+
+    private fun validIdentityUri(uri: String?): String? =
+        uri?.takeIf {
+            it.isNotBlank() &&
+                it.length <= MAX_IDENTITY &&
+                !it.startsWith("name:", ignoreCase = true)
+        }
+
+    // Alinhado a NotificationParser.selfProfile: filtra key e uri do usuário separadamente.
+    private fun selfIdentities(user: Person): SelfIdentity = SelfIdentity(
+        keys = setOfNotNull(validIdentityKey(user.key)),
+        uris = setOfNotNull(validIdentityUri(user.uri)),
+    )
+
+    private fun isOwnPerson(
+        person: Person,
+        self: SelfIdentity,
+        selfName: String?,
+        senderName: String?,
+    ): Boolean {
+        val validKey = validIdentityKey(person.key)
+        val validUri = validIdentityUri(person.uri)
+        if (validKey != null && self.keys.isNotEmpty() && validKey !in self.keys) return false
+        if (validUri != null && self.uris.isNotEmpty() && validUri !in self.uris) return false
+        if (validKey != null && validKey in self.keys) return true
+        if (validUri != null && validUri in self.uris) return true
+        if (validKey != null || validUri != null) return false
+        return !selfName.isNullOrEmpty() && senderName == selfName
     }
 
     private fun hasInvalidIdentity(person: Person): Boolean {
