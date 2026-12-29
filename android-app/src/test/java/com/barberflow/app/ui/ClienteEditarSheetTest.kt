@@ -260,6 +260,8 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         assertEquals("Ana", sanitizeClientName("\u200D".repeat(120) + "Ana"))
         assertEquals("Ana 👨‍🦰", sanitizeClientName("Ana 👨‍🦰"))
         assertEquals("Corte 👨‍🦰", sanitizeClientName("Corte 👨‍🦰"))
+        assertEquals("Ana \u2702\uFE0F", sanitizeClientName("Ana \u2702\uFE0F"))
+        assertEquals("", sanitizeClientName("\uFE0F"))
 
         abrir(null)
         for (invalido in listOf("\u200B\u200C\uFEFF\u00A0\n\r", "\u200D", "\u2028\u2029")) {

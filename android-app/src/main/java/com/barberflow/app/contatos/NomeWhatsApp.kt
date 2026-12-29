@@ -23,7 +23,7 @@ private const val NOME_MAX = 120
  * um só e sem espaço/`\u200D` nas pontas. Mantém maiúsculas e acentos, para poder ser mostrado ao dono.
  */
 internal fun contactDisplayName(raw: String): String {
-    val visible = stripInvisibleChars(normalizeUnicodeSpaces(raw), keepZwj = true)
+    val visible = stripInvisibleChars(normalizeUnicodeSpaces(raw), keepZwj = true, keepVariationSelectors = true)
     val out = StringBuilder(visible.length)
     var espacoPendente = false
     for (c in visible) {
@@ -47,7 +47,10 @@ internal fun contactDisplayName(raw: String): String {
  * NÃO tira acento: "André" e "Andre" são pessoas diferentes.
  */
 internal fun contactNameKey(raw: String): String =
-    Normalizer.normalize(contactDisplayName(raw).lowercase(CONTATOS_LOCALE), Normalizer.Form.NFC)
+    Normalizer.normalize(
+        stripInvisibleChars(contactDisplayName(raw), keepZwj = true).lowercase(CONTATOS_LOCALE),
+        Normalizer.Form.NFC,
+    )
 
 /** Sinais de máscara de telefone, com os hífens especiais que alguns aparelhos usam para não quebrar o número na linha. */
 private const val SINAIS_DE_TELEFONE = "+-(). \u2010\u2011"
@@ -56,14 +59,15 @@ private fun textoPareceTelefone(shown: String): Boolean =
     shown.any { it.isDigit() } && shown.all { it.isDigit() || it in SINAIS_DE_TELEFONE }
 
 /** O rótulo tem cara de número de telefone (só dígitos e sinais comuns de máscara)? */
-internal fun pareceRotuloDeTelefone(raw: String): Boolean = textoPareceTelefone(contactDisplayName(raw))
+internal fun pareceRotuloDeTelefone(raw: String): Boolean =
+    textoPareceTelefone(stripInvisibleChars(contactDisplayName(raw), keepZwj = true))
 
 /**
  * Se este nome serve para reconhecer alguém. Nunca serve: vazio, "Conversa" (o rótulo que o app inventa), um nome que
  * começa com "~" (o WhatsApp mostra assim quem NÃO está nos contatos) e um rótulo com cara de número de telefone.
  */
 internal fun isMatchableLabel(raw: String): Boolean {
-    val shown = contactDisplayName(raw)
+    val shown = stripInvisibleChars(contactDisplayName(raw), keepZwj = true)
     if (shown.isEmpty() || !hasVisibleContent(shown) || shown.startsWith("~")) return false
     if (shown.lowercase(CONTATOS_LOCALE) == "conversa") return false
     return !textoPareceTelefone(shown)

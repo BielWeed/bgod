@@ -2,6 +2,7 @@ package com.barberflow.app.contatos
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.barberflow.app.barbearia.hasCompletePhoneKey
 import com.barberflow.app.barbearia.phoneComparisonKey
 import com.barberflow.app.barbearia.phonesMatchForComparison
 import com.barberflow.app.data.AppDatabase
@@ -25,9 +26,6 @@ internal sealed interface ResultadoRenomeSync {
     data class Concluido(val clientesAtualizados: Int, val marcadoresAtualizados: Int) : ResultadoRenomeSync
 }
 
-/** Só um telefone com DDD (10 dígitos ou mais na chave de comparação) identifica a pessoa sem risco de pegar a de outra cidade. */
-private const val DIGITOS_COM_DDD = 10
-
 private const val SUFIXO = 8
 
 /**
@@ -42,15 +40,35 @@ private class IndiceContatos(contatos: List<ContatoCelular>) {
 
     private val porSufixo: Map<String, List<ContatoCelular>> = HashMap<String, MutableList<ContatoCelular>>().also { mapa ->
         for (contato in contatos) for (numero in contato.numeros) for (forma in numero.formasParaComparar()) {
+            if (!hasCompletePhoneKey(forma)) continue
             val chave = phoneComparisonKey(forma)
-            if (chave.length < DIGITOS_COM_DDD) continue
             val lista = mapa.getOrPut(chave.takeLast(SUFIXO)) { ArrayList() }
             if (lista.lastOrNull() !== contato) lista += contato
         }
     }
 
-    /** O hash da chave do contato (o mesmo do marcador de bloqueio e o que vai em `clients.source`) -> o contato. */
-    private val porHash: Map<String, ContatoCelular> by lazy { contatos.associateBy { preBlockId(it.chave) } }
+    /** O hash da chave do contato (o mesmo do marcador de bloqueio e o que vai em `clients.source`) -> o contato, omitindo colisões. */
+    private val porHash: Map<String, ContatoCelular>
+    private val hashesColididos: Set<String>
+
+    init {
+        val mapa = HashMap<String, ContatoCelular>(contatos.size * 2)
+        val colididos = HashSet<String>()
+        for (contato in contatos) {
+            val hash = preBlockId(contato.chave)
+            if (hash in colididos) continue
+            if (mapa.containsKey(hash)) {
+                mapa.remove(hash)
+                colididos += hash
+            } else {
+                mapa[hash] = contato
+            }
+        }
+        porHash = mapa
+        hashesColididos = colididos
+    }
+
+    fun hashColidiu(hash: String): Boolean = hash in hashesColididos
 
     fun contatoPorHash(hash: String): ContatoCelular? = porHash[hash]
 
@@ -72,14 +90,14 @@ private class IndiceContatos(contatos: List<ContatoCelular>) {
                 contato.numeros.any { n1 -> outro.numeros.any { n2 -> mesmoTelefoneSemDuvidaDeDdd(n1, n2) } }
         }
 
-    /** Os contatos que têm este telefone (com DDD dos dois lados; a comparação é a do app, [phonesMatchForComparison]). */
+    /** Os contatos que têm este telefone (identificação completa dos dois lados via [hasCompletePhoneKey]; a comparação é a do app, [phonesMatchForComparison]). */
     fun comTelefone(telefone: String): List<ContatoCelular> {
+        if (!hasCompletePhoneKey(telefone)) return emptyList()
         val chave = phoneComparisonKey(telefone)
-        if (chave.length < DIGITOS_COM_DDD) return emptyList()
         return porSufixo[chave.takeLast(SUFIXO)].orEmpty().filter { contato ->
             contato.numeros.any { numero ->
                 numero.formasParaComparar().any { forma ->
-                    phoneComparisonKey(forma).length >= DIGITOS_COM_DDD && phonesMatchForComparison(telefone, forma)
+                    hasCompletePhoneKey(forma) && phonesMatchForComparison(telefone, forma)
                 }
             }
         }
@@ -121,8 +139,9 @@ private class Catalogo(clientes: List<ClientEntity>, private val conversas: List
  *   pendente e o antigo vira apelido. Cliente sem chave (formato antigo), que já escreveu (nome pendente já limpo, ou conversa
  *   de verdade) ou cujo contato sumiu nunca é tocado. Telefone NUNCA acha cliente: apagar a Mãe e sobrar o Pai com o mesmo
  *   fixo faria um estranho virar o cliente.
- * - Marcador de bloqueio: acha o contato pela chave (a identidade do marcador) ou, se a chave mudou, pelo telefone do
- *   cliente a que ele está ligado; troca o rótulo (e a identidade, se a chave que a gerou mudou). Continua bloqueado.
+ * - Marcador de bloqueio: acha o contato pela chave (a identidade do marcador ou, quando ligado a cliente trazido dos
+ *   contatos, a chave gravada no cliente) ou, só quando o cliente não tem chave gravada, pelo telefone do cliente; troca
+ *   o rótulo (e a identidade, se a chave que a gerou mudou). Continua bloqueado.
  *
  * Dúvida nunca renomeia: telefone sem DDD, dois contatos com o mesmo telefone (salvo a mesma pessoa, [saoMesmaPessoa]), o nome antigo ainda nos contatos (outra
  * pessoa com o mesmo telefone), lista cortada em 5000 (o contato antigo pode estar no pedaço não lido; só vale o caminho
@@ -230,21 +249,36 @@ internal class ContatosRenomeSync(
                 if (indice.outroComMesmoNumeroUsaNome(contato, chaveDoRotulo)) continue
                 if (nomeJaEDeOutro(indice, catalogo, chaveNova, atual)) continue
             } else {
-                if (listaCortada) continue
+                if (indice.hashColidiu(atual.conversationId)) continue
                 val clientId = atual.clientId ?: continue
                 val cliente = dao.client(clientId) ?: continue
-                if (cliente.phone.isBlank()) continue
-                val encontrados = indice.comTelefone(cliente.phone)
-                contato = encontrados.singleOrNull()
-                    ?: encontrados.takeIf { it.size > 1 && it.map { c -> chaveDe(c.nome) }.distinct().size == 1 && saoMesmaPessoa(it) }?.first()
-                    ?: continue
+                val chaveOrigem = (decodeOrigem(cliente.source) as? OrigemCliente.Contatos)?.chaveHash
+                val achadoPorChave: Boolean
+                if (chaveOrigem != null) {
+                    // Cliente trazido dos contatos já tem identidade própria na agenda: nunca cai no telefone
+                    // (mover o telefone de A para B jamais pode fazer o bloqueio de A passar a bloquear B).
+                    if (indice.hashColidiu(chaveOrigem)) continue
+                    contato = indice.contatoPorHash(chaveOrigem) ?: continue
+                    achadoPorChave = true
+                } else {
+                    if (listaCortada || cliente.phone.isBlank()) continue
+                    val encontrados = indice.comTelefone(cliente.phone)
+                    contato = encontrados.singleOrNull()
+                        ?: encontrados.takeIf { it.size > 1 && it.map { c -> chaveDe(c.nome) }.distinct().size == 1 && saoMesmaPessoa(it) }?.first()
+                        ?: continue
+                    achadoPorChave = false
+                }
                 if (!isMatchableLabel(contato.nome)) continue
                 val nomeNovo = nomeParaOrigem(contato.nome) ?: continue
                 val chaveNova = contactNameKey(nomeNovo)
                 val mesmoNome = chaveNova == chaveDoRotulo
                 if (!mesmoNome) {
-                    // Outra pessoa com o mesmo telefone (a Mãe continua nos contatos e o Pai tem o fixo de casa) não é renomeio.
-                    if (indice.temNome(chaveDoRotulo)) continue
+                    if (achadoPorChave) {
+                        if (indice.outroComMesmoNumeroUsaNome(contato, chaveDoRotulo)) continue
+                    } else {
+                        // Outra pessoa com o mesmo telefone (a Mãe continua nos contatos e o Pai tem o fixo de casa) não é renomeio.
+                        if (indice.temNome(chaveDoRotulo)) continue
+                    }
                     if (nomeJaEDeOutro(indice, catalogo, chaveNova, atual)) continue
                 }
                 if (!rotuloCombinaComOCliente(cliente, chaveDoRotulo)) continue

@@ -814,7 +814,7 @@ fun TeamSchedulePanel(
                         val from = Instant.ofEpochMilli(block.startsAtEpochMs).atZone(zone)
                         val to = Instant.ofEpochMilli(block.endsAtEpochMs).atZone(zone)
                         Text(from.format(brazilDate), style = MaterialTheme.typography.titleSmall)
-                        Text(if (from.toLocalTime() == LocalTime.MIDNIGHT && to.toLocalTime() == LocalTime.MIDNIGHT && to.toLocalDate() == from.toLocalDate().plusDays(1)) "Dia inteiro" else "${from.format(DateTimeFormatter.ofPattern("HH:mm"))} até ${to.format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))}")
+                        Text(if (from == from.toLocalDate().atStartOfDay(zone) && to == from.toLocalDate().plusDays(1).atStartOfDay(zone)) "Dia inteiro" else "${from.format(DateTimeFormatter.ofPattern("HH:mm"))} até ${to.format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))}")
                         ScheduleRemove("Remover bloqueio", "Este período ficará disponível conforme a jornada do profissional.", !busy) { execute { finishDespiteRotation { db.dao().deleteTimeBlock(block.id) }; "Bloqueio removido." } }
                     }
                 }

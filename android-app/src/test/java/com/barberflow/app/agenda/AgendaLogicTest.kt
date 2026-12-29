@@ -1458,4 +1458,16 @@ class AgendaLogicTest {
             ),
         )
     }
+
+    @Test
+    fun `safeDisplayName strips bidi and invisible marks keeps emoji variation selectors and falls back when empty`() {
+        assertEquals("Cliente", safeDisplayName(null, "Cliente"))
+        assertEquals("Cliente", safeDisplayName("", "Cliente"))
+        assertEquals("Cliente", safeDisplayName("\u202E\u200B\u200F\u2066\u2069", "Cliente"))
+        assertEquals("Cliente", safeDisplayName("\u200D\uFE0F", "Cliente"))
+        assertEquals("João Silva", safeDisplayName("\u202EJoão\u200B\u00A0Silva\u202C", "Cliente"))
+        assertEquals("João Silva", safeDisplayName("Jo\u0000ão\u007F\u0085\u009BSilva", "Cliente"))
+        assertEquals("Ana \u2702\uFE0F", safeDisplayName("\u202EAna \u2702\uFE0F\u202C", "Cliente"))
+        assertEquals("", safeDisplayName("\u202E\u200B", ""))
+    }
 }

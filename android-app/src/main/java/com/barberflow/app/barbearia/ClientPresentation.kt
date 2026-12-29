@@ -14,7 +14,7 @@ import java.util.Locale
 private val CLIENT_LOCALE_PT_BR: Locale = Locale.forLanguageTag("pt-BR")
 private val COMBINING_DIACRITICS = Regex("\\p{InCombiningDiacriticalMarks}+")
 private val WHITESPACE = Regex("\\s+")
-private val SEARCH_WHITESPACE = Regex("[\\s\\u0085]+")
+private val SEARCH_WHITESPACE = Regex("[\\s\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]+")
 private val SHORT_MONTHS_PT_BR = listOf(
     "jan", "fev", "mar", "abr", "mai", "jun",
     "jul", "ago", "set", "out", "nov", "dez",
@@ -111,6 +111,7 @@ internal fun digitsOnly(value: String): String = buildString(value.length) {
 
 internal const val MIN_PHONE_DIGITS = 8
 internal const val MAX_PHONE_DIGITS = 15
+private const val BRAZIL_COMPLETE_PHONE_DIGITS = 10
 
 /**
  * Valida o telefone do cliente: vazio continua permitido; se preenchido, não aceita letras
@@ -157,8 +158,24 @@ private fun isBrazilianDdd(digits: String, startIndex: Int = 0): Boolean =
 
 private fun isBrazilianMobileStart(ch: Char): Boolean = ch in '6'..'9'
 
-private fun isForeignPhone(trimmed: String, digits: String): Boolean =
-    stripPhoneInvisibleAndControls(trimmed).trim(::isPhoneWhitespace).startsWith("+") && !digits.startsWith("55")
+private fun isDoubleZeroInternational(trimmed: String, digits: String): Boolean =
+    trimmed.startsWith("00") && digits.length >= 10 && digits[2] != '0'
+
+private fun isDoubleZeroInternationalQuery(trimmed: String, digits: String): Boolean =
+    trimmed.startsWith("00") &&
+        digits.length >= 3 &&
+        digits[2] != '0' &&
+        digits != "005" &&
+        !digits.startsWith("0055")
+
+private fun isForeignPhone(trimmed: String, digits: String): Boolean {
+    val clean = stripPhoneInvisibleAndControls(trimmed).trim(::isPhoneWhitespace)
+    return (clean.startsWith("+") && !digits.startsWith("55")) ||
+        (isDoubleZeroInternational(clean, digits) && !digits.startsWith("0055"))
+}
+
+private fun foreignDigitsForComparison(trimmed: String, digits: String): String =
+    if (isDoubleZeroInternational(trimmed, digits)) digits.drop(2) else digits
 
 private fun startsWithExplicitBrazilDdi(trimmed: String, digits: String): Boolean =
     trimmed.startsWith("+") &&
@@ -270,7 +287,7 @@ internal fun canonicalPhoneEqualityKey(raw: String): String? {
     val trimmed = trimForComparison(raw)
     val digits = digitsOnly(trimmed)
     if (digits.isEmpty()) return null
-    if (isForeignPhone(trimmed, digits)) return "F:$digits"
+    if (isForeignPhone(trimmed, digits)) return "F:${foreignDigitsForComparison(trimmed, digits)}"
     val key = phoneComparisonKey(trimmed)
     return key.takeIf { it.isNotEmpty() }?.let { "B:$it" }
 }
@@ -302,6 +319,23 @@ internal fun phoneComparisonKey(raw: String, stripExplicitPlus55: Boolean = fals
 }
 
 /**
+ * Indica se [raw] identifica o telefone de forma completa (não apenas um assinante local sem DDD):
+ * - estrangeiro (`+` não-BR ou `00` não-BR): pelo menos [MIN_PHONE_DIGITS] (8) dígitos úteis após remover `00`,
+ *   cobrindo números internacionais curtos válidos (ex.: `+376 312345` / `00376 312345`);
+ * - nacional: [phoneComparisonKey] com pelo menos [BRAZIL_COMPLETE_PHONE_DIGITS] (10) dígitos (DDD + assinante).
+ */
+internal fun hasCompletePhoneKey(raw: String): Boolean {
+    val trimmed = trimForComparison(raw)
+    val digits = digitsOnly(trimmed)
+    if (digits.isEmpty()) return false
+    return if (isForeignPhone(trimmed, digits)) {
+        foreignDigitsForComparison(trimmed, digits).length >= MIN_PHONE_DIGITS
+    } else {
+        phoneComparisonKey(trimmed).length >= BRAZIL_COMPLETE_PHONE_DIGITS
+    }
+}
+
+/**
  * Compara dois telefones completos para aviso de duplicidade na tela, ignorando máscara, pausa/ramal
  * após `,` ou `;`, DDI 55, zero de tronco e ausência do 9º dígito em celulares, além de comparar
  * número sem DDD (8–9 dígitos) com o final de um número brasileiro com DDD.
@@ -315,7 +349,8 @@ internal fun phonesMatchForComparison(firstPhone: String, secondPhone: String): 
     val firstForeign = isForeignPhone(firstTrimmed, firstDigits)
     val secondForeign = isForeignPhone(secondTrimmed, secondDigits)
     if (firstForeign || secondForeign) {
-        return firstForeign == secondForeign && firstDigits == secondDigits
+        return firstForeign == secondForeign &&
+            foreignDigitsForComparison(firstTrimmed, firstDigits) == foreignDigitsForComparison(secondTrimmed, secondDigits)
     }
     val firstKey = phoneComparisonKey(firstTrimmed)
     val secondKey = phoneComparisonKey(secondTrimmed)
@@ -339,8 +374,17 @@ internal fun phoneMatchesDigitQuery(phone: String, queryDigits: String): Boolean
 
     val phoneForeign = isForeignPhone(trimmedPhone, rawPhoneDigits)
     val queryForeign = isForeignPhone(trimmedQuery, rawQueryDigits)
+    val queryPartialDoubleZero = !queryForeign && isDoubleZeroInternationalQuery(trimmedQuery, rawQueryDigits)
     if (phoneForeign || queryForeign) {
-        if (phoneForeign && queryForeign) return rawPhoneDigits.contains(rawQueryDigits)
+        if (phoneForeign && (queryForeign || queryPartialDoubleZero)) {
+            val phoneForeignDigits = foreignDigitsForComparison(trimmedPhone, rawPhoneDigits)
+            val normalizedForeignQuery = if (queryForeign) {
+                foreignDigitsForComparison(trimmedQuery, rawQueryDigits)
+            } else {
+                rawQueryDigits.drop(2)
+            }
+            return phoneForeignDigits.contains(normalizedForeignQuery)
+        }
         if (phoneForeign && !trimmedQuery.startsWith("+")) return rawPhoneDigits.contains(rawQueryDigits)
         return false
     }

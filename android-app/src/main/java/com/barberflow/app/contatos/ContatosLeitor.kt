@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.database.Cursor
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import com.barberflow.app.barbearia.MIN_PHONE_DIGITS
+import com.barberflow.app.barbearia.hasCompletePhoneKey
 import com.barberflow.app.barbearia.phoneComparisonKey
 import com.barberflow.app.barbearia.phonesMatchForComparison
 import java.text.Collator
@@ -61,7 +62,7 @@ internal fun NumeroContato.formasParaComparar(): List<String> {
     return formas
 }
 
-internal fun NumeroContato.temDdd(): Boolean = formasParaComparar().any { phoneComparisonKey(it).length >= 10 }
+internal fun NumeroContato.temDdd(): Boolean = formasParaComparar().any(::hasCompletePhoneKey)
 
 /**
  * O mesmo telefone: quando os dois têm alguma forma com DDD (inclusive pelo número normalizado), compara só as formas com
@@ -82,9 +83,9 @@ internal fun mesmoTelefoneSemDuvidaDeDdd(a: NumeroContato, b: NumeroContato): Bo
     val aTemDdd = a.temDdd()
     if (aTemDdd != b.temDdd()) return false
     if (!aTemDdd) return mesmoTelefone(a, b)
-    val formasB = b.formasParaComparar().filter { phoneComparisonKey(it).length >= 10 }
+    val formasB = b.formasParaComparar().filter(::hasCompletePhoneKey)
     return a.formasParaComparar()
-        .filter { phoneComparisonKey(it).length >= 10 }
+        .filter(::hasCompletePhoneKey)
         .any { fa -> formasB.any { fb -> phonesMatchForComparison(fa, fb) } }
 }
 
@@ -106,12 +107,12 @@ internal class TelefonesVistos {
     fun adicionar(numero: NumeroContato) {
         val formas = numero.formasParaComparar()
         if (formas.isEmpty()) return
-        val temDdd = formas.any { phoneComparisonKey(it).length >= 10 }
+        val temDdd = formas.any(::hasCompletePhoneKey)
         for (forma in formas) {
             val key = phoneComparisonKey(forma)
             val destino = when {
                 !temDdd -> deQuemNaoTemDdd
-                key.length >= 10 -> comDdd
+                hasCompletePhoneKey(forma) -> comDdd
                 else -> semDddDeQuemTemDdd
             }
             destino.getOrPut(key.takeLast(8)) { ArrayList(1) } += forma
@@ -121,7 +122,7 @@ internal class TelefonesVistos {
     fun contem(numero: NumeroContato): Boolean {
         val formas = numero.formasParaComparar()
         if (formas.isEmpty()) return false
-        val formasComDdd = formas.filter { phoneComparisonKey(it).length >= 10 }
+        val formasComDdd = formas.filter(::hasCompletePhoneKey)
         return if (formasComDdd.isNotEmpty()) {
             bate(comDdd, formasComDdd) || bate(deQuemNaoTemDdd, formas)
         } else {

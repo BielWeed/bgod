@@ -73,13 +73,16 @@ class BarbeariaAbasEInvisiveisTest : ShellHarness() {
         assertEquals("Corte", limitCatalogName("Corte\u200B"))
         assertEquals("Corte", limitCatalogName("\u200B".repeat(120) + "Corte"))
         assertEquals("Corte 👨‍🦰", limitCatalogName("Corte 👨‍🦰"))
+        assertEquals("Corte \u2702\uFE0F", limitCatalogName("Corte \u2702\uFE0F"))
         assertEquals("", sanitizeCatalogName("\u200B"))
         assertEquals("", sanitizeCatalogName("\u200D"))
+        assertEquals("", sanitizeCatalogName("\uFE0F"))
         assertEquals("Corte", sanitizeCatalogName("\u200DCorte"))
         assertEquals("Corte", sanitizeCatalogName("\u200D".repeat(120) + "Corte"))
         assertEquals("Corte", sanitizeCatalogName("Corte\u200B"))
         assertEquals("Corte", sanitizeCatalogName("Corte\u200D"))
         assertEquals("Corte 👨‍🦰", sanitizeCatalogName("Corte 👨‍🦰"))
+        assertEquals("Corte \u2702\uFE0F", sanitizeCatalogName("Corte \u2702\uFE0F"))
 
         runBlocking {
             db.dao().saveService(ServiceEntity("s-corte", "Corte", 30, 3_500L, active = true))

@@ -93,7 +93,7 @@ private val RECUSA_DIA_MES_ANO: DateTimeFormatter = DateTimeFormatter.ofPattern(
 private val CLIENT_NAME_WHITESPACE = Regex("[\\s\\u00A0\\u0085\\u2028\\u2029]+")
 
 internal fun sanitizeClientName(raw: String): String {
-    val visible = stripInvisibleChars(raw, keepZwj = true)
+    val visible = stripInvisibleChars(raw, keepZwj = true, keepVariationSelectors = true)
         .replace(CLIENT_NAME_WHITESPACE, " ")
         .trimStart { it.isWhitespace() || it == '\u200D' }
     if (!hasVisibleContent(visible)) return ""
