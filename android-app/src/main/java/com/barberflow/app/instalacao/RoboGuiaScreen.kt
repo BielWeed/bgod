@@ -1,6 +1,7 @@
 package com.barberflow.app.instalacao
 
 import com.barberflow.app.contatos.activityEstaGirando
+import com.barberflow.app.ui.BooleanStateSaver
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.safeBottomBarPadding
 import android.content.Context
@@ -588,7 +589,7 @@ fun RoboGuiaScreen(
     }
 
     // Avisos no celular (spec A): na instalação nova a pergunta vem junto de "Ligar o robô agora", com a frase aprovada.
-    var aguardandoAvisos by rememberSaveable { mutableStateOf(false) }
+    var aguardandoAvisos by rememberSaveable(saver = BooleanStateSaver) { mutableStateOf(false) }
     // Liga o robô (depois da pergunta de avisos, se houve). Roda a partir do botão ou da resposta da janela de permissão.
     val ligarRobo: () -> Unit = {
         vm.ligarRobo(appContext)

@@ -107,7 +107,7 @@ internal const val CONVERSATIONS_RETRY_MIN_MS = 600L
 
 /** Costura de teste para controlar o atraso do auto-fechamento da faixa de feedback. */
 @Volatile
-internal var feedbackDelay: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) }
+internal var feedbackDelay: suspend (Long) -> Unit = { withContext(Dispatchers.Main.immediate) { delay(it) } }
 
 internal fun exportBackupFailureMessage(error: Throwable): String = when (error) {
     is OutOfMemoryError -> EXPORT_OUT_OF_MEMORY_MESSAGE
