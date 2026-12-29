@@ -84,10 +84,11 @@ class ParserBackupTooling0586Test {
     }
 
     private suspend fun assertBackupRejectedPreservingData(db: AppDatabase, payload: String) {
-        val before = LocalDataTransfer(db).exportJson()
+        val before = JSONObject(LocalDataTransfer(db).exportJson()).apply { remove("exportedAt") }
         val failed = runCatching { LocalDataTransfer(db).restoreJson(payload) }.exceptionOrNull()
         assertNotNull("Backup inválido deveria ter sido recusado", failed)
-        assertEquals(before, LocalDataTransfer(db).exportJson())
+        val after = JSONObject(LocalDataTransfer(db).exportJson()).apply { remove("exportedAt") }
+        assertEquals(before.toString(), after.toString())
     }
 
     // ---------- 1. NotificationParser fail-closed ----------
@@ -207,7 +208,14 @@ class ParserBackupTooling0586Test {
         db.openHelper.writableDatabase.execSQL("UPDATE outbox SET state = 'FAILED' WHERE conversationId = 'chat-ud'")
         db.dao().saveSettings(BotSettingsEntity(paused = false, timezone = "Not/AZone"))
 
-        val next = coordinator.process("ud-7", "chat-ud", "client", "oi", now)
+        val next = coordinator.process(
+            "ud-7",
+            "chat-ud",
+            "client",
+            "oi",
+            now,
+            preservePendingPrompt = true,
+        )
         assertEquals(Step.REVIEW, next.session.step)
         assertTrue(next.reply.orEmpty().contains("Não consegui consultar os horários agora."))
     }
