@@ -169,9 +169,21 @@ class UiDelaysSaversEncaixe0587Test {
     @Test
     fun `encaixe prefs keeps first frame read and moves repeated reads off main thread`() {
         val src = read("src/main/java/com/barberflow/app/agenda/EncaixePrefs.kt")
-        assertTrue(
-            "primeiro quadro continua lendo uma vez via remember para nao piscar valor errado",
+        assertFalse(
+            "composicao inicial nao deve abrir barber_flow_agenda na main thread",
             src.contains("EncaixeStateHolder(mutableStateOf(permitirEncaixe(appContext)))"),
+        )
+        val effect = src.substringAfter("DisposableEffect(appContext, lifecycleOwner, holder)")
+        assertFalse(
+            "DisposableEffect nao deve abrir SharedPreferences na main thread",
+            effect.substringBefore("withContext(Dispatchers.IO)").contains("encaixePrefs(appContext)"),
+        )
+        assertTrue(
+            "primeiro quadro inicia com valor padrao e registra/le em Dispatchers.IO",
+            src.contains("EncaixeStateHolder(mutableStateOf(DEFAULT_PERMITIR_ENCAIXE))") &&
+                src.contains("withContext(Dispatchers.IO)") &&
+                src.contains("registerOnSharedPreferenceChangeListener(prefListener)") &&
+                src.contains("unregisterOnSharedPreferenceChangeListener(prefListener)"),
         )
         assertFalse("nao deve manter syncOnMain lendo SharedPreferences na main thread", src.contains("fun syncOnMain()"))
         assertFalse(

@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -85,19 +86,23 @@ internal suspend fun <T> lerEncaixeForaDaThreadPrincipal(leitura: () -> T): T =
 private fun rememberPermitirEncaixeHolder(context: Context): EncaixeStateHolder {
     val appContext = context.applicationContext ?: context
     val lifecycleOwner = LocalLifecycleOwner.current
-    // Primeiro quadro lê uma vez (via remember) para não piscar valor errado antes do IO.
+    // Inicia com o padrão sem abrir SharedPreferences na thread principal; a leitura real chega em Dispatchers.IO.
     val holder = remember(appContext) {
-        EncaixeStateHolder(mutableStateOf(permitirEncaixe(appContext)))
+        EncaixeStateHolder(mutableStateOf(DEFAULT_PERMITIR_ENCAIXE))
     }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     DisposableEffect(appContext, lifecycleOwner, holder) {
-        val disposed = AtomicBoolean(false)
-        val prefs = encaixePrefs(appContext)
+        val lock = Any()
+        var disposed = false
+        var registeredPrefs: SharedPreferences? = null
+
+        fun isDisposed(): Boolean = synchronized(lock) { disposed }
+
         fun refreshOnIo() {
-            if (disposed.get()) return
+            if (isDisposed()) return
             val seq = holder.requestSeq.incrementAndGet()
             ENCAIXE_WRITE_SCOPE.launch {
-                if (disposed.get()) return@launch
+                if (isDisposed()) return@launch
                 val valor = try {
                     lerEncaixeForaDaThreadPrincipal { permitirEncaixe(appContext) }
                 } catch (e: CancellationException) {
@@ -105,9 +110,9 @@ private fun rememberPermitirEncaixeHolder(context: Context): EncaixeStateHolder 
                 } catch (_: Exception) {
                     return@launch
                 }
-                if (disposed.get() || seq < holder.requestSeq.get()) return@launch
+                if (isDisposed() || seq < holder.requestSeq.get()) return@launch
                 mainHandler.post {
-                    if (!disposed.get() && seq > holder.appliedSeq.get()) {
+                    if (!isDisposed() && seq > holder.appliedSeq.get()) {
                         holder.appliedSeq.set(seq)
                         holder.state.value = valor
                     }
@@ -124,13 +129,58 @@ private fun rememberPermitirEncaixeHolder(context: Context): EncaixeStateHolder 
                 refreshOnIo()
             }
         }
-        prefs.registerOnSharedPreferenceChangeListener(prefListener)
         lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
-        refreshOnIo()
+        val registerJob = try {
+            ENCAIXE_WRITE_SCOPE.launch {
+                try {
+                    val registered = withContext(Dispatchers.IO) {
+                        if (isDisposed() || !isActive) return@withContext false
+                        val prefs = encaixePrefs(appContext)
+                        if (isDisposed() || !isActive) return@withContext false
+                        prefs.registerOnSharedPreferenceChangeListener(prefListener)
+                        val keep = synchronized(lock) {
+                            if (disposed || !isActive) {
+                                false
+                            } else {
+                                registeredPrefs = prefs
+                                true
+                            }
+                        }
+                        if (!keep) {
+                            try {
+                                prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+                            } catch (_: Exception) {
+                                // Contexto já encerrado; nada a desregistrar.
+                            }
+                        }
+                        keep
+                    }
+                    if (registered && !isDisposed()) {
+                        refreshOnIo()
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Preferências indisponíveis; mantém leitura na retomada sem derrubar a tela.
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
         onDispose {
-            disposed.set(true)
-            prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+            val toUnregister = synchronized(lock) {
+                disposed = true
+                registeredPrefs.also { registeredPrefs = null }
+            }
+            registerJob?.cancel()
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            toUnregister?.let { prefs ->
+                try {
+                    prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+                } catch (_: Exception) {
+                    // Contexto já encerrado; nada a desregistrar.
+                }
+            }
         }
     }
     return holder

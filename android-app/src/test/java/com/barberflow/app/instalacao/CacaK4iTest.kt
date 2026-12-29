@@ -58,8 +58,23 @@ class CacaK4iTest {
             "as leituras repetidas passam pelo leitor fora da thread principal",
             screen.contains("lerForaDaThreadPrincipal { settings.operationalEnabled to currentAlertsAction(context, avisosAgora) }"),
         )
-        // O primeiro quadro: so a leitura pontual, uma vez, dentro de `remember` (nao a cada recomposicao).
-        assertTrue(screen.contains("var acaoAvisos by remember(context) { mutableStateOf(currentAlertsAction(context, avisosLigados)) }"))
+        // Sem leitura sincrona na composicao: inicia neutro e carrega em IO junto com os demais estados (0.5.91).
+        assertFalse(
+            "currentAlertsAction nao deve ser lido na composicao inicial",
+            screen.contains("mutableStateOf(currentAlertsAction(context, avisosLigados))"),
+        )
+        assertFalse(
+            "MessagingSettings nao deve ser aberto na composicao inicial",
+            screen.contains("val settings = remember(context) { MessagingSettings(context) }"),
+        )
+        assertTrue(
+            "acaoAvisos inicia neutro antes do snapshot inicial de IO",
+            screen.contains("var acaoAvisos by remember(context) { mutableStateOf(AlertsAction.NONE) }"),
+        )
+        assertTrue(
+            "settings e instanciado fora da thread principal",
+            screen.contains("val settings = lerForaDaThreadPrincipal { MessagingSettings(context) }"),
+        )
         assertTrue("a retomada atualiza os estados", screen.contains("scope.launch { atualizarEstados() }"))
         val polling = screen.substringAfter("repeatOnLifecycle(Lifecycle.State.RESUMED)").substringBefore("delay(POLL_INTERVAL_MS)")
         assertTrue("o polling atualiza os estados", polling.contains("atualizarEstados()"))
