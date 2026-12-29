@@ -5,9 +5,7 @@ import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
-import com.barberflow.app.data.effectivePriceCents
 import java.time.DayOfWeek
-import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -190,47 +188,38 @@ internal fun buildTodayPresentation(
     val nowMinuteInstant = zonedNow.truncatedTo(ChronoUnit.MINUTES).toInstant()
     val nowMinuteEpochMs = nowMinuteInstant.toEpochMilli()
 
-    val summary = buildTodaySummary(
+    val summaryResult = buildTodaySummaryWithEntries(
         appointments = appointments,
         services = services,
         clients = clients,
         professionals = professionals,
-        nowInstant = nowMinuteInstant,
+        today = today,
+        now = nowTime,
         zone = zone,
+        nowEpochMs = nowMinuteEpochMs,
     )
-
-    val appointmentsById = appointments.associateBy { it.id }
-    val servicesById = services.associateBy { it.id }
-    val confirmedToday = summary.appointments.filter { !it.isCancelled }
-    val upcomingAll = confirmedToday.filter { item ->
-        val raw = appointmentsById[item.appointmentId]
-        if (raw != null) raw.startsAtEpochMs >= nowMinuteEpochMs else !item.startsAt.isBefore(nowTime)
+    val summary = summaryResult.summary
+    val activeEntries = summaryResult.activeEntries
+    val upcomingAll = activeEntries.filter { entry ->
+        entry.appointment.startsAtEpochMs >= nowMinuteEpochMs
     }
-    val pastCount = confirmedToday.size - upcomingAll.size
+    val pastCount = activeEntries.size - upcomingAll.size
     val progress = computeDayProgress(pastCount = pastCount, totalCount = summary.totalAppointments)
 
     val nextId = summary.nextAppointment?.appointmentId
-    val upcomingCards = upcomingAll.take(maxUpcoming.coerceAtLeast(0)).map { item ->
-        val raw = appointmentsById[item.appointmentId]
-        val service = raw?.let { servicesById[it.serviceId] }
-        val durationMinutes = if (raw != null) {
-            ((raw.endsAtEpochMs - raw.startsAtEpochMs) / 60_000L).coerceAtLeast(0L)
-        } else {
-            Duration.between(item.startsAt, item.endsAt).toMinutes().coerceAtLeast(0L)
-        }
+    val upcomingCards = upcomingAll.take(maxUpcoming.coerceAtLeast(0)).map { entry ->
+        val raw = entry.appointment
+        val item = entry.item
+        val durationMinutes = ((raw.endsAtEpochMs - raw.startsAtEpochMs) / 60_000L).coerceAtLeast(0L)
         val isNext = item.appointmentId == nextId
         val countdownLabel = if (isNext) {
-            val minutesUntil = if (raw != null) {
-                (raw.startsAtEpochMs - nowMinuteEpochMs) / 60_000L
-            } else {
-                Duration.between(nowTime, item.startsAt).toMinutes()
-            }
+            val minutesUntil = (raw.startsAtEpochMs - nowMinuteEpochMs) / 60_000L
             formatCountdown(minutesUntil)
         } else {
             null
         }
-        val priceLabel = if (!isNext && raw != null && (service != null || raw.priceCents > 0L)) {
-            formatBrl(effectivePriceCents(raw, service))
+        val priceLabel = if (!isNext && (entry.hasService || raw.priceCents > 0L)) {
+            formatBrl(entry.servicePriceCents)
         } else {
             null
         }

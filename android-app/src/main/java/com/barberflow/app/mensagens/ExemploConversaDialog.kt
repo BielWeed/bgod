@@ -69,7 +69,7 @@ import kotlinx.coroutines.delay
 import java.time.LocalDate
 
 private val WhatsAppHeaderGreen = Color(0xFF075E54)
-private val WhatsAppAvatarBackground = Color(0xFF128C7E)
+private val WhatsAppAvatarBackground = Color(0xFF0E7A6D)
 private val WhatsAppHeaderSubtitle = Color(0xFFD7EBE8)
 private val WhatsAppChatWallpaper = Color(0xFFECE5DD)
 private val WhatsAppClientBubbleColor = Color.White

@@ -262,6 +262,7 @@ private fun CopiaDialogTitle(text: String) {
             text = text,
             style = fittedStyle,
             maxLines = Int.MAX_VALUE,
+            modifier = Modifier.semantics { heading() },
         )
     }
 }

@@ -875,7 +875,7 @@ private fun FiltroDeContatos(nome: String, quantos: Int?, selecionado: Boolean, 
             modifier = Modifier.heightIn(min = 32.dp),
             shape = RoundedCornerShape(50),
             color = if (selecionado) BarberColors.ChipSelected else cores.surface,
-            border = if (selecionado) null else BorderStroke(1.dp, cores.outlineVariant),
+            border = if (selecionado) null else BorderStroke(1.dp, cores.outline),
         ) {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 val estilo = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -1507,7 +1507,7 @@ private fun BotaoDaCaixa(rotulo: String, preenchido: Boolean, perigoso: Boolean,
             perigoso -> cores.onError
             else -> cores.onPrimary
         },
-        border = if (preenchido) null else BorderStroke(1.dp, cores.outlineVariant),
+        border = if (preenchido) null else BorderStroke(1.dp, cores.outline),
     ) {
         Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
             Text(

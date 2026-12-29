@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -236,13 +237,15 @@ private fun Avatar(linha: ClienteLinhaModelo) {
         contentAlignment = Alignment.Center,
     ) {
         if (linha.iniciais != null) {
-            Text(
-                text = linha.iniciais,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold),
-                color = tom,
-                maxLines = 1,
-                softWrap = false,
-            )
+            Box(Modifier.clearAndSetSemantics {}) {
+                Text(
+                    text = linha.iniciais,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold),
+                    color = tom,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         } else {
             Icon(imageVector = Icons.Outlined.PersonOutline, contentDescription = null, tint = tom, modifier = Modifier.size(20.dp))
         }
