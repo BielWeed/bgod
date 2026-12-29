@@ -44,6 +44,17 @@ data class TodaySummary(
     val expectedRevenueCents: Long,
 )
 
+internal data class TodayDayEntry(
+    val appointment: AppointmentEntity,
+    val item: TodayAppointment,
+    val servicePriceCents: Long,
+)
+
+internal data class TodaySummaryResult(
+    val summary: TodaySummary,
+    val activeEntries: List<TodayDayEntry>,
+)
+
 /**
  * Calcula o resumo do dia sem depender de Room, Compose ou relógio do sistema.
  * Filtra os agendamentos cuja data local em [zone] coincide com [today], ordena por horário
@@ -59,15 +70,16 @@ fun buildTodaySummary(
     today: LocalDate,
     now: LocalTime,
     zone: ZoneId = DEFAULT_BUSINESS_ZONE,
-): TodaySummary = computeTodaySummary(
+): TodaySummary = buildTodaySummaryWithEntries(
     appointments = appointments,
     services = services,
     clients = clients,
     professionals = professionals,
     today = today,
-    nowEpochMs = today.atTime(now).atZone(zone).toInstant().toEpochMilli(),
+    now = now,
     zone = zone,
-)
+    nowEpochMs = null,
+).summary
 
 /**
  * Variante de [buildTodaySummary] que recebe o instante exato ([nowInstant]) para evitar
@@ -80,25 +92,35 @@ fun buildTodaySummary(
     professionals: List<ProfessionalEntity>,
     nowInstant: Instant,
     zone: ZoneId = DEFAULT_BUSINESS_ZONE,
-): TodaySummary = computeTodaySummary(
-    appointments = appointments,
-    services = services,
-    clients = clients,
-    professionals = professionals,
-    today = nowInstant.atZone(zone).toLocalDate(),
-    nowEpochMs = nowInstant.toEpochMilli(),
-    zone = zone,
-)
+): TodaySummary {
+    val zoned = nowInstant.atZone(zone)
+    return buildTodaySummaryWithEntries(
+        appointments = appointments,
+        services = services,
+        clients = clients,
+        professionals = professionals,
+        today = zoned.toLocalDate(),
+        now = zoned.toLocalTime(),
+        zone = zone,
+        nowEpochMs = nowInstant.toEpochMilli(),
+    ).summary
+}
 
-private fun computeTodaySummary(
+/**
+ * Variante que devolve [TodaySummary] junto de [TodaySummaryResult.activeEntries] já resolvidos
+ * (agendamento bruto + item formatado + preço efetivo), eliminando mapas `associateBy` redundantes
+ * em camadas de apresentação que também exibem os cartões do dia.
+ */
+internal fun buildTodaySummaryWithEntries(
     appointments: List<AppointmentEntity>,
     services: List<ServiceEntity>,
     clients: List<ClientEntity>,
     professionals: List<ProfessionalEntity>,
     today: LocalDate,
-    nowEpochMs: Long,
-    zone: ZoneId,
-): TodaySummary {
+    now: LocalTime,
+    zone: ZoneId = DEFAULT_BUSINESS_ZONE,
+    nowEpochMs: Long? = null,
+): TodaySummaryResult {
     val servicesById = services.associateBy { it.id }
     val clientsById = clients.associateBy { it.id }
     val professionalsById = professionals.associateBy { it.id }
@@ -124,25 +146,34 @@ private fun computeTodaySummary(
                 endsAt = endZoned.toLocalTime(),
                 status = appointment.status,
             )
-            DayEntry(appointment = appointment, item = item, servicePriceCents = effectivePriceCents(appointment, service))
+            TodayDayEntry(
+                appointment = appointment,
+                item = item,
+                servicePriceCents = effectivePriceCents(appointment, service),
+            )
         }
-        .sortedWith(compareBy<DayEntry>({ it.appointment.startsAtEpochMs }, { it.appointment.id }))
+        .sortedWith(compareBy<TodayDayEntry>({ it.appointment.startsAtEpochMs }, { it.appointment.id }))
 
     val activeEntries = dayEntries.filter { !it.item.isCancelled }
+    val effectiveNowEpochMs = nowEpochMs ?: today.atTime(now).atZone(zone).toInstant().toEpochMilli()
     val nextAppointment = activeEntries
-        .firstOrNull { it.appointment.startsAtEpochMs >= nowEpochMs }
+        .firstOrNull { it.appointment.startsAtEpochMs >= effectiveNowEpochMs }
         ?.item
 
-    return TodaySummary(
+    val summary = TodaySummary(
         date = today,
         totalAppointments = activeEntries.size,
         nextAppointment = nextAppointment,
         appointments = dayEntries.map { it.item },
         expectedRevenueCents = sumExpectedRevenueCents(activeEntries),
     )
+    return TodaySummaryResult(
+        summary = summary,
+        activeEntries = activeEntries,
+    )
 }
 
-private fun sumExpectedRevenueCents(entries: List<DayEntry>): Long {
+private fun sumExpectedRevenueCents(entries: List<TodayDayEntry>): Long {
     var total = 0L
     for (entry in entries) {
         val price = entry.servicePriceCents.coerceAtLeast(0L)
@@ -154,9 +185,3 @@ private fun sumExpectedRevenueCents(entries: List<DayEntry>): Long {
     }
     return total
 }
-
-private data class DayEntry(
-    val appointment: AppointmentEntity,
-    val item: TodayAppointment,
-    val servicePriceCents: Long,
-)

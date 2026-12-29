@@ -19,6 +19,12 @@ done
 [[ ${#OPS[@]} -ge 1 ]] || { echo "ERRO: informe ao menos uma opção." >&2; exit 1; }
 PS="C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 DIR="$_ROOT/.adb/painel"; mkdir -p "$DIR"; rm -f "$DIR/decisao.json"
+if command -v openssl >/dev/null 2>&1; then
+  CSRF_TOKEN="$(openssl rand -hex 32 | tr -d '\r\n')"
+else
+  CSRF_TOKEN="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \r\n')"
+fi
+[[ "$CSRF_TOKEN" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "ERRO: falha ao gerar token de segurança do painel." >&2; exit 1; }
 SERVER_PID=""
 cleanup() {
   local pid="${SERVER_PID:-}"
@@ -40,7 +46,7 @@ esc() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/
   for op in "${OPS[@]}"; do
     printf '<button onclick="decidir(this.textContent)">%s</button>' "$(printf '%s' "$op" | esc)"
   done
-  echo '</div><div id="st"></div><hr style="border:0;border-top:1px solid #2b3357;margin:24px 0"><div class="ops"><input id="k" type="password" inputmode="text" autocomplete="off" placeholder="Ou cole aqui a service_role key" style="font-size:16px;padding:14px;border-radius:12px;border:1px solid #2b3357;background:#111527;color:#eee;width:100%;box-sizing:border-box"><button onclick="enviarChave()">Enviar chave ao agente</button></div><div id="st2" style="margin-top:18px;color:#7dd487;min-height:24px;font-size:16px"></div></div><script>function decidir(t){fetch("/decidir?op="+encodeURIComponent(t)).then(function(){document.getElementById("st").textContent="Decisão registrada: "+t+" — pode fechar esta aba."})}function enviarChave(){var v=document.getElementById("k").value.trim();if(!v){return}fetch("/chave",{method:"POST",body:v}).then(function(r){return r.text()}).then(function(t){document.getElementById("st2").textContent=t.replace(/<[^>]*>/g," ").indexOf("recebida")>=0?"Chave enviada ao agente — pode fechar esta aba.":"Chave inválida — confira e envie de novo."})}</script></body></html>'
+  printf '</div><div id="st"></div><hr style="border:0;border-top:1px solid #2b3357;margin:24px 0"><div class="ops"><input id="k" type="password" inputmode="text" autocomplete="off" placeholder="Ou cole aqui a service_role key" style="font-size:16px;padding:14px;border-radius:12px;border:1px solid #2b3357;background:#111527;color:#eee;width:100%%;box-sizing:border-box"><button onclick="enviarChave()">Enviar chave ao agente</button></div><div id="st2" style="margin-top:18px;color:#7dd487;min-height:24px;font-size:16px"></div></div><script>var PAINEL_TOKEN="%s";function decidir(t){fetch("/decidir",{method:"POST",headers:{"Content-Type":"text/plain; charset=utf-8","X-Painel-Token":PAINEL_TOKEN},body:t}).then(function(r){document.getElementById("st").textContent=r.ok?"Decisão registrada: "+t+" — pode fechar esta aba.":"Falha ao registrar decisão (código "+r.status+")."})}function enviarChave(){var v=document.getElementById("k").value.trim();if(!v){return}fetch("/chave",{method:"POST",body:v}).then(function(r){return r.text()}).then(function(t){document.getElementById("st2").textContent=t.replace(/<[^>]*>/g," ").indexOf("recebida")>=0?"Chave enviada ao agente — pode fechar esta aba.":"Chave inválida — confira e envie de novo."})}</script></body></html>\n' "$CSRF_TOKEN"
 } > "$DIR/painel.html"
 # Servidor apenas em loopback (127.0.0.1); PID salvo para encerramento garantido no trap.
 PS1W="$(cygpath -w "$_ROOT/scripts/painel/servir-painel-tcp.ps1")"
@@ -52,7 +58,7 @@ if [[ ! -f "$_ROOT/scripts/painel/servir-painel-tcp.ps1" ]]; then
   exit 1
 fi
 PS_CMD='$ErrorActionPreference = '\''Stop'\''; function Q([string]$s) { [char]34 + $s.Replace([string][char]34, [string][char]92 + [char]34) + [char]34 }; $a = @('\''-NoProfile'\'', '\''-ExecutionPolicy'\'', '\''Bypass'\'', '\''-File'\'', (Q $env:BF_PS1), '\''-HtmlPath'\'', (Q $env:BF_HTML), '\''-JsonPath'\'', (Q $env:BF_JSON), '\''-EnvPath'\'', (Q $env:BF_ENV), '\''-TimeoutMin'\'', $env:BF_TIMEOUT); $p = Start-Process -PassThru -FilePath '\''C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'\'' -ArgumentList $a; Write-Output $p.Id'
-if ! SERVER_PID="$(BF_PS1="$PS1W" BF_HTML="$HTMLW" BF_JSON="$JSONW" BF_ENV="$ENVW" BF_TIMEOUT="$TIMEOUT_MIN" \
+if ! SERVER_PID="$(BF_PS1="$PS1W" BF_HTML="$HTMLW" BF_JSON="$JSONW" BF_ENV="$ENVW" BF_TIMEOUT="$TIMEOUT_MIN" BF_CSRF_TOKEN="$CSRF_TOKEN" \
   "$PS" -NoProfile -Command "$PS_CMD" | tr -d '\r' | tail -n 1)"; then
   SERVER_PID=""
   echo "ERRO: falha ao iniciar o servidor do painel ($PS1W)." >&2

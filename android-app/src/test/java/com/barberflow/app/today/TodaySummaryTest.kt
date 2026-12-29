@@ -9,6 +9,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -371,5 +372,45 @@ class TodaySummaryTest {
             zone = dstZone,
         )
         assertEquals("second-0145", oneSecondPast.nextAppointment?.appointmentId)
+    }
+
+    @Test
+    fun `buildTodaySummaryWithEntries matches buildTodaySummary for DST cancelled missing service and empty input`() {
+        val emptyResult = buildTodaySummaryWithEntries(emptyList(), defaultServices, defaultClients, defaultProfessionals, today, LocalTime.NOON, zone)
+        assertEquals(buildTodaySummary(emptyList(), defaultServices, defaultClients, defaultProfessionals, today, LocalTime.NOON, zone), emptyResult.summary)
+        assertTrue(emptyResult.activeEntries.isEmpty())
+
+        val nyZone = ZoneId.of("America/New_York")
+        // 2026-11-01 em America/New_York: 01:30 ocorre duas vezes (05:30Z EDT e 06:30Z EST).
+        val firstOccurrenceMs = Instant.parse("2026-11-01T05:30:00Z").toEpochMilli()
+        val secondOccurrenceMs = Instant.parse("2026-11-01T06:30:00Z").toEpochMilli()
+        val dstDate = LocalDate.of(2026, 11, 1)
+        val dstNowTime = LocalTime.of(1, 30)
+
+        val entries = listOf(
+            AppointmentEntity("dst-cancelled", maria.id, joao.id, haircut.id, secondOccurrenceMs, secondOccurrenceMs + 30 * 60_000L, APPOINTMENT_STATUS_CANCELLED),
+            AppointmentEntity("dst-orphan", pedro.id, lucas.id, "missing-svc", secondOccurrenceMs + 45 * 60_000L, secondOccurrenceMs + 75 * 60_000L, APPOINTMENT_STATUS_CONFIRMED, priceCents = 4200L),
+            AppointmentEntity("dst-first", maria.id, joao.id, haircut.id, firstOccurrenceMs, firstOccurrenceMs + 30 * 60_000L, APPOINTMENT_STATUS_CONFIRMED),
+            AppointmentEntity("dst-at-now", ana.id, lucas.id, beard.id, secondOccurrenceMs, secondOccurrenceMs + 20 * 60_000L, APPOINTMENT_STATUS_CONFIRMED),
+            AppointmentEntity("dst-zero-service", pedro.id, lucas.id, "missing-zero", secondOccurrenceMs + 90 * 60_000L, secondOccurrenceMs + 120 * 60_000L, APPOINTMENT_STATUS_CONFIRMED, priceCents = 0L),
+        )
+
+        val localSummary = buildTodaySummary(entries, defaultServices, defaultClients, defaultProfessionals, dstDate, dstNowTime, nyZone)
+        val localResult = buildTodaySummaryWithEntries(entries, defaultServices, defaultClients, defaultProfessionals, dstDate, dstNowTime, nyZone)
+        assertEquals(localSummary, localResult.summary)
+
+        val instantSummary = buildTodaySummary(entries, defaultServices, defaultClients, defaultProfessionals, Instant.ofEpochMilli(secondOccurrenceMs), nyZone)
+        val instantResult = buildTodaySummaryWithEntries(entries, defaultServices, defaultClients, defaultProfessionals, dstDate, dstNowTime, nyZone, nowEpochMs = secondOccurrenceMs)
+        assertEquals(instantSummary, instantResult.summary)
+        assertEquals(5, instantResult.summary.appointments.size)
+        assertEquals(4, instantResult.summary.totalAppointments)
+        assertEquals("dst-at-now", instantResult.summary.nextAppointment?.appointmentId)
+        assertEquals(10200L, instantResult.summary.expectedRevenueCents)
+        assertEquals(
+            listOf("dst-first", "dst-at-now", "dst-orphan", "dst-zero-service"),
+            instantResult.activeEntries.map { it.appointment.id },
+        )
+        assertEquals(listOf(3500L, 2500L, 4200L, 0L), instantResult.activeEntries.map { it.servicePriceCents })
+        assertTrue(instantResult.activeEntries.none { it.item.isCancelled })
     }
 }

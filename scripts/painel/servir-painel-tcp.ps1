@@ -3,12 +3,24 @@
   [Parameter(Mandatory=$true)][string]$JsonPath,
   [Parameter(Mandatory=$true)][string]$EnvPath,
   [int]$TimeoutMin = 15,
-  [int]$Port = 8777
+  [int]$Port = 8777,
+  [string]$CsrfToken = $env:BF_CSRF_TOKEN
 )
 # R13/R15 — painel de decisão + recepção de chave service_role.
-# TcpListener cru em 127.0.0.1 (loopback): GET / serve o HTML; GET /decidir grava a decisão;
-# POST /chave grava a chave SUPABASE_SERVICE_ROLE_KEY= no .env (com backup). Encerra sozinho.
+# TcpListener cru em 127.0.0.1 (loopback): GET / serve o HTML; POST /decidir (com Origin loopback
+# e header X-Painel-Token valido) grava a decisão; POST /chave grava a chave
+# SUPABASE_SERVICE_ROLE_KEY= no .env (com backup). Encerra sozinho.
 $utf8 = New-Object System.Text.UTF8Encoding($false)
+if ([string]::IsNullOrWhiteSpace($CsrfToken)) {
+  $tokenBytes = New-Object byte[] 32
+  $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+  try { $rng.GetBytes($tokenBytes) } finally { $rng.Dispose() }
+  $effectiveCsrfToken = ([System.BitConverter]::ToString($tokenBytes)).Replace("-", "").ToLowerInvariant()
+} elseif ($CsrfToken -match '^[0-9a-fA-F]{32,128}$') {
+  $effectiveCsrfToken = $CsrfToken
+} else {
+  throw "CsrfToken invalido: esperado hexadecimal de 32 a 128 caracteres."
+}
 $html = [System.IO.File]::ReadAllText($HtmlPath)
 $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -19,7 +31,20 @@ function Send-Body($sock, [string]$corpo, [int]$statusCode = 200, [string]$statu
   try { $s = $sock.GetStream(); $s.Write($b, 0, $b.Length); $s.Flush(); $s.Close() } catch {}
   try { $sock.Close() } catch {}
 }
-function Test-LoopbackRequestHeaders($headers, [int]$boundPort) {
+function Test-ConstantTimeEqual([string]$a, [string]$b) {
+  if ($null -eq $a -or $null -eq $b) { return $false }
+  $ba = $utf8.GetBytes($a)
+  $bb = $utf8.GetBytes($b)
+  $diff = $ba.Length -bxor $bb.Length
+  $len = [Math]::Max($ba.Length, $bb.Length)
+  for ($i = 0; $i -lt $len; $i++) {
+    $xa = if ($i -lt $ba.Length) { $ba[$i] } else { 0 }
+    $xb = if ($i -lt $bb.Length) { $bb[$i] } else { 0 }
+    $diff = $diff -bor ($xa -bxor $xb)
+  }
+  return ($diff -eq 0)
+}
+function Test-LoopbackRequestHeaders($headers, [int]$boundPort, [switch]$RequireOrigin) {
   if ($null -eq $headers -or -not $headers.ContainsKey("host")) { return $false }
   $hostValues = $headers["host"]
   if ($hostValues.Count -ne 1) { return $false }
@@ -38,8 +63,22 @@ function Test-LoopbackRequestHeaders($headers, [int]$boundPort) {
       $allowedOrigins += @("http://127.0.0.1", "http://localhost")
     }
     if ($allowedOrigins -notcontains $reqOrigin) { return $false }
+  } elseif ($RequireOrigin) {
+    return $false
   }
   return $true
+}
+function Test-DecidirCsrf($headers, [int]$boundPort, [string]$expectedToken) {
+  if (-not (Test-LoopbackRequestHeaders $headers $boundPort -RequireOrigin)) { return $false }
+  if ($headers.ContainsKey("sec-fetch-site")) {
+    $sfs = $headers["sec-fetch-site"]
+    if ($sfs.Count -ne 1) { return $false }
+    if ($sfs[0].Trim().ToLowerInvariant() -ne "same-origin") { return $false }
+  }
+  if (-not $headers.ContainsKey("x-painel-token")) { return $false }
+  $tokValues = $headers["x-painel-token"]
+  if ($tokValues.Count -ne 1) { return $false }
+  return (Test-ConstantTimeEqual $tokValues[0].Trim() $expectedToken)
 }
 function Grava-Chave([string]$chave) {
   $linhas = @()
@@ -173,9 +212,15 @@ try {
         } else {
           $corpo = "<html><body style='font-family:system-ui,sans-serif;background:#0f1220;color:#f5c26b;text-align:center;padding-top:20vh'><h1>Chave invalida</h1><p>Cole a chave completa (sem espacos) e envie de novo.</p></body></html>"
         }
-      } elseif ($alvo -like "/decidir*") {
-        $op = ""
-        if ($alvo -match "[?&]op=([^& ]+)") { $op = [System.Uri]::UnescapeDataString($Matches[1]) }
+      } elseif ($alvo -eq "/decidir" -or $alvo -like "/decidir?*" -or $alvo -like "/decidir/*") {
+        if ($metodo -ne "POST" -or -not (Test-DecidirCsrf $reqObj.Headers $boundPort $effectiveCsrfToken)) {
+          Send-Body $client "<html><body style='font-family:system-ui,sans-serif;background:#0f1220;color:#f5c26b;text-align:center;padding-top:20vh'><h1>403 Forbidden</h1><p>Requisicao de decisao recusada.</p></body></html>" 403 "Forbidden"
+          continue
+        }
+        $op = $reqObj.Body
+        if ([string]::IsNullOrEmpty($op) -and $alvo -match "[?&]op=([^& ]+)") {
+          $op = [System.Uri]::UnescapeDataString($Matches[1])
+        }
         $json = [ordered]@{ decisao = $op; hora = (Get-Date -Format "yyyy-MM-dd HH:mm:ss") } | ConvertTo-Json -Compress
         [System.IO.File]::WriteAllText($JsonPath, $json, $utf8)
         $corpo = "<html><body style='font-family:system-ui,sans-serif;background:#0f1220;color:#7dd487;text-align:center;padding-top:20vh'><h1>Decisao registrada!</h1><p>Pode fechar esta pagina.</p></body></html>"
