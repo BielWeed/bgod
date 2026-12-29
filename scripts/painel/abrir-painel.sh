@@ -18,19 +18,42 @@ done
 [[ "$TIMEOUT_MIN" =~ ^[1-9][0-9]*$ ]] || { echo "ERRO: --timeout deve ser um inteiro positivo (minutos)." >&2; exit 1; }
 [[ ${#OPS[@]} -ge 1 ]] || { echo "ERRO: informe ao menos uma opção." >&2; exit 1; }
 PS="C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+ROOTW="$(cygpath -w "$_ROOT")"
+SCRIPTSW="$(cygpath -w "$_ROOT/scripts")"
+PAINEL_DIRW="$(cygpath -w "$_ROOT/scripts/painel")"
 ADB_DIR="$_ROOT/.adb"
 DIR="$ADB_DIR/painel"
 ADB_DIRW="$(cygpath -w "$ADB_DIR")"
 DIRW="$(cygpath -w "$DIR")"
-PAINEL_CHECK_ADB="$ADB_DIRW" PAINEL_CHECK_DIR="$DIRW" "$PS" -NoProfile -Command '
+BF_ROOT="$ROOTW" BF_SCRIPTS="$SCRIPTSW" BF_PAINEL_DIR="$PAINEL_DIRW" PAINEL_CHECK_ADB="$ADB_DIRW" PAINEL_CHECK_DIR="$DIRW" "$PS" -NoProfile -Command '
   $ErrorActionPreference = "Stop"
+  foreach ($raw in @($env:BF_ROOT, $env:BF_SCRIPTS, $env:BF_PAINEL_DIR)) {
+    if ([string]::IsNullOrEmpty($raw)) {
+      throw "Pasta base do painel vazia."
+    }
+    $d = [System.IO.Path]::GetFullPath($raw)
+    $dattrs = [System.IO.File]::GetAttributes($d)
+    if ($dattrs -band [System.IO.FileAttributes]::ReparsePoint) {
+      throw "Pasta base do painel nao pode ser reparse point."
+    }
+    if (-not ($dattrs -band [System.IO.FileAttributes]::Directory)) {
+      throw "Caminho base do painel nao e uma pasta."
+    }
+  }
   foreach ($raw in @($env:PAINEL_CHECK_ADB, $env:PAINEL_CHECK_DIR)) {
     if ([string]::IsNullOrEmpty($raw)) {
       throw "Caminho do painel vazio."
     }
     $p = [System.IO.Path]::GetFullPath($raw)
-    if ([System.IO.File]::Exists($p) -or [System.IO.Directory]::Exists($p)) {
+    $existe = $true
+    try {
       $attrs = [System.IO.File]::GetAttributes($p)
+    } catch [System.IO.FileNotFoundException] {
+      $existe = $false
+    } catch [System.IO.DirectoryNotFoundException] {
+      $existe = $false
+    }
+    if ($existe) {
       if ($attrs -band [System.IO.FileAttributes]::ReparsePoint) {
         throw "Pasta do painel nao pode ser reparse point."
       }
@@ -51,8 +74,15 @@ PAINEL_CHECK_ADB="$ADB_DIRW" PAINEL_CHECK_DIR="$DIRW" "$PS" -NoProfile -Command 
   $dir = [System.IO.Path]::GetFullPath($env:PAINEL_CHECK_DIR)
   foreach ($nome in @("decisao.json", "painel.html")) {
     $f = [System.IO.Path]::Combine($dir, $nome)
-    if ([System.IO.File]::Exists($f) -or [System.IO.Directory]::Exists($f)) {
+    $existe = $true
+    try {
       $attrs = [System.IO.File]::GetAttributes($f)
+    } catch [System.IO.FileNotFoundException] {
+      $existe = $false
+    } catch [System.IO.DirectoryNotFoundException] {
+      $existe = $false
+    }
+    if ($existe) {
       if ($attrs -band [System.IO.FileAttributes]::ReparsePoint) {
         throw "Arquivo do painel nao pode ser reparse point: $nome"
       }
@@ -77,11 +107,40 @@ cleanup() {
   if [[ -n "$pid" && "$pid" =~ ^[0-9]+$ ]]; then
     BF_PID="$pid" "$PS" -NoProfile -Command 'if ($env:BF_PID -match "^\d+$") { Stop-Process -Id ([int]$env:BF_PID) -Force -ErrorAction SilentlyContinue }' >/dev/null 2>&1 || true
   fi
-  PAINEL_HTMLW="$HTMLW" "$PS" -NoProfile -Command '
-    $p = $env:PAINEL_HTMLW
-    if (-not [string]::IsNullOrEmpty($p) -and [System.IO.File]::Exists($p)) {
-      $attrs = [System.IO.File]::GetAttributes($p)
-      if (-not ($attrs -band [System.IO.FileAttributes]::ReparsePoint) -and -not ($attrs -band [System.IO.FileAttributes]::Directory)) {
+  BF_ROOT="$ROOTW" BF_SCRIPTS="$SCRIPTSW" BF_PAINEL_DIR="$PAINEL_DIRW" PAINEL_CHECK_ADB="$ADB_DIRW" PAINEL_CHECK_DIR="$DIRW" PAINEL_HTMLW="$HTMLW" "$PS" -NoProfile -Command '
+    $ErrorActionPreference = "Stop"
+    $dirsOk = $true
+    foreach ($raw in @($env:BF_ROOT, $env:BF_SCRIPTS, $env:BF_PAINEL_DIR, $env:PAINEL_CHECK_ADB, $env:PAINEL_CHECK_DIR)) {
+      if ([string]::IsNullOrEmpty($raw)) {
+        $dirsOk = $false
+        break
+      }
+      $d = [System.IO.Path]::GetFullPath($raw)
+      try {
+        $da = [System.IO.File]::GetAttributes($d)
+      } catch [System.IO.FileNotFoundException] {
+        $dirsOk = $false
+        break
+      } catch [System.IO.DirectoryNotFoundException] {
+        $dirsOk = $false
+        break
+      }
+      if (($da -band [System.IO.FileAttributes]::ReparsePoint) -or -not ($da -band [System.IO.FileAttributes]::Directory)) {
+        $dirsOk = $false
+        break
+      }
+    }
+    if ($dirsOk -and -not [string]::IsNullOrEmpty($env:PAINEL_HTMLW)) {
+      $p = [System.IO.Path]::GetFullPath($env:PAINEL_HTMLW)
+      $htmlExists = $true
+      try {
+        $attrs = [System.IO.File]::GetAttributes($p)
+      } catch [System.IO.FileNotFoundException] {
+        $htmlExists = $false
+      } catch [System.IO.DirectoryNotFoundException] {
+        $htmlExists = $false
+      }
+      if ($htmlExists -and -not ($attrs -band [System.IO.FileAttributes]::ReparsePoint) -and -not ($attrs -band [System.IO.FileAttributes]::Directory)) {
         [System.IO.File]::Delete($p)
       }
     }
@@ -100,17 +159,20 @@ esc() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/
     printf '<button onclick="decidir(this.textContent)">%s</button>' "$(printf '%s' "$op" | esc)"
   done
   printf '</div><div id="st"></div><hr style="border:0;border-top:1px solid #2b3357;margin:24px 0"><div class="ops"><input id="k" type="password" inputmode="text" autocomplete="off" placeholder="Ou cole aqui a service_role key" style="font-size:16px;padding:14px;border-radius:12px;border:1px solid #2b3357;background:#111527;color:#eee;width:100%%;box-sizing:border-box"><button onclick="enviarChave()">Enviar chave ao agente</button></div><div id="st2" style="margin-top:18px;color:#7dd487;min-height:24px;font-size:16px"></div></div><script>var PAINEL_TOKEN="%s";function decidir(t){fetch("/decidir",{method:"POST",headers:{"Content-Type":"text/plain; charset=utf-8","X-Painel-Token":PAINEL_TOKEN},body:t}).then(function(r){document.getElementById("st").textContent=r.ok?"Decisão registrada: "+t+" — pode fechar esta aba.":"Falha ao registrar decisão (código "+r.status+")."})}function enviarChave(){var v=document.getElementById("k").value.trim();if(!v){return}fetch("/chave",{method:"POST",headers:{"Content-Type":"text/plain; charset=utf-8","X-Painel-Token":PAINEL_TOKEN},body:v}).then(function(r){if(!r.ok){document.getElementById("st2").textContent="Falha ao enviar chave (código "+r.status+").";return null}return r.text()}).then(function(t){if(t===null){return}document.getElementById("st2").textContent=t.replace(/<[^>]*>/g," ").indexOf("recebida")>=0?"Chave enviada ao agente — pode fechar esta aba.":"Chave inválida — confira e envie de novo."})}</script></body></html>\n' "$CSRF_TOKEN"
-} | PAINEL_CHECK_ADB="$ADB_DIRW" PAINEL_CHECK_DIR="$DIRW" PAINEL_HTMLW="$HTMLW" "$PS" -NoProfile -Command '
+} | BF_ROOT="$ROOTW" BF_SCRIPTS="$SCRIPTSW" BF_PAINEL_DIR="$PAINEL_DIRW" PAINEL_CHECK_ADB="$ADB_DIRW" PAINEL_CHECK_DIR="$DIRW" PAINEL_HTMLW="$HTMLW" "$PS" -NoProfile -Command '
   $ErrorActionPreference = "Stop"
-  foreach ($raw in @($env:PAINEL_CHECK_ADB, $env:PAINEL_CHECK_DIR)) {
+  foreach ($raw in @($env:BF_ROOT, $env:BF_SCRIPTS, $env:BF_PAINEL_DIR, $env:PAINEL_CHECK_ADB, $env:PAINEL_CHECK_DIR)) {
     if ([string]::IsNullOrEmpty($raw)) {
       throw "Pasta do painel vazia."
     }
     $d = [System.IO.Path]::GetFullPath($raw)
-    if (-not ([System.IO.File]::Exists($d) -or [System.IO.Directory]::Exists($d))) {
+    try {
+      $dattrs = [System.IO.File]::GetAttributes($d)
+    } catch [System.IO.FileNotFoundException] {
+      throw "Pasta do painel ausente."
+    } catch [System.IO.DirectoryNotFoundException] {
       throw "Pasta do painel ausente."
     }
-    $dattrs = [System.IO.File]::GetAttributes($d)
     if ($dattrs -band [System.IO.FileAttributes]::ReparsePoint) {
       throw "Pasta do painel nao pode ser reparse point."
     }
@@ -118,9 +180,19 @@ esc() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/
       throw "Caminho do painel nao e uma pasta."
     }
   }
+  if ([string]::IsNullOrEmpty($env:PAINEL_HTMLW)) {
+    throw "Caminho de painel.html vazio."
+  }
   $p = [System.IO.Path]::GetFullPath($env:PAINEL_HTMLW)
-  if ([System.IO.File]::Exists($p) -or [System.IO.Directory]::Exists($p)) {
+  $htmlExists = $true
+  try {
     $attrs = [System.IO.File]::GetAttributes($p)
+  } catch [System.IO.FileNotFoundException] {
+    $htmlExists = $false
+  } catch [System.IO.DirectoryNotFoundException] {
+    $htmlExists = $false
+  }
+  if ($htmlExists) {
     if ($attrs -band [System.IO.FileAttributes]::ReparsePoint) {
       throw "painel.html nao pode ser reparse point."
     }
@@ -164,14 +236,28 @@ esc() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/
   } finally {
     $fs.Dispose()
     if (-not $written) {
-      Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+      try {
+        $dirOk = $true
+        foreach ($raw in @($env:BF_ROOT, $env:BF_SCRIPTS, $env:BF_PAINEL_DIR, $env:PAINEL_CHECK_ADB, $env:PAINEL_CHECK_DIR)) {
+          $d = [System.IO.Path]::GetFullPath($raw)
+          $da = [System.IO.File]::GetAttributes($d)
+          if (($da -band [System.IO.FileAttributes]::ReparsePoint) -or -not ($da -band [System.IO.FileAttributes]::Directory)) {
+            $dirOk = $false
+            break
+          }
+        }
+        if ($dirOk) {
+          $attrs = [System.IO.File]::GetAttributes($p)
+          if (-not ($attrs -band [System.IO.FileAttributes]::ReparsePoint) -and -not ($attrs -band [System.IO.FileAttributes]::Directory)) {
+            [System.IO.File]::Delete($p)
+          }
+        }
+      } catch {
+      }
     }
   }
 '
 # Servidor apenas em loopback (127.0.0.1); PID salvo para encerramento garantido no trap.
-ROOTW="$(cygpath -w "$_ROOT")"
-SCRIPTSW="$(cygpath -w "$_ROOT/scripts")"
-PAINEL_DIRW="$(cygpath -w "$_ROOT/scripts/painel")"
 PS1W="$(cygpath -w "$_ROOT/scripts/painel/servir-painel-tcp.ps1")"
 JSONW="$(cygpath -w "$DIR/decisao.json")"
 ENVW="$(cygpath -w "$_ROOT/.env")"
