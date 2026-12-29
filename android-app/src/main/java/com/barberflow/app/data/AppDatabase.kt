@@ -233,8 +233,31 @@ data class ConversationSessionEntity(
     suspend fun futureConfirmedAppointmentsForProfessional(professionalId: String, now: Long): List<AppointmentEntity>
     @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertAppointment(value: AppointmentEntity)
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertEvent(value: InboundEventEntity): Long
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertEventsRaw(values: List<InboundEventEntity>): List<Long>
+
+    suspend fun insertEvents(values: List<InboundEventEntity>): List<Long> {
+        if (values.isEmpty()) return emptyList()
+        return if (values.size <= 500) {
+            insertEventsRaw(values)
+        } else {
+            values.chunked(500).flatMap { insertEventsRaw(it) }
+        }
+    }
     @Query("SELECT COUNT(*) FROM inbound_events WHERE eventKey=:eventKey") suspend fun inboundEventCount(eventKey: String): Int
     @Query("SELECT receivedAt FROM inbound_events WHERE eventKey=:eventKey") suspend fun inboundEventAt(eventKey: String): Long?
+    @Query("SELECT * FROM inbound_events WHERE eventKey IN (:eventKeys)")
+    suspend fun inboundEventsByKeysRaw(eventKeys: List<String>): List<InboundEventEntity>
+
+    suspend fun inboundEventsByKeys(eventKeys: List<String>): List<InboundEventEntity> {
+        if (eventKeys.isEmpty()) return emptyList()
+        val distinctKeys = eventKeys.distinct()
+        return if (distinctKeys.size <= 500) {
+            inboundEventsByKeysRaw(distinctKeys)
+        } else {
+            distinctKeys.chunked(500).flatMap { inboundEventsByKeysRaw(it) }
+        }
+    }
     /** A maior hora entre as chaves de [de] (inclusive) até [ate] (exclusive): usa o índice da chave, não varre a tabela. */
     @Query("SELECT MAX(receivedAt) FROM inbound_events WHERE eventKey>=:de AND eventKey<:ate") suspend fun ultimaHoraDeEventos(de: String, ate: String): Long?
     @Query("DELETE FROM inbound_events WHERE eventKey=:eventKey") suspend fun deleteInboundEvent(eventKey: String)
@@ -367,6 +390,18 @@ data class ConversationSessionEntity(
     @Query("UPDATE outbox SET body=:body WHERE id=:id AND state='UNCERTAIN'") suspend fun setClaimedOutboxBody(id: String, body: String): Int
     @Query("UPDATE outbox SET state='CANCELLED' WHERE state='PENDING'") suspend fun cancelAllPendingOutbox()
     @Query("SELECT * FROM outbox WHERE id=:id") suspend fun outboxMessage(id: String): OutboxEntity?
+    @Query("SELECT * FROM outbox WHERE id IN (:ids)")
+    suspend fun outboxMessagesByIdsRaw(ids: List<String>): List<OutboxEntity>
+
+    suspend fun outboxMessagesByIds(ids: List<String>): List<OutboxEntity> {
+        if (ids.isEmpty()) return emptyList()
+        val distinctIds = ids.distinct()
+        return if (distinctIds.size <= 500) {
+            outboxMessagesByIdsRaw(distinctIds)
+        } else {
+            distinctIds.chunked(500).flatMap { outboxMessagesByIdsRaw(it) }
+        }
+    }
     /** A hora de um aviso/lembrete do pedido de barbeiro vive na chave; ao reivindicar a linha, ela passa a ser a hora do envio. */
     @Query("UPDATE outbox SET deduplicationKey=:key WHERE id=:id AND state='UNCERTAIN'") suspend fun rekeyClaimedOutbox(id: String, key: String): Int
     @Query("UPDATE outbox SET state='UNCERTAIN', attempts=attempts+1 WHERE id=:id AND state='PENDING' AND nextAttemptAt<=:now AND attempts<3") suspend fun claimOutbox(id: String, now: Long): Int
