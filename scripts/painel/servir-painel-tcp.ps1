@@ -6,19 +6,40 @@
   [int]$Port = 8777
 )
 # R13/R15 — painel de decisão + recepção de chave service_role.
-# TcpListener cru em 0.0.0.0 (LAN): GET /serve o HTML; GET /decidir grava a decisão;
+# TcpListener cru em 127.0.0.1 (loopback): GET / serve o HTML; GET /decidir grava a decisão;
 # POST /chave grava a chave SUPABASE_SERVICE_ROLE_KEY= no .env (com backup). Encerra sozinho.
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $html = [System.IO.File]::ReadAllText($HtmlPath)
-$listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, $Port)
-$listener.Start()
+$listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $done = $false
-function Send-Body($sock, [string]$corpo) {
-  $cab = "HTTP/1.1 200 OK`r`nContent-Type: text/html; charset=utf-8`r`nContent-Length: " + $utf8.GetByteCount($corpo) + "`r`nConnection: close`r`n`r`n"
+function Send-Body($sock, [string]$corpo, [int]$statusCode = 200, [string]$statusText = "OK") {
+  $cab = "HTTP/1.1 $statusCode $statusText`r`nContent-Type: text/html; charset=utf-8`r`nContent-Length: " + $utf8.GetByteCount($corpo) + "`r`nConnection: close`r`n`r`n"
   $b = $utf8.GetBytes($cab + $corpo)
   try { $s = $sock.GetStream(); $s.Write($b, 0, $b.Length); $s.Flush(); $s.Close() } catch {}
   try { $sock.Close() } catch {}
+}
+function Test-LoopbackRequestHeaders($headers, [int]$boundPort) {
+  if ($null -eq $headers -or -not $headers.ContainsKey("host")) { return $false }
+  $hostValues = $headers["host"]
+  if ($hostValues.Count -ne 1) { return $false }
+  $reqHost = $hostValues[0].Trim().ToLowerInvariant()
+  $allowedHosts = @("127.0.0.1:$boundPort", "localhost:$boundPort")
+  if ($boundPort -eq 80) {
+    $allowedHosts += @("127.0.0.1", "localhost")
+  }
+  if ($allowedHosts -notcontains $reqHost) { return $false }
+  if ($headers.ContainsKey("origin")) {
+    $originValues = $headers["origin"]
+    if ($originValues.Count -ne 1) { return $false }
+    $reqOrigin = $originValues[0].Trim().ToLowerInvariant()
+    $allowedOrigins = @("http://127.0.0.1:$boundPort", "http://localhost:$boundPort")
+    if ($boundPort -eq 80) {
+      $allowedOrigins += @("http://127.0.0.1", "http://localhost")
+    }
+    if ($allowedOrigins -notcontains $reqOrigin) { return $false }
+  }
+  return $true
 }
 function Grava-Chave([string]$chave) {
   $linhas = @()
@@ -96,9 +117,24 @@ function Read-HttpRequest($client) {
     $bodyAvailable = $allBytes.Length - $bodyOffset
     if ($bodyAvailable -lt $contentLength) { return $null }
     $body = if ($contentLength -gt 0) { $utf8.GetString($allBytes, $bodyOffset, $contentLength) } else { "" }
-    $primeiraLinha = ($cabecalho -split "`r`n", 2)[0]
+    $linhasCabecalho = $cabecalho -split "`r`n"
+    $primeiraLinha = $linhasCabecalho[0]
+    $headers = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[string]]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    for ($i = 1; $i -lt $linhasCabecalho.Count; $i++) {
+      $linha = $linhasCabecalho[$i]
+      if ([string]::IsNullOrEmpty($linha)) { continue }
+      $colon = $linha.IndexOf(':')
+      if ($colon -le 0) { return $null }
+      $headerName = $linha.Substring(0, $colon)
+      if ($headerName -match '\s') { return $null }
+      $headerValue = $linha.Substring($colon + 1).Trim()
+      if (-not $headers.ContainsKey($headerName)) {
+        $headers[$headerName] = [System.Collections.Generic.List[string]]::new()
+      }
+      $headers[$headerName].Add($headerValue)
+    }
     if ($primeiraLinha -match "^(\w+) (\S+)") { $metodo = $Matches[1]; $alvo = $Matches[2] } else { $metodo = "GET"; $alvo = "/" }
-    return [pscustomobject]@{ Metodo = $metodo; Alvo = $alvo; Body = $body }
+    return [pscustomobject]@{ Metodo = $metodo; Alvo = $alvo; Body = $body; Headers = $headers }
   } catch [System.IO.IOException] {
     return $null
   } catch [System.Net.Sockets.SocketException] {
@@ -108,41 +144,50 @@ function Read-HttpRequest($client) {
     $ms.Dispose()
   }
 }
-while (-not $done -and $sw.Elapsed.TotalMinutes -lt $TimeoutMin) {
-  $client = $listener.AcceptTcpClient()
-  try {
-    $reqObj = Read-HttpRequest $client
-    if ($null -eq $reqObj) {
-      try { $client.Close() } catch {}
-      continue
-    }
-    $metodo = $reqObj.Metodo
-    $alvo = $reqObj.Alvo
-    $corpo = $null
-    if ($metodo -eq "POST" -and $alvo -like "/chave*") {
-      $chave = $reqObj.Body.Trim()
-      if ($chave.Length -ge 20 -and $chave -notmatch '\s') {
-        Grava-Chave $chave
-        $json = [ordered]@{ decisao = "service_role recebida e gravada no .env"; hora = (Get-Date -Format "yyyy-MM-dd HH:mm:ss") } | ConvertTo-Json -Compress
+try {
+  $listener.Start()
+  $boundPort = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
+  while (-not $done -and $sw.Elapsed.TotalMinutes -lt $TimeoutMin) {
+    $client = $listener.AcceptTcpClient()
+    try {
+      $reqObj = Read-HttpRequest $client
+      if ($null -eq $reqObj) {
+        try { $client.Close() } catch {}
+        continue
+      }
+      if (-not (Test-LoopbackRequestHeaders $reqObj.Headers $boundPort)) {
+        Send-Body $client "<html><body style='font-family:system-ui,sans-serif;background:#0f1220;color:#f5c26b;text-align:center;padding-top:20vh'><h1>403 Forbidden</h1><p>Origem ou host nao permitido.</p></body></html>" 403 "Forbidden"
+        continue
+      }
+      $metodo = $reqObj.Metodo
+      $alvo = $reqObj.Alvo
+      $corpo = $null
+      if ($metodo -eq "POST" -and $alvo -like "/chave*") {
+        $chave = $reqObj.Body.Trim()
+        if ($chave.Length -ge 20 -and $chave -notmatch '\s') {
+          Grava-Chave $chave
+          $json = [ordered]@{ decisao = "service_role recebida e gravada no .env"; hora = (Get-Date -Format "yyyy-MM-dd HH:mm:ss") } | ConvertTo-Json -Compress
+          [System.IO.File]::WriteAllText($JsonPath, $json, $utf8)
+          $corpo = "<html><body style='font-family:system-ui,sans-serif;background:#0f1220;color:#7dd487;text-align:center;padding-top:20vh'><h1>Chave recebida!</h1><p>O agente ja tem controle do Supabase. Pode fechar esta pagina.</p></body></html>"
+          $done = $true
+        } else {
+          $corpo = "<html><body style='font-family:system-ui,sans-serif;background:#0f1220;color:#f5c26b;text-align:center;padding-top:20vh'><h1>Chave invalida</h1><p>Cole a chave completa (sem espacos) e envie de novo.</p></body></html>"
+        }
+      } elseif ($alvo -like "/decidir*") {
+        $op = ""
+        if ($alvo -match "[?&]op=([^& ]+)") { $op = [System.Uri]::UnescapeDataString($Matches[1]) }
+        $json = [ordered]@{ decisao = $op; hora = (Get-Date -Format "yyyy-MM-dd HH:mm:ss") } | ConvertTo-Json -Compress
         [System.IO.File]::WriteAllText($JsonPath, $json, $utf8)
-        $corpo = "<html><body style='font-family:system-ui,sans-serif;background:#0f1220;color:#7dd487;text-align:center;padding-top:20vh'><h1>Chave recebida!</h1><p>O agente ja tem controle do Supabase. Pode fechar esta pagina.</p></body></html>"
+        $corpo = "<html><body style='font-family:system-ui,sans-serif;background:#0f1220;color:#7dd487;text-align:center;padding-top:20vh'><h1>Decisao registrada!</h1><p>Pode fechar esta pagina.</p></body></html>"
         $done = $true
       } else {
-        $corpo = "<html><body style='font-family:system-ui,sans-serif;background:#0f1220;color:#f5c26b;text-align:center;padding-top:20vh'><h1>Chave invalida</h1><p>Cole a chave completa (sem espacos) e envie de novo.</p></body></html>"
+        $corpo = $html
       }
-    } elseif ($alvo -like "/decidir*") {
-      $op = ""
-      if ($alvo -match "[?&]op=([^& ]+)") { $op = [System.Uri]::UnescapeDataString($Matches[1]) }
-      $json = [ordered]@{ decisao = $op; hora = (Get-Date -Format "yyyy-MM-dd HH:mm:ss") } | ConvertTo-Json -Compress
-      [System.IO.File]::WriteAllText($JsonPath, $json, $utf8)
-      $corpo = "<html><body style='font-family:system-ui,sans-serif;background:#0f1220;color:#7dd487;text-align:center;padding-top:20vh'><h1>Decisao registrada!</h1><p>Pode fechar esta pagina.</p></body></html>"
-      $done = $true
-    } else {
-      $corpo = $html
+      Send-Body $client $corpo
+    } catch {
+      try { $client.Close() } catch {}
     }
-    Send-Body $client $corpo
-  } catch {
-    try { $client.Close() } catch {}
   }
+} finally {
+  $listener.Stop()
 }
-$listener.Stop()

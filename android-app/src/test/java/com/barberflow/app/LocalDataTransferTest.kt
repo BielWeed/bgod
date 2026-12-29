@@ -84,6 +84,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.charset.CharacterCodingException
 import java.time.Instant
 
 @RunWith(RobolectricTestRunner::class)
@@ -4435,6 +4436,205 @@ class LocalDataTransferTest {
             }.exceptionOrNull()
             assertTrue("esperava BackupValidationException(CORRUPTED_DATA) para $table.$field=$value; veio $failure", failure is BackupValidationException)
             assertEquals(BackupValidationError.CORRUPTED_DATA, (failure as BackupValidationException).error)
+        }
+    }
+
+    @Test fun `rejects NUL and unpaired surrogates in readStrictString ownerMarks and conversation_sessions preserving data`() = withDatabase { db ->
+        seedBackup(db)
+        val transfer = LocalDataTransfer(db)
+        val base = JSONObject(transfer.exportJson()).toString()
+        val beforeTables = JSONObject(base).getJSONObject("tables").toString()
+        val marker = "__BAD_TEXT_MARKER__"
+
+        val badLiterals = listOf(
+            "\"\\u0000\"",
+            "\"a\\u0000b\"",
+            "\"\\uD800\"",
+            "\"\\uDBFF\"",
+            "\"\\uD800a\"",
+            "\"\\uD800\\uD800\"",
+            "\"\\uDC00\"",
+            "\"\\uDFFF\"",
+            "\"a\\uDC00\"",
+            "\"\\uDE00\\uD83D\"",
+            "\"a" + '\uD800' + "b\"",
+            "\"a" + '\uDC00' + "b\"",
+        )
+
+        fun assertCorrupted(label: String, badJson: String, expected: BackupValidationError = BackupValidationError.CORRUPTED_DATA) {
+            val err = runCatching {
+                transfer.validateBackupStream(ByteArrayInputStream(badJson.toByteArray(Charsets.UTF_8)))
+            }.exceptionOrNull()
+            assertTrue("esperava BackupValidationException($expected) para $label; veio $err", err is BackupValidationException)
+            assertEquals(label, expected, (err as BackupValidationException).error)
+        }
+
+        fun assertCorruptedJson(label: String, badJson: String, expected: BackupValidationError = BackupValidationError.CORRUPTED_DATA) {
+            val err = runCatching { transfer.validateBackup(badJson) }.exceptionOrNull()
+            assertTrue("esperava BackupValidationException($expected) para $label (String); veio $err", err is BackupValidationException)
+            assertEquals(label, expected, (err as BackupValidationException).error)
+        }
+
+        for ((table, field) in listOf(
+            "services" to "name",
+            "professionals" to "name",
+            "clients" to "name",
+            "clients" to "phone",
+            "time_blocks" to "reason",
+        )) {
+            for (literal in badLiterals) {
+                val mutated = JSONObject(base)
+                mutated.getJSONObject("tables").getJSONArray(table).getJSONObject(0).put(field, marker)
+                val badJson = mutated.toString().replace("\"$marker\"", literal)
+                assertTrue("marcador não substituído em $table.$field", marker !in badJson)
+                assertCorruptedJson("$table.$field=$literal", badJson)
+                if (!literal.contains('\uD800') && !literal.contains('\uDC00')) {
+                    assertCorrupted("$table.$field=$literal", badJson)
+                }
+            }
+        }
+
+        val prefsMarker = "\"conversation_preferences\":[]"
+        assertTrue(prefsMarker in base)
+        for (literal in badLiterals) {
+            val badJson = base.replace(prefsMarker, "\"conversation_preferences\":[{\"singleton\":1,\"pixKey\":$literal}]")
+            assertTrue(badJson != base)
+            assertCorruptedJson("conversation_preferences.pixKey=$literal", badJson)
+            if (!literal.contains('\uD800') && !literal.contains('\uDC00')) {
+                assertCorrupted("conversation_preferences.pixKey=$literal", badJson)
+            }
+        }
+
+        val ownerMarksMarker = "\"ownerMarks\":[]"
+        assertTrue(ownerMarksMarker in base)
+        for (literal in badLiterals) {
+            val badJson = base.replace(ownerMarksMarker, "\"ownerMarks\":[{\"key\":$literal,\"at\":1000}]")
+            assertTrue(badJson != base)
+            assertCorruptedJson("ownerMarks.key=$literal", badJson)
+            if (!literal.contains('\uD800') && !literal.contains('\uDC00')) {
+                assertCorrupted("ownerMarks.key=$literal", badJson)
+            }
+        }
+
+        val chatId = "wa:" + "d".repeat(64)
+        val sessionsMarker = "\"conversation_sessions\":[]"
+        assertTrue(sessionsMarker in base)
+        val badSessionCases = listOf(
+            "HUMAN conversationId NUL" to """"conversation_sessions":[{"conversationId":"wa:\u0000","clientId":"client","step":"HUMAN","updatedAt":1000}]""",
+            "HUMAN conversationId unpaired high" to """"conversation_sessions":[{"conversationId":"wa:\uD800","clientId":"client","step":"HUMAN","updatedAt":1000}]""",
+            "HUMAN clientId NUL" to """"conversation_sessions":[{"conversationId":"$chatId","clientId":"c-\u0000","step":"HUMAN","updatedAt":1000}]""",
+            "HUMAN clientId unpaired low" to """"conversation_sessions":[{"conversationId":"$chatId","clientId":"c-\uDC00","step":"HUMAN","updatedAt":1000}]""",
+            "HUMAN step NUL" to """"conversation_sessions":[{"conversationId":"$chatId","clientId":"client","step":"HUMAN\u0000","updatedAt":1000}]""",
+            "HUMAN step unpaired high" to """"conversation_sessions":[{"conversationId":"$chatId","clientId":"client","step":"HUMAN\uD800","updatedAt":1000}]""",
+            "non-HUMAN conversationId NUL" to """"conversation_sessions":[{"conversationId":"wa:\u0000","clientId":"client","step":"SERVICE","updatedAt":1000}]""",
+            "non-HUMAN clientId unpaired high" to """"conversation_sessions":[{"conversationId":"$chatId","clientId":"\uD800","step":"SERVICE","updatedAt":1000}]""",
+            "non-HUMAN step unpaired low" to """"conversation_sessions":[{"conversationId":"$chatId","clientId":"client","step":"\uDC00","updatedAt":1000}]""",
+        )
+        for ((label, badSessions) in badSessionCases) {
+            val badJson = base.replace(sessionsMarker, badSessions)
+            assertTrue("marcador de sessões não substituído ($label)", badJson != base)
+            assertCorrupted(label, badJson)
+        }
+
+        // application com NUL ou surrogate continua classificado como NOT_BARBER_FLOW.
+        val badApp = JSONObject(base).put("application", marker).toString().replace("\"$marker\"", "\"Barber Flow\\u0000\"")
+        assertCorruptedJson("application=Barber Flow\\u0000", badApp, BackupValidationError.NOT_BARBER_FLOW)
+
+        // Par substituto válido (emoji) continua aceito normalmente.
+        val validEmojiJson = JSONObject(base).also {
+            it.getJSONObject("tables").getJSONArray("services").getJSONObject(0).put("name", "Corte \uD83D\uDE00")
+        }.toString()
+        transfer.validateBackupStream(ByteArrayInputStream(validEmojiJson.toByteArray(Charsets.UTF_8)))
+
+        assertEquals(beforeTables, JSONObject(transfer.exportJson()).getJSONObject("tables").toString())
+    }
+
+    @Test fun `validateBackupStream rejects invalid UTF-8 bytes as CORRUPTED_DATA`() = withDatabase { db ->
+        seedBackup(db)
+        val transfer = LocalDataTransfer(db)
+        val validJson = transfer.exportJson()
+        val validBytes = validJson.toByteArray(Charsets.UTF_8)
+        val needle = "Corte".toByteArray(Charsets.UTF_8)
+        var needleIdx = -1
+        for (i in 0..validBytes.size - needle.size) {
+            if ((needle.indices).all { validBytes[i + it] == needle[it] }) {
+                needleIdx = i
+                break
+            }
+        }
+        assertTrue("não encontrou 'Corte' nos bytes exportados", needleIdx >= 0)
+
+        fun splice(bad: ByteArray): ByteArray =
+            validBytes.copyOfRange(0, needleIdx) + bad + validBytes.copyOfRange(needleIdx + needle.size, validBytes.size)
+
+        val invalidStreams = mapOf(
+            "leading 0xFF" to (byteArrayOf(0xFF.toByte()) + validBytes),
+            "raw 0xFF inside name" to splice(byteArrayOf(0xFF.toByte())),
+            "truncated 2-byte seq" to splice(byteArrayOf(0xC3.toByte(), 0x20.toByte())),
+            "overlong encoding" to splice(byteArrayOf(0xC0.toByte(), 0xAF.toByte())),
+            "UTF-8 encoded lone high surrogate" to splice(byteArrayOf(0xED.toByte(), 0xA0.toByte(), 0x80.toByte())),
+            "UTF-8 encoded lone low surrogate" to splice(byteArrayOf(0xED.toByte(), 0xB0.toByte(), 0x80.toByte())),
+            "trailing 0xFF after root object" to (validBytes + byteArrayOf(0xFF.toByte())),
+        )
+        for ((label, bytes) in invalidStreams) {
+            val err = runCatching {
+                transfer.validateBackupStream(ByteArrayInputStream(bytes))
+            }.exceptionOrNull()
+            assertTrue("esperava BackupValidationException(CORRUPTED_DATA) para $label; veio $err", err is BackupValidationException)
+            assertEquals(label, BackupValidationError.CORRUPTED_DATA, (err as BackupValidationException).error)
+        }
+    }
+
+    @Test fun `export strict UTF-8 writer rejects unpaired surrogates and preserves valid emoji pairs`() = withDatabase { db ->
+        seedBackup(db)
+        val transfer = LocalDataTransfer(db)
+
+        for (bad in listOf("\uD800", "\uDC00", "Corte \uD800", "Corte \uD800x", "Corte \uDC00", "\uDE00\uD83D")) {
+            val out = ByteArrayOutputStream()
+            val err = runCatching {
+                val writer = transfer.newStrictUtf8Writer(out)
+                writer.beginObject()
+                writer.name("name").value(bad)
+                writer.endObject()
+                writer.flush()
+            }.exceptionOrNull()
+            assertTrue("esperava CharacterCodingException ao exportar '$bad'; veio $err", err is CharacterCodingException)
+        }
+
+        // Par substituto válido (emoji) e '\u0000' (UTF-8 válido, escapado como \u0000) exportam sem erro.
+        val okOut = ByteArrayOutputStream()
+        val writer = transfer.newStrictUtf8Writer(okOut)
+        writer.beginObject()
+        writer.name("emoji").value("Corte \uD83D\uDE00")
+        writer.name("nul").value("a\u0000b")
+        writer.endObject()
+        writer.flush()
+        val okJson = okOut.toString("UTF-8")
+        assertTrue(okJson.contains("Corte \uD83D\uDE00"))
+        assertTrue(okJson.contains("\\u0000"))
+
+        // Caminho completo exportToStream com emoji válido preserva o par substituto no round-trip.
+        db.dao().saveService(ServiceEntity("emoji", "Corte \uD83D\uDE00", 30, 2500, true))
+        val exported = ByteArrayOutputStream()
+        transfer.exportToStream(exported)
+        val exportedBytes = exported.toByteArray()
+        transfer.validateBackupStream(ByteArrayInputStream(exportedBytes))
+        assertTrue(String(exportedBytes, Charsets.UTF_8).contains("Corte \uD83D\uDE00"))
+
+        // Se o SQLite devolver surrogate desemparelhado literal, exportToStream também deve falhar fechado.
+        db.openHelper.writableDatabase.execSQL(
+            "INSERT INTO services (id, name, durationMinutes, priceCents, active) VALUES ('bad-hi', CAST(X'436F72746520EDA080' AS TEXT), 30, 1990, 1)",
+        )
+        val storedName = db.openHelper.readableDatabase.query(
+            "SELECT name FROM services WHERE id = 'bad-hi'",
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            cursor.getString(0)
+        }
+        if (storedName.any { it.isHighSurrogate() }) {
+            val badOut = ByteArrayOutputStream()
+            val err = runCatching { transfer.exportToStream(badOut) }.exceptionOrNull()
+            assertTrue("esperava CharacterCodingException em exportToStream; veio $err", err is CharacterCodingException)
         }
     }
 }
