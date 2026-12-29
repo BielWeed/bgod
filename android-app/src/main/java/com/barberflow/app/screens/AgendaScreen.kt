@@ -481,14 +481,17 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                                 startTime = row.time,
                                 endTime = row.endTime,
                                 onClick = {
-                                    host.navigate(
-                                        Destination.NovoAgendamento(
-                                            date = row.date.toString(),
-                                            time = row.bookingTime.format(TIME_FORMATTER),
-                                            professionalId = row.professionalId,
-                                        ),
-                                    )
+                                    if (!host.busy) {
+                                        host.navigate(
+                                            Destination.NovoAgendamento(
+                                                date = row.date.toString(),
+                                                time = row.bookingTime.format(TIME_FORMATTER),
+                                                professionalId = row.professionalId,
+                                            ),
+                                        )
+                                    }
                                 },
+                                enabled = !host.busy,
                             )
                         }
                     }
@@ -522,14 +525,17 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 
         NovoAgendamentoFab(
             onClick = {
-                host.navigate(
-                    Destination.NovoAgendamento(
-                        date = maxOf(today, selectedDate).toString(),
-                        professionalId = focusedProfessionalId,
-                    ),
-                )
+                if (!host.busy) {
+                    host.navigate(
+                        Destination.NovoAgendamento(
+                            date = maxOf(today, selectedDate).toString(),
+                            professionalId = focusedProfessionalId,
+                        ),
+                    )
+                }
             },
             modifier = Modifier.align(Alignment.BottomEnd),
+            enabled = !host.busy,
         )
     }
 
@@ -700,12 +706,14 @@ private fun FreeSlotRow(
     endTime: LocalTime,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val density = LocalDensity.current
     val fontScale = density.fontScale
     val stackContent = fontScale >= 1.3f || LocalConfiguration.current.screenWidthDp < 360
     val startLabel = startTime.format(TIME_FORMATTER)
     val endLabel = endTime.format(TIME_FORMATTER)
+    val actionColor = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top,
@@ -743,7 +751,7 @@ private fun FreeSlotRow(
                     ),
                 )
             }
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = { if (enabled) onClick() })
             .semantics {
                 contentDescription = "$startLabel, livre até $endLabel, agendar"
             }
@@ -776,7 +784,7 @@ private fun FreeSlotRow(
                     Text(
                         text = actionLabel,
                         style = actionStyle,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = actionColor,
                     )
                 }
             }
@@ -798,7 +806,7 @@ private fun FreeSlotRow(
                 Text(
                     text = "+ Agendar",
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = actionColor,
                     maxLines = 1,
                     softWrap = false,
                 )

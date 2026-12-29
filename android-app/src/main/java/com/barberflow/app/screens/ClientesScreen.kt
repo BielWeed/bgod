@@ -284,6 +284,15 @@ internal fun ClientesTela(
     var detalheChave by rememberSaveable { mutableStateOf<String?>(null) }
     var editarAberto by rememberSaveable { mutableStateOf(false) }
     var editarClienteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var erroNaFolhaDetalhe by rememberSaveable { mutableStateOf<String?>(null) }
+    var erroNaFolhaEditar by rememberSaveable { mutableStateOf<String?>(null) }
+    var erroPendenteAoFechar by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(erroPendenteAoFechar, host.busy) {
+        val mensagem = erroPendenteAoFechar ?: return@LaunchedEffect
+        if (host.busy) return@LaunchedEffect
+        erroPendenteAoFechar = null
+        host.execute { throw FeedbackNotice(mensagem) }
+    }
     var queEscreveramAberto by rememberSaveable { mutableStateOf(false) }
     // O filtro atual veio do pedido da Hoje (e não de um toque da pessoa): se ele cair em Todos por não haver ninguém cadastrado, quem
     // escreveu aparece aberto, porque quem espera a pessoa não pode ficar escondido atrás de "Ver todos".
@@ -299,6 +308,9 @@ internal fun ClientesTela(
             detalheChave = null
             editarAberto = false
             editarClienteId = null
+            erroNaFolhaDetalhe = null
+            erroNaFolhaEditar = null
+            erroPendenteAoFechar = null
             onComVoceAtendido()
         }
     }
@@ -432,11 +444,17 @@ internal fun ClientesTela(
     }
     LaunchedEffect(carregando, detalheChave, linhaDoDetalhe == null) {
         // A pessoa sumiu (outra tela mexeu, ou o robô apagou o cadastro provisório): a folha fecha em vez de mostrar fantasma.
-        if (!carregando && detalheChave != null && linhaDoDetalhe == null) detalheChave = null
+        if (!carregando && detalheChave != null && linhaDoDetalhe == null) {
+            erroNaFolhaDetalhe?.takeIf { it.isNotBlank() }?.let { erroPendenteAoFechar = it }
+            erroNaFolhaDetalhe = null
+            detalheChave = null
+        }
     }
     val clienteEmEdicao = editarClienteId?.let { id -> data.clients.firstOrNull { it.id == id } }
     LaunchedEffect(carregando, editarAberto, editarClienteId, clienteEmEdicao == null) {
         if (!carregando && editarAberto && editarClienteId != null && clienteEmEdicao == null) {
+            erroNaFolhaEditar?.takeIf { it.isNotBlank() }?.let { erroPendenteAoFechar = it }
+            erroNaFolhaEditar = null
             editarAberto = false
             editarClienteId = null
         }
@@ -444,11 +462,18 @@ internal fun ClientesTela(
 
     // Os dois atalhos dos contatos do celular abrem o mesmo caminho; muda só a explicação da permissão (07 ou 07b). Com a
     // permissão já dada a lista abre direto.
-    val trazerDosContatos: () -> Unit = { fluxoContatos.abrir(ContatosCaminho.TRAZER, temPermissaoDeContatos(appContext)) }
-    val bloquearDosContatos: () -> Unit = { fluxoContatos.abrir(ContatosCaminho.BLOQUEAR, temPermissaoDeContatos(appContext)) }
+    val trazerDosContatos: () -> Unit = {
+        if (!host.busy) fluxoContatos.abrir(ContatosCaminho.TRAZER, temPermissaoDeContatos(appContext))
+    }
+    val bloquearDosContatos: () -> Unit = {
+        if (!host.busy) fluxoContatos.abrir(ContatosCaminho.BLOQUEAR, temPermissaoDeContatos(appContext))
+    }
     val novoCliente: () -> Unit = {
-        editarClienteId = null
-        editarAberto = true
+        if (!host.busy) {
+            erroNaFolhaEditar = null
+            editarClienteId = null
+            editarAberto = true
+        }
     }
 
     // O aviso geral do host (FeedbackBanner) sobe acima da faixa Desfazer em vez de cobri-la: a tela diz quanto ocupa no pé.
@@ -470,6 +495,9 @@ internal fun ClientesTela(
             detalheChave = null
             editarAberto = false
             editarClienteId = null
+            erroNaFolhaDetalhe = null
+            erroNaFolhaEditar = null
+            erroPendenteAoFechar = null
             closeRoboConfirmSeq += 1
             confirmandoDesligar = false
             if (fluxoContatos.etapa != EtapaContatos.FECHADO || fluxoContatos.salvando) {
@@ -600,12 +628,17 @@ internal fun ClientesTela(
                             onTrazerDosContatos = trazerDosContatos,
                             onCadastrarAMao = novoCliente,
                             modifier = lateral,
+                            enabled = !host.busy,
                         )
                         VazioClientes.COM_VOCE -> ClientesVazioComVoce(
                             modifier = lateral,
                             robo = roboAgora,
                         )
-                        VazioClientes.BLOQUEADOS -> ClientesVazioBloqueados(onBloquearDosContatos = bloquearDosContatos, modifier = lateral)
+                        VazioClientes.BLOQUEADOS -> ClientesVazioBloqueados(
+                            onBloquearDosContatos = bloquearDosContatos,
+                            modifier = lateral,
+                            enabled = !host.busy,
+                        )
                         VazioClientes.SEM_RESULTADO -> EmptyClientsCard(
                             title = ClientesTextos.SEM_RESULTADO_TITULO,
                             detail = ClientesTextos.SEM_RESULTADO_TEXTO,
@@ -625,7 +658,11 @@ internal fun ClientesTela(
             if (filtro == FiltroClientes.TODOS && mostraLista) {
                 item(key = "trazer-dos-contatos") {
                     Box(lateral.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                        LinkContatos(ClientesTextos.LINK_TRAZER_DOS_CONTATOS, trazerDosContatos)
+                        LinkContatos(
+                            texto = ClientesTextos.LINK_TRAZER_DOS_CONTATOS,
+                            onClick = trazerDosContatos,
+                            enabled = !host.busy,
+                        )
                     }
                 }
             }
@@ -661,7 +698,12 @@ internal fun ClientesTela(
                         when (item) {
                             is ItemCartao.Pessoa -> ClienteLinha(
                                 linha = item.linha,
-                                onClick = { detalheChave = item.linha.chave },
+                                onClick = {
+                                    if (!host.busy) {
+                                        erroNaFolhaDetalhe = null
+                                        detalheChave = item.linha.chave
+                                    }
+                                },
                                 comDivisoria = !isFirst && itens[index - 1] is ItemCartao.Pessoa,
                             )
                             is ItemCartao.Atalho -> LinhaAtalho(
@@ -675,7 +717,11 @@ internal fun ClientesTela(
                 if (filtro == FiltroClientes.BLOQUEADOS) {
                     item(key = "bloquear-dos-contatos") {
                         Box(lateral.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.CenterEnd) {
-                            LinkContatos(ClientesTextos.LINK_BLOQUEAR_DOS_CONTATOS, bloquearDosContatos)
+                            LinkContatos(
+                                texto = ClientesTextos.LINK_BLOQUEAR_DOS_CONTATOS,
+                                onClick = bloquearDosContatos,
+                                enabled = !host.busy,
+                            )
                         }
                     }
                 }
@@ -725,6 +771,7 @@ internal fun ClientesTela(
                         icon = Icons.Filled.Add,
                         onClick = novoCliente,
                         modifier = Modifier.offset(x = 24.dp, y = 16.dp),
+                        enabled = !host.busy,
                     )
                 },
                 modifier = Modifier
@@ -760,8 +807,13 @@ internal fun ClientesTela(
                 acoes = acoes,
                 bindings = returnBindings,
                 host = host,
-                onFechar = { detalheChave = null },
+                onFechar = {
+                    erroNaFolhaDetalhe = null
+                    detalheChave = null
+                },
                 onEditar = {
+                    erroNaFolhaDetalhe = null
+                    erroNaFolhaEditar = null
                     editarClienteId = detalhe.clientId
                     editarAberto = true
                     detalheChave = null
@@ -775,6 +827,7 @@ internal fun ClientesTela(
                 onBloquearAntes = null,
                 dadosCarregados = data.clientsLoaded && data.messagingBindingsLoaded,
                 sessoesCarregadas = data.conversationsLoaded && !data.conversationsFailed,
+                onErroMudou = { erroNaFolhaDetalhe = it },
             )
         }
     }
@@ -793,16 +846,19 @@ internal fun ClientesTela(
                 acoes = acoes,
                 host = host,
                 onFechar = {
+                    erroNaFolhaEditar = null
                     editarAberto = false
                     editarClienteId = null
                 },
                 onUsarCliente = { nome ->
+                    erroNaFolhaEditar = null
                     query = nome
                     filtro = FiltroClientes.TODOS
                     editarAberto = false
                     editarClienteId = null
                 },
                 nowEpochMs = nowEpochMs,
+                onErroMudou = { erroNaFolhaEditar = it },
             )
         }
     }
@@ -871,22 +927,28 @@ private fun LinhaAtalho(texto: String, comChevron: Boolean, onClick: () -> Unit)
 
 /** "Trazer dos contatos" e "Bloquear dos contatos": o texto em cobre com o ícone da agenda, no canto direito. */
 @Composable
-private fun LinkContatos(texto: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun LinkContatos(
+    texto: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
     val cores = MaterialTheme.colorScheme
+    val tom = if (enabled) cores.primary else cores.onSurfaceVariant
     Row(
         modifier = modifier
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = { if (enabled) onClick() })
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(Icons.Outlined.Contacts, contentDescription = null, tint = cores.primary, modifier = Modifier.size(20.dp))
+        Icon(Icons.Outlined.Contacts, contentDescription = null, tint = tom, modifier = Modifier.size(20.dp))
         Text(
             text = texto,
             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium),
-            color = cores.primary,
+            color = tom,
         )
     }
 }

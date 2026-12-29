@@ -417,8 +417,10 @@ internal fun ClienteDetalheSheet(
     onBloquearAntes: ((clientId: String, nomeNoWhatsApp: String) -> Unit)? = null,
     dadosCarregados: Boolean = true,
     sessoesCarregadas: Boolean = true,
+    onErroMudou: (String?) -> Unit = {},
 ) {
     val ocupadoAgora by rememberUpdatedState(host.busy)
+    val onErroMudouAgora by rememberUpdatedState(onErroMudou)
     val executionState = LocalOperationalExecutionState.current
     val isOverlayActive = rememberOverlayMounted()
     val pendingNotificationNavigationNow by rememberUpdatedState(LocalPendingNotificationNavigation.current)
@@ -430,6 +432,10 @@ internal fun ClienteDetalheSheet(
     var pedindoDesbloquear by rememberSaveable { mutableStateOf(false) }
     var separando by rememberSaveable { mutableStateOf<String?>(null) }
     var erro by rememberSaveable { mutableStateOf<String?>(null) }
+    fun atualizarErro(mensagem: String?) {
+        erro = mensagem
+        onErroMudouAgora(mensagem)
+    }
     // Ação iniciada por esta folha: após giro, fecha quando o banco refletir a mudança ou traz a falha para dentro da folha.
     var acaoEmCurso by rememberSaveable { mutableStateOf<String?>(null) }
     var acaoAlvos by rememberSaveable { mutableStateOf<String?>(null) }
@@ -453,7 +459,7 @@ internal fun ClienteDetalheSheet(
             acaoEmCurso = null
             acaoAlvos = null
             if (!pendingNotificationNavigationNow) {
-                executionState?.claimFailure()?.let { erro = it }
+                executionState?.claimFailure()?.let { atualizarErro(it) }
             }
             return@LaunchedEffect
         }
@@ -498,7 +504,7 @@ internal fun ClienteDetalheSheet(
     }
 
     fun rodar(acao: String, alvos: List<String>, bloco: suspend () -> String) {
-        erro = null
+        atualizarErro(null)
         falhaSeqAoIniciar = executionState?.failureSeq ?: 0
         acaoEmCurso = acao
         acaoAlvos = alvos.joinToString("\u0000")
@@ -507,7 +513,7 @@ internal fun ClienteDetalheSheet(
                 onError = {
                     acaoEmCurso = null
                     acaoAlvos = null
-                    erro = it
+                    atualizarErro(it)
                 },
                 isActive = isOverlayActive,
                 shouldShowInHost = { pendingNotificationNavigationNow || executionState?.pendingNotificationNavigation == true },
@@ -526,6 +532,7 @@ internal fun ClienteDetalheSheet(
         updateScreenAfterSave(isActive = isOverlayActive) {
             acaoEmCurso = null
             acaoAlvos = null
+            atualizarErro(null)
             onFechar()
         }
         return if (sobrou) ClientesTextos.DESBLOQUEADA_COM_MARCADOR else ClientesTextos.DESBLOQUEADA
@@ -553,11 +560,11 @@ internal fun ClienteDetalheSheet(
             passoAnterior = when (etapa) {
                 Etapa.DETALHE -> null
                 Etapa.CORRIGIR -> ({
-                    erro = null
+                    atualizarErro(null)
                     corrigindo = null
                 })
                 Etapa.ESCOLHER -> ({
-                    erro = null
+                    atualizarErro(null)
                     escolhendo = null
                 })
             },
@@ -583,6 +590,7 @@ internal fun ClienteDetalheSheet(
                                     updateScreenAfterSave(isActive = isOverlayActive) {
                                         acaoEmCurso = null
                                         acaoAlvos = null
+                                        atualizarErro(null)
                                         onFechar()
                                     }
                                     ClientesTextos.DEVOLVIDA
@@ -603,12 +611,12 @@ internal fun ClienteDetalheSheet(
                         }
                     },
                     onJaTenho = { id ->
-                        erro = null
+                        atualizarErro(null)
                         escolhido = null
                         escolhendo = id
                     },
                     onCorrigir = { id ->
-                        erro = null
+                        atualizarErro(null)
                         corrigindo = id
                     },
                 )
@@ -629,11 +637,11 @@ internal fun ClienteDetalheSheet(
                     ocupado = host.busy,
                     erro = erro,
                     onVoltar = {
-                        erro = null
+                        atualizarErro(null)
                         corrigindo = null
                     },
                     onOutroCliente = {
-                        erro = null
+                        atualizarErro(null)
                         escolhido = null
                         escolhendo = item.id
                     },
@@ -650,7 +658,7 @@ internal fun ClienteDetalheSheet(
                     erro = erro,
                     onEscolher = { escolhido = it },
                     onVoltar = {
-                        erro = null
+                        atualizarErro(null)
                         escolhendo = null
                     },
                     onConfirmar = confirmar@{
@@ -666,6 +674,7 @@ internal fun ClienteDetalheSheet(
                                     updateScreenAfterSave(isActive = isOverlayActive) {
                                         acaoEmCurso = null
                                         acaoAlvos = null
+                                        atualizarErro(null)
                                         onFechar()
                                     }
                                     ClientesTextos.CLIENTE_ATUALIZADO
@@ -699,6 +708,7 @@ internal fun ClienteDetalheSheet(
                     val mostrouFaixa = updateScreenAfterSave(isActive = isOverlayActive) {
                         acaoEmCurso = null
                         acaoAlvos = null
+                        atualizarErro(null)
                         onBloqueou(avisoTexto, fotos)
                         onFechar()
                     }
@@ -742,6 +752,7 @@ internal fun ClienteDetalheSheet(
                     updateScreenAfterSave(isActive = isOverlayActive) {
                         acaoEmCurso = null
                         acaoAlvos = null
+                        atualizarErro(null)
                         onFechar()
                     }
                     ClientesTextos.CONVERSA_SEPARADA

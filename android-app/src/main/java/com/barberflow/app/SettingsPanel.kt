@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,15 +12,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -39,13 +43,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.data.AppDatabase
@@ -73,6 +82,7 @@ import com.barberflow.app.mensagens.presetSelectionFor
 import com.barberflow.app.mensagens.stylePresetOptions
 import com.barberflow.app.messaging.safeTake
 import com.barberflow.app.ui.FeedbackNotice
+import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.operationalExecute
 import com.barberflow.app.ui.rememberOverlayMounted
@@ -142,6 +152,45 @@ internal val ConversationPreferencesSaver: Saver<ConversationPreferencesEntity, 
         },
     )
 
+internal val ConversationMetricsListSaver: Saver<List<ConversationMetricsEntity>, Any> =
+    Saver(
+        save = { items ->
+            ArrayList<Any>(items.size * 5).apply {
+                for (item in items) {
+                    add(item.source)
+                    add(item.started)
+                    add(item.completed)
+                    add(item.failed)
+                    add(item.human)
+                }
+            }
+        },
+        restore = { value ->
+            val raw = value as? List<*> ?: return@Saver emptyList()
+            if (raw.isEmpty() || raw.size % 5 != 0) {
+                emptyList()
+            } else {
+                runCatching {
+                    buildList(raw.size / 5) {
+                        var index = 0
+                        while (index < raw.size) {
+                            add(
+                                ConversationMetricsEntity(
+                                    source = raw[index] as String,
+                                    started = raw[index + 1] as Long,
+                                    completed = raw[index + 2] as Long,
+                                    failed = raw[index + 3] as Long,
+                                    human = raw[index + 4] as Long,
+                                ),
+                            )
+                            index += 5
+                        }
+                    }
+                }.getOrDefault(emptyList())
+            }
+        },
+    )
+
 /** The host supplies scrolling. Changes remain local and never enable messaging. */
 @Composable
 fun SettingsPanel(
@@ -162,7 +211,9 @@ fun SettingsPanel(
     var preferences by rememberSaveable(stateSaver = ConversationPreferencesSaver) {
         mutableStateOf(ConversationPreferencesEntity())
     }
-    var metrics by remember(db) { mutableStateOf(emptyList<ConversationMetricsEntity>()) }
+    var metrics by rememberSaveable(stateSaver = ConversationMetricsListSaver) {
+        mutableStateOf(emptyList<ConversationMetricsEntity>())
+    }
     var loading by remember(db) { mutableStateOf(true) }
     // Já mostrou os dados uma vez: ao girar, o conteúdo fica (com os botões travados até reler), senão a tela encolhe e volta ao topo.
     var alreadyLoaded by rememberSaveable { mutableStateOf(false) }
@@ -632,12 +683,26 @@ fun SettingsPanel(
                         text = "Carregando mensagens…",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics {
+                                contentDescription = "Carregando mensagens…"
+                            },
+                    )
                 }
             }
         } else if (busy) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        contentDescription = "Salvando alterações…"
+                    },
+            )
         }
 
         if (readError) {
@@ -1293,13 +1358,20 @@ fun SettingsPanel(
 
     if (confirmRevoke) {
         AlertDialog(
-            onDismissRequest = { confirmRevoke = false },
-            title = { Text("Desativar e apagar contagens?") },
-            text = { Text("Apaga as contagens de atendimentos e do simulador neste aparelho. Sua agenda, clientes e conversas continuam intactos.") },
+            onDismissRequest = { if (!busy) confirmRevoke = false },
+            title = { SettingsDialogTitle("Desativar e apagar contagens?") },
+            text = {
+                Text(
+                    text = "Apaga as contagens de atendimentos e do simulador neste aparelho. Sua agenda, clientes e conversas continuam intactos.",
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
             confirmButton = {
                 TextButton(
                     enabled = !busy,
+                    modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
+                        if (!confirmRevoke || busy) return@TextButton
                         confirmRevoke = false
                         execute(
                             target = SettingsFeedbackTarget.METRICS,
@@ -1308,11 +1380,15 @@ fun SettingsPanel(
                             settings.setMetricsConsent(false)
                         }
                     },
-                ) { Text("Desativar e apagar") }
+                ) { SettingsDialogButtonText("Desativar e apagar") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmRevoke = false }) {
-                    Text("Manter contagens")
+                TextButton(
+                    enabled = !busy,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = { if (!busy) confirmRevoke = false },
+                ) {
+                    SettingsDialogButtonText("Manter contagens")
                 }
             },
         )
@@ -1321,13 +1397,20 @@ fun SettingsPanel(
     if (confirmDiscardExit) {
         AlertDialog(
             onDismissRequest = { if (!busy) confirmDiscardExit = false },
-            title = { Text("Sair sem salvar?") },
-            text = { Text("Você fez alterações que ainda não foram salvas. Se sair agora, elas serão perdidas.") },
+            title = { SettingsDialogTitle("Sair sem salvar?") },
+            text = {
+                Text(
+                    text = "Você fez alterações que ainda não foram salvas. Se sair agora, elas serão perdidas.",
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
             confirmButton = {
                 TextButton(
                     enabled = !busy,
+                    modifier = Modifier.heightIn(min = 48.dp),
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     onClick = {
+                        if (!confirmDiscardExit || busy) return@TextButton
                         confirmDiscardExit = false
                         if (onBack != null) {
                             onBack()
@@ -1335,11 +1418,15 @@ fun SettingsPanel(
                             allowExitWithoutSaving = true
                         }
                     },
-                ) { Text("Sair sem salvar") }
+                ) { SettingsDialogButtonText("Sair sem salvar") }
             },
             dismissButton = {
-                TextButton(enabled = !busy, onClick = { confirmDiscardExit = false }) {
-                    Text("Continuar editando")
+                TextButton(
+                    enabled = !busy,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = { if (!busy) confirmDiscardExit = false },
+                ) {
+                    SettingsDialogButtonText("Continuar editando")
                 }
             },
         )
@@ -1394,6 +1481,41 @@ fun SettingsPanel(
             onDismiss = { exampleDialogOpen = false },
         )
     }
+}
+
+@Composable
+private fun SettingsDialogTitle(text: String) {
+    BoxWithConstraints {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val baseStyle = LocalTextStyle.current
+        val availablePx = if (constraints.hasBoundedWidth) constraints.maxWidth else Constraints.Infinity
+        val fittedStyle = remember(text, baseStyle, availablePx, density, measurer) {
+            estiloSemPartirPalavra(text, baseStyle, availablePx, measurer)
+        }
+        Text(
+            text = text,
+            style = fittedStyle,
+            maxLines = Int.MAX_VALUE,
+            modifier = Modifier.semantics { heading() },
+        )
+    }
+}
+
+@Composable
+private fun SettingsDialogButtonText(text: String) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val baseStyle = LocalTextStyle.current
+    val maxTextWidthDp = (LocalConfiguration.current.screenWidthDp.dp - 112.dp).coerceIn(160.dp, 488.dp)
+    val availablePx = with(density) { maxTextWidthDp.roundToPx() }
+    val fittedStyle = remember(text, baseStyle, availablePx, density, measurer) {
+        estiloSemPartirPalavra(text, baseStyle, availablePx, measurer)
+    }
+    Text(
+        text = text,
+        style = fittedStyle,
+    )
 }
 
 @Composable

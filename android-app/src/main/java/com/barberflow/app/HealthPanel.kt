@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -93,7 +94,7 @@ fun HealthPanel(
             hasNotificationListenerAccess(appContext) == true,
             activation.view().automationAllowed, Build.VERSION.SDK_INT, BuildConfig.VERSION_CODE))
     }
-    LaunchedEffect(refresh, externalRefreshKey) {
+    LaunchedEffect(db, appContext, refresh, externalRefreshKey, zone) {
         loading = true
         try {
             snapshot = capture()
@@ -179,7 +180,16 @@ fun HealthPanel(
             modifier = Modifier.semantics { heading() },
         )
         Text("Consulta local, sem enviar informações ao servidor. Atualize após alterar permissões ou voltar do WhatsApp.")
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (loading) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        contentDescription = "Carregando diagnóstico…"
+                    },
+            )
+        }
         Text(
             text = feedback,
             modifier = if (feedback.isNotBlank()) {
@@ -332,27 +342,38 @@ fun HealthPanel(
             if (state.androidApi < Build.VERSION_CODES.P) Text(UNSUPPORTED_ANDROID_ROBOT_MESSAGE)
             Text("Aceite pelo Android não confirma entrega. Reinício precisa de nova notificação compatível; validação física permanece pendente.")
         }
-        OutlinedButton(enabled = !loading, onClick = { refresh++ }) { Text("Atualizar diagnóstico") }
-        OutlinedButton(onClick = {
-            if (openBatterySettingsFromHealth(context)) {
-                clearFeedback()
-            } else {
-                feedback = "Não foi possível abrir as configurações de bateria. Abra Configurações › Apps › Barber Flow."
-                feedbackIsError = true
-            }
-        }) { Text("Conferir configurações de bateria") }
-        Text("O arquivo de suporte contém versões, permissões e contagens. Não contém nomes, telefones, mensagens, identificadores ou tokens. Ele é diferente da exportação completa de dados, em Instalação › Cópia de segurança.")
-        Button(enabled = !loading && !hostBusy, onClick = {
-            if (loading || hostBusy) return@Button
-            filePickerGuard.launch(
-                onFailure = {
-                    feedback = HEALTH_EXPORT_ERROR_MESSAGE
+        OutlinedButton(
+            enabled = !loading,
+            modifier = Modifier.heightIn(min = 48.dp),
+            onClick = { refresh++ },
+        ) { Text("Atualizar diagnóstico") }
+        OutlinedButton(
+            modifier = Modifier.heightIn(min = 48.dp),
+            onClick = {
+                if (openBatterySettingsFromHealth(context)) {
+                    clearFeedback()
+                } else {
+                    feedback = "Não foi possível abrir as configurações de bateria. Abra Configurações › Apps › Barber Flow."
                     feedbackIsError = true
-                },
-            ) {
-                export.launch("barber-flow-diagnostico.json")
-            }
-        }) { Text("Salvar diagnóstico sem dados pessoais") }
+                }
+            },
+        ) { Text("Conferir configurações de bateria") }
+        Text("O arquivo de suporte contém versões, permissões e contagens. Não contém nomes, telefones, mensagens, identificadores ou tokens. Ele é diferente da exportação completa de dados, em Instalação › Cópia de segurança.")
+        Button(
+            enabled = !loading && !hostBusy,
+            modifier = Modifier.heightIn(min = 48.dp),
+            onClick = {
+                if (loading || hostBusy) return@Button
+                filePickerGuard.launch(
+                    onFailure = {
+                        feedback = HEALTH_EXPORT_ERROR_MESSAGE
+                        feedbackIsError = true
+                    },
+                ) {
+                    export.launch("barber-flow-diagnostico.json")
+                }
+            },
+        ) { Text("Salvar diagnóstico sem dados pessoais") }
     }
 }
 
