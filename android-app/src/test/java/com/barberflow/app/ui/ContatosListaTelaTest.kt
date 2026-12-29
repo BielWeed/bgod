@@ -2,6 +2,7 @@ package com.barberflow.app.ui
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import com.barberflow.app.contatos.ContatosTextos
 import com.barberflow.app.contatos.LeituraContatos
 import com.barberflow.app.contatos.MarcaContato
 import com.barberflow.app.contatos.TETO_CONTATOS
@@ -12,6 +13,7 @@ import com.barberflow.app.contatos.reconhecerContatos
 import com.barberflow.app.data.MessagingBindingEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -747,5 +749,38 @@ internal class ContatosListaTelaTest : ContatosListaHarness() {
         clicar("Já conversaram")
         mostra("Gustavo Reis", "1 já conversou com você no WhatsApp.")
         naoMostra("Heitor Vizinho", "Otávio Lima")
+    }
+
+    @Test
+    fun `unicode space and invisible-only search shows empty list state instead of search empty state`() {
+        abrir(leitura = lidos(emptyList()), clientes = emptyList(), conversas = emptyList())
+        mostra(ContatosTextos.VAZIO_TODOS_TITULO, ContatosTextos.VAZIO_TODOS_TEXTO)
+        for (buscaVazia in listOf("\u00A0", "\u200B", "\u200E", "\u2009", "\u202F", "\u3000")) {
+            escrever(buscaVazia)
+            mostra(ContatosTextos.VAZIO_TODOS_TITULO, ContatosTextos.VAZIO_TODOS_TEXTO)
+            naoMostra(ContatosTextos.CONFIRA_O_NOME)
+            assertTrue(texts().none { it.startsWith("Nenhum contato com “") })
+            assertNotNull(
+                allNodes().firstOrNull {
+                    it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains(ContatosTextos.LIMPAR_BUSCA)
+                },
+            )
+        }
+    }
+
+    @Test
+    fun `unicode space and invisible-only search hides repeated name card while thin and ideographic spaces match`() {
+        abrir(leitura = lidos(listOf(rafael1, rafael2, andre, carlos)), clientes = emptyList(), conversas = emptyList())
+        for (buscaVazia in listOf("\u00A0", "\u200B", "\u2009", "\u3000")) {
+            escrever(buscaVazia)
+            mostra("Rafael")
+            naoMostra("2 contatos com este nome", "Cliente continua liberado: pelo telefone, o app sabe quem é.")
+        }
+        escrever("André\u2009Souza")
+        mostra("André Souza")
+        naoMostra("Carlos Mendes", ContatosTextos.CONFIRA_O_NOME)
+        escrever("André\u3000Souza")
+        mostra("André Souza")
+        naoMostra("Carlos Mendes", ContatosTextos.CONFIRA_O_NOME)
     }
 }

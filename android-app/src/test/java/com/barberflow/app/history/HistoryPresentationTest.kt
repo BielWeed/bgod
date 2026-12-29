@@ -461,4 +461,28 @@ class HistoryPresentationTest {
         assertEquals("28/12/2025 16:45", eventsById["e-2025"]?.dateTimeLabel)
         assertEquals("16/12 11:20", eventsById["e-2026"]?.dateTimeLabel)
     }
+
+    @Test
+    fun `buildHistoryScreenModel sanitizes bidi and invisible marks in client names`() {
+        val now = epochMs(today, LocalTime.of(10, 0))
+        val futureStart = epochMs(today.plusDays(1), LocalTime.of(14, 0))
+        val dirtyClient = ClientEntity("c-bidi", "\u202ELuciana\u200B Costa\u202C", "")
+        val invisibleClient = ClientEntity("c-inv", "\u200B\u202E\u2066", "")
+        val b1 = AppointmentEntity("a-1", dirtyClient.id, "p1", "s1", futureStart, futureStart + 1_800_000L, "CONFIRMED")
+        val b2 = AppointmentEntity("a-2", invisibleClient.id, "p1", "s1", futureStart + 3_600_000L, futureStart + 5_400_000L, "CONFIRMED")
+
+        val model = buildHistoryScreenModel(
+            appointments = listOf(b1, b2),
+            reminders = emptyList(),
+            audit = emptyList(),
+            clients = listOf(dirtyClient, invisibleClient),
+            nowEpochMs = now,
+            zone = zone,
+        )
+
+        assertEquals(
+            listOf("Luciana Costa", "Cliente"),
+            model.futureBookings.map { it.clientName },
+        )
+    }
 }

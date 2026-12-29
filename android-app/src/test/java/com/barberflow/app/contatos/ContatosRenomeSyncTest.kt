@@ -971,4 +971,70 @@ class ContatosRenomeSyncTest {
             }
         }
     }
+
+    @Test
+    fun `marker linked to contact client with chaveHash never falls back to phone when contact vanished`() = runBlocking {
+        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99811-2020", nomeNoWhatsApp = "Carlos Mendes", chave = "k-carlos"))
+        val idMarcador = preBlockId("cliente:c-carlos")
+        dao.saveMessagingBinding(marcador(idMarcador, "Carlos Mendes", "c-carlos"))
+
+        // k-carlos sumiu da agenda e o telefone dele passou para outro contato (k-estranho).
+        val r = concluido(sincronizar(lidos(contato("k-estranho", "Bruno Novo", "(34) 99811-2020"))))
+
+        assertEquals(0, r.clientesAtualizados)
+        assertEquals(0, r.marcadoresAtualizados)
+        val mantido = requireNotNull(dao.messagingBinding(idMarcador))
+        assertEquals("Carlos Mendes", mantido.displayLabel)
+        assertEquals("c-carlos", mantido.clientId)
+        assertNull(dao.messagingBinding(preBlockId("k-estranho")))
+    }
+
+    @Test
+    fun `marker linked to contact client with chaveHash follows own hash even when phone moved and ignores hash collision`() = runBlocking {
+        dao.saveClient(trazido("c-carlos", "Carlos", "(34) 99811-2020", nomeNoWhatsApp = "Carlos Mendes", chave = "k-carlos"))
+        val idMarcador = preBlockId("cliente:c-carlos")
+        dao.saveMessagingBinding(marcador(idMarcador, "Carlos Mendes", "c-carlos"))
+
+        // k-carlos trocou de nome e de número; outro contato ficou com o número antigo.
+        val rRenome = concluido(
+            sincronizar(
+                lidos(
+                    contato("k-carlos", "Carlos Filho", "(34) 90000-1111"),
+                    contato("k-outro", "Outro Dono", "(34) 99811-2020"),
+                ),
+            ),
+        )
+        assertEquals(1, rRenome.clientesAtualizados)
+        assertEquals(1, rRenome.marcadoresAtualizados)
+        assertEquals("Carlos Filho", requireNotNull(dao.messagingBinding(idMarcador)).displayLabel)
+
+        // Colisão de chave na agenda: não pode atualizar nem cair no fallback por telefone.
+        dao.saveClient(trazido("c-diego", "Diego", "(34) 99321-4455", nomeNoWhatsApp = "Diego Antigo", chave = "k-col"))
+        val idDiego = preBlockId("cliente:c-diego")
+        dao.saveMessagingBinding(marcador(idDiego, "Diego Antigo", "c-diego"))
+
+        val rColisao = concluido(
+            sincronizar(
+                lidos(
+                    contato("k-col", "Diego Um", "(34) 99321-4455"),
+                    contato("k-col", "Diego Dois", "(34) 99321-4455"),
+                ),
+            ),
+        )
+        assertEquals(0, rColisao.clientesAtualizados)
+        assertEquals(0, rColisao.marcadoresAtualizados)
+        assertEquals("Diego Antigo", requireNotNull(dao.messagingBinding(idDiego)).displayLabel)
+    }
+
+    @Test
+    fun `manual client marker keeps phone fallback including short international numbers`() = runBlocking {
+        dao.saveClient(ClientEntity("c-manual", "Andorra", "+376 312345", source = null))
+        val idMarcador = preBlockId("cliente:c-manual")
+        dao.saveMessagingBinding(marcador(idMarcador, "Andorra Velho", "c-manual"))
+
+        val r = concluido(sincronizar(lidos(contato("k-andorra", "Andorra Novo", "00376 312345"))))
+
+        assertEquals(1, r.marcadoresAtualizados)
+        assertEquals("Andorra Novo", requireNotNull(dao.messagingBinding(idMarcador)).displayLabel)
+    }
 }

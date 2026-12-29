@@ -1074,4 +1074,95 @@ class ClientPresentationTest {
         assertEquals("034991234567", normalizedPhoneDigits("034 99123-4567"))
         assertEquals("005534991234567", normalizedPhoneDigits("0055 34 99123-4567"))
     }
+
+    @Test
+    fun `foreign plus and 00 prefixes match and short international phones have complete keys`() {
+        assertEquals("F:351912345678", canonicalPhoneEqualityKey("+351 912 345 678"))
+        assertEquals("F:351912345678", canonicalPhoneEqualityKey("00351 912 345 678"))
+        assertEquals("F:376312345", canonicalPhoneEqualityKey("+376 312345"))
+        assertEquals("F:376312345", canonicalPhoneEqualityKey("00376 312345"))
+
+        assertTrue(phonesMatchForComparison("+351 912 345 678", "00351 912 345 678"))
+        assertTrue(phonesMatchForComparison("00351 912 345 678", "+351 912 345 678"))
+        assertTrue(phonesMatchForComparison("+376 312345", "00376 312345"))
+        assertFalse(phonesMatchForComparison("00351 912 345 678", "912345678"))
+        assertFalse(phonesMatchForComparison("+376 312345", "312345"))
+        assertFalse(phonesMatchForComparison("(51) 91234-5678", "00351 912 345 678"))
+
+        val ptClient = ClientEntity("c-pt", "Tiago Lisboa", "+351 912 345 678")
+        assertEquals(ptClient, findDuplicateClientByPhone("00351 912 345 678", listOf(ptClient)))
+        val ptDoubleZero = ClientEntity("c-pt-00", "Tiago Porto", "00351 912 345 678")
+        assertEquals(ptDoubleZero, findDuplicateClientByPhone("+351 912 345 678", listOf(ptDoubleZero)))
+
+        assertTrue(phoneMatchesDigitQuery("+351 912 345 678", "00351 912 345 678"))
+        assertTrue(phoneMatchesDigitQuery("00351 912 345 678", "+351 912 345 678"))
+        assertTrue(phoneMatchesDigitQuery("+351 912 345 678", "00351"))
+        assertTrue(phoneMatchesDigitQuery("00351 912 345 678", "+351"))
+        assertTrue(phoneMatchesDigitQuery("+376 312345", "00376 312"))
+        assertTrue(phoneMatchesDigitQuery("00376 312345", "+376"))
+        assertFalse(phoneMatchesDigitQuery("(51) 91234-5678", "00351"))
+        assertFalse(phoneMatchesDigitQuery("00351 912 345 678", "0055"))
+
+        // Estrangeiros completos com 8–9 dígitos valem como chave completa; locais BR de 8–9 dígitos continuam sem DDD.
+        assertTrue(hasCompletePhoneKey("+376 312345"))
+        assertTrue(hasCompletePhoneKey("00376 312345"))
+        assertTrue(hasCompletePhoneKey("+376 12345"))
+        assertTrue(hasCompletePhoneKey("00376 12345"))
+        assertTrue(hasCompletePhoneKey("+351 912 345 678"))
+        assertTrue(hasCompletePhoneKey("00351 912 345 678"))
+        assertTrue(hasCompletePhoneKey("(34) 99123-4567"))
+        assertTrue(hasCompletePhoneKey("(34) 3212-4567"))
+        assertFalse(hasCompletePhoneKey("99123-4567"))
+        assertFalse(hasCompletePhoneKey("3212-4567"))
+        assertFalse(hasCompletePhoneKey("1234567"))
+        assertFalse(hasCompletePhoneKey("+376 1234"))
+        assertFalse(hasCompletePhoneKey("00376 1234"))
+        assertFalse(hasCompletePhoneKey("0001 234567"))
+    }
+
+    @Test
+    fun `normalizeSearchText and filterClients handle unicode spaces and invisible-only queries`() {
+        val unicodeSpaceQueries = listOf(
+            "André\u00A0Souza",
+            "André\u1680Souza",
+            "André\u2000\u200ASouza",
+            "André\u2003Souza",
+            "André\u2009Souza",
+            "André\u2028Souza",
+            "André\u2029Souza",
+            "André\u202FSouza",
+            "André\u205FSouza",
+            "André\u3000Souza",
+        )
+        for (q in unicodeSpaceQueries) {
+            assertEquals("deve normalizar espaços Unicode em $q", "andre souza", normalizeSearchText(q))
+        }
+
+        val emptyLikeQueries = listOf(
+            "\u00A0",
+            "\u1680",
+            "\u2000\u200A",
+            "\u2009",
+            "\u200B",
+            "\u200E",
+            "\u2028\u2029",
+            "\u202F",
+            "\u205F",
+            "\u3000",
+        )
+        for (q in emptyLikeQueries) {
+            assertEquals("consulta invisível/espaço Unicode deve virar vazia", "", normalizeSearchText(q))
+        }
+
+        val clients = listOf(
+            ClientEntity("c-andre", "André Souza", "(34) 99811-2020"),
+            ClientEntity("c-joao", "João Paulo", "(34) 99123-4567"),
+        )
+        for (q in unicodeSpaceQueries) {
+            assertEquals(listOf("c-andre"), filterClients(clients, q).map { it.id })
+        }
+        for (q in emptyLikeQueries) {
+            assertEquals(listOf("c-andre", "c-joao"), filterClients(clients, q).map { it.id })
+        }
+    }
 }

@@ -23,6 +23,7 @@ import com.barberflow.app.agenda.agendaNowEpochMs
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
+import com.barberflow.app.data.TimeBlockEntity
 import com.barberflow.app.data.WorkingHoursEntity
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
@@ -965,5 +966,38 @@ class TeamScheduleTelaCortadaTest : ShellHarness() {
         } finally {
             agendaNowEpochMs = System::currentTimeMillis
         }
+    }
+
+    @Test
+    fun `full day time block on DST start and preceding day displays Dia inteiro while partial block shows range`() {
+        val dstDay = LocalDate.of(2018, 11, 4) // Em America/Sao_Paulo, atStartOfDay é 01:00-02:00.
+        val dayBefore = LocalDate.of(2018, 11, 3)
+        val dayAfter = LocalDate.of(2018, 11, 5)
+        val dstStartMs = dstDay.atStartOfDay(zone).toInstant().toEpochMilli()
+        val beforeStartMs = dayBefore.atStartOfDay(zone).toInstant().toEpochMilli()
+        val afterStartMs = dayAfter.atStartOfDay(zone).toInstant().toEpochMilli()
+        val partialStartMs = LocalDateTime.of(dstDay, LocalTime.of(2, 0)).atZone(zone).toInstant().toEpochMilli()
+
+        runBlocking {
+            db.dao().saveProfessional(ProfessionalEntity("p-dst", "Rafael Costa"))
+            db.dao().saveTimeBlock(TimeBlockEntity("tb-before", "p-dst", beforeStartMs, dstStartMs, "Folga véspera"))
+            db.dao().saveTimeBlock(TimeBlockEntity("tb-dst", "p-dst", dstStartMs, afterStartMs, "Folga DST"))
+            db.dao().saveTimeBlock(TimeBlockEntity("tb-partial", "p-dst", partialStartMs, afterStartMs, "Parcial DST"))
+        }
+
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+        activity.shows("Equipe")
+        activity.scrollUntilClickableVisible("Rafael Costa")
+        activity.click("Rafael Costa")
+        activity.scrollUntilClickableVisible("Folgas e bloqueios")
+        activity.click("Folgas e bloqueios")
+        activity.scrollUntilVisible("04/11/2018")
+        activity.scrollUntilVisible("02:00 até 05/11/2018 00:00")
+
+        val fullDayCount = unmergedRoots(activity).first().walk().count { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Dia inteiro" }
+        }
+        assertEquals("véspera e dia de início do DST devem mostrar 'Dia inteiro'", 2, fullDayCount)
+        activity.shows("03/11/2018", "04/11/2018", "02:00 até 05/11/2018 00:00")
     }
 }

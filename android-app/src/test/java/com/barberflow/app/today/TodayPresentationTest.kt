@@ -456,4 +456,32 @@ class TodayPresentationTest {
         assertEquals(0, earlierView.progress.pastCount)
         assertEquals(3, earlierView.progress.upcomingCount)
     }
+
+    @Test
+    fun `buildTodayPresentation sanitizes bidi and invisible marks in names`() {
+        val now = epochMs(day, LocalTime.of(9, 0))
+        val dirtyClient = ClientEntity("cli-bidi", "\u202EJoão\u200B Pedro\u202C", "")
+        val invisibleClient = ClientEntity("cli-inv", "\u200B\u202E\u2066", "")
+        val dirtyPro = ProfessionalEntity("pro-bidi", "\u202ERafael\u200F\u202C")
+        val invisibleService = ServiceEntity("svc-inv", "\u200B\u202E", 30, 3000L)
+        val emojiService = ServiceEntity("svc-emoji", "Corte \u2702\uFE0F", 30, 3500L)
+
+        val presentation = buildTodayPresentation(
+            appointments = listOf(
+                appointment("a-1", start = LocalTime.of(10, 0), clientId = dirtyClient.id, professionalId = dirtyPro.id, serviceId = emojiService.id),
+                appointment("a-2", start = LocalTime.of(11, 0), clientId = invisibleClient.id, professionalId = dirtyPro.id, serviceId = invisibleService.id),
+            ),
+            services = listOf(invisibleService, emojiService),
+            clients = listOf(dirtyClient, invisibleClient),
+            professionals = listOf(dirtyPro),
+            nowEpochMs = now,
+            zone = zone,
+        )
+
+        val byId = presentation.upcoming.associateBy { it.appointmentId }
+        assertEquals("João Pedro", byId.getValue("a-1").clientName)
+        assertEquals("Corte \u2702\uFE0F · Rafael", byId.getValue("a-1").subtitle)
+        assertEquals("Cliente", byId.getValue("a-2").clientName)
+        assertEquals("Rafael", byId.getValue("a-2").subtitle)
+    }
 }

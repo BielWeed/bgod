@@ -102,6 +102,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import com.barberflow.app.barbearia.normalizeSearchText
 import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
@@ -404,7 +405,9 @@ internal fun ContatosListaTela(
     val escolhasDeClientes = if (listaPronta) validas.count { it.tipo == TipoEscolha.CLIENTE } else marcas.values.count { it.tipo == TipoEscolha.CLIENTE }
     val escolhasDeBloqueados = if (listaPronta) validas.count { it.tipo == TipoEscolha.BLOQUEAR } else marcas.values.count { it.tipo == TipoEscolha.BLOQUEAR }
     val totalEscolhido = escolhasDeClientes + escolhasDeBloqueados
-    val grupoDoCartao = remember(visiveis, busca) { if (busca.isBlank()) null else grupoRepetidoUnico(visiveis) }
+    val buscaNormalizada = remember(busca) { normalizeSearchText(busca) }
+    val buscaAtiva = buscaNormalizada.isNotEmpty()
+    val grupoDoCartao = remember(visiveis, buscaAtiva) { if (!buscaAtiva) null else grupoRepetidoUnico(visiveis) }
 
     // Depois de girar, uma pergunta aberta espera a releitura com a tela à mostra: quem mexe em outra coisa desistiu dela.
     fun desistirDaPergunta() {
@@ -518,7 +521,7 @@ internal fun ContatosListaTela(
                     )
                     !listaPronta -> EsqueletoDaLista(anunciarLeitura = telaBaixa, textoLeitura = LISTA_CONFERINDO)
                     visiveis.isEmpty() -> when {
-                        busca.isNotBlank() -> EstadoVazio(
+                        buscaAtiva -> EstadoVazio(
                             icone = Icons.Outlined.Search,
                             titulo = ContatosTextos.nenhumContatoCom(busca.trim()),
                             texto = ContatosTextos.CONFIRA_O_NOME,

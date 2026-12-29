@@ -196,6 +196,11 @@ class NomeWhatsAppTest {
         assertTrue(isMatchableLabel(comZwj))
         assertEquals(contactNameKey("João Silva"), contactNameKey("João\u200B Silva"))
         assertEquals(contactNameKey("João"), contactNameKey("João\uFE0F"))
+        assertEquals("Ana \u2702\uFE0F", contactDisplayName("Ana \u2702\uFE0F"))
+        assertEquals("Combo 1\uFE0F\u20E3", contactDisplayName("Combo 1\uFE0F\u20E3"))
+        assertEquals(contactNameKey("Ana \u2702"), contactNameKey("Ana \u2702\uFE0F"))
+        assertTrue(pareceRotuloDeTelefone("1\uFE0F2345"))
+        assertFalse(isMatchableLabel("1\uFE0F2345"))
         assertEquals(contactNameKey(comZwj), contactNameKey("\u202Ajoão\u200B \uD83D\uDC68\u200D\uD83E\uDDB0\u202C"))
         assertEquals("joão \uD83D\uDC68\u200D\uD83E\uDDB0", contactNameKey(comZwj))
     }

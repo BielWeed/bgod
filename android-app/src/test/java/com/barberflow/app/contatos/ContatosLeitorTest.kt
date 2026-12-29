@@ -395,4 +395,41 @@ class ContatosLeitorTest {
         assertEquals(listOf("99877-1203", "(11) 99877-1203"), contatos.getValue("k-a").numeros.map { it.numero })
         assertEquals(listOf("011 3245-6789,12"), contatos.getValue("k-b").numeros.map { it.numero })
     }
+
+    @Test
+    fun `juntarNumero temDdd and TelefonesVistos unify foreign plus and 00 prefixes including 8 to 9 digit numbers`() {
+        val ptPlus = NumeroContato("+351 912 345 678", null, Phone.TYPE_MOBILE, null)
+        val ptDoubleZero = NumeroContato("00351 912 345 678", null, Phone.TYPE_MOBILE, null)
+        val andorraPlus = NumeroContato("+376 312345", null, Phone.TYPE_MOBILE, null)
+        val andorraDoubleZero = NumeroContato("00376 312345", null, Phone.TYPE_MOBILE, null)
+        val localBr8 = NumeroContato("3123-4567", null, Phone.TYPE_HOME, null)
+        val localBr9 = NumeroContato("99123-4567", null, Phone.TYPE_MOBILE, null)
+        val localSameSuffix = NumeroContato("312345", null, Phone.TYPE_OTHER, null)
+
+        assertTrue(ptPlus.temDdd())
+        assertTrue(ptDoubleZero.temDdd())
+        assertTrue(andorraPlus.temDdd())
+        assertTrue(andorraDoubleZero.temDdd())
+        assertFalse(localBr8.temDdd())
+        assertFalse(localBr9.temDdd())
+
+        assertTrue(mesmoTelefoneSemDuvidaDeDdd(ptPlus, ptDoubleZero))
+        assertTrue(mesmoTelefoneSemDuvidaDeDdd(andorraPlus, andorraDoubleZero))
+        assertFalse(mesmoTelefoneSemDuvidaDeDdd(andorraPlus, localBr9))
+        assertFalse(mesmoTelefoneSemDuvidaDeDdd(andorraPlus, localSameSuffix))
+
+        val lista = mutableListOf<NumeroContato>()
+        juntarNumero(lista, ptPlus)
+        juntarNumero(lista, ptDoubleZero)
+        juntarNumero(lista, andorraPlus)
+        juntarNumero(lista, andorraDoubleZero)
+        assertEquals(listOf("+351 912 345 678", "+376 312345"), lista.map { it.numero })
+
+        val vistos = TelefonesVistos()
+        vistos.adicionar(ptPlus)
+        vistos.adicionar(andorraPlus)
+        assertTrue(vistos.contem(ptDoubleZero))
+        assertTrue(vistos.contem(andorraDoubleZero))
+        assertFalse(vistos.contem(localBr9))
+    }
 }
