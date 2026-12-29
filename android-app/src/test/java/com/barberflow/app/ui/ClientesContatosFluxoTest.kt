@@ -115,6 +115,7 @@ class ClientesContatosFluxoTest : ClientesTelaHarness() {
         abrirTela()
 
         clicar("Trazer dos contatos")
+        esperar("a tela da permissão abriu") { texts().contains(ContatosTextos.TRAZER_TITULO) }
 
         mostra(ContatosTextos.TRAZER_TITULO, "Continuar", "Agora não")
         naoMostra("Carlos Mendes", "Salvar escolhas")
@@ -135,6 +136,7 @@ class ClientesContatosFluxoTest : ClientesTelaHarness() {
         clicar("Bloqueados")
 
         clicar("Bloquear dos contatos")
+        esperar("a tela da permissão abriu") { texts().contains(ContatosTextos.BLOQUEAR_TITULO) }
 
         mostra(ContatosTextos.BLOQUEAR_TITULO, "Continuar")
         naoMostra(ContatosTextos.TRAZER_TITULO)
@@ -381,6 +383,7 @@ class ClientesContatosFluxoTest : ClientesTelaHarness() {
         semearElenco()
         abrirTela()
         clicar("Trazer dos contatos")
+        esperar("a tela da permissão abriu") { texts().contains(ContatosTextos.TRAZER_TITULO) }
         clicar("Continuar")
         val pedido = checkNotNull(shadowOf(activity).lastRequestedPermission) { "o Android foi perguntado" }
         activity.onRequestPermissionsResult(pedido.requestCode, pedido.requestedPermissions, intArrayOf(PackageManager.PERMISSION_DENIED))
@@ -388,6 +391,7 @@ class ClientesContatosFluxoTest : ClientesTelaHarness() {
         mostra(ContatosTextos.NEGOU_TITULO, ContatosTextos.TENTAR_DE_NOVO)
 
         recriar()
+        esperar("a tela da permissão abriu") { texts().contains(ContatosTextos.NEGOU_TITULO) }
 
         mostra(ContatosTextos.NEGOU_TITULO, ContatosTextos.TENTAR_DE_NOVO)
         naoMostra(ContatosTextos.TRAZER_TITULO)
@@ -406,7 +410,7 @@ class ClientesContatosFluxoTest : ClientesTelaHarness() {
 
         // Girar na tela de permissão também não pode perder as escolhas guardadas.
         recriar()
-        mostra(ContatosTextos.TRAZER_TITULO)
+        esperar("a tela da permissão abriu") { texts().contains(ContatosTextos.TRAZER_TITULO) }
 
         agenda.leitura = LeituraContatos.Lidos(listOf(carlos, diego, contatoThiago), truncado = false)
         darPermissao()

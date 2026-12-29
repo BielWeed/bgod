@@ -46,7 +46,13 @@ class ContatosTelaCheiaDeitadaTest : ClientesHarness() {
 
     private fun permissao() {
         mostrar { ContatosPermissaoDialogo(ContatosCaminho.TRAZER, onLiberada = {}, onFechar = {}) }
-        settle()
+        // A explicação só aparece depois de uma leitura em outra thread, que o relógio simulado não espera.
+        var tentativas = 0
+        while (tentativas++ < 200) {
+            settle()
+            if (texts().contains("Continuar")) break
+            Thread.sleep(25)
+        }
         // Em tela baixa o rodapé rola junto do conteúdo; rola até o fim para conferir Voltar, Continuar e Agora não juntos.
         rolarLista(2000f)
     }
