@@ -1117,7 +1117,11 @@ class ClientPresentationTest {
         assertFalse(hasCompletePhoneKey("1234567"))
         assertFalse(hasCompletePhoneKey("+376 1234"))
         assertFalse(hasCompletePhoneKey("00376 1234"))
-        assertFalse(hasCompletePhoneKey("0001 234567"))
+        // "000..." (3º dígito zero) não é prefixo internacional 00: mantém o critério nacional de 10 dígitos.
+        assertFalse(hasCompletePhoneKey("0001 23456"))
+        assertTrue(hasCompletePhoneKey("0001 234567"))
+        assertFalse(phonesMatchForComparison("0001 234567", "+01 234567"))
+        assertEquals("B:0001234567", canonicalPhoneEqualityKey("0001 234567"))
     }
 
     @Test

@@ -997,7 +997,8 @@ class TeamScheduleTelaCortadaTest : ShellHarness() {
         val fullDayCount = unmergedRoots(activity).first().walk().count { node ->
             node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Dia inteiro" }
         }
-        assertEquals("véspera e dia de início do DST devem mostrar 'Dia inteiro'", 2, fullDayCount)
+        // 1 do rótulo da caixa "Dia inteiro" no formulário + 2 dos cartões (véspera 03/11 e início do DST 04/11).
+        assertEquals("formulário + véspera + início do DST devem somar 3 textos 'Dia inteiro'", 3, fullDayCount)
         activity.shows("03/11/2018", "04/11/2018", "02:00 até 05/11/2018 00:00")
     }
 }
