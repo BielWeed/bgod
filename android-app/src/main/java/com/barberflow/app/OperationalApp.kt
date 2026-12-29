@@ -583,7 +583,15 @@ internal fun OperationalApp(
             if (!executeInFlight.compareAndSet(false, true)) {
                 showFeedback(EXPORT_ERROR_MESSAGE, FeedbackKind.ERROR)
             } else {
-                executionState.onBusyChange(true)
+                val cleaned = AtomicBoolean(false)
+                try {
+                    executionState.onBusyChange(true)
+                } catch (failure: Throwable) {
+                    if (cleaned.compareAndSet(false, true)) {
+                        executeInFlight.set(false)
+                    }
+                    throw failure
+                }
                 val job = try {
                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
@@ -601,20 +609,32 @@ internal fun OperationalApp(
                         } catch (error: Exception) {
                             executionState.deliverFeedback(compositionToken, exportBackupFailureMessage(error), FeedbackKind.ERROR)
                         } finally {
-                            if (executeInFlight.compareAndSet(true, false)) {
-                                executionState.onBusyChange(false)
+                            if (cleaned.compareAndSet(false, true)) {
+                                try {
+                                    executionState.onBusyChange(false)
+                                } finally {
+                                    executeInFlight.set(false)
+                                }
                             }
                         }
                     }
                 } catch (failure: Throwable) {
-                    if (executeInFlight.compareAndSet(true, false)) {
-                        executionState.onBusyChange(false)
+                    if (cleaned.compareAndSet(false, true)) {
+                        try {
+                            executionState.onBusyChange(false)
+                        } finally {
+                            executeInFlight.set(false)
+                        }
                     }
                     throw failure
                 }
                 job.invokeOnCompletion {
-                    if (executeInFlight.compareAndSet(true, false)) {
-                        executionState.onBusyChange(false)
+                    if (cleaned.compareAndSet(false, true)) {
+                        try {
+                            executionState.onBusyChange(false)
+                        } finally {
+                            executeInFlight.set(false)
+                        }
                     }
                 }
             }
