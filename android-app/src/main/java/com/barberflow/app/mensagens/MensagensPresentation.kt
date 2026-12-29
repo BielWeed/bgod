@@ -138,7 +138,7 @@ private fun AnnotatedString.Builder.appendFormattedLine(
 
 private fun findClosingDelimiter(line: String, openIndex: Int, delim: Char): Int? {
     // O marcador de abertura não pode ficar colado no meio de uma palavra nem seguido de espaço ou do mesmo marcador.
-    if (openIndex > 0 && line[openIndex - 1].isLetterOrDigit()) return null
+    if (openIndex > 0 && Character.isLetterOrDigit(Character.codePointBefore(line, openIndex))) return null
     val nextIndex = openIndex + 1
     if (nextIndex >= line.length) return null
     val nextChar = line[nextIndex]
@@ -148,7 +148,7 @@ private fun findClosingDelimiter(line: String, openIndex: Int, delim: Char): Int
     while (candidate < line.length) {
         if (line[candidate] == delim) {
             val prevChar = line[candidate - 1]
-            val afterOk = candidate + 1 == line.length || !line[candidate + 1].isLetterOrDigit()
+            val afterOk = candidate + 1 >= line.length || !Character.isLetterOrDigit(Character.codePointAt(line, candidate + 1))
             // "**" logo após um espaço não fecha: o fechamento precisa vir colado em texto de verdade.
             if (!prevChar.isWhitespace() && prevChar != delim && afterOk) {
                 return candidate
