@@ -758,9 +758,10 @@ class PersistentConversationCoordinator(
         val choseBack = !menuUndelivered && menu != null && menu.kind == BACK_MENU_KINDS[current.step] && menu.isBackChoice(text)
         if (input == "voltar" || choseBack) {
             val back = engine.handle(current, "voltar")
+            if (current.step == Step.COMPLETE) return back
             if (current.mode != ConversationMode.BOOK) {
                 return when {
-                    current.step != Step.COMPLETE && current.mode == ConversationMode.CANCEL -> mainMenu(conversationId, now, engine)
+                    current.mode == ConversationMode.CANCEL -> mainMenu(conversationId, now, engine)
                     current.step == Step.DATE -> {
                         // Antes dos dias de um reagendamento vem o cartão "Reagendar / Cancelar".
                         val booking = current.targetAppointmentId?.let { db.dao().appointment(it) }

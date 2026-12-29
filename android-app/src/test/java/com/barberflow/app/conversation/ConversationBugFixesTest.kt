@@ -590,7 +590,16 @@ class ConversationBugFixesTest {
         val afterBack = send("voltar", chat = "cancel-complete")
         assertEquals(Step.COMPLETE, afterBack.session.step)
         assertEquals(ConversationMode.CANCEL, afterBack.session.mode)
-        assertTrue(afterBack.reply!!.contains("Esta ação já foi concluída."))
-        assertFalse(afterBack.reply!!.contains("1️⃣ *Agendar horário*"))
+        assertFalse(afterBack.unrecognizedInput)
+        assertNull(db.menus().get("cancel-complete"))
+        val reply = requireNotNull(afterBack.reply)
+        assertTrue(reply, reply.contains("*Essa ação já foi concluída.*"))
+        assertTrue(reply, reply.contains("0️⃣ Menu principal"))
+        assertFalse(reply, reply.contains("1️⃣ *Agendar horário*"))
+        assertFalse(reply, reply.contains("Digite menu"))
+
+        val backToMain = send("0", chat = "cancel-complete")
+        assertEquals(Step.SERVICE, backToMain.session.step)
+        assertEquals("MAIN", db.menus().get("cancel-complete")?.kind)
     }
 }

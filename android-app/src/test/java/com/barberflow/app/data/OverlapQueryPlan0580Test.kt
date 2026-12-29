@@ -70,10 +70,11 @@ class OverlapQueryPlan0580Test {
 
         val allOverlapPlan = explainPlan(
             "SELECT * FROM appointments WHERE status='CONFIRMED' " +
-                "AND +startsAtEpochMs < ? AND endsAtEpochMs > ? ORDER BY startsAtEpochMs",
+                "AND +startsAtEpochMs < ? AND endsAtEpochMs > ? ORDER BY +startsAtEpochMs",
             arrayOf(2000L, 1000L),
         )
         assertTrue("esperado índice status+endsAtEpochMs, obtido: $allOverlapPlan", allOverlapPlan.contains("index_appointments_status_endsAtEpochMs"))
+        assertFalse("não deve usar índice de startsAtEpochMs: $allOverlapPlan", allOverlapPlan.contains("index_appointments_status_startsAtEpochMs_endsAtEpochMs"))
     }
 
     @Test(timeout = 30_000)
@@ -102,7 +103,7 @@ class OverlapQueryPlan0580Test {
     @Test(timeout = 30_000)
     fun `timeBlocksOverlapping blocked and conflicting use endsAtEpochMs indices and preserve boundaries`() = runBlocking {
         val timeBlocksPlan = explainPlan(
-            "SELECT * FROM time_blocks WHERE +startsAtEpochMs < ? AND endsAtEpochMs > ? ORDER BY startsAtEpochMs",
+            "SELECT * FROM time_blocks WHERE +startsAtEpochMs < ? AND endsAtEpochMs > ? ORDER BY +startsAtEpochMs",
             arrayOf(2000L, 1000L),
         )
         assertTrue(
