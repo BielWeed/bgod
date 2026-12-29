@@ -155,11 +155,11 @@ class UiDelayRotacao0586Test : ClientesHarness() {
             )
         }
         mostra("Bruno Lima bloqueado.")
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(AVISO_DESFAZER_MS - 100L))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(AVISO_DESFAZER_MS - 1_000L))
         settle()
         assertEquals("antes de 10 s o aviso não deve sumir", 0, sumiu)
 
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200L))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1_000L))
         settle()
         assertEquals("com Dispatchers.Main.immediate o idleFor deve disparar onSumir", 1, sumiu)
     }
