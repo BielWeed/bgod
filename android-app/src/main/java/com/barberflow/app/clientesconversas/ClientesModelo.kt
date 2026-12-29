@@ -297,7 +297,7 @@ internal fun montarClientes(
         FiltroClientes.BLOQUEADOS -> {
             // Quem tem nome primeiro (alfabético); quem só tem número de telefone por último.
             linhas = todasAsPessoas.filter { it.bloqueado && passa(it) }
-                .sortedWith(compareBy<PessoaBase> { if (it.nome.any(Char::isLetter)) 0 else 1 }.then(porNome))
+                .sortedWith(compareBy<PessoaBase> { if (hasSearchTextLetter(it.nome)) 0 else 1 }.then(porNome))
                 .map { it.paraLinha(filtro, zone) }
             queEscreveram = emptyList()
         }
