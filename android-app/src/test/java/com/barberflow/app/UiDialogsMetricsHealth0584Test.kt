@@ -1,6 +1,7 @@
 package com.barberflow.app
 
 import android.content.Context
+import android.provider.Settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +25,8 @@ import com.barberflow.app.data.DanoNoBanco
 import com.barberflow.app.instalacao.FuncionamentoPanel
 import com.barberflow.app.ui.ClientesHarness
 import com.barberflow.app.ui.FreshSandboxRunner
+import com.barberflow.app.ui.confereTrava
+import com.barberflow.app.ui.preparaTrava
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -48,19 +51,33 @@ import java.time.ZoneId
 class UiDialogsMetricsHealth0584Test : ClientesHarness() {
     private lateinit var db: AppDatabase
     private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private var previousAnimatorScale: Float = 1f
 
     @Before
     fun openDb() {
+        previousAnimatorScale = Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        )
+        preparaTrava(context, semAnimacao = true)
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         db.openHelper.writableDatabase
     }
 
     @After
     fun closeDb() {
+        fechaHarness()
+        Settings.Global.putFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            previousAnimatorScale,
+        )
         db.close()
+        confereTrava()
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `ConversationMetricsListSaver preserva lista e rejeita dados corrompidos`() {
         val scope = SaverScope { true }
         val original = listOf(
@@ -85,7 +102,7 @@ class UiDialogsMetricsHealth0584Test : ClientesHarness() {
         )
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `SettingsPanel preserva contadores de metricas apos rotacao`() {
         runBlocking {
             db.dao().saveConversationPreferences(ConversationPreferencesEntity(metricsConsent = true))
@@ -121,7 +138,7 @@ class UiDialogsMetricsHealth0584Test : ClientesHarness() {
         )
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `SettingsPanel confirmRevoke em 320dp 2_0x tem heading, scroll, botoes pelo menos 48dp e bloqueia durante busy`() {
         runBlocking {
             db.dao().saveConversationPreferences(ConversationPreferencesEntity(metricsConsent = true))
@@ -163,7 +180,7 @@ class UiDialogsMetricsHealth0584Test : ClientesHarness() {
         mostra("Desativar e apagar contagens?")
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `SettingsPanel confirmDiscardExit em 320dp 2_0x tem heading, botoes pelo menos 48dp e bloqueia durante busy`() {
         var busy by mutableStateOf(false)
         var backCalls = 0
@@ -201,7 +218,7 @@ class UiDialogsMetricsHealth0584Test : ClientesHarness() {
         assertEquals(0, backCalls)
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `DadosDanificadosTela AlertDialog em 320dp 2_0x tem heading, scroll vertical e botoes pelo menos 48dp`() {
         mostrar(fontScale = 2.0f) {
             DadosDanificadosTela(
@@ -223,7 +240,7 @@ class UiDialogsMetricsHealth0584Test : ClientesHarness() {
         assertTrue("dismiss >= 48dp (${voltar.heightDp()}dp)", voltar.heightDp() >= 47.5f)
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `FuncionamentoPanel desabilita Ferramentas de suporte enquanto busy = true`() {
         var busy by mutableStateOf(true)
         mostrar(fontScale = 1.0f) {
@@ -248,7 +265,7 @@ class UiDialogsMetricsHealth0584Test : ClientesHarness() {
         mostra("Saúde do sistema")
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `HealthPanel expoe botoes com altura minima 48dp e liveRegion no carregamento`() {
         mostrar(fontScale = 1.0f) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {

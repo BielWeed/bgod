@@ -70,7 +70,7 @@ class UiA11yBusyRotacao0584Test : ClientesTelaHarness() {
         hojeNowEpochMs = System::currentTimeMillis
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `NovoAgendamentoFab desabilitado expoe Disabled, Role Button, altura minima 56dp e ignora toque`() {
         var enabled by mutableStateOf(false)
         var clicks = 0
@@ -92,7 +92,7 @@ class UiA11yBusyRotacao0584Test : ClientesTelaHarness() {
         assertEquals("toque em FAB habilitado deve disparar onClick uma vez", 1, clicks)
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `ClientesVazioTodos e ClientesVazioBloqueados desabilitam botoes e ignoram toque quando enabled = false`() {
         var trouxe = 0
         var cadastrou = 0
@@ -122,7 +122,7 @@ class UiA11yBusyRotacao0584Test : ClientesTelaHarness() {
         assertEquals(listOf(0, 0, 0), listOf(trouxe, cadastrou, bloqueou))
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `HojeScreen desabilita Ver agenda e Novo agendamento durante host busy e reabilita depois`() {
         val fixedNow = LocalDateTime.of(2026, 12, 20, 9, 10).atZone(ZoneId.of("America/Sao_Paulo")).toInstant().toEpochMilli()
         hojeNowEpochMs = { fixedNow }
@@ -156,7 +156,7 @@ class UiA11yBusyRotacao0584Test : ClientesTelaHarness() {
         assertTrue(navegados.last() is Destination.NovoAgendamento)
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `AgendaScreen desabilita FreeSlot e Novo agendamento durante host busy`() {
         val spZone = ZoneId.of("America/Sao_Paulo")
         val fixedNow = LocalDateTime.of(2026, 12, 20, 9, 10).atZone(spZone).toInstant().toEpochMilli()
@@ -201,7 +201,7 @@ class UiA11yBusyRotacao0584Test : ClientesTelaHarness() {
         assertTrue(navegados.any { it is Destination.NovoAgendamento })
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `ClientesTela bloqueia LinkContatos, FAB e toque na linha durante host busy`() {
         semear(clientes = listOf(andre), conversas = listOf(conversaAndre))
         ocupado = true
@@ -217,7 +217,7 @@ class UiA11yBusyRotacao0584Test : ClientesTelaHarness() {
         naoMostra(ClientesTextos.BOTAO_EDITAR, ClientesTextos.EDITAR_TITULO, ClientesTextos.SALVAR_CLIENTE)
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `ClientesTela preserva erroNaFolhaEditar na rotacao e promove erroPendenteAoFechar quando cliente some`() {
         val erroEsperado = "Não foi possível salvar. Seus dados anteriores foram preservados."
         val c = ClientEntity(id = "c-rot-1", name = "Carlos Rotacao", phone = "34999990001")
@@ -265,7 +265,7 @@ class UiA11yBusyRotacao0584Test : ClientesTelaHarness() {
         )
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `ClientesTela limpa erroNaFolhaEditar ao cancelar para nao vazar erro apos exclusao posterior`() {
         val c = ClientEntity(id = "c-cancel-1", name = "Diego Cancel", phone = "34999990002")
         semear(clientes = listOf(c))
@@ -301,7 +301,7 @@ class UiA11yBusyRotacao0584Test : ClientesTelaHarness() {
         assertTrue("nenhum erro fantasma deve vazar apos cancelar; avisos: $avisosDoTopo", avisosDoTopo.isEmpty())
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `ClienteEditarSheet reporta erro via onErroMudou e limpa ao editar campo`() {
         val c = ClientEntity(id = "c-cb-1", name = "Eduardo Callback", phone = "34999990003")
         semear(clientes = listOf(c))
@@ -350,7 +350,7 @@ class UiA11yBusyRotacao0584Test : ClientesTelaHarness() {
         db.openHelper.writableDatabase.execSQL("DROP TRIGGER IF EXISTS fail_clients_cb")
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `shouldClearToggledRobot ignora poll iniciado antes do toggle e limpa apenas em tick posterior nao nulo`() {
         val stale = RobotStatus(
             licensed = true, notificationPermission = true, listenerConnected = true, operationalConsent = true, paused = true,
@@ -365,7 +365,7 @@ class UiA11yBusyRotacao0584Test : ClientesTelaHarness() {
         assertFalse("sem toggle ativo retorna false", shouldClearToggledRobot(InstalacaoRobotStatusSample(7L, fresh), null))
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `DicaDaBusca memoizada preserva texto esperado em recomposicoes nao relacionadas`() {
         var tick by mutableIntStateOf(0)
         mostrar(fontScale = 1.0f) {
