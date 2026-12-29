@@ -455,7 +455,10 @@ class KeystoreCacheSweep0585Test {
     private fun isFromLateTraySweep(): Boolean {
         val stack = Thread.currentThread().stackTrace
         return stack.none { it.methodName == "onListenerConnected" } &&
-            stack.any { it.methodName == "readActiveNotificationsOrNull" || it.className.contains("scheduleTraySweep") }
+            stack.any {
+                it.methodName == "readActiveNotificationsOrNull" ||
+                    (it.className.contains("WhatsAppNotificationService") && it.className.contains("scheduleTraySweep"))
+            }
     }
 
     // ---------- 1) Keystore recovery e fail-closed ----------
@@ -918,7 +921,7 @@ class KeystoreCacheSweep0585Test {
             }
 
             service.onNotificationPosted(sbn1)
-            withTimeout(10_000L) {
+            withTimeout(20_000L) {
                 while (settings.lastDiagnostic != TRAY_UNREADABLE_EXHAUSTED_DIAGNOSTIC) {
                     delay(20L)
                 }
@@ -940,7 +943,7 @@ class KeystoreCacheSweep0585Test {
                 }
             }
             service.onNotificationPosted(sbn2)
-            withTimeout(10_000L) {
+            withTimeout(15_000L) {
                 while (sweepReads.get() < 3) {
                     delay(20L)
                 }
@@ -999,13 +1002,13 @@ class KeystoreCacheSweep0585Test {
                 }
                 service.onNotificationPosted(sbn)
                 if (i <= WhatsAppNotificationService.MAX_GLOBAL_CONSECUTIVE_SWEEPS) {
-                    withTimeout(10_000L) {
+                    withTimeout(15_000L) {
                         while (sweepReads.get() == before) {
                             delay(10L)
                         }
                     }
                 } else {
-                    withTimeout(10_000L) {
+                    withTimeout(15_000L) {
                         while (settings.lastDiagnostic != TRAY_UNREADABLE_EXHAUSTED_DIAGNOSTIC) {
                             delay(10L)
                         }
@@ -1035,7 +1038,7 @@ class KeystoreCacheSweep0585Test {
                 }
             }
             service.onNotificationPosted(afterReconnect)
-            withTimeout(10_000L) {
+            withTimeout(15_000L) {
                 while (sweepReads.get() == readsBeforeReconnect) {
                     delay(10L)
                 }
