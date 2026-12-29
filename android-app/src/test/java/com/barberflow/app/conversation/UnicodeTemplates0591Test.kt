@@ -40,6 +40,7 @@ class UnicodeTemplates0591Test {
         assertTrue("Valor renderizado nao deveria ficar vazio", rendered.isNotEmpty())
         assertFalse("Nao pode terminar com high surrogate isolado", rendered.last().isHighSurrogate())
         assertFalse("Nao pode terminar com ZWJ solto", rendered.endsWith('\u200D'))
+        assertFalse("Nao pode terminar com espaco solto", rendered.last().isWhitespace())
         assertFalse("Nao deve adicionar reticencias no truncamento", rendered.endsWith('…'))
     }
 
@@ -93,6 +94,42 @@ class UnicodeTemplates0591Test {
             renderClientToken("a".repeat(240) + "xyz"),
             "a".repeat(240),
         )
+        // High surrogate isolado seguido de ZWJ ou espaco na ponta (length > 240 e length <= 240).
+        assertSafeBoundaryValue(
+            renderClientToken("a".repeat(237) + "\u200D" + highSurrogateOnly + " x"),
+            "a".repeat(237),
+        )
+        assertSafeBoundaryValue(
+            renderClientToken("a".repeat(235) + grinningEmoji + "\u200D" + highSurrogateOnly + " x"),
+            "a".repeat(235) + grinningEmoji,
+        )
+        assertSafeBoundaryValue(
+            renderClientToken("a".repeat(236) + "\u200D" + highSurrogateOnly + highSurrogateOnly + " x"),
+            "a".repeat(236),
+        )
+        assertSafeBoundaryValue(
+            renderClientToken("a".repeat(237) + " " + highSurrogateOnly + " x"),
+            "a".repeat(237),
+        )
+        assertSafeBoundaryValue(
+            renderClientToken("João\u200D" + highSurrogateOnly),
+            "João",
+        )
+        assertSafeBoundaryValue(
+            renderClientToken("a".repeat(238) + "\u200D" + highSurrogateOnly),
+            "a".repeat(238),
+        )
+        // Marcas combinantes NFD (e + U+0301) na borda 240.
+        assertSafeBoundaryValue(
+            renderClientToken("a".repeat(239) + "e\u0301"),
+            "a".repeat(239),
+        )
+        assertSafeBoundaryValue(
+            renderClientToken("a".repeat(238) + "e\u0301"),
+            "a".repeat(238) + "e\u0301",
+        )
+        // Valor valido <= 240 com espacos finais e sem high surrogate solto nao e alterado.
+        assertEquals("João   ", renderClientToken("João   "))
     }
 
     @Test
@@ -174,11 +211,8 @@ class UnicodeTemplates0591Test {
 
         assertTrue(templates.contains("import com.barberflow.app.messaging.safeTake"))
         assertTrue(templates.contains("import com.barberflow.app.messaging.truncateDisplayLabel"))
-        assertTrue(
-            templates.contains(
-                "safeTake(truncateDisplayLabel(values.getValue(it.groupValues[1]), 240), 240)",
-            ),
-        )
+        assertTrue(templates.contains("internal fun truncateTemplateValue(raw: String, maxChars: Int = 240): String"))
+        assertTrue(templates.contains("truncateTemplateValue(values.getValue(it.groupValues[1]), 240)"))
         assertFalse(templates.contains(".take(240)"))
 
         assertTrue(coordinator.contains("internal fun hasAnyDigitCodePoint(text: String): Boolean"))
