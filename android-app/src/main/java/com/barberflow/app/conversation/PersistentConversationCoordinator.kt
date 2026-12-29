@@ -503,8 +503,8 @@ class PersistentConversationCoordinator(
             null -> null
         }
         transition = when (transition.command) {
-            is Command.ConfirmBooking -> confirm(transition, clientId, bookingKey, now, conversationId, menusOnly, preferences)
-            is Command.CancelBooking, is Command.RescheduleBooking -> confirmExisting(transition, clientId, bookingKey, now, conversationId, menusOnly, preferences)
+            is Command.ConfirmBooking -> confirm(transition, current, clientId, bookingKey, now, conversationId, menusOnly, preferences)
+            is Command.CancelBooking, is Command.RescheduleBooking -> confirmExisting(transition, current, clientId, bookingKey, now, conversationId, menusOnly, preferences)
             null -> transition
         }
         transition = when {
@@ -1157,6 +1157,12 @@ class PersistentConversationCoordinator(
                             )
                         }
                         val time = current.time?.takeIf { it.isNotBlank() }
+                        if (time != null && businessZone() == null) {
+                            return Transition(
+                                current,
+                                "Não consegui consultar os horários agora. ${MenuCopy.helpHint(menusOnly)}${menusFooter(menusOnly)}",
+                            )
+                        }
                         val start = slot(current.date, time)
                         val availability = if (time != null && start != null && start > now) {
                             slotAvailabilityFor(current, start)
@@ -1525,6 +1531,7 @@ class PersistentConversationCoordinator(
 
     private suspend fun confirmExisting(
         transition: Transition,
+        current: Session,
         clientId: String,
         operationId: String,
         now: Long,
@@ -1561,6 +1568,12 @@ class PersistentConversationCoordinator(
             )
         }
         inactiveRescheduleRefusal(conversationId, target.serviceId, target.professionalId, menusOnly)?.let { return it }
+        if (businessZone() == null) {
+            return Transition(
+                current,
+                "Não consegui consultar os horários agora. ${MenuCopy.helpHint(menusOnly)}${menusFooter(menusOnly)}",
+            )
+        }
         val startsAt = slot(session.date, session.time)
         if (startsAt == null || startsAt <= now) {
             return Transition(
@@ -1618,6 +1631,7 @@ class PersistentConversationCoordinator(
 
     private suspend fun confirm(
         transition: Transition,
+        current: Session,
         clientId: String,
         bookingKey: String,
         now: Long,
@@ -1694,6 +1708,12 @@ class PersistentConversationCoordinator(
                     menuRebuilt = it.session.step == Step.PROFESSIONAL,
                 )
             }
+        }
+        if (businessZone() == null) {
+            return Transition(
+                current,
+                "Não consegui consultar os horários agora. ${MenuCopy.helpHint(menusOnly)}${menusFooter(menusOnly)}",
+            )
         }
         val startsAt = slot(session.date, session.time)
         if (startsAt == null || startsAt <= now) {

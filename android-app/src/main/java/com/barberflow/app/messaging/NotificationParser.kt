@@ -193,6 +193,8 @@ internal fun truncateOutboundBody(body: String): String =
     truncateWithEllipsis(body, MAX_OUTBOUND_BODY_LENGTH)
 
 object NotificationParser {
+    private const val MAX_IDENTITY = 1024
+
     private data class SelfProfile(
         val keys: Set<String>,
         val uris: Set<String>,
@@ -238,10 +240,14 @@ object NotificationParser {
         }
 
     private fun validIdentityKey(key: String?): String? =
-        key?.takeIf { it.isNotBlank() }
+        key?.takeIf { it.isNotBlank() && it.length <= MAX_IDENTITY }
 
     private fun validIdentityUri(uri: String?): String? =
-        uri?.takeIf { it.isNotBlank() && !it.startsWith("name:", ignoreCase = true) }
+        uri?.takeIf {
+            it.isNotBlank() &&
+                it.length <= MAX_IDENTITY &&
+                !it.startsWith("name:", ignoreCase = true)
+        }
 
     private fun normalizedVisibleName(raw: CharSequence?): String? =
         raw?.toString()?.let(::contactDisplayName)?.takeIf(::hasVisibleContent)
@@ -261,13 +267,20 @@ object NotificationParser {
     }
 
     private fun isOwnPerson(person: Person, self: SelfProfile): Boolean {
-        val key = validIdentityKey(person.key)
-        if (key != null && key in self.keys) return true
-        val uri = validIdentityUri(person.uri)
-        if (uri != null && uri in self.uris) return true
-        if ((key != null && self.keys.isNotEmpty()) || (uri != null && self.uris.isNotEmpty())) {
+        val key = person.key
+        val uri = person.uri
+        val validKey = validIdentityKey(key)
+        val validUri = validIdentityUri(uri)
+        if ((key != null && validKey == null) ||
+            (uri != null && validUri == null && (uri.length > MAX_IDENTITY || !uri.startsWith("name:", ignoreCase = true)))
+        ) {
             return false
         }
+        if (validKey != null && self.keys.isNotEmpty() && validKey !in self.keys) return false
+        if (validUri != null && self.uris.isNotEmpty() && validUri !in self.uris) return false
+        if (validKey != null && validKey in self.keys) return true
+        if (validUri != null && validUri in self.uris) return true
+        if (validKey != null || validUri != null) return false
         val name = normalizedVisibleName(person.name)
         return self.displayName != null && name == self.displayName
     }
@@ -299,13 +312,16 @@ object NotificationParser {
         val peers = mutableSetOf<Pair<OperationalIdentitySource, String>>()
         var anonymousName: String? = null
         for (message in style.messages) {
-            val person = message.person ?: continue
+            val person = message.person ?: return null
             if (isOwnPerson(person, self)) continue
             val identity = OperationalNotificationParser.personIdentity(person)
             if (identity != null) {
                 peers += identity
             } else {
                 val msgSender = normalizedVisibleName(person.name) ?: return null
+                if (self.displayName != null && msgSender == self.displayName) {
+                    return null
+                }
                 if (anonymousName != null && anonymousName != msgSender) {
                     return null
                 }
