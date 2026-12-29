@@ -169,6 +169,9 @@ esc() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/
   }
 '
 # Servidor apenas em loopback (127.0.0.1); PID salvo para encerramento garantido no trap.
+ROOTW="$(cygpath -w "$_ROOT")"
+SCRIPTSW="$(cygpath -w "$_ROOT/scripts")"
+PAINEL_DIRW="$(cygpath -w "$_ROOT/scripts/painel")"
 PS1W="$(cygpath -w "$_ROOT/scripts/painel/servir-painel-tcp.ps1")"
 JSONW="$(cygpath -w "$DIR/decisao.json")"
 ENVW="$(cygpath -w "$_ROOT/.env")"
@@ -176,8 +179,8 @@ if [[ ! -f "$_ROOT/scripts/painel/servir-painel-tcp.ps1" || -L "$_ROOT/scripts/p
   echo "ERRO: servidor do painel não encontrado ou inválido em $_ROOT/scripts/painel/servir-painel-tcp.ps1." >&2
   exit 1
 fi
-PS_CMD='$ErrorActionPreference = '\''Stop'\''; foreach ($raw in @($env:PAINEL_CHECK_ADB, $env:PAINEL_CHECK_DIR)) { $d = [System.IO.Path]::GetFullPath($raw); $da = [System.IO.File]::GetAttributes($d); if (($da -band [System.IO.FileAttributes]::ReparsePoint) -or -not ($da -band [System.IO.FileAttributes]::Directory)) { throw "Pasta do painel invalida." } }; $s = [System.IO.Path]::GetFullPath($env:BF_PS1); $sa = [System.IO.File]::GetAttributes($s); if (($sa -band [System.IO.FileAttributes]::ReparsePoint) -or ($sa -band [System.IO.FileAttributes]::Directory)) { throw "Script do servidor invalido." }; function Q([string]$s) { [char]34 + $s.Replace([string][char]34, [string][char]92 + [char]34) + [char]34 }; $a = @('\''-NoProfile'\'', '\''-ExecutionPolicy'\'', '\''Bypass'\'', '\''-File'\'', (Q $env:BF_PS1), '\''-HtmlPath'\'', (Q $env:BF_HTML), '\''-JsonPath'\'', (Q $env:BF_JSON), '\''-EnvPath'\'', (Q $env:BF_ENV), '\''-TimeoutMin'\'', $env:BF_TIMEOUT); $p = Start-Process -PassThru -FilePath '\''C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'\'' -ArgumentList $a; Write-Output $p.Id'
-if ! SERVER_PID="$(PAINEL_CHECK_ADB="$ADB_DIRW" PAINEL_CHECK_DIR="$DIRW" BF_PS1="$PS1W" BF_HTML="$HTMLW" BF_JSON="$JSONW" BF_ENV="$ENVW" BF_TIMEOUT="$TIMEOUT_MIN" BF_CSRF_TOKEN="$CSRF_TOKEN" \
+PS_CMD='$ErrorActionPreference = '\''Stop'\''; foreach ($raw in @($env:BF_ROOT, $env:BF_SCRIPTS, $env:BF_PAINEL_DIR, $env:PAINEL_CHECK_ADB, $env:PAINEL_CHECK_DIR)) { if ([string]::IsNullOrEmpty($raw)) { throw "Pasta do painel vazia." }; $d = [System.IO.Path]::GetFullPath($raw); $da = [System.IO.File]::GetAttributes($d); if (($da -band [System.IO.FileAttributes]::ReparsePoint) -or -not ($da -band [System.IO.FileAttributes]::Directory)) { throw "Pasta do painel invalida." } }; foreach ($raw in @($env:BF_ENV, $env:BF_JSON)) { if ([string]::IsNullOrEmpty($raw)) { throw "Caminho do painel vazio." }; $f = [System.IO.Path]::GetFullPath($raw); try { $fa = [System.IO.File]::GetAttributes($f); if (($fa -band [System.IO.FileAttributes]::ReparsePoint) -or ($fa -band [System.IO.FileAttributes]::Directory)) { throw "Arquivo do painel invalido." } } catch [System.IO.FileNotFoundException] { } catch [System.IO.DirectoryNotFoundException] { } }; if ([string]::IsNullOrEmpty($env:BF_PS1)) { throw "Script do servidor vazio." }; $s = [System.IO.Path]::GetFullPath($env:BF_PS1); $sa = [System.IO.File]::GetAttributes($s); if (($sa -band [System.IO.FileAttributes]::ReparsePoint) -or ($sa -band [System.IO.FileAttributes]::Directory)) { throw "Script do servidor invalido." }; function Q([string]$s) { [char]34 + $s.Replace([string][char]34, [string][char]92 + [char]34) + [char]34 }; $a = @('\''-NoProfile'\'', '\''-ExecutionPolicy'\'', '\''Bypass'\'', '\''-File'\'', (Q $env:BF_PS1), '\''-HtmlPath'\'', (Q $env:BF_HTML), '\''-JsonPath'\'', (Q $env:BF_JSON), '\''-EnvPath'\'', (Q $env:BF_ENV), '\''-TimeoutMin'\'', $env:BF_TIMEOUT); $p = Start-Process -PassThru -FilePath '\''C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'\'' -ArgumentList $a; Write-Output $p.Id'
+if ! SERVER_PID="$(BF_ROOT="$ROOTW" BF_SCRIPTS="$SCRIPTSW" BF_PAINEL_DIR="$PAINEL_DIRW" PAINEL_CHECK_ADB="$ADB_DIRW" PAINEL_CHECK_DIR="$DIRW" BF_PS1="$PS1W" BF_HTML="$HTMLW" BF_JSON="$JSONW" BF_ENV="$ENVW" BF_TIMEOUT="$TIMEOUT_MIN" BF_CSRF_TOKEN="$CSRF_TOKEN" \
   "$PS" -NoProfile -Command "$PS_CMD" | tr -d '\r' | tail -n 1)"; then
   SERVER_PID=""
   echo "ERRO: falha ao iniciar o servidor do painel ($PS1W)." >&2

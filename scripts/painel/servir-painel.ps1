@@ -132,7 +132,7 @@ function Set-OwnerOnlyAcl([string]$filePath) {
   if ($PSVersionTable.PSVersion.Major -ge 6) {
     [System.IO.FileSystemAclExtensions]::SetAccessControl([System.IO.FileInfo]::new($filePath), $acl)
   } else {
-    Set-Acl -LiteralPath $filePath -AclObject $acl -ErrorAction Stop
+    [System.IO.File]::SetAccessControl($filePath, $acl)
   }
 }
 function Write-AtomicFile([string]$destPath, [string]$content, [bool]$restrictAcl = $false) {
@@ -233,6 +233,10 @@ function Write-AtomicFile([string]$destPath, [string]$content, [bool]$restrictAc
   }
 }
 $fullHtmlPath = [System.IO.Path]::GetFullPath($HtmlPath)
+$htmlDir = [System.IO.Path]::GetDirectoryName($fullHtmlPath)
+if (-not [string]::IsNullOrEmpty($htmlDir)) {
+  Assert-NotReparsePoint $htmlDir
+}
 Assert-NotReparsePoint $fullHtmlPath
 if ([System.IO.Directory]::Exists($fullHtmlPath) -or -not [System.IO.File]::Exists($fullHtmlPath)) {
   throw "Arquivo HTML do painel invalido ou ausente: $fullHtmlPath"

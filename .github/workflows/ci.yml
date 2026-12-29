@@ -298,6 +298,7 @@ jobs:
           MEM_PID=$!
           trap 'kill "$MEM_PID" 2>/dev/null || true' EXIT
           ./gradlew --console=plain --continue -Pdistribuicao=play \
+            -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" \
             :android-app:testDebugUnitTest \
               --tests 'com.barberflow.app.DistributionFlagsTest' \
               --tests 'com.barberflow.app.messaging.ManifestContractTest' \
