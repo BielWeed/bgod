@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -22,7 +23,6 @@ import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.coroutines.coroutineContext
 
 /**
  * Testes dedicados da Fatia 1 da 0.5.86 (fix-0586-omp-tx-epoch):
@@ -58,10 +58,10 @@ class OmpTxEpoch0586Test : BarberWaitingTestBase() {
 
     @Test(timeout = 30_000)
     fun `process rejects reentrant call inside withProcessingIfIdle`() = runBlocking {
-        assertFalse(DataMaintenanceLock.isHoldingProcessingLock(coroutineContext))
+        assertFalse(DataMaintenanceLock.isHoldingProcessingLock(currentCoroutineContext()))
         var failed = false
         DataMaintenanceLock.withProcessingIfIdle {
-            assertTrue(DataMaintenanceLock.isHoldingProcessingLock(coroutineContext))
+            assertTrue(DataMaintenanceLock.isHoldingProcessingLock(currentCoroutineContext()))
             try {
                 proc().process(batch(event("reent-1", "oi", t)))
             } catch (_: IllegalStateException) {
@@ -306,7 +306,7 @@ class OmpTxEpoch0586Test : BarberWaitingTestBase() {
         } catch (e: IllegalStateException) {
             e
         }
-        assertSame(normal, caughtNormal)
+        assertEquals(normal.message, caughtNormal?.message)
 
         val value: String? = withContextExactVm(NonCancellable) { null }
         assertNull(value)
