@@ -34,12 +34,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,6 +75,7 @@ import com.barberflow.app.screens.canDismissClientesSheet
 import com.barberflow.app.screens.clientesNowEpochMs
 import com.barberflow.app.screens.limitCatalogName
 import com.barberflow.app.screens.mergeEditedClient
+import com.barberflow.app.ui.BooleanStateSaver
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
@@ -114,13 +113,6 @@ internal fun textoRemocaoRecusada(motivo: PodeRemover, zone: ZoneId, nowEpochMs:
     }
     PodeRemover.NaoExiste -> CLIENT_DELETED_ERROR_MESSAGE
 }
-
-// Guarda apenas o valor imutável no Bundle para que onDispose na destruição da Activity
-// não mute a mesma MutableState viva antes da restauração pós-rotação.
-private val BooleanStateSaver: Saver<MutableState<Boolean>, Boolean> = Saver(
-    save = { it.value },
-    restore = { mutableStateOf(it) },
-)
 
 /**
  * Cadastrar ([cliente] nulo) ou editar um cliente (04g a 04i). É o formulário que morava na tela Clientes, agora numa folha

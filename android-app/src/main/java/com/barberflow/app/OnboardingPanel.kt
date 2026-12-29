@@ -111,7 +111,7 @@ fun OnboardingPanel(
                     null
                 }
                 statusRead = true
-                delay(1500)
+                withContext(Dispatchers.Main.immediate) { delay(1500) }
             }
         }
     }

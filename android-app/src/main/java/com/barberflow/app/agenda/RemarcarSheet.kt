@@ -76,6 +76,7 @@ import com.barberflow.app.data.BookingStore
 import com.barberflow.app.data.effectivePriceCents
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
+import com.barberflow.app.ui.BooleanStateSaver
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
@@ -155,7 +156,7 @@ internal fun RemarcarSheet(
     // Se o aviso chegar antes de o Flow atualizar a tela, só considera o dono ciente quando esse horário aparecer.
     var pendingAcknowledgedStartEpochMs by rememberSaveable(appointment.id) { mutableStateOf<Long?>(null) }
     // Após giro, consulta o horário atual no banco antes de dar o aviso por visto (a memória pode estar atrasada).
-    var pendingDbAcknowledge by rememberSaveable(appointment.id) { mutableStateOf(false) }
+    var pendingDbAcknowledge by rememberSaveable(appointment.id, saver = BooleanStateSaver) { mutableStateOf(false) }
     val currentStartsAtEpochMs by rememberUpdatedState(appointment.startsAtEpochMs)
     val originalStartZoned = Instant.ofEpochMilli(appointment.startsAtEpochMs).atZone(zone)
     val originalEndZoned = Instant.ofEpochMilli(appointment.endsAtEpochMs).atZone(zone)
@@ -164,12 +165,12 @@ internal fun RemarcarSheet(
 
     var sheetStepName by rememberSaveable(appointment.id) { mutableStateOf(RemarcarSheetStep.SUMMARY.name) }
     val sheetStep = RemarcarSheetStep.entries.firstOrNull { it.name == sheetStepName } ?: RemarcarSheetStep.SUMMARY
-    var userSelectedTargetDate by rememberSaveable(appointment.id) { mutableStateOf(false) }
-    var userClearedInitialTargetDate by rememberSaveable(appointment.id) { mutableStateOf(false) }
+    var userSelectedTargetDate by rememberSaveable(appointment.id, saver = BooleanStateSaver) { mutableStateOf(false) }
+    var userClearedInitialTargetDate by rememberSaveable(appointment.id, saver = BooleanStateSaver) { mutableStateOf(false) }
     var targetDateText by rememberSaveable(appointment.id) { mutableStateOf(initialTargetDate.toString()) }
     var selectedTimeText by rememberSaveable(appointment.id) { mutableStateOf("") }
-    var showDatePicker by rememberSaveable(appointment.id) { mutableStateOf(false) }
-    var showTimePicker by rememberSaveable(appointment.id) { mutableStateOf(false) }
+    var showDatePicker by rememberSaveable(appointment.id, saver = BooleanStateSaver) { mutableStateOf(false) }
+    var showTimePicker by rememberSaveable(appointment.id, saver = BooleanStateSaver) { mutableStateOf(false) }
     var encaixeError by rememberSaveable(appointment.id) { mutableStateOf<String?>(null) }
     var rescheduleError by rememberSaveable(appointment.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(zone, today, initialTargetDate, storeZoneLoaded, host.busy) {
@@ -196,11 +197,11 @@ internal fun RemarcarSheet(
     var pendingNewClientId by rememberSaveable(appointment.id) { mutableStateOf<String?>(null) }
     var changeClientError by rememberSaveable(appointment.id) { mutableStateOf<String?>(null) }
     var cancelError by rememberSaveable(appointment.id) { mutableStateOf<String?>(null) }
-    var confirmCancel by rememberSaveable(appointment.id) { mutableStateOf(false) }
+    var confirmCancel by rememberSaveable(appointment.id, saver = BooleanStateSaver) { mutableStateOf(false) }
     // Ação que esta folha mandou gravar: se girar no meio, fecha quando o novo estado chegar do banco.
     var savingRescheduleStartEpochMs by rememberSaveable(appointment.id) { mutableStateOf<Long?>(null) }
     var savingRescheduleFailureSeq by rememberSaveable(appointment.id) { mutableIntStateOf(0) }
-    var savingCancel by rememberSaveable(appointment.id) { mutableStateOf(false) }
+    var savingCancel by rememberSaveable(appointment.id, saver = BooleanStateSaver) { mutableStateOf(false) }
     var savingCancelFailureSeq by rememberSaveable(appointment.id) { mutableIntStateOf(0) }
     var savingChangeClientId by rememberSaveable(appointment.id) { mutableStateOf<String?>(null) }
     var savingChangeClientFailureSeq by rememberSaveable(appointment.id) { mutableIntStateOf(0) }

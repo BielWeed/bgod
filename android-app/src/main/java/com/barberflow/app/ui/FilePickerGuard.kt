@@ -56,7 +56,7 @@ internal class FilePickerGuard(
 
 @Composable
 internal fun rememberFilePickerGuard(): FilePickerGuard {
-    val inFlightState = rememberSaveable { mutableStateOf(false) }
+    val inFlightState = rememberSaveable(saver = BooleanStateSaver) { mutableStateOf(false) }
     val guard = remember(inFlightState) {
         FilePickerGuard(
             onInFlightChange = { value -> inFlightState.value = value },

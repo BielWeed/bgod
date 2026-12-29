@@ -60,7 +60,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -118,6 +117,7 @@ import com.barberflow.app.data.ServiceEntity
 import com.barberflow.app.messaging.hasVisibleContent
 import com.barberflow.app.messaging.stripInvisibleChars
 import com.barberflow.app.ui.AoLadoOuEmbaixo
+import com.barberflow.app.ui.BooleanStateSaver
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.FolhaSemVoltarProprio
@@ -679,13 +679,6 @@ private data class BarbeariaDerivedState(
     val detailBackBlocked: Boolean,
     val confirmDeactivateService: ServiceEntity?,
     val confirmDeactivatePro: ProfessionalEntity?,
-)
-
-// Guarda apenas o valor imutável no Bundle para que onDispose na destruição da Activity
-// não mute a mesma MutableState viva antes da restauração pós-rotação.
-private val BooleanStateSaver: Saver<MutableState<Boolean>, Boolean> = Saver(
-    save = { it.value },
-    restore = { mutableStateOf(it) },
 )
 
 @Composable

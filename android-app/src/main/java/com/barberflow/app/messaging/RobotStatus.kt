@@ -508,7 +508,7 @@ fun rememberRobotStatus(db: AppDatabase): State<RobotStatus?> {
                 status.value = try { readRobotStatus(context, db) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { null }
-                delay(1500)
+                withContext(Dispatchers.Main.immediate) { delay(1500) }
             }
         }
     }
