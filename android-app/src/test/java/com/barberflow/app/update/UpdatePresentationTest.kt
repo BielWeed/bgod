@@ -426,4 +426,30 @@ class UpdatePresentationTest {
         )
         assertTrue(permMsg.contains("Barber Flow"))
     }
+
+    @Test(timeout = 30_000)
+    fun `formatDownloadProgress avoids Long overflow on large byte counts`() {
+        val full = formatDownloadProgress(bytesDownloaded = Long.MAX_VALUE, totalBytes = Long.MAX_VALUE)
+        assertEquals("Baixando… 100%", full.first)
+        assertEquals(1.0f, full.second!!, 0.0001f)
+
+        val half = formatDownloadProgress(bytesDownloaded = Long.MAX_VALUE / 2L, totalBytes = Long.MAX_VALUE)
+        assertEquals("Baixando… 49%", half.first)
+        assertEquals(0.49f, half.second!!, 0.0001f)
+
+        val boundary = formatDownloadProgress(
+            bytesDownloaded = (Long.MAX_VALUE / 100L) + 1L,
+            totalBytes = Long.MAX_VALUE,
+        )
+        assertEquals("Baixando… 1%", boundary.first)
+        assertEquals(0.01f, boundary.second!!, 0.0001f)
+
+        val overTotal = formatDownloadProgress(bytesDownloaded = Long.MAX_VALUE, totalBytes = Long.MAX_VALUE - 1L)
+        assertEquals("Baixando… 100%", overTotal.first)
+        assertEquals(1.0f, overTotal.second!!, 0.0001f)
+
+        val negative = formatDownloadProgress(bytesDownloaded = -10L, totalBytes = Long.MAX_VALUE)
+        assertEquals("Baixando… 0%", negative.first)
+        assertEquals(0.0f, negative.second!!, 0.0001f)
+    }
 }

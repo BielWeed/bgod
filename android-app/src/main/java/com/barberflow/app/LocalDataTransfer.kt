@@ -48,6 +48,8 @@ import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.io.Reader
 import java.io.StringReader
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.coroutines.coroutineContext
@@ -386,7 +388,7 @@ class LocalDataTransfer(
             val exportedAt = Instant.ofEpochMilli(now().coerceAtLeast(0L)).toString()
             val counting = CountingOutputStream(output)
             val buffered = BufferedOutputStream(counting, STREAM_BUFFER_BYTES)
-            val writer = JsonWriter(OutputStreamWriter(buffered, Charsets.UTF_8))
+            val writer = newStrictUtf8Writer(buffered)
             val helperDb = db.openHelper.readableDatabase
             val walEnabled = helperDb.isWriteAheadLoggingEnabled
             val snapshotPath = helperDb.path?.takeIf {
@@ -473,6 +475,18 @@ class LocalDataTransfer(
                     totalBytes <= MAX_RESTORE_BYTES.toLong(),
             )
         }
+    }
+
+    /**
+     * Cria o [JsonWriter] de exportação com [CodingErrorAction.REPORT] para rejeitar surrogates
+     * UTF-16 desemparelhados em vez de gravar '\uFFFD'. '\u0000' é UTF-8 válido e continua sendo
+     * serializado como escape JSON (\u0000) por [JsonWriter].
+     */
+    internal fun newStrictUtf8Writer(output: OutputStream): JsonWriter {
+        val utf8Encoder = Charsets.UTF_8.newEncoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        return JsonWriter(OutputStreamWriter(output, utf8Encoder))
     }
 
     private fun isWalJournalMode(database: SupportSQLiteDatabase): Boolean = try {
@@ -573,7 +587,10 @@ class LocalDataTransfer(
      */
     internal fun validateBackupStream(input: InputStream): ValidatedBackup = try {
         val bounded = BoundedInputStream(input, MAX_RESTORE_BYTES)
-        val reader = BufferedReader(InputStreamReader(bounded, Charsets.UTF_8), STREAM_BUFFER_BYTES)
+        val utf8Decoder = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        val reader = BufferedReader(InputStreamReader(bounded, utf8Decoder), STREAM_BUFFER_BYTES)
         parseAndValidateReader(reader)
     } catch (oom: OutOfMemoryError) {
         throw BackupValidationException(BackupValidationError.OUT_OF_MEMORY, cause = oom)
@@ -683,6 +700,8 @@ class LocalDataTransfer(
             val stream = JsonStream(JsonReader(inputReader))
             val firstToken = try {
                 stream.peek()
+            } catch (e: CharacterCodingException) {
+                throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
             } catch (e: MalformedJsonException) {
                 throw BackupValidationException(BackupValidationError.NOT_BARBER_FLOW, cause = e)
             } catch (e: EOFException) {
@@ -873,6 +892,8 @@ class LocalDataTransfer(
                 stream.peek()
             } catch (e: BackupValidationException) {
                 throw e
+            } catch (e: CharacterCodingException) {
+                throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
             } catch (e: MalformedJsonException) {
                 throw BackupValidationException(trailingError, cause = e)
             } catch (e: java.io.IOException) {
@@ -923,6 +944,8 @@ class LocalDataTransfer(
             throw e
         } catch (oom: OutOfMemoryError) {
             throw BackupValidationException(BackupValidationError.OUT_OF_MEMORY, cause = oom)
+        } catch (e: CharacterCodingException) {
+            throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
         } catch (e: MalformedJsonException) {
             throw BackupValidationException(
                 if (identifiedBarberFlow) BackupValidationError.CORRUPTED_DATA else BackupValidationError.NOT_BARBER_FLOW,
@@ -1658,7 +1681,9 @@ class LocalDataTransfer(
                 when (fieldName) {
                     "conversationId" -> {
                         conversationId = if (stream.peek() == JsonToken.STRING) {
-                            stream.nextString()
+                            val value = stream.nextString()
+                            require(!hasNulOrUnpairedSurrogate(value)) { "Invalid text field: conversationId" }
+                            value
                         } else {
                             stream.skipValue()
                             null
@@ -1666,7 +1691,9 @@ class LocalDataTransfer(
                     }
                     "clientId" -> {
                         clientId = if (stream.peek() == JsonToken.STRING) {
-                            stream.nextString()
+                            val value = stream.nextString()
+                            require(!hasNulOrUnpairedSurrogate(value)) { "Invalid text field: clientId" }
+                            value
                         } else {
                             stream.skipValue()
                             null
@@ -1674,7 +1701,9 @@ class LocalDataTransfer(
                     }
                     "step" -> {
                         step = if (stream.peek() == JsonToken.STRING) {
-                            stream.nextString()
+                            val value = stream.nextString()
+                            require(!hasNulOrUnpairedSurrogate(value)) { "Invalid text field: step" }
+                            value
                         } else {
                             stream.skipValue()
                             null
@@ -1935,9 +1964,30 @@ class LocalDataTransfer(
             throw IllegalArgumentException("Invalid text field: $fieldName")
         }
         val value = stream.nextString()
+        require(!hasNulOrUnpairedSurrogate(value)) { "Invalid text field: $fieldName" }
         require(allowBlank || value.isNotBlank()) { "Invalid text field: $fieldName" }
         require(value.length <= maxLength) { "Invalid text field: $fieldName" }
         return value
+    }
+
+    private fun hasNulOrUnpairedSurrogate(text: String): Boolean {
+        var i = 0
+        val length = text.length
+        while (i < length) {
+            val ch = text[i]
+            if (ch == '\u0000') {
+                return true
+            } else if (ch.isHighSurrogate()) {
+                if (i + 1 >= length || !text[i + 1].isLowSurrogate()) {
+                    return true
+                }
+                i += 1
+            } else if (ch.isLowSurrogate()) {
+                return true
+            }
+            i += 1
+        }
+        return false
     }
 
     private fun readStrictLong(stream: JsonStream, fieldName: String): Long {

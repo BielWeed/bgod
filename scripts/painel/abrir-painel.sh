@@ -19,6 +19,18 @@ done
 [[ ${#OPS[@]} -ge 1 ]] || { echo "ERRO: informe ao menos uma opção." >&2; exit 1; }
 PS="C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 DIR="$_ROOT/.adb/painel"; mkdir -p "$DIR"; rm -f "$DIR/decisao.json"
+SERVER_PID=""
+cleanup() {
+  local pid="${SERVER_PID:-}"
+  SERVER_PID=""
+  if [[ -n "$pid" && "$pid" =~ ^[0-9]+$ ]]; then
+    BF_PID="$pid" "$PS" -NoProfile -Command 'if ($env:BF_PID -match "^\d+$") { Stop-Process -Id ([int]$env:BF_PID) -Force -ErrorAction SilentlyContinue }' >/dev/null 2>&1 || true
+  fi
+  rm -f "$DIR/painel.html"
+}
+trap cleanup EXIT
+trap 'cleanup; trap - INT; exit 130' INT
+trap 'cleanup; trap - TERM; exit 143' TERM
 esc() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'; }
 {
   echo '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Barber Flow — Decisão</title>'
@@ -30,7 +42,7 @@ esc() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/
   done
   echo '</div><div id="st"></div><hr style="border:0;border-top:1px solid #2b3357;margin:24px 0"><div class="ops"><input id="k" type="password" inputmode="text" autocomplete="off" placeholder="Ou cole aqui a service_role key" style="font-size:16px;padding:14px;border-radius:12px;border:1px solid #2b3357;background:#111527;color:#eee;width:100%;box-sizing:border-box"><button onclick="enviarChave()">Enviar chave ao agente</button></div><div id="st2" style="margin-top:18px;color:#7dd487;min-height:24px;font-size:16px"></div></div><script>function decidir(t){fetch("/decidir?op="+encodeURIComponent(t)).then(function(){document.getElementById("st").textContent="Decisão registrada: "+t+" — pode fechar esta aba."})}function enviarChave(){var v=document.getElementById("k").value.trim();if(!v){return}fetch("/chave",{method:"POST",body:v}).then(function(r){return r.text()}).then(function(t){document.getElementById("st2").textContent=t.replace(/<[^>]*>/g," ").indexOf("recebida")>=0?"Chave enviada ao agente — pode fechar esta aba.":"Chave inválida — confira e envie de novo."})}</script></body></html>'
 } > "$DIR/painel.html"
-# Servidor DETACHED fora da sandbox e aberto na LAN (TcpListener 0.0.0.0) — acessível pelo celular.
+# Servidor apenas em loopback (127.0.0.1); PID salvo para encerramento garantido no trap.
 PS1W="$(cygpath -w "$_ROOT/scripts/painel/servir-painel-tcp.ps1")"
 HTMLW="$(cygpath -w "$DIR/painel.html")"
 JSONW="$(cygpath -w "$DIR/decisao.json")"
@@ -39,28 +51,22 @@ if [[ ! -f "$_ROOT/scripts/painel/servir-painel-tcp.ps1" ]]; then
   echo "ERRO: servidor do painel não encontrado em $_ROOT/scripts/painel/servir-painel-tcp.ps1." >&2
   exit 1
 fi
-PS_CMD='$ErrorActionPreference = '\''Stop'\''; function Q([string]$s) { [char]34 + $s.Replace([string][char]34, [string][char]92 + [char]34) + [char]34 }; $a = @('\''-NoProfile'\'', '\''-ExecutionPolicy'\'', '\''Bypass'\'', '\''-File'\'', (Q $env:BF_PS1), '\''-HtmlPath'\'', (Q $env:BF_HTML), '\''-JsonPath'\'', (Q $env:BF_JSON), '\''-EnvPath'\'', (Q $env:BF_ENV), '\''-TimeoutMin'\'', $env:BF_TIMEOUT); Start-Process -FilePath '\''C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'\'' -ArgumentList $a'
-if ! BF_PS1="$PS1W" BF_HTML="$HTMLW" BF_JSON="$JSONW" BF_ENV="$ENVW" BF_TIMEOUT="$TIMEOUT_MIN" \
-  "$PS" -NoProfile -Command "$PS_CMD" >/dev/null; then
+PS_CMD='$ErrorActionPreference = '\''Stop'\''; function Q([string]$s) { [char]34 + $s.Replace([string][char]34, [string][char]92 + [char]34) + [char]34 }; $a = @('\''-NoProfile'\'', '\''-ExecutionPolicy'\'', '\''Bypass'\'', '\''-File'\'', (Q $env:BF_PS1), '\''-HtmlPath'\'', (Q $env:BF_HTML), '\''-JsonPath'\'', (Q $env:BF_JSON), '\''-EnvPath'\'', (Q $env:BF_ENV), '\''-TimeoutMin'\'', $env:BF_TIMEOUT); $p = Start-Process -PassThru -FilePath '\''C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'\'' -ArgumentList $a; Write-Output $p.Id'
+if ! SERVER_PID="$(BF_PS1="$PS1W" BF_HTML="$HTMLW" BF_JSON="$JSONW" BF_ENV="$ENVW" BF_TIMEOUT="$TIMEOUT_MIN" \
+  "$PS" -NoProfile -Command "$PS_CMD" | tr -d '\r' | tail -n 1)"; then
+  SERVER_PID=""
   echo "ERRO: falha ao iniciar o servidor do painel ($PS1W)." >&2
   exit 1
 fi
+if [[ ! "$SERVER_PID" =~ ^[0-9]+$ ]]; then
+  SERVER_PID=""
+  echo "ERRO: PID inválido ao iniciar o servidor do painel ($PS1W)." >&2
+  exit 1
+fi
 sleep 2
-# Abrir no CELULAR do Gabriel (padrão desde 20/09/2026): intent VIEW via ADB; fallback: navegador do PC.
-ADB="C:/Users/Gabriel/Documents/android_RN14/android/platform-tools/adb.exe"
-[[ -f "$ADB" ]] || ADB="$(command -v adb || echo adb)"
-PC_IP="$(ipconfig 2>/dev/null | grep -oE '192\.168\.[0-9]+\.[0-9]+' | head -1 || true)"
-URL_PAINEL="http://${PC_IP:-127.0.0.1}:8777/"
-CELULAR=""
-if [[ -f "$ADB" ]] || command -v "$ADB" >/dev/null 2>&1; then
-  CELULAR="$("$ADB" devices 2>/dev/null | awk 'NR>1 && $2=="device" && $1 !~ /^emulator/ {print $1; exit}' || true)"
-fi
-if [[ -n "$CELULAR" ]]; then
-  "$ADB" -s "$CELULAR" shell am start -a android.intent.action.VIEW -d "$URL_PAINEL" >/dev/null 2>&1 || \
-    BF_URL="$URL_PAINEL" "$PS" -NoProfile -Command '$ErrorActionPreference = '\''Stop'\''; Start-Process -FilePath $env:BF_URL' >/dev/null
-else
-  BF_URL="$URL_PAINEL" "$PS" -NoProfile -Command '$ErrorActionPreference = '\''Stop'\''; Start-Process -FilePath $env:BF_URL' >/dev/null
-fi
+# Servidor vinculado a loopback (127.0.0.1); abre no navegador local do PC.
+URL_PAINEL="http://127.0.0.1:8777/"
+BF_URL="$URL_PAINEL" "$PS" -NoProfile -Command '$ErrorActionPreference = '\''Stop'\''; Start-Process -FilePath $env:BF_URL' >/dev/null
 for _ in $(seq 1 $((TIMEOUT_MIN*120))); do
   [[ -f "$DIR/decisao.json" ]] && break
   sleep 0.5

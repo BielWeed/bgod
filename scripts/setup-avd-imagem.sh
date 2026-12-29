@@ -11,13 +11,26 @@ if [[ ! -d "$JAVA_HOME" || ( ! -f "$JAVA_HOME/bin/java.exe" && ! -x "$JAVA_HOME/
 fi
 SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager.bat"
 PS="C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+TMPD_U=""
+
+cleanup() {
+  if [[ -n "${TMPD_U:-}" && -d "$TMPD_U" ]]; then
+    rm -rf "$TMPD_U/ct.zip" "$TMPD_U/ct"
+  fi
+  if [[ -n "${SDK:-}" ]]; then
+    rm -rf "$SDK/cmdline-tools/.tmp-latest"
+  fi
+}
+trap cleanup EXIT
+trap 'cleanup; trap - INT; exit 130' INT
+trap 'cleanup; trap - TERM; exit 143' TERM
 
 if [[ ! -f "$SDKMANAGER" ]]; then
-  # curl com retomada (-C -): Invoke-WebRequest fica ~55x mais lento (barra de progresso).
+  # curl evita Invoke-WebRequest (~55x mais lento por barra de progresso); temporários são limpos no trap.
   TMPD_U="${TEMP:-${TMP:-/tmp}}"; [[ -d "$TMPD_U" ]] || TMPD_U="/tmp"
   TMPD_W="$(cygpath -w "$TMPD_U" 2>/dev/null || echo "$TMPD_U")"
-  echo "[setup] baixando cmdline-tools (~156 MB) via curl (retomando se houver parcial)..."
-  curl -L -C - --retry 3 -sS -o "$TMPD_U/ct.zip" "https://dl.google.com/android/repository/commandlinetools-win-15859902_latest.zip"
+  echo "[setup] baixando cmdline-tools (~156 MB) via curl..."
+  curl -L --retry 3 -sS -o "$TMPD_U/ct.zip" "https://dl.google.com/android/repository/commandlinetools-win-15859902_latest.zip"
   CT_ZIP="${TMPD_W%\\}\\ct.zip" CT_DIR="${TMPD_W%\\}\\ct" \
     "$PS" -NoProfile -Command 'Expand-Archive -LiteralPath $env:CT_ZIP -DestinationPath $env:CT_DIR -Force'
   mkdir -p "$SDK/cmdline-tools"
