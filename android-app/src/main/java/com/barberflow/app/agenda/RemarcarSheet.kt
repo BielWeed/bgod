@@ -445,10 +445,11 @@ internal fun RemarcarSheet(
 
     val dayChips = remember(targetDate, today) { buildBookingDayStrip(targetDate, today) }
     val busyNow by rememberUpdatedState(host.busy)
+    val executionStateNow by rememberUpdatedState(executionState)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
         confirmValueChange = { target ->
-            target != SheetValue.Hidden || canDismissRemarcarSheet(busyNow || executionState?.busy == true)
+            target != SheetValue.Hidden || canDismissRemarcarSheet(busyNow || executionStateNow?.busy == true)
         },
     )
     val fechamento = rememberFechamentoDaFolha(

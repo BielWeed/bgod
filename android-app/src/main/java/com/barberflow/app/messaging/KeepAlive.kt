@@ -160,23 +160,33 @@ object KeepAlive {
 
     /** Liga se o robô deve rodar, para se não deve. Lê a licença: chamar só fora da thread principal. */
     fun reconcile(context: Context) {
+        reconcileInternal(context)
+    }
+
+    /**
+     * Mesmo efeito de [reconcile], devolvendo `false` quando o vigia não deve ser rearmado por
+     * [reconcileRobotExtras] (robô desligado ou licença `INVALID` confirmada sem pendência de relógio).
+     * Em builds com [enabled] == false mantém o comportamento antigo sem ler a licença nem tocar no serviço.
+     */
+    internal fun reconcileInternal(context: Context): Boolean {
         val app = context.applicationContext
         if (!enabled()) {
             RobotWatchState(app).keepAliveStartRefused = false
-            return
+            return true
         }
         val watchState = RobotWatchState(app)
         if (!MessagingSettings(app).operationalEnabled) {
             watchState.keepAliveStartRefused = false
             watchState.keepAliveStoppedForLicense = false
             stop(app)
-            return
+            return false
         }
-        when (readRobotLicenseStatus(app)) {
+        return when (readRobotLicenseStatus(app)) {
             RobotLicenseRead.VALID -> {
                 // Limpa ANTES de start(): se o serviço subir já sem licença e religar a marca (RoboLigadoService), não a apaga.
                 watchState.keepAliveStoppedForLicense = false
                 start(app)
+                true
             }
             RobotLicenseRead.UNREADABLE -> {
                 // Erro passageiro de leitura: não limpa keepAliveStoppedForLicense nem religa um serviço parado por licença.
@@ -185,13 +195,17 @@ object KeepAlive {
                 } else {
                     start(app)
                 }
+                true
             }
             RobotLicenseRead.INVALID -> {
                 watchState.keepAliveStartRefused = false
                 watchState.keepAliveStoppedForLicense = true
                 stop(app)
-                if (!RobotWatchdog.expiredByUnconfirmedClock(app)) {
+                if (RobotWatchdog.expiredByUnconfirmedClock(app)) {
+                    true
+                } else {
                     RobotWatchdog.cancel(app)
+                    false
                 }
             }
         }
@@ -342,12 +356,15 @@ internal fun reconcileStaleMaintenancePause(context: Context) {
 internal fun reconcileRobotExtras(context: Context) {
     val app = context.applicationContext
     reconcileStaleMaintenancePause(app)
-    try {
-        KeepAlive.reconcile(app)
+    val shouldArmWatchdog = try {
+        KeepAlive.reconcileInternal(app)
     } catch (error: RuntimeException) {
         Log.w("KeepAlive", "não consegui conferir o modo robô ligado: ${error.javaClass.simpleName}")
+        true
     }
-    RobotWatchdog.ensureArmed(app)
+    if (shouldArmWatchdog) {
+        RobotWatchdog.ensureArmed(app)
+    }
 }
 
 /** O robô deve estar rodando? A dona ligou (consentimento) e a licença vale. Pausado NÃO desliga: o vigia segue. */
