@@ -69,7 +69,7 @@ internal class RobotAlerts(
         // Trava própria do aviso (nunca a `operationalLock`): vigia, serviço e telas podem pedir o mesmo aviso ao mesmo
         // tempo e só um toca. Quem chama já está fora da trava de segurança.
         try {
-            if (!MessagingSettings(context).operationalEnabled) return@synchronized false
+            if (!MessagingSettings(context, now = now).operationalEnabled) return@synchronized false
             if (kind == RobotAlertKind.PAUSA_HORA && resumeAt == null) return@synchronized false
             if (!canPost()) return@synchronized false
             val current = now()
@@ -438,9 +438,13 @@ internal class RobotAlerts(
  * A dona ligou, pausou ou desligou o robô: o aviso de parada acabou de perder o sentido. O setter puro de `paused`
  * NUNCA faz isto, porque as pausas de segurança também passam por ele e não podem apagar o aviso que acabaram de pedir.
  */
-internal fun MessagingSettings.setPausedByOwner(context: Context, value: Boolean) {
+internal fun MessagingSettings.setPausedByOwner(
+    context: Context,
+    value: Boolean,
+    now: () -> Long = System::currentTimeMillis,
+) {
     paused = value
-    RobotWatchState(context).disconnectedStrikes = 0
-    RobotAlerts(context).clear()
+    RobotWatchState(context, now = now).disconnectedStrikes = 0
+    RobotAlerts(context, now = now).clear()
     if (value) BatteryReminder.cancel(context)
 }

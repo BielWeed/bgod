@@ -878,7 +878,7 @@ internal fun lookupTrayNotification(
 class WhatsAppNotificationService : NotificationListenerService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val events = Channel<Pair<IncomingMessage, Notification>>(32)
-    private val settings by lazy { MessagingSettings(this) }
+    private val settings by lazy { MessagingSettings(this, now = { clock() }) }
     private val dispatcherLock = Any()
     @Volatile private var operationalDispatcher: OperationalEventDispatcher? = null
     private val maintenanceResetHook: () -> Unit = {
@@ -1132,7 +1132,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
      */
     private fun deliverPendingAlert() {
         try {
-            RobotAlerts(applicationContext).drain(settings)
+            RobotAlerts(applicationContext, now = { clock() }).drain(settings)
         } catch (error: RuntimeException) {
             Log.w("BarberFlow", "Aviso do robô não entregue: ${error.javaClass.simpleName}")
         }
@@ -1604,7 +1604,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 val wasRunning = settings.pauseForSafety()
                 settings.diagnostic("Automação pausada após falha. Confira a conversa antes de retomar.")
                 if (wasRunning) {
-                    RobotAlerts(applicationContext).raise(RobotAlertKind.FALHAS) { settings.alertStillApplies(RobotAlertKind.FALHAS) }
+                    RobotAlerts(applicationContext, now = { clock() }).raise(RobotAlertKind.FALHAS) { settings.alertStillApplies(RobotAlertKind.FALHAS) }
                 }
             } catch (_: RuntimeException) {
                 fatalPauseFailed = true
@@ -1699,7 +1699,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             // Robô pausado pela dona ou nunca ligado: não há o que avisar. A pausa da hora volta sozinha: ali avisa.
             try {
                 if (settings.operationalEnabled && (!settings.pausedAsStored || settings.pausedOnlyForHourlyLimit())) {
-                    RobotAlerts(applicationContext).raise(RobotAlertKind.PERMISSAO) { settings.alertStillApplies(RobotAlertKind.PERMISSAO) }
+                    RobotAlerts(applicationContext, now = { clock() }).raise(RobotAlertKind.PERMISSAO) { settings.alertStillApplies(RobotAlertKind.PERMISSAO) }
                 }
             } catch (error: RuntimeException) {
                 Log.w("BarberFlow", "Aviso de permissão não entregue: ${error.javaClass.simpleName}")
@@ -1727,8 +1727,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
      */
     private fun robotIsBack() {
         try {
-            RobotWatchState(applicationContext).disconnectedStrikes = 0
-            val alerts = RobotAlerts(applicationContext)
+            RobotWatchState(applicationContext, now = { clock() }).disconnectedStrikes = 0
+            val alerts = RobotAlerts(applicationContext, now = { clock() })
             alerts.drain(settings)
             alerts.clearIfRunning(settings)
             if (settings.operationalEnabled) {
@@ -1803,7 +1803,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                         val wasRunning = settings.pauseForSafety()
                         if (wasRunning) {
                             settings.diagnostic("Pausado: fila operacional indisponível.")
-                            RobotAlerts(applicationContext).raise(RobotAlertKind.FALHAS) {
+                            RobotAlerts(applicationContext, now = { clock() }).raise(RobotAlertKind.FALHAS) {
                                 settings.alertStillApplies(RobotAlertKind.FALHAS)
                             }
                         }

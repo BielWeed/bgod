@@ -48,7 +48,7 @@ internal class PaidReminder(
             if (!isReminderHour(now, zone())) return@synchronized false
             if (preferences.getString(KEY_NOTIFIED_LICENSE, null) == licenseId) return@synchronized false
             if (!RobotAlerts.canPost(context)) return@synchronized false
-            RobotAlerts(context).ensureChannels()
+            RobotAlerts(context, now = { now.toEpochMilli() }).ensureChannels()
             if (RobotAlerts.isChannelBlocked(context, RobotAlerts.CHANNEL_PARADO)) return@synchronized false
             deliver(build(endsAt))
             // Só grava depois de entregar: uma falha do sistema não deixa o plano sem o seu único lembrete.
