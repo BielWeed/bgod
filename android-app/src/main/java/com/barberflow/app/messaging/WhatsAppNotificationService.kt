@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -32,6 +33,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -102,6 +104,7 @@ internal class OperationalEventDispatcher(
     private var cacheLoaded = cacheStore == null
     private var snapshotGeneration = 0L
     private var persistedGeneration = 0L
+    private var snapshotClearEpoch = cacheStore?.currentClearEpoch() ?: 0L
     // Own events ("Você"/robot echo) of items the worker took, per conversation, until the conversation's next entry. The
     // worker may discard an item as stale (notification dismissed, replaced mid-processing) without ever recording the
     // owner's reply; the next notification no longer carries it, and without this memory the robot would answer after the owner.
@@ -134,14 +137,38 @@ internal class OperationalEventDispatcher(
         }
     }
 
+    /** Costura de teste: expõe o job de persistência assíncrona do snapshot. */
+    internal fun currentPersistJobForTest(): Job? = persistJob
+
     private val persistJob: Job? = if (cacheStore == null) {
         null
     } else {
-        scope.launch(Dispatchers.IO) {
-            while (true) {
-                val closedChannel = persistWake.receiveCatching().isClosed
-                flushPersistSnapshot()
-                if (closedChannel) break
+        scope.launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+            var flushedAfterClose = false
+            try {
+                while (true) {
+                    val closedChannel = persistWake.receiveCatching().isClosed
+                    flushPersistSnapshot()
+                    if (closedChannel) {
+                        flushedAfterClose = true
+                        break
+                    }
+                }
+            } finally {
+                if (closed.get() && !flushedAfterClose) {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        try {
+                            flushPersistSnapshot()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            Log.w(
+                                "BarberFlow",
+                                "falha ao persistir snapshot no encerramento: ${error.javaClass.simpleName.ifBlank { "Exception" }}",
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -362,7 +389,7 @@ internal class OperationalEventDispatcher(
                 null
             } else {
                 val gen = snapshotGeneration
-                val epoch = store.currentClearEpoch()
+                val epoch = snapshotClearEpoch
                 val snapshot = buildPersistSnapshotLocked(now())
                 Triple(gen, epoch, snapshot)
             }
@@ -403,6 +430,7 @@ internal class OperationalEventDispatcher(
                 if (remembered != null) ownMemory[id] = remembered
                 if (receiptAdded && cacheStore != null) {
                     snapshotGeneration += 1L
+                    snapshotClearEpoch = cacheStore.currentClearEpoch()
                     shouldWakePersist = true
                 }
                 return@synchronized false
@@ -435,6 +463,7 @@ internal class OperationalEventDispatcher(
             )
             if ((receiptAdded || carriedAdded || ownChanged) && cacheStore != null) {
                 snapshotGeneration += 1L
+                snapshotClearEpoch = cacheStore.currentClearEpoch()
                 shouldWakePersist = true
             }
             true
@@ -830,6 +859,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
     @Volatile private var serviceDestroyed = false
     @Volatile private var fatalPauseFailed = false
     internal var databaseProvider: (() -> AppDatabase)? = null
+    internal var cacheStoreProvider: (() -> DispatcherCacheStore)? = null
     private val db by lazy { databaseProvider?.invoke() ?: AppDatabase.open(this) }
     internal var replyPacing: ReplyPacing = ReplyPacing.Default
     internal var profileSerialProvider: ((UserHandle) -> Long)? = null
@@ -850,6 +880,21 @@ class WhatsAppNotificationService : NotificationListenerService() {
         } catch (_: RuntimeException) { }
     }
 
+    private data class TraySweepSnapshot(
+        val notificationKey: String,
+        val eventKeys: List<String>,
+    )
+
+    private data class SweepTriggerBudget(
+        val snapshot: TraySweepSnapshot,
+        val cycles: Int,
+        val exhausted: Boolean = false,
+    )
+
+    /** Costura de teste: expõe o job de persistência assíncrona do snapshot do despachante. */
+    internal fun currentPersistJobForTest(): Job? =
+        synchronized(dispatcherLock) { operationalDispatcher }?.currentPersistJobForTest()
+
     /** Costura de teste: atrasos das releituras quando activeNotifications falha ou vem nulo na reconexão ou ao esgotar tentativas. */
     @Volatile
     internal var reconnectSweepRetryDelaysMs: List<Long> = RECONNECT_SWEEP_RETRY_DELAYS_MS
@@ -860,26 +905,82 @@ class WhatsAppNotificationService : NotificationListenerService() {
     @Volatile private var reconnectSweepJob: Job? = null
     // Bandeja que oscila: a releitura seguinte parte da próxima espera, senão o robô releria tudo a cada poucos segundos.
     private var nextSweepStep = 0
-    private var lastGoodSweepAt = 0L
+    private var lastGoodSweepAt = -1L
+    private var consecutiveGoodSweeps = 0
+    private val sweepBudgetsByConversation = LinkedHashMap<String, SweepTriggerBudget>()
+
+    private fun traySweepSnapshot(notificationKey: String, batch: OperationalBatch): TraySweepSnapshot =
+        TraySweepSnapshot(notificationKey = notificationKey, eventKeys = batch.events.map { it.eventKey })
+
+    private fun putSweepBudgetLocked(conversationId: String, budget: SweepTriggerBudget) {
+        sweepBudgetsByConversation.remove(conversationId)
+        sweepBudgetsByConversation[conversationId] = budget
+        while (sweepBudgetsByConversation.size > MAX_SWEEP_BUDGET_CONVERSATIONS) {
+            val oldest = sweepBudgetsByConversation.entries.iterator()
+            if (!oldest.hasNext()) break
+            oldest.next()
+            oldest.remove()
+        }
+    }
+
+    private fun isExhaustedSweepSnapshot(conversationId: String, snapshot: TraySweepSnapshot): Boolean =
+        synchronized(sweepLock) {
+            val budget = sweepBudgetsByConversation[conversationId]
+            budget != null && budget.exhausted && budget.snapshot == snapshot
+        }
 
     private fun cancelTraySweep() {
         val job = synchronized(sweepLock) {
             nextSweepStep = 0
+            lastGoodSweepAt = -1L
+            consecutiveGoodSweeps = 0
+            sweepBudgetsByConversation.clear()
             reconnectSweepJob.also { reconnectSweepJob = null }
         }
         job?.cancel()
     }
 
     // Releitura tardia única: não acumula corrotinas, encerra na primeira leitura boa e avisa no diagnóstico se esgotar.
-    private fun scheduleTraySweep() {
+    private fun scheduleTraySweep(triggerWork: QueuedOperationalWork? = null) {
         val delays = reconnectSweepRetryDelaysMs
+        var budgetExhausted = false
         val jobToStart = synchronized(sweepLock) {
             if (serviceDestroyed || !isCurrentConnectedInstance()) return
             if (reconnectSweepJob?.isCompleted == false) return
-            val sinceGoodSweep = clock() - lastGoodSweepAt
-            // Para no penúltimo passo: sobram sempre duas tentativas.
-            val lastStart = (delays.lastIndex - 1).coerceAtLeast(0)
-            val firstStep = if (sinceGoodSweep in 0..SWEEP_BACKOFF_MEMORY_MS) nextSweepStep.coerceIn(0, lastStart) else 0
+            val sinceGoodSweep = if (lastGoodSweepAt >= 0L) clock() - lastGoodSweepAt else -1L
+            val withinMemory = sinceGoodSweep in 0..SWEEP_BACKOFF_MEMORY_MS
+            if (!withinMemory) {
+                nextSweepStep = 0
+                consecutiveGoodSweeps = 0
+            }
+            val maxSnapshotCycles = delays.size.coerceAtLeast(1)
+            val maxGlobalCycles = maxOf(delays.size, MAX_GLOBAL_CONSECUTIVE_SWEEPS)
+            if (triggerWork != null) {
+                val conversationId = triggerWork.batch.identityHash
+                val snapshot = traySweepSnapshot(triggerWork.notificationKey, triggerWork.batch)
+                val existing = sweepBudgetsByConversation[conversationId]
+                val previousCycles = if (existing != null && existing.snapshot == snapshot) existing.cycles else 0
+                if (previousCycles >= maxSnapshotCycles || consecutiveGoodSweeps >= maxGlobalCycles) {
+                    if (previousCycles >= maxSnapshotCycles) {
+                        putSweepBudgetLocked(
+                            conversationId,
+                            SweepTriggerBudget(snapshot = snapshot, cycles = previousCycles, exhausted = true),
+                        )
+                    }
+                    budgetExhausted = true
+                    return@synchronized null
+                }
+                putSweepBudgetLocked(
+                    conversationId,
+                    SweepTriggerBudget(snapshot = snapshot, cycles = previousCycles + 1, exhausted = false),
+                )
+            } else if (consecutiveGoodSweeps >= maxGlobalCycles) {
+                budgetExhausted = true
+                return@synchronized null
+            }
+            // Em listas curtas de teste (<= 2 esperas) para no penúltimo passo; em produção (5 esperas) avança até 120 s (sem WakeLock).
+            val maxStart = if (delays.size <= 2) (delays.lastIndex - 1).coerceAtLeast(0) else delays.lastIndex
+            val firstStep = if (withinMemory) nextSweepStep.coerceIn(0, maxStart) else 0
             scope.launch(start = CoroutineStart.LAZY) {
                 val self = coroutineContext[Job]
                 try {
@@ -894,9 +995,12 @@ class WhatsAppNotificationService : NotificationListenerService() {
                                     if (reconnectSweepJob === self) {
                                         nextSweepStep = step + 1
                                         lastGoodSweepAt = clock()
+                                        consecutiveGoodSweeps += 1
                                     }
                                 }
-                                retry.sortedBy { it.postTime }.forEach { handlePosted(it) }
+                                retry.sortedBy { it.postTime }.forEach { sbn ->
+                                    handlePosted(sbn, skipExhaustedSweepSnapshot = true)
+                                }
                             }
                         }
                         if (read != null) return@launch
@@ -911,7 +1015,13 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 }
             }.also { reconnectSweepJob = it }
         }
-        jobToStart.start()
+        if (budgetExhausted) {
+            if (!serviceDestroyed && isCurrentConnectedInstance()) {
+                settings.diagnostic(TRAY_UNREADABLE_EXHAUSTED_DIAGNOSTIC)
+            }
+            return
+        }
+        jobToStart?.start()
     }
 
     /** Costura de teste: simula fila operacional indisponível com o serviço ainda vivo. */
@@ -1219,7 +1329,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                     cancelPendingConfirmationsOfStaleWork(work, allInConversation = waitsReturn)
                 }
                 if (trayUnreadableSeen.get() && authorized()) {
-                    scheduleTraySweep()
+                    scheduleTraySweep(work)
                 }
                 return null
             }
@@ -1336,6 +1446,12 @@ class WhatsAppNotificationService : NotificationListenerService() {
             futureSkewRetryAt = processor.futureSkewRetryAt,
             onFutureSkewExhausted = { processor.recordFutureSkewSilence(batch) },
         )
+        if (result == SendResult.Sent && !trayUnreadableSeen.get()) {
+            synchronized(sweepLock) {
+                sweepBudgetsByConversation.remove(batch.identityHash)
+                consecutiveGoodSweeps = 0
+            }
+        }
         val redeliverableOutcome = directive == null &&
             processor.futureSkewRetryAt == null &&
             isRedeliverableOperationalOutcome(
@@ -1371,7 +1487,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                         ) != null
                     )
                 if (stillNeedsLateSweep && authorized()) {
-                    scheduleTraySweep()
+                    scheduleTraySweep(work)
                 }
             }
         }
@@ -1398,7 +1514,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 }
                 if (settings.listenerConnected) {
                     cancelPendingConfirmationsOfStaleWork(work, allInConversation = false)
-                    if (authorized()) scheduleTraySweep()
+                    if (authorized()) scheduleTraySweep(work)
                 }
             } else if (confirmationGone) {
                 if (settings.listenerConnected) {
@@ -1465,7 +1581,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             }
         },
         keepAwake = { timeoutMs, block -> withCpuAwake(timeoutMs, block) },
-        cacheStore = FileDispatcherCacheStore.forContext(applicationContext),
+        cacheStore = cacheStoreProvider?.invoke() ?: FileDispatcherCacheStore.forContext(applicationContext),
         processAttempt = { work -> withCpuAwake { operationalAttemptHandler?.invoke(work) ?: processOperationalAttempt(work) } },
     )
 
@@ -1603,7 +1719,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
         deliverPendingAlert()
     }
 
-    private fun handlePosted(sbn: StatusBarNotification?) {
+    private fun handlePosted(
+        sbn: StatusBarNotification?,
+        skipExhaustedSweepSnapshot: Boolean = false,
+    ) {
         if (serviceDestroyed) return
         val value = sbn ?: return
         if (value.packageName != "com.whatsapp.w4b") return
@@ -1637,6 +1756,11 @@ class WhatsAppNotificationService : NotificationListenerService() {
                             settings.diagnostic("Notificação sem metadados seguros; nenhum agendamento processado.")
                         }
                     }
+                    return
+                }
+                if (skipExhaustedSweepSnapshot &&
+                    isExhaustedSweepSnapshot(batch.identityHash, traySweepSnapshot(value.key, batch))
+                ) {
                     return
                 }
                 val dispatcher = ensureOperationalDispatcher()
@@ -1717,6 +1841,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
         private const val TRAY_UNREADABLE_RETRY_MS = 1_000L
         private const val SWEEP_AWAKE_LIMIT_MS = 30_000L
         private const val SWEEP_BACKOFF_MEMORY_MS = 10 * 60_000L
+        internal const val MAX_SWEEP_BUDGET_CONVERSATIONS = 256
+        internal const val MAX_GLOBAL_CONSECUTIVE_SWEEPS = 8
         /** Atrasos crescentes (1 s, 3 s, 10 s, 30 s e 2 min) para reler activeNotifications na reconexão ou após esgotar tentativas. */
         internal val RECONNECT_SWEEP_RETRY_DELAYS_MS = listOf(1_000L, 3_000L, 10_000L, 30_000L, 120_000L)
         private val activeInstanceLock = Any()
