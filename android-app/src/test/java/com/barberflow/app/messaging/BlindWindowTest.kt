@@ -1233,6 +1233,7 @@ class BlindWindowTest {
     @Test
     fun `blind notice lost when process dies during the 1s delay is retried on reconnect with 1s delay and never repeated`() {
         val windowFrom = baseClock + 100 * minute
+        clock = windowFrom
         assertTrue(BlindWindowNotice(context).record(windowFrom, chatAna, "Ana"))
         simulateProcessDeathWithBlindNoticeDiskPreserved()
 
