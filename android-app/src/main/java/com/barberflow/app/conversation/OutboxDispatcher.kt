@@ -11,6 +11,8 @@ import com.barberflow.app.messaging.truncateOutboundBody
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -123,6 +125,7 @@ class OutboxDispatcher(
                         for (partner in targetPartners) dao.unclaimOutbox(partner.id)
                     }
                 }
+                currentCoroutineContext().ensureActive()
             }
             // Claim before the external side effect. Process death or uncertain failure must never replay it.
             // withContext relança o cancelamento na saída mesmo quando o envio já voltou: guarda o resultado para gravar
@@ -148,6 +151,7 @@ class OutboxDispatcher(
                             forGroup { dao.finishOutbox(it, "CANCELLED") }
                         }
                     }
+                    currentCoroutineContext().ensureActive()
                     return null
                 }
                 if (deferGate(message.conversationId) || DataMaintenanceLock.isMaintenanceActive) {
@@ -266,6 +270,7 @@ class OutboxDispatcher(
                 }
             }
             cancelledAfterResult?.let { throw it }
+            currentCoroutineContext().ensureActive()
             if (survivingPartners != null) {
                 remainingConfirmations = survivingPartners
                 continue

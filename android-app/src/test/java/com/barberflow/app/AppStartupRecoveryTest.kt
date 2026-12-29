@@ -44,9 +44,9 @@ class AppStartupRecoveryTest {
     fun `recover skips healthy listener and rebindListenerIfDisconnected requires disconnected with permission`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = MessagingSettings(context)
-        val previousRebinder = AppStartup.listenerRebinder
         val calls = AtomicInteger(0)
         try {
+            AppStartup.resetForTest()
             AppStartup.listenerRebinder = { calls.incrementAndGet() }
 
             // Ouvinte saudável: recover nunca alterna nem chama rebindListener.
@@ -77,7 +77,55 @@ class AppStartupRecoveryTest {
             assertFalse(AppStartup.rebindListenerIfDisconnected(context))
             assertEquals(2, calls.get())
         } finally {
-            AppStartup.listenerRebinder = previousRebinder
+            AppStartup.resetForTest()
+            Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners", "")
+            settings.setListenerConnected(false)
+        }
+    }
+
+    @Test
+    fun `rebindListenerIfDisconnected coalesces within 2s cooldown and retries immediately after exception`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = MessagingSettings(context)
+        val calls = AtomicInteger(0)
+        val nowMs = java.util.concurrent.atomic.AtomicLong(1_000L)
+        var failNext = true
+        try {
+            AppStartup.resetForTest()
+            AppStartup.elapsedClock = { nowMs.get() }
+            AppStartup.listenerRebinder = {
+                calls.incrementAndGet()
+                if (failNext) {
+                    failNext = false
+                    throw IllegalStateException("ipc-boom")
+                }
+            }
+            settings.setListenerConnected(false)
+            Settings.Secure.putString(
+                context.contentResolver,
+                "enabled_notification_listeners",
+                "${context.packageName}/.messaging.WhatsAppNotificationService",
+            )
+
+            // 1) Falha não registra cooldown: próxima tentativa imediata roda normalmente.
+            val failed = runCatching { AppStartup.rebindListenerIfDisconnected(context) }.exceptionOrNull()
+            assertTrue(failed is IllegalStateException)
+            assertEquals(1, calls.get())
+
+            assertTrue(AppStartup.rebindListenerIfDisconnected(context))
+            assertEquals(2, calls.get())
+
+            // 2) Dentro da janela de 2s: coalescido.
+            nowMs.set(1_000L + AppStartup.RESUME_REBIND_COOLDOWN_MS - 1L)
+            assertFalse(AppStartup.rebindListenerIfDisconnected(context))
+            assertEquals(2, calls.get())
+
+            // 3) No limite de 2s: libera novo rebind.
+            nowMs.set(1_000L + AppStartup.RESUME_REBIND_COOLDOWN_MS)
+            assertTrue(AppStartup.rebindListenerIfDisconnected(context))
+            assertEquals(3, calls.get())
+        } finally {
+            AppStartup.resetForTest()
             Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners", "")
             settings.setListenerConnected(false)
         }
@@ -256,7 +304,7 @@ class AppStartupRecoveryTest {
             assertEquals(1, calls.get())
         } finally {
             runCatching { controller.pause().stop().destroy() }
-            AppStartup.listenerRebinder = previousRebinder
+            AppStartup.resetForTest()
             Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners", "")
             settings.setListenerConnected(false)
         }

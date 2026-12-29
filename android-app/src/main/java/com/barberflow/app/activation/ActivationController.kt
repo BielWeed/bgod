@@ -213,6 +213,8 @@ class ActivationController internal constructor(
     private var persistedJump: PendingClockJump? = null
     private var jumpPending = false
     private var jumpObserved = false
+    /** Último `bootCount` válido (`>= 0`) lido fora de [clockStateLock] e fora de [view] (evita Binder IPC na Main Thread). */
+    @Volatile private var cachedBootCount: Int? = null
 
     /**
      * Lê o código guardado. Idempotente quando saudável; enquanto o problema for `STORAGE` tenta de
@@ -231,26 +233,32 @@ class ActivationController internal constructor(
                     State(initialized = true, storageProblem = true)
                 }
             }
-            withContext(Dispatchers.IO) { loadClock() }
+            withContext(Dispatchers.IO) {
+                loadClock()
+                refreshBootCount()
+            }
             state = diskState
-            view() // já conta o instante de agora para o teste guardado
-            withContext(Dispatchers.IO) { persistClockIfChanged() }
+            evaluateView(bootFromCacheOnly = false) // já conta o instante de agora para o teste guardado
+            val freshBoot = cachedBootCount
+            withContext(Dispatchers.IO) { persistClockIfChanged(freshBoot) }
         }
     }
 
-    fun view(): ActivationView {
+    fun view(): ActivationView = evaluateView(bootFromCacheOnly = true)
+
+    private fun evaluateView(bootFromCacheOnly: Boolean): ActivationView {
         val current = state
         val id = currentDeviceId()
         val rawNow = clock()
         cached?.let { hit ->
             if (hit.state == current && hit.deviceId == id) {
                 val until = hit.activeUntil ?: return hit.view
-                val pending = !observe(rawNow, until, hit.issuedAt)
+                val pending = !observe(rawNow, until, hit.issuedAt, bootFromCacheOnly = bootFromCacheOnly)
                 // O cache de um plano com prazo ATIVO vale só até o vencimento: depois disso, recalcula (nada de "válido preso").
                 if (!pending && later(rawNow, seenInstant()).isBefore(until)) return hit.view
             }
         }
-        val computed = compute(current, id, rawNow)
+        val computed = compute(current, id, rawNow, bootFromCacheOnly = bootFromCacheOnly)
         val activeUntil = if (computed.trialActive || computed.paidActive) computed.expiresAt else null
         // Vencido só pelo relógio de agora não fica guardado: se ele estava adiantado, a leitura depois da correção libera de novo.
         val expiredOnlyNow = (computed.trialExpired || computed.paidExpired) && computed.expiresAt?.isAfter(seenInstant()) == true
@@ -278,8 +286,9 @@ class ActivationController internal constructor(
      */
     suspend fun checkpointClock() {
         mutex.withLock {
-            view()
-            withContext(NonCancellable + Dispatchers.IO) { persistClockIfChanged() }
+            val freshBoot = withContext(NonCancellable + Dispatchers.IO) { refreshBootCount() }
+            evaluateView(bootFromCacheOnly = false)
+            withContext(NonCancellable + Dispatchers.IO) { persistClockIfChanged(freshBoot) }
         }
     }
 
@@ -368,8 +377,9 @@ class ActivationController internal constructor(
             if (written) {
                 state = State(initialized = true, token = token)
                 if (expiresAt != null) {
-                    observe(clock(), expiresAt, issuedAt)
-                    withContext(Dispatchers.IO) { persistClockIfChanged() }
+                    val freshBoot = withContext(Dispatchers.IO) { refreshBootCount() }
+                    observe(clock(), expiresAt, issuedAt, bootFromCacheOnly = false)
+                    withContext(Dispatchers.IO) { persistClockIfChanged(freshBoot) }
                 }
             }
             written
@@ -415,7 +425,12 @@ class ActivationController internal constructor(
      * [JUMP_LIMIT_MS] do que já se sabe (o visto ou a emissão do código) espera a confirmação.
      * Devolve `false` enquanto houver salto futuro ainda não confirmado.
      */
-    private fun observe(rawNow: Instant, cap: Instant, issuedAt: Instant): Boolean =
+    private fun observe(
+        rawNow: Instant,
+        cap: Instant,
+        issuedAt: Instant,
+        bootFromCacheOnly: Boolean = true,
+    ): Boolean =
         synchronized(clockStateLock) {
             jumpObserved = true
             val capMs = cap.toEpochMilli()
@@ -426,7 +441,7 @@ class ActivationController internal constructor(
             }
             val wallMs = rawNow.toEpochMilli()
             val knownMs = maxOf(seen.get(), issuedAt.toEpochMilli())
-            if (!confirmedLocked(wallMs, knownMs)) {
+            if (!confirmedLocked(wallMs, knownMs, bootFromCacheOnly = bootFromCacheOnly)) {
                 jumpPending = true
                 return@synchronized false
             }
@@ -444,7 +459,7 @@ class ActivationController internal constructor(
             true
         }
 
-    private fun currentBootCount(): Int? {
+    private fun readBootCount(): Int? {
         val raw = try {
             bootCount?.invoke()
         } catch (_: Exception) {
@@ -453,13 +468,20 @@ class ActivationController internal constructor(
         return if (raw >= 0) raw else null
     }
 
-    private fun confirmedLocked(wallMs: Long, knownMs: Long): Boolean {
+    /** Lê `bootCount` fora de [clockStateLock] (e fora de [view]); falha ou valor `< 0` nunca apaga cache válido. */
+    private fun refreshBootCount(): Int? {
+        val fresh = readBootCount()
+        if (fresh != null) cachedBootCount = fresh
+        return fresh ?: cachedBootCount
+    }
+
+    private fun confirmedLocked(wallMs: Long, knownMs: Long, bootFromCacheOnly: Boolean): Boolean {
         val up = uptime?.invoke() ?: return true
         if (isWithinClockJumpLimit(wallMs, knownMs)) {
             jump = null
             return true
         }
-        val currentBoot = currentBootCount()
+        val currentBoot = cachedBootCount
         val start = jump
         if (start == null) {
             jump = PendingClockJump(wallMs, up, 0L, currentBoot)
@@ -473,8 +495,12 @@ class ActivationController internal constructor(
             return keepAccumulated >= JUMP_CONFIRM_MS
         }
         val upDelta = up - start.uptimeMs
-        // Mudou de novo no meio da espera: conta do começo.
+        // Mudou de novo no meio da espera: conta do começo (quando chamado via view() só com cache, preserva o
+        // acumulado até uma operação de IO confirmar se houve reboot real com mudança de bootCount).
         if (abs((wallMs - start.wallMs) - upDelta) > JUMP_DRIFT_MS) {
+            if (bootFromCacheOnly && bootCount != null) {
+                return false
+            }
             jump = PendingClockJump(wallMs, up, 0L, currentBoot ?: start.bootCount)
             return false
         }
@@ -515,7 +541,7 @@ class ActivationController internal constructor(
         }
     }
 
-    private fun persistClockIfChanged() {
+    private fun persistClockIfChanged(currentBoot: Int? = cachedBootCount) {
         val seenToWrite: Long
         val previouslyPersistedSeen: Long
         synchronized(clockStateLock) {
@@ -547,7 +573,6 @@ class ActivationController internal constructor(
                     targetJump = null
                 } else {
                     val up = uptime?.invoke()
-                    val currentBoot = currentBootCount()
                     val sameBoot = currentBoot == null ||
                         currentJump.bootCount == null ||
                         currentBoot == currentJump.bootCount
@@ -599,7 +624,12 @@ class ActivationController internal constructor(
 
     // ---- a conferência ----
 
-    private fun compute(current: State, id: UUID?, rawNow: Instant): ActivationView {
+    private fun compute(
+        current: State,
+        id: UUID?,
+        rawNow: Instant,
+        bootFromCacheOnly: Boolean = true,
+    ): ActivationView {
         val code = id?.let { runCatching { DeviceCode.format(it) }.getOrNull() }
         if (!current.initialized) return ActivationView(false, code, false, null)
         if (current.storageProblem) return ActivationView(true, code, false, ActivationProblem.STORAGE)
@@ -614,6 +644,7 @@ class ActivationController internal constructor(
                 expiresAt = found.expiresAt,
                 code = code,
                 rawNow = rawNow,
+                bootFromCacheOnly = bootFromCacheOnly,
             )
             is Classified.Paid -> timedView(
                 plan = ActivationPlan.PAID,
@@ -622,6 +653,7 @@ class ActivationController internal constructor(
                 expiresAt = found.expiresAt,
                 code = code,
                 rawNow = rawNow,
+                bootFromCacheOnly = bootFromCacheOnly,
             )
             Classified.WrongDevice -> ActivationView(true, code, false, ActivationProblem.WRONG_DEVICE)
             Classified.Invalid -> ActivationView(true, code, false, ActivationProblem.INVALID_CODE)
@@ -635,8 +667,9 @@ class ActivationController internal constructor(
         expiresAt: Instant,
         code: String,
         rawNow: Instant,
+        bootFromCacheOnly: Boolean = true,
     ): ActivationView {
-        observe(rawNow, expiresAt, license.issuedAt)
+        observe(rawNow, expiresAt, license.issuedAt, bootFromCacheOnly = bootFromCacheOnly)
         val effective = later(later(rawNow, seenInstant()), license.issuedAt)
         val live = expiresAt.isAfter(effective)
         val isTrial = plan == ActivationPlan.TRIAL

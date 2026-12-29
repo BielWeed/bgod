@@ -83,13 +83,17 @@ internal class BlindWindowNotice internal constructor(
     /**
      * Reagenda a postagem que ficou pendente no disco (processo morto no atraso de 1 s ou falha na entrega).
      * Preferência antiga sem a marca de pendência conta como já postada e nunca repete.
-     * Descarta pendência cuja janela tem mais de 24 h. Nunca lança.
+     * Descarta pendência cuja janela tem mais de 24 h ou ficou no futuro além de [FUTURE_GENERATION_TOLERANCE_MS].
+     * Nunca lança.
      */
     fun retryPending(): Boolean = synchronized(LOCK) {
         try {
             if (!preferences.getBoolean(KEY_POST_PENDING, false)) return@synchronized false
             val windowFrom = preferences.getLong(KEY_WINDOW_FROM, 0L)
-            if (windowFrom <= 0L || now() - windowFrom > PENDING_MAX_AGE_MS) {
+            val currentNow = now()
+            val tooOld = currentNow > windowFrom && currentNow - windowFrom > PENDING_MAX_AGE_MS
+            val farInFuture = windowFrom > currentNow && windowFrom - currentNow > FUTURE_GENERATION_TOLERANCE_MS
+            if (windowFrom <= 0L || tooOld || farInFuture) {
                 cancelScheduledPostLocked()
                 preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()
                 return@synchronized false

@@ -130,4 +130,41 @@ class RobotExtrasOrderTest {
             }
         }
     }
+
+    @Test fun `stopRobotExtras composes FileDispatcherCacheStore clear and RobotAlerts clearCommit`() {
+        val cacheFile = java.io.File(context.noBackupFilesDir, FileDispatcherCacheStore.FILE_NAME)
+        val nested = java.io.File(cacheFile, "locked-child")
+        try {
+            // 1) Sem arquivo: clear() devolve true e RobotAlerts.clearCommit() limpa chaves persistidas.
+            RobotWatchState(context).apply {
+                activeAlertKind = RobotAlertKind.DESCONECTADO.name
+                activeAlertResumeAt = 1234L
+            }
+            cacheFile.deleteRecursively()
+            assertTrue(stopRobotExtras(context))
+            assertNull(RobotWatchState(context).activeAlertKind)
+            assertEquals(0L, RobotWatchState(context).activeAlertResumeAt)
+
+            // 2) Arquivo substituído por diretório não vazio: FileDispatcherCacheStore.clear() falha e stopRobotExtras devolve false.
+            nested.mkdirs()
+            java.io.File(nested, "keep").writeText("x")
+            assertFalse(FileDispatcherCacheStore.clear(context))
+            assertFalse(stopRobotExtras(context))
+        } finally {
+            cacheFile.deleteRecursively()
+        }
+    }
+
+    @Test fun `RobotAlerts clearCommit reports false when robot_watch commit fails`() {
+        val prefs = context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE)
+        prefs.edit().putString("alert_active_kind", RobotAlertKind.FALHAS.name).commit()
+        val broken = BrokenDisk(prefs)
+        try {
+            broken.breakIt()
+            assertFalse(RobotAlerts(context).clearCommit())
+        } finally {
+            broken.heal()
+            prefs.edit().clear().commit()
+        }
+    }
 }

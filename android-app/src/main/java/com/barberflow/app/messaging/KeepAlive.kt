@@ -259,7 +259,7 @@ internal fun stopRobotExtras(context: Context): Boolean {
     val app = context.applicationContext
     var allCleared = true
     try {
-        RobotAlerts(app).clear()
+        if (!RobotAlerts(app).clearCommit()) allCleared = false
         RobotWatchState(app).apply {
             keepAliveStoppedForLicense = false
             keepAliveStartRefused = false
@@ -272,7 +272,7 @@ internal fun stopRobotExtras(context: Context): Boolean {
     if (!OwnerNoticeDelivery.cancelAll(app)) allCleared = false
     if (!BatteryReminder.clear(app)) allCleared = false
     try {
-        FileDispatcherCacheStore.clear(app)
+        if (!FileDispatcherCacheStore.clear(app)) allCleared = false
     } catch (error: RuntimeException) {
         allCleared = false
         Log.w("KeepAlive", "não consegui limpar o cache do despachante: ${error.javaClass.simpleName}")

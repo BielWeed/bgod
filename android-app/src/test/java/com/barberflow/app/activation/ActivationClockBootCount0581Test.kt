@@ -300,4 +300,34 @@ class ActivationClockBootCount0581Test {
         assertFalse(File(dir, "activation-clock-jump.v1.bak").exists())
         assertFalse(File(dir, "activation-clock-jump.v1.new").exists())
     }
+
+    @Test(timeout = 30_000)
+    fun viewNeverInvokesBootCountIpcAndUsesCachedValueFromInitializeAndCheckpoint() = runBlocking {
+        val k = keys()
+        val nowMs = AtomicLong(t0.toEpochMilli())
+        val upMs = AtomicLong(1_000L)
+        val boot = AtomicInteger(10)
+        val bootCalls = AtomicInteger(0)
+        val clockStore = MemoryActivationClockStore()
+        val c = controller(k, MemoryActivationStore(trial(k)), clockStore, upMs::get, {
+            bootCalls.incrementAndGet()
+            boot.get()
+        }) { Instant.ofEpochMilli(nowMs.get()) }
+
+        c.initialize()
+        val callsAfterInit = bootCalls.get()
+        assertEquals(1, callsAfterInit)
+
+        // Múltiplas chamadas de view() (inclusive após salto futuro) não podem chamar bootCount (Binder IPC).
+        repeat(5) { assertTrue(c.view().trialActive) }
+        nowMs.set(t0.toEpochMilli() + jumpMs)
+        repeat(5) { assertFalse(c.view().trialActive) }
+        assertEquals("view() não pode invocar bootCount", callsAfterInit, bootCalls.get())
+
+        // checkpointClock() atualiza o cache fora de clockStateLock e preserva o valor lido.
+        boot.set(11)
+        c.checkpointClock()
+        assertTrue("checkpointClock() deve atualizar bootCount", bootCalls.get() > callsAfterInit)
+        assertEquals(11, clockStore.readPendingJump()?.bootCount)
+    }
 }

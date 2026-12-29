@@ -20,6 +20,7 @@ import com.barberflow.app.activation.isPaidEndingSoon
 import com.barberflow.app.activation.isTrialEndingSoon
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ConversationSessionEntity
+import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.data.RobotStatusAttentionRow
 import java.time.Instant
@@ -217,11 +218,33 @@ internal const val STATUS_COUNTS_CACHE_MAX_TTL_MS = 5_000L
 private const val STATUS_COUNTS_SCHEMA_VERSION_SQL = "PRAGMA schema_version"
 
 private val statusCountsCaches = WeakHashMap<AppDatabase, StatusCountsCache>()
+private val statusCountsMaintenanceHookRegistered = AtomicBoolean(false)
 
-private fun statusCountsCacheFor(db: AppDatabase): StatusCountsCache =
+/**
+ * Invalida todos os caches em memória incrementando `generation` e limpando `entry`,
+ * sem reter referência forte a nenhuma instância de [AppDatabase].
+ */
+internal fun invalidateStatusCountsCache() {
     synchronized(statusCountsCaches) {
+        for (cache in statusCountsCaches.values) {
+            cache.generation.incrementAndGet()
+            cache.entry = null
+        }
+    }
+}
+
+private fun ensureStatusCountsMaintenanceHookRegistered() {
+    if (statusCountsMaintenanceHookRegistered.compareAndSet(false, true)) {
+        DataMaintenanceLock.addMaintenanceHook(::invalidateStatusCountsCache)
+    }
+}
+
+private fun statusCountsCacheFor(db: AppDatabase): StatusCountsCache {
+    ensureStatusCountsMaintenanceHookRegistered()
+    return synchronized(statusCountsCaches) {
         statusCountsCaches.getOrPut(db) { StatusCountsCache() }
     }
+}
 
 private fun ensureObserverRegistered(db: AppDatabase, cache: StatusCountsCache) {
     if (cache.observerRegistered.get()) return
@@ -436,7 +459,12 @@ suspend fun readRobotStatus(
         throw cancelled
     } catch (_: Exception) {
         // A contagem das conversas é acessória: falha só nela não pode travar o estado nem a chave do robô.
-        synchronized(statusCountsCaches) { statusCountsCaches[db]?.entry = null }
+        synchronized(statusCountsCaches) {
+            statusCountsCaches[db]?.let {
+                it.generation.incrementAndGet()
+                it.entry = null
+            }
+        }
         ConversationStatusCounts() to false
     }
     val alertsState = RobotAlerts.alertsState(context)

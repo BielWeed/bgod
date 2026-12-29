@@ -15,16 +15,22 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.data.DEFAULT_STORE_ZONE
 import com.barberflow.app.messaging.KeepAlive
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.RobotAlertKind
@@ -34,6 +40,7 @@ import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.confereTrava
 import com.barberflow.app.ui.preparaTrava
 import com.barberflow.app.ui.segura
+import com.barberflow.app.ui.theme.BarberColorScheme
 import com.barberflow.app.ui.theme.BarberTheme
 import com.barberflow.licensing.DeviceCode
 import org.junit.After
@@ -53,6 +60,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
 import java.time.Duration
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -63,7 +72,7 @@ class ActivationPanelTestActivity : ComponentActivity() {
         setContent {
             BarberTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    ActivationPanel(playDistribution = playDistribution)
+                    ActivationPanel(zone = zoneState, playDistribution = playDistribution)
                 }
             }
         }
@@ -73,6 +82,8 @@ class ActivationPanelTestActivity : ComponentActivity() {
         /** Versão Google Play na tela (sem o botão de enviar). Volta a `false` no fim de cada teste que liga. */
         @Volatile
         var playDistribution: Boolean = false
+
+        var zoneState: ZoneId by mutableStateOf(DEFAULT_STORE_ZONE)
     }
 }
 
@@ -83,6 +94,8 @@ class ActivationPanelScreenTest {
 
     @Before
     fun setUp() {
+        ActivationPanelTestActivity.playDistribution = false
+        ActivationPanelTestActivity.zoneState = DEFAULT_STORE_ZONE
         preparaTrava(ApplicationProvider.getApplicationContext())
         ActivationRuntime.resetForTest()
     }
@@ -91,6 +104,8 @@ class ActivationPanelScreenTest {
     fun tearDown() {
         controller?.let { runCatching { it.pause().stop().destroy() } }
         controller = null
+        ActivationPanelTestActivity.playDistribution = false
+        ActivationPanelTestActivity.zoneState = DEFAULT_STORE_ZONE
         ActivationRuntime.resetForTest()
         confereTrava()
     }
@@ -668,6 +683,71 @@ class ActivationPanelScreenTest {
             context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE).edit().clear().commit()
             notifications.cancelAll()
             keysDir?.deleteRecursively()
+        }
+    }
+
+    private fun textColor(activity: ActivationPanelTestActivity, target: String): Color {
+        val node = roots(activity).flatMap { it.walk().toList() }.firstOrNull { current ->
+            val text = current.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
+            text == target
+        } ?: error("texto '$target' não encontrado; textos: ${allTexts(activity)}")
+        val results = mutableListOf<TextLayoutResult>()
+        val action = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action
+            ?: error("texto '$target' não expõe GetTextLayoutResult")
+        check(action(results)) { "GetTextLayoutResult falhou para '$target'" }
+        return results.single().layoutInput.style.color
+    }
+
+    @Test(timeout = 60_000)
+    fun `error feedback uses error color and success clears on expiry or zone change while keeping errors`() {
+        withTrialRuntime { keys, deviceId, activation ->
+            kotlinx.coroutines.runBlocking { activation.initialize() }
+            val activity = launch()
+            awaitLoaded(activity)
+
+            // 1) Feedback de erro usa MaterialTheme.colorScheme.error.
+            setText(activity, "Código de ativação", "codigo-invalido")
+            click(activity, "Ativar")
+            val invalidMessage = activationMessage(ActivationResult.INVALID_CODE)
+            awaitText(activity, invalidMessage)
+            assertEquals(BarberColorScheme.error, textColor(activity, invalidMessage))
+
+            // 2) Ativar teste mostra sucesso e sobrevive enquanto o teste vale.
+            setText(activity, "Código de ativação", keys.trialToken(deviceId, trialStart, trialEnd))
+            click(activity, "Ativar")
+            val trialSuccess = "Pronto! Teste grátis ativado até sábado, 26/12."
+            awaitText(activity, trialSuccess)
+
+            // 3) Quando o fuso muda (12:00Z vira domingo 27/12 em UTC+13), o sucesso com data do fuso anterior é limpo.
+            ActivationPanelTestActivity.zoneState = ZoneOffset.ofHours(13)
+            val afterZone = awaitText(activity, "Teste grátis até domingo, 27/12")
+            assertFalse(
+                "mudar fuso deve limpar feedback de sucesso; textos: $afterZone",
+                afterZone.any { it == trialSuccess },
+            )
+
+            // 4) Erro permanece mesmo quando o fuso muda.
+            setText(activity, "Código de ativação", "outro-invalido")
+            click(activity, "Ativar")
+            awaitText(activity, invalidMessage)
+            ActivationPanelTestActivity.zoneState = DEFAULT_STORE_ZONE
+            val afterZoneBack = awaitText(activity, invalidMessage)
+            assertTrue(afterZoneBack.any { it == invalidMessage })
+            assertEquals(BarberColorScheme.error, textColor(activity, invalidMessage))
+
+            // 5) Reativa teste e deixa vencer: sucesso é limpo ao expirar.
+            val issuedPaid = keys.issuer(issuedAt = trialStart).issuePaid(deviceId, 1, null)
+            setText(activity, "Código de ativação", issuedPaid.token)
+            click(activity, "Ativar")
+            val paidSuccess = "Pronto! Plano pago ativado até terça-feira, 19/01."
+            awaitText(activity, paidSuccess)
+
+            trialNow = issuedPaid.expiresAt.plusSeconds(5)
+            val afterExpired = awaitText(activity, PAID_OVER_STATUS)
+            assertFalse(
+                "expiração deve limpar feedback de sucesso; textos: $afterExpired",
+                afterExpired.any { it == paidSuccess },
+            )
         }
     }
 }

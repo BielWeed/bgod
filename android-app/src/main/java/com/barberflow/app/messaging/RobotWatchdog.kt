@@ -18,6 +18,7 @@ import com.barberflow.app.update.UpdateBackgroundCheck
 import com.barberflow.app.update.UpdateNotification
 import java.time.ZoneId
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -60,6 +61,9 @@ internal object RobotWatchdog {
 
     /** Costura de teste: relógio usado pelo vigia (sinal de vida e expiração da janela de cegueira). */
     @Volatile internal var clock: () -> Long = System::currentTimeMillis
+
+    /** Costura de teste: relógio monotônico usado para descontar tempo de fila do orçamento `goAsync()`. */
+    @Volatile internal var elapsedClock: () -> Long = SystemClock::elapsedRealtime
 
     private fun pendingIntent(context: Context, flags: Int): PendingIntent? =
         PendingIntent.getBroadcast(
@@ -146,7 +150,13 @@ internal object RobotWatchdog {
      * Uma rodada do vigia. Roda FORA da thread principal. Nunca lança.
      * [countsAsRound] = false: chamada fora do alarme, que não prova 10 minutos de queda e por isso não conta nem avisa.
      */
-    fun run(context: Context, expectedTickAt: Long? = null, countsAsRound: Boolean = true) {
+    fun run(
+        context: Context,
+        expectedTickAt: Long? = null,
+        countsAsRound: Boolean = true,
+        maxUpdateTimeoutMs: Long = UpdateBackgroundCheck.HARD_TIMEOUT_MS,
+    ) {
+        val runStartedElapsed = elapsedClock()
         val app = context.applicationContext
         var robotActive = false
         try {
@@ -260,7 +270,13 @@ internal object RobotWatchdog {
             licenseRound(app)
             // Fora de qualquer trava e isolado em try/catch: uma falha de atualização nunca derruba o vigia.
             try {
-                UpdateBackgroundCheck.runIfDue(app)
+                val spentMs = (elapsedClock() - runStartedElapsed).coerceAtLeast(0L)
+                val remainingUpdateBudgetMs = (maxUpdateTimeoutMs - spentMs)
+                    .coerceAtLeast(0L)
+                    .coerceAtMost(UpdateBackgroundCheck.HARD_TIMEOUT_MS)
+                if (remainingUpdateBudgetMs > 0L) {
+                    UpdateBackgroundCheck.runIfDue(app, maxTimeoutMs = remainingUpdateBudgetMs)
+                }
             } catch (error: Exception) {
                 Log.w(TAG, "checagem de atualização no vigia falhou: ${error.javaClass.simpleName}")
             }
@@ -528,11 +544,19 @@ class RobotWatchdogReceiver : BroadcastReceiver() {
         } else {
             0L
         }
-        val work: () -> Unit = when (action) {
-            RobotWatchdog.ACTION_TICK -> { { RobotWatchdog.run(context, expectedAt) } }
-            Intent.ACTION_BOOT_COMPLETED -> { { RobotWatchdog.onBootOrUpdate(context) } }
-            Intent.ACTION_MY_PACKAGE_REPLACED -> { { RobotWatchdog.onBootOrUpdate(context, packageReplaced = true) } }
-            Intent.ACTION_TIME_CHANGED -> { { RobotWatchdog.onClockChanged(context) } }
+        val work: (Long) -> Unit = when (action) {
+            RobotWatchdog.ACTION_TICK -> {
+                { startedElapsed ->
+                    val waitedMs = (RobotWatchdog.elapsedClock() - startedElapsed).coerceAtLeast(0L)
+                    val remainingBudgetMs = (UpdateBackgroundCheck.SAFE_RECEIVER_BUDGET_MS - waitedMs)
+                        .coerceAtLeast(0L)
+                        .coerceAtMost(UpdateBackgroundCheck.HARD_TIMEOUT_MS)
+                    RobotWatchdog.run(context, expectedAt, maxUpdateTimeoutMs = remainingBudgetMs)
+                }
+            }
+            Intent.ACTION_BOOT_COMPLETED -> { { _ -> RobotWatchdog.onBootOrUpdate(context) } }
+            Intent.ACTION_MY_PACKAGE_REPLACED -> { { _ -> RobotWatchdog.onBootOrUpdate(context, packageReplaced = true) } }
+            Intent.ACTION_TIME_CHANGED -> { { _ -> RobotWatchdog.onClockChanged(context) } }
             else -> return
         }
         if (action == RobotWatchdog.ACTION_TICK) {
@@ -544,15 +568,27 @@ class RobotWatchdogReceiver : BroadcastReceiver() {
         }
         // goAsync mantém o receptor vivo enquanto a thread de fundo termina; fora de uma entrega real do Android
         // (chamada direta nos testes) ele devolve null.
-        val pending = goAsync()
-        RobotWatchdog.background(
-            Runnable {
-                try {
-                    work()
-                } finally {
-                    pending?.finish()
-                }
-            },
-        )
+        var dispatched = false
+        var pending: PendingResult? = null
+        val finished = AtomicBoolean(false)
+        try {
+            pending = goAsync()
+            val goAsyncStartedElapsed = RobotWatchdog.elapsedClock()
+            val pendingResult = pending
+            RobotWatchdog.background(
+                Runnable {
+                    try {
+                        work(goAsyncStartedElapsed)
+                    } finally {
+                        if (finished.compareAndSet(false, true)) pendingResult?.finish()
+                    }
+                },
+            )
+            dispatched = true
+        } finally {
+            if (!dispatched && finished.compareAndSet(false, true)) {
+                pending?.finish()
+            }
+        }
     }
 }
