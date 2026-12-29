@@ -37,18 +37,18 @@ object ConversationStyles {
     )
 
     private val formalBodies = mapOf(
-        "greeting" to "*Olá!* Seja bem-vindo à nossa barbearia.",
-        "name_registered" to "*É um prazer atendê-lo, {{client}}.*",
+        "greeting" to "*Olá!* Que bom ter você na nossa barbearia.",
+        "name_registered" to "*É um prazer atender você, {{client}}.*",
         "name_invalid" to "*Não foi possível identificar o seu nome.*\n\nPor gentileza, informe apenas o seu *nome* para concluirmos o cadastro.",
         "invalid" to "*Não foi possível compreender sua resposta.* Podemos tentar novamente?",
-        "choose_service" to "*Temos prazer em atendê-lo.*",
+        "choose_service" to "*Temos prazer em atender você.*",
         "choose_professional" to "*Excelente escolha.*",
         "choose_date" to "*Qual data lhe seria mais conveniente?*",
-        "choose_time" to "*Qual horário o senhor prefere?*",
+        "choose_time" to "*Qual horário você prefere?*",
         "review" to "*Por favor, confirme os dados abaixo:*",
         "confirmed" to "*Horário confirmado.* Agradecemos a preferência e aguardamos sua visita.",
         "confirmed_details" to "*Dia:* {{date}}\n*Hora:* {{time}}\n*Serviço:* {{service}}\n*Valor total:* {{price}}\n*Duração:* {{duration}}\n*Profissional:* {{professional}}\n*Pagamento por Pix:* {{pix}}\n\nCaso precise alterar, responda *menu* e escolha *2* para remarcar ou cancelar.",
-        "cancelled" to "*Agendamento cancelado.* Será um prazer atendê-lo em outra ocasião.",
+        "cancelled" to "*Agendamento cancelado.* Será um prazer atender você em outra ocasião.",
         "rescheduled" to "*Agendamento atualizado com sucesso.*",
         "rescheduled_details" to "*Novo dia:* {{date}}\n*Novo horário:* {{time}}\n*Serviço:* {{service}}\n*Valor total:* {{price}}\n*Duração:* {{duration}}\n*Profissional:* {{professional}}\n\nAguardamos sua visita.",
         "appointments" to "*Seus próximos horários:*",
@@ -59,9 +59,9 @@ object ConversationStyles {
         "complete_menus" to "*Esta solicitação já foi concluída.* Podemos ajudar em algo mais?",
     )
     private val formalNamedBodies = mapOf(
-        "greeting" to "*Olá, {{name}}.* Seja bem-vindo à nossa barbearia.",
+        "greeting" to "*Olá, {{name}}.* Que bom ter você na nossa barbearia.",
         "confirmed" to "*Horário confirmado, {{name}}.* Agradecemos a preferência e aguardamos sua visita.",
-        "cancelled" to "*Agendamento cancelado, {{name}}.* Será um prazer atendê-lo em outra ocasião.",
+        "cancelled" to "*Agendamento cancelado, {{name}}.* Será um prazer atender você em outra ocasião.",
         "rescheduled" to "*Agendamento atualizado com sucesso, {{name}}.*",
         "expired" to "*Olá novamente, {{name}}.* Notamos que faz algum tempo desde sua última mensagem e recomeçamos seu atendimento.",
     )

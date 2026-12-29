@@ -110,7 +110,7 @@ class BusinessNameScreenTest : ShellHarness() {
             .joinToString("\n")
         assertTrue(
             "Exemplo deve mostrar o nome da barbearia no começo das boas-vindas:\n$dialogTexts",
-            dialogTexts.contains("Barbearia do Zé\nOlá! Seja bem-vindo"),
+            dialogTexts.contains("Barbearia do Zé\nOlá! Que bom ter você na nossa barbearia"),
         )
         reopened.click("Fechar")
     }

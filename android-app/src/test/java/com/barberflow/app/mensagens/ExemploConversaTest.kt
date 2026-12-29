@@ -77,7 +77,7 @@ class ExemploConversaTest {
         assertEquals("Cada estilo deve gerar uma conversa diferente", ConversationStyles.presetIds.size, botTranscripts.toSet().size)
 
         val formal = byStyle.getValue(ConversationStyles.FORMAL)
-        assertTrue(formal[1].texto.contains("Seja bem-vindo à nossa barbearia."))
+        assertTrue(formal[1].texto.contains("Que bom ter você na nossa barbearia."))
         assertTrue(formal.last().texto.contains("Horário confirmado, Carlos."))
         assertFalse("Formal não deve exibir emojis decorativos nos cabeçalhos: ${formal[9].texto}", formal[9].texto.contains("🌅"))
         assertFalse("Formal não deve exibir emojis decorativos na confirmação: ${formal.last().texto}", formal.last().texto.contains("📅"))

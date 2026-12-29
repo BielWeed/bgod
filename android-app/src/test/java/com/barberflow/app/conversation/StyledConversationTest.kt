@@ -34,15 +34,28 @@ class StyledConversationTest {
 
     @Test fun `formal style reaches the real reply`() = runBlocking {
         val reply = send("oi").reply!!
-        assertTrue(reply.startsWith("*Olá, Maria.* Seja bem-vindo"))
+        assertTrue(reply.startsWith("*Olá, Maria.* Que bom ter você na nossa barbearia."))
         assertFalse(reply.contains("Que bom ter você por aqui"))
         assertTrue(reply.contains("1️⃣ *Agendar horário*"))
         assertFalse(reply.any { it in '\uE000'..'\uF8FF' })
     }
+    @Test fun `formal style never assumes the client is a man`() {
+        val masculino = Regex("(?i)senhor|bem-vind[oa]|prezad[oa]|caro cliente|-l[oa]\\b|obrigad[oa]")
+        val chaves = MessageTemplates.definitions.map { it.key }
+        assertTrue(chaves.isNotEmpty())
+        for (chave in chaves) for (comNome in listOf(false, true)) {
+            val texto = ConversationStyles.body(chave, ConversationStyles.FORMAL, emojis = false, formal = true, concise = false, withClientName = comNome)
+            assertFalse("$chave (com nome: $comNome) trata o cliente no masculino ou no feminino: $texto", masculino.containsMatchIn(texto))
+        }
+        assertEquals(
+            "*Qual horário você prefere?*",
+            ConversationStyles.body("choose_time", ConversationStyles.FORMAL, emojis = false, formal = true, concise = false),
+        )
+    }
     @Test fun `style beats any previously saved template edit and keeps stored row untouched`() = runBlocking {
         db.templates().save(MessageTemplateEntity("greeting", "Bem-vinda, {{client}}!"))
         val reply = send("oi").reply!!
-        assertTrue(reply.contains("Seja bem-vindo"))
+        assertTrue(reply.contains("Que bom ter você na nossa barbearia"))
         assertFalse(reply.contains("Bem-vinda, Maria!"))
         assertTrue(reply.contains("1️⃣ *Agendar horário*"))
         assertEquals("Bem-vinda, {{client}}!", db.templates().get("greeting")?.body)
@@ -58,12 +71,12 @@ class StyledConversationTest {
         )
         val reply = send("oi").reply!!
         assertTrue(reply.startsWith("*Olá, Maria!* Que bom ter você por aqui. ✂️"))
-        assertFalse(reply.contains("Seja bem-vindo"))
+        assertFalse(reply.contains("Que bom ter você na nossa barbearia"))
     }
     @Test fun `saved row equal to factory body is a restore and still receives the style`() = runBlocking {
         db.templates().save(MessageTemplateEntity("greeting", MessageTemplates.defaultBody("greeting")))
         val reply = send("oi").reply!!
-        assertTrue(reply.contains("Seja bem-vindo"))
+        assertTrue(reply.contains("Que bom ter você na nossa barbearia"))
     }
     @Test fun `factory defaults keep replies exactly as before presets`() = runBlocking {
         db.dao().saveConversationPreferences(ConversationPreferencesEntity())

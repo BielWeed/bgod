@@ -151,7 +151,7 @@ class MensagensScreenTest : ShellHarness() {
             .joinToString("\n")
         assertTrue("Exemplo deve usar saudação do Padrão", dialogTexts.contains("Que bom ter você por aqui"))
         assertTrue("Exemplo deve usar confirmação do Padrão", dialogTexts.contains("✅ Horário confirmado"))
-        assertFalse("Exemplo não deve usar texto do Formal", dialogTexts.contains("Seja bem-vindo à nossa barbearia"))
+        assertFalse("Exemplo não deve usar texto do Formal", dialogTexts.contains("Que bom ter você na nossa barbearia"))
         assertFalse("Exemplo não deve usar texto do Curto e direto", dialogTexts.contains("Confirmado! Até lá."))
         assertTrue("Exemplo deve mostrar modo somente números", dialogTexts.contains("0️⃣ Menu principal"))
         assertFalse("Exemplo não deve usar texto editado salvo", dialogTexts.contains("Texto editado antigo que não deve aparecer"))
