@@ -1,6 +1,8 @@
 package com.barberflow.app.conversation
 
 import com.barberflow.app.messaging.WHATSAPP_NON_TEXT_EXACT_BODIES
+import com.barberflow.app.messaging.safeTake
+import com.barberflow.app.messaging.truncateDisplayLabel
 import java.text.Normalizer
 import java.util.Locale
 
@@ -146,7 +148,8 @@ object MessageTemplates {
         }
         // Tag-bearing factory bodies (promoted frozen copy) must never leak braces when a value is missing.
         val chosen = prepare(candidate) ?: prepare(default) ?: ""
-        return token.replace(chosen) { values.getValue(it.groupValues[1]).take(240) }
+        // truncateDisplayLabel preserves grapheme boundaries and strips dangling ZWJ/spaces; safeTake also strips trailing lone high surrogates even when length <= 240.
+        return token.replace(chosen) { safeTake(truncateDisplayLabel(values.getValue(it.groupValues[1]), 240), 240) }
     }
 }
 
