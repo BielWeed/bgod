@@ -6,12 +6,12 @@ import android.app.NotificationManager
 import android.app.Person
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.provider.Settings
 import com.barberflow.app.AppStartup
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -61,6 +61,17 @@ class MessagingParserClocks0588Test {
 
     private fun parse(value: Notification, profile: Long = 7L): OperationalBatch? =
         OperationalNotificationParser.parse("com.whatsapp.w4b", profile, value)
+
+    @Suppress("DEPRECATION")
+    private fun withRawMessageText(value: Notification, index: Int, text: CharSequence): Notification {
+        val raw = requireNotNull(value.extras.getParcelableArray(Notification.EXTRA_MESSAGES)).copyOf()
+        val updated = Bundle(raw[index] as Bundle).apply {
+            putCharSequence("text", text)
+        }
+        raw[index] = updated
+        value.extras.putParcelableArray(Notification.EXTRA_MESSAGES, raw)
+        return value
+    }
 
     private fun alert(): Notification? = shadowOf(notifications).getNotification(RobotAlerts.NOTIFICATION_ID)
 
@@ -211,12 +222,16 @@ class MessagingParserClocks0588Test {
             )
             assertNull(parse(later))
 
-            val oversizedBody = notification(
-                user = self,
-                messages = listOf(
-                    message("x".repeat(5000), 1_000L, bad),
-                    message("oi", 2_000L, validClient),
+            val oversizedBody = withRawMessageText(
+                notification(
+                    user = self,
+                    messages = listOf(
+                        message("placeholder", 1_000L, bad),
+                        message("oi", 2_000L, validClient),
+                    ),
                 ),
+                index = 0,
+                text = "x".repeat(5000),
             )
             assertNull(parse(oversizedBody))
 
@@ -230,14 +245,24 @@ class MessagingParserClocks0588Test {
             assertNull(parse(invisibleBody))
         }
 
-        // Controle positivo: corpo acima de MAX_BODY com remetente valido continua sendo pulado sozinho.
-        val validOversized = notification(
-            user = self,
-            messages = listOf(
-                message("x".repeat(5000), 1_000L, validClient),
-                message("oi", 2_000L, validClient),
+        // Controle positivo: corpo acima de MAX_BODY (4096) com remetente valido continua sendo pulado sozinho.
+        // No API 34 o MessagingStyle.Message trunca o texto em 1024 chars ao montar a notificacao; injetamos
+        // 5000 chars direto no Bundle de EXTRA_MESSAGES para exercitar o limite real de 4096 do parser.
+        val validOversized = withRawMessageText(
+            notification(
+                user = self,
+                messages = listOf(
+                    message("placeholder", 1_000L, validClient),
+                    message("oi", 2_000L, validClient),
+                ),
             ),
+            index = 0,
+            text = "x".repeat(5000),
         )
+        @Suppress("DEPRECATION")
+        val injectedLength = (validOversized.extras.getParcelableArray(Notification.EXTRA_MESSAGES)!![0] as Bundle)
+            .getCharSequence("text")?.length
+        assertEquals(5000, injectedLength)
         val batch = requireNotNull(parse(validOversized))
         assertEquals(listOf("oi"), batch.events.map { it.body })
         assertEquals(listOf(false), batch.events.map { it.own })

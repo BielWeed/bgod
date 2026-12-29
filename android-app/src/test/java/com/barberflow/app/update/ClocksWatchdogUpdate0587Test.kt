@@ -509,21 +509,32 @@ class ClocksWatchdogUpdate0587Test : CacaK4UpdateBase() {
         settings.setListenerConnected(true)
         val baseWallMs = System.currentTimeMillis()
         val resumeAt = baseWallMs + 30 * 60_000L
-        app.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE).edit()
+        val safetyPrefs = app.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        safetyPrefs.edit()
             .putBoolean("paused", true)
             .putBoolean("op_hourly_limit_paused", true)
             .putLong("op_hourly_limit_resume_at", resumeAt)
             .commit()
 
-        // Com o relogio do vigia ja apos resumeAt, nao deve repostar PAUSA_HORA mesmo que o wall clock real nao tenha passado.
+        // Com o relogio do vigia ja apos resumeAt, libera a pausa horaria vencida e nao reposta PAUSA_HORA
+        // mesmo que o wall clock real nao tenha passado.
         RobotWatchdog.clock = { baseWallMs + 45 * 60_000L }
         notifications.cancelAll()
         RobotAlerts(app).forgetAfterReboot()
         RobotWatchdog.run(app, countsAsRound = false)
+        assertFalse(safetyPrefs.getBoolean("paused", true))
+        assertFalse(safetyPrefs.getBoolean("op_hourly_limit_paused", false))
         assertNull(shadowOf(notifications).getNotification(RobotAlerts.NOTIFICATION_ID))
         assertNull(RobotWatchState(app).activeAlertKind)
 
-        // Controle: com o relogio do vigia antes de resumeAt, reposta PAUSA_HORA em silencio.
+        // Controle: regrava a pausa horaria ativa (a execucao anterior a liberou corretamente) e,
+        // com o relogio do vigia antes de resumeAt, reposta PAUSA_HORA em silencio.
+        safetyPrefs.edit()
+            .putBoolean("paused", true)
+            .putBoolean("op_hourly_limit_paused", true)
+            .putLong("op_hourly_limit_resume_at", resumeAt)
+            .remove("op_alert_signal")
+            .commit()
         RobotWatchdog.clock = { baseWallMs + 5 * 60_000L }
         RobotWatchdog.run(app, countsAsRound = false)
         assertEquals("PAUSA_HORA", RobotWatchState(app).activeAlertKind)
