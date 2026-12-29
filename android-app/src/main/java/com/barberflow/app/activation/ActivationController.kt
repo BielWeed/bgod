@@ -201,6 +201,7 @@ class ActivationController internal constructor(
 
     private val mutex = Mutex()
     @Volatile private var state = State()
+    @Volatile private var initializedHealthy = false
     @Volatile private var cached: Cached? = null
 
     private val clockStateLock = Any()
@@ -221,9 +222,13 @@ class ActivationController internal constructor(
      * novo a cada chamada (o armazenamento pode ter voltado).
      */
     suspend fun initialize() {
+        if (initializedHealthy && state.let { it.initialized && !it.storageProblem }) return
         mutex.withLock {
             val current = state
-            if (current.initialized && !current.storageProblem) return@withLock
+            if (current.initialized && !current.storageProblem) {
+                initializedHealthy = true
+                return@withLock
+            }
             val diskState = withContext(Dispatchers.IO) {
                 try {
                     State(initialized = true, token = store.read())
@@ -241,6 +246,7 @@ class ActivationController internal constructor(
             evaluateView(bootFromCacheOnly = false) // já conta o instante de agora para o teste guardado
             val freshBoot = cachedBootCount
             withContext(Dispatchers.IO) { persistClockIfChanged(freshBoot) }
+            initializedHealthy = !diskState.storageProblem
         }
     }
 
@@ -381,6 +387,7 @@ class ActivationController internal constructor(
                     observe(clock(), expiresAt, issuedAt, bootFromCacheOnly = false)
                     withContext(Dispatchers.IO) { persistClockIfChanged(freshBoot) }
                 }
+                initializedHealthy = true
             }
             written
         }
@@ -403,7 +410,9 @@ class ActivationController internal constructor(
                         false
                     }
                 }
+                if (!cleared) initializedHealthy = false
                 state = State(initialized = true, token = null, storageProblem = !cleared)
+                if (cleared) initializedHealthy = true
             }
         }
     }

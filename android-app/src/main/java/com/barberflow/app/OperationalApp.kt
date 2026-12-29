@@ -406,7 +406,7 @@ internal fun OperationalApp(
     fun isRetryingConversations(): Boolean = minOf(retryAnswered, retryShown) < retrySeq
     LaunchedEffect(db, dataFlows, retrySeq) {
         val seq = retrySeq
-        delay(CONVERSATIONS_RETRY_MIN_MS)
+        withContext(Dispatchers.Main.immediate) { delay(CONVERSATIONS_RETRY_MIN_MS) }
         retryShown = seq
     }
     val conversationsOrNull: List<ConversationSessionEntity>? by remember(dataFlows, dbRetry) {
@@ -424,9 +424,11 @@ internal fun OperationalApp(
     }.collectAsState(initial = LoadedBotSettings(loaded = false, settings = null))
     val botSettings: BotSettingsEntity? = botSettingsState.settings
     val storeZoneLoaded = botSettingsState.loaded
-    val onboardingPreferences = remember { context.getSharedPreferences("onboarding", android.content.Context.MODE_PRIVATE) }
+    var onboardingPrefsRef by remember(context) { mutableStateOf<SharedPreferences?>(null) }
+    var onboardingLoaded by rememberSaveable { mutableStateOf(initialState != null) }
+    var onboardingCompleted by rememberSaveable { mutableStateOf(false) }
     var nav by rememberSaveable(stateSaver = AppNavigationState.Saver) {
-        mutableStateOf(initialState ?: AppNavigationState(showOnboarding = !onboardingPreferences.getBoolean("completed", false)))
+        mutableStateOf(initialState ?: AppNavigationState(showOnboarding = false))
     }
     // Sobrevive à recriação (e a erro temporário de leitura) para atender cada aviso uma vez só.
     var handledOpenUpdatesRequest by rememberSaveable { mutableIntStateOf(0) }
@@ -625,14 +627,48 @@ internal fun OperationalApp(
         inFlight = executeInFlight,
     )
     var barbeariaSectionRequest by rememberSaveable { mutableIntStateOf(0) }
-    var onboardingCompleted by remember(onboardingPreferences) {
-        mutableStateOf(onboardingPreferences.getBoolean("completed", false))
+    LaunchedEffect(context) {
+        val (prefs, completed) = withContext(Dispatchers.IO) {
+            val loadedPrefs = context.getSharedPreferences("onboarding", Context.MODE_PRIVATE)
+            loadedPrefs to loadedPrefs.getBoolean("completed", false)
+        }
+        onboardingPrefsRef = prefs
+        val completedNow = onboardingCompleted || completed
+        onboardingCompleted = completedNow
+        if (!onboardingLoaded) {
+            val noNotificationHandled = handledOpenUpdatesRequest == 0 &&
+                handledOpenActivationRequest == 0 &&
+                handledOpenRoboGuiaRequest == 0 &&
+                handledOpenBateriaRequest == 0 &&
+                handledOpenTabRequest == 0
+            if (initialState == null && !completedNow && noNotificationHandled &&
+                !hasPendingNotificationNavigation() &&
+                nav.destination == Destination.Tab(MainTab.HOJE)
+            ) {
+                nav = AppNavigationState(showOnboarding = true)
+            }
+            onboardingLoaded = true
+        }
     }
     val markOnboardingCompleted: () -> Unit = {
-        if (!onboardingPreferences.getBoolean("completed", false)) {
-            onboardingPreferences.edit().putBoolean("completed", true).apply()
-        }
         onboardingCompleted = true
+        val prefs = onboardingPrefsRef
+        if (prefs != null) {
+            if (!prefs.getBoolean("completed", false)) {
+                prefs.edit().putBoolean("completed", true).apply()
+            }
+        } else {
+            scope.launch {
+                val loadedPrefs = withContext(Dispatchers.IO) {
+                    val prefsOnDisk = context.getSharedPreferences("onboarding", Context.MODE_PRIVATE)
+                    if (!prefsOnDisk.getBoolean("completed", false)) {
+                        prefsOnDisk.edit().putBoolean("completed", true).apply()
+                    }
+                    prefsOnDisk
+                }
+                onboardingPrefsRef = loadedPrefs
+            }
+        }
     }
     // Trocar de lugar limpa o aviso da tela anterior (como a troca de aba sempre fez); a orientação inicial fecha dentro do estado.
     val go: (AppNavigationState) -> Unit = {
@@ -777,7 +813,8 @@ internal fun OperationalApp(
             }
             OperationalExecutionState.FinishOnboardingState.IDLE -> {
                 val completed = withContext(Dispatchers.IO) {
-                    onboardingPreferences.getBoolean("completed", false)
+                    (onboardingPrefsRef ?: context.getSharedPreferences("onboarding", Context.MODE_PRIVATE))
+                        .getBoolean("completed", false)
                 }
                 if (isAtFinishOnboardingOrigin() &&
                     executionState.finishOnboardingState == OperationalExecutionState.FinishOnboardingState.IDLE
@@ -792,7 +829,7 @@ internal fun OperationalApp(
         }
     }
     val finishOnboarding: () -> Unit = {
-        if (onboardingPreferences.getBoolean("completed", false)) {
+        if (onboardingCompleted || onboardingPrefsRef?.getBoolean("completed", false) == true) {
             onboardingCompleted = true
             finishOnboardingOriginName = FinishOnboardingOrigin.NONE.name
             go(nav.navigate(Destination.Tab(MainTab.HOJE)))
@@ -810,7 +847,8 @@ internal fun OperationalApp(
                         finishDespiteRotation {
                             val saved = try {
                                 withContext(Dispatchers.IO) {
-                                    onboardingPreferences.edit().putBoolean("completed", true).commit()
+                                    (onboardingPrefsRef ?: context.getSharedPreferences("onboarding", Context.MODE_PRIVATE))
+                                        .edit().putBoolean("completed", true).commit()
                                 }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
@@ -853,16 +891,30 @@ internal fun OperationalApp(
     }
     var onboardingStatusTick by remember { mutableIntStateOf(0) }
     // Quando o passo a passo está aberto, o próprio OnboardingPanel lê o estado e conclui; evita conclusão duplicada.
-    if (!onboardingCompleted && !nav.showOnboarding && onboardingProgress?.localSchedulingReady == true) {
+    if (onboardingLoaded && !onboardingCompleted && !nav.showOnboarding && onboardingProgress?.localSchedulingReady == true) {
         val lifecycleOwner = LocalLifecycleOwner.current
         DisposableEffect(context) {
             val appContext = context.applicationContext ?: context
-            val messagingPrefs = appContext.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+            var messagingPrefs: SharedPreferences? = null
+            var disposed = false
             val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
                 scope.launch { onboardingStatusTick += 1 }
             }
-            messagingPrefs.registerOnSharedPreferenceChangeListener(listener)
-            onDispose { messagingPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+            val registerJob = scope.launch {
+                val loaded = withContext(Dispatchers.IO) {
+                    appContext.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+                }
+                if (!disposed) {
+                    messagingPrefs = loaded
+                    loaded.registerOnSharedPreferenceChangeListener(listener)
+                    onboardingStatusTick += 1
+                }
+            }
+            onDispose {
+                disposed = true
+                registerJob.cancel()
+                messagingPrefs?.unregisterOnSharedPreferenceChangeListener(listener)
+            }
         }
         LaunchedEffect(context, lifecycleOwner, onboardingProgress, onboardingStatusTick) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -876,11 +928,12 @@ internal fun OperationalApp(
                     }
                     if (onboardingProgress.allStepsReady(status)) {
                         val saved = withContext(Dispatchers.IO) {
-                            onboardingPreferences.edit().putBoolean("completed", true).commit()
+                            (onboardingPrefsRef ?: context.getSharedPreferences("onboarding", Context.MODE_PRIVATE))
+                                .edit().putBoolean("completed", true).commit()
                         }
                         if (saved) onboardingCompleted = true
                     }
-                    delay(1500)
+                    withContext(Dispatchers.Main.immediate) { delay(1500) }
                 }
             }
         }
@@ -1004,6 +1057,13 @@ internal fun OperationalApp(
     val feedbackBottomReserve = remember { mutableStateOf(0.dp) }
     val pendingNotificationNavigation = hasPendingNotificationNavigation()
     SideEffect { executionState.updatePendingNotificationNavigation(pendingNotificationNavigation) }
+    if (!onboardingLoaded) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+        ) {}
+        return
+    }
     CompositionLocalProvider(
         LocalOperationalExecutionState provides executionState,
         LocalStoreZoneLoaded provides storeZoneLoaded,

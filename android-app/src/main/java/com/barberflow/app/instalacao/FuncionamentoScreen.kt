@@ -156,7 +156,7 @@ internal fun FuncionamentoPanel(
                     // Sem o contador a linha some; o resto da tela segue.
                 }
                 diagnosticNowMs = System.currentTimeMillis()
-                delay(3_000L)
+                withContext(Dispatchers.Main.immediate) { delay(3_000L) }
             }
         }
     }
