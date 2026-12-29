@@ -151,4 +151,61 @@ class MainThreadPrefs0586Test {
         }
         assertEquals("delays de UI sem withContext(Dispatchers.Main.immediate ou IO)", emptyList<String>(), bareDelays)
     }
+
+    @Test
+    fun `robo guia skips stale termo and pausado when mutation runs concurrently or changes generation`() {
+        assertTrue(
+            "sem mutacao em voo nem troca de geracao deve aplicar termo e pausado",
+            deveAplicarEstadoMutavel(
+                gravandoAntes = false,
+                gravandoAgora = false,
+                geracaoAntes = 3L,
+                geracaoAgora = 3L,
+            ),
+        )
+        assertFalse(
+            "mutacao ja em voo ao iniciar leitura bloqueia aplicacao de termo e pausado",
+            deveAplicarEstadoMutavel(
+                gravandoAntes = true,
+                gravandoAgora = false,
+                geracaoAntes = 3L,
+                geracaoAgora = 3L,
+            ),
+        )
+        assertFalse(
+            "mutacao em voo ao terminar leitura bloqueia aplicacao de termo e pausado",
+            deveAplicarEstadoMutavel(
+                gravandoAntes = false,
+                gravandoAgora = true,
+                geracaoAntes = 3L,
+                geracaoAgora = 3L,
+            ),
+        )
+        assertFalse(
+            "troca de mutationGeneration entre inicio e fim da leitura bloqueia sobrescrita por valor velho",
+            deveAplicarEstadoMutavel(
+                gravandoAntes = false,
+                gravandoAgora = false,
+                geracaoAntes = 3L,
+                geracaoAgora = 4L,
+            ),
+        )
+
+        val src = read("src/main/java/com/barberflow/app/instalacao/RoboGuiaScreen.kt")
+        assertTrue(
+            "ViewModel deve expor mutationGeneration AtomicLong",
+            src.contains("val mutationGeneration = AtomicLong(0L)"),
+        )
+        assertEquals(
+            "salvarTermo e ligarRobo devem incrementar mutationGeneration na entrada, finally, catch e invokeOnCompletion",
+            8,
+            Regex("""mutationGeneration\.incrementAndGet\(\)""").findAll(src).count(),
+        )
+        assertTrue(
+            "atualizarEstados deve capturar genAntes e gravandoAntes e guardar termoAceito/pausado",
+            src.contains("val genAntes = vm.mutationGeneration.get()") &&
+                src.contains("val gravandoAntes = vm.ligandoRobo || vm.salvandoTermo || vm.inFlight.get()") &&
+                src.contains("if (semMutacaoConcorrente) {"),
+        )
+    }
 }

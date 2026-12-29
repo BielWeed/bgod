@@ -86,6 +86,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 private const val POLL_INTERVAL_MS = 1_500L
 
@@ -148,8 +149,16 @@ internal sealed interface RoboGuiaPendingResult {
     ) : RoboGuiaPendingResult
 }
 
+internal fun deveAplicarEstadoMutavel(
+    gravandoAntes: Boolean,
+    gravandoAgora: Boolean,
+    geracaoAntes: Long,
+    geracaoAgora: Long,
+): Boolean = !gravandoAntes && !gravandoAgora && geracaoAntes == geracaoAgora
+
 internal class RoboGuiaActionViewModel : ViewModel() {
     val inFlight = AtomicBoolean(false)
+    val mutationGeneration = AtomicLong(0L)
     var salvandoTermo by mutableStateOf(false)
         private set
     var ligandoRobo by mutableStateOf(false)
@@ -175,6 +184,7 @@ internal class RoboGuiaActionViewModel : ViewModel() {
 
     fun salvarTermo(appContext: Context, passoAtual: Int?) {
         if (!inFlight.compareAndSet(false, true)) return
+        mutationGeneration.incrementAndGet()
         salvandoTermo = true
         discardPending = false
         val job = try {
@@ -209,12 +219,14 @@ internal class RoboGuiaActionViewModel : ViewModel() {
                         }
                     }
                 } finally {
+                    mutationGeneration.incrementAndGet()
                     salvandoTermo = false
                     discardPending = false
                     inFlight.set(false)
                 }
             }
         } catch (failure: Throwable) {
+            mutationGeneration.incrementAndGet()
             salvandoTermo = false
             discardPending = false
             inFlight.set(false)
@@ -222,6 +234,7 @@ internal class RoboGuiaActionViewModel : ViewModel() {
         }
         job.invokeOnCompletion {
             if (inFlight.compareAndSet(true, false)) {
+                mutationGeneration.incrementAndGet()
                 salvandoTermo = false
                 discardPending = false
             }
@@ -230,6 +243,7 @@ internal class RoboGuiaActionViewModel : ViewModel() {
 
     fun ligarRobo(appContext: Context) {
         if (!inFlight.compareAndSet(false, true)) return
+        mutationGeneration.incrementAndGet()
         ligandoRobo = true
         discardPending = false
         val job = try {
@@ -304,12 +318,14 @@ internal class RoboGuiaActionViewModel : ViewModel() {
                         }
                     }
                 } finally {
+                    mutationGeneration.incrementAndGet()
                     ligandoRobo = false
                     discardPending = false
                     inFlight.set(false)
                 }
             }
         } catch (failure: Throwable) {
+            mutationGeneration.incrementAndGet()
             ligandoRobo = false
             discardPending = false
             inFlight.set(false)
@@ -317,6 +333,7 @@ internal class RoboGuiaActionViewModel : ViewModel() {
         }
         job.invokeOnCompletion {
             if (inFlight.compareAndSet(true, false)) {
+                mutationGeneration.incrementAndGet()
                 ligandoRobo = false
                 discardPending = false
             }
@@ -429,6 +446,8 @@ fun RoboGuiaScreen(
         while (atualizarMutex.tryLock()) {
             try {
                 while (atualizarPendente.getAndSet(false)) {
+                    val genAntes = vm.mutationGeneration.get()
+                    val gravandoAntes = vm.ligandoRobo || vm.salvandoTermo || vm.inFlight.get()
                     val pausadoAgora = lerPausadoForaDaThreadPrincipal { settings.paused }
                     val (notificacoesAgora, whatsappAgora, avisosAgora) = lerForaDaThreadPrincipal {
                         Triple(
@@ -439,10 +458,18 @@ fun RoboGuiaScreen(
                     }
                     val servicoAgora = lerForaDaThreadPrincipal { settings.listenerConnected }
                     val (termoAgora, acaoAgora) = lerForaDaThreadPrincipal { settings.operationalEnabled to currentAlertsAction(context, avisosAgora) }
-                    termoAceito = termoAgora
+                    val semMutacaoConcorrente = deveAplicarEstadoMutavel(
+                        gravandoAntes = gravandoAntes,
+                        gravandoAgora = vm.ligandoRobo || vm.salvandoTermo || vm.inFlight.get(),
+                        geracaoAntes = genAntes,
+                        geracaoAgora = vm.mutationGeneration.get(),
+                    )
+                    if (semMutacaoConcorrente) {
+                        termoAceito = termoAgora
+                        pausado = pausadoAgora
+                    }
                     notificacoesLiberadas = notificacoesAgora
                     servicoConectado = servicoAgora
-                    pausado = pausadoAgora
                     whatsappBusinessInstalado = whatsappAgora
                     avisosLigados = avisosAgora
                     acaoAvisos = acaoAgora
