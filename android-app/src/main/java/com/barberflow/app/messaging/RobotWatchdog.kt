@@ -79,6 +79,10 @@ internal object RobotWatchdog {
      */
     private val alarmLock = Any()
 
+    /** Diferença segura contra estouro de `Long`: `true` quando `later` passou de `earlier` além de [limit]. */
+    private fun exceedsLimit(later: Long, earlier: Long, limit: Long): Boolean =
+        later > earlier && (later - earlier !in 0L..limit)
+
     /** Marca o próximo alarme para daqui a ~10 minutos, substituindo qualquer um que já existisse (nunca ficam dois). */
     fun arm(context: Context) {
         val app = context.applicationContext
@@ -86,9 +90,11 @@ internal object RobotWatchdog {
             val alarms = app.getSystemService(AlarmManager::class.java) ?: return
             synchronized(alarmLock) {
                 val pending = pendingIntent(app, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
-                val elapsed = SystemClock.elapsedRealtime() + INTERVAL_MS
+                val elapsedNow = elapsedClock()
+                val now = clock()
+                val elapsed = elapsedNow + INTERVAL_MS
                 alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, elapsed, pending)
-                RobotWatchState(app).recordNextTick(at = System.currentTimeMillis() + INTERVAL_MS, elapsed = elapsed)
+                RobotWatchState(app).recordNextTick(at = now + INTERVAL_MS, elapsed = elapsed)
             }
         } catch (error: Exception) {
             Log.w(TAG, "não consegui armar o vigia: ${error.javaClass.simpleName}")
@@ -106,16 +112,20 @@ internal object RobotWatchdog {
         try {
             synchronized(alarmLock) {
                 if (!MessagingSettings(app).operationalEnabled) return
-                val now = System.currentTimeMillis()
-                val elapsedNow = SystemClock.elapsedRealtime()
+                val now = clock()
+                val elapsedNow = elapsedClock()
                 val state = RobotWatchState(app)
                 val next = state.nextTickAt
                 val planned = state.nextTickElapsed
+                val wallStale = next > 0L && exceedsLimit(now, next, INTERVAL_MS)
+                val wallTooFar = exceedsLimit(next, now, MAX_AHEAD_MS)
+                val elapsedStale = planned > 0L && exceedsLimit(elapsedNow, planned, INTERVAL_MS)
+                val elapsedTooFar = exceedsLimit(planned, elapsedNow, INTERVAL_MS)
                 // Carimbo zerado (alarme já disparou ou nunca foi gravado), atrasado há muito (alarme perdido) OU marcado
                 // para muito longe no futuro (relógio andou para trás): esperar o relógio alcançar deixaria o robô sem vigia.
                 // Sem a contagem desde que o celular ligou, ou com a de antes de ele reiniciar, também.
-                if (next <= 0L || now > next + INTERVAL_MS || next - now > MAX_AHEAD_MS ||
-                    planned <= 0L || planned > elapsedNow + INTERVAL_MS
+                if (next <= 0L || wallStale || wallTooFar ||
+                    planned <= 0L || elapsedStale || elapsedTooFar
                 ) {
                     arm(app)
                     return
@@ -398,7 +408,7 @@ internal object RobotWatchdog {
         onlyWhenMissing: Boolean,
     ) {
         val resumeAt = settings.hourlyLimitResumeAt() ?: return
-        if (resumeAt <= System.currentTimeMillis()) return
+        if (resumeAt <= clock()) return
         val needsPost = !alerts.hasActiveAlert() ||
             (!onlyWhenMissing && state.activeAlertKind == RobotAlertKind.PAUSA_HORA.name && state.activeAlertResumeAt != resumeAt)
         if (!needsPost) return
