@@ -758,6 +758,7 @@ class PersistentConversationCoordinator(
         val choseBack = !menuUndelivered && menu != null && menu.kind == BACK_MENU_KINDS[current.step] && menu.isBackChoice(text)
         if (input == "voltar" || choseBack) {
             val back = engine.handle(current, "voltar")
+            if (current.step == Step.COMPLETE) return back
             if (current.mode != ConversationMode.BOOK) {
                 return when {
                     current.mode == ConversationMode.CANCEL -> mainMenu(conversationId, now, engine)
@@ -812,7 +813,7 @@ class PersistentConversationCoordinator(
                     }
                     return when {
                         optionNumber == 1 || input == "agendar" -> if (bookingLimitReached(clientId, now)) {
-                            bookingLimitRefusal(conversationId)
+                            bookingLimitRefusal(conversationId, now, menusOnly)
                         } else {
                             servicesMenu(conversationId, now, menusOnly)
                         }
@@ -1626,7 +1627,7 @@ class PersistentConversationCoordinator(
     ): Transition {
         val session = transition.session
         if (bookingLimitReached(clientId, now, exceptId = bookingKey)) {
-            return bookingLimitRefusal(conversationId)
+            return bookingLimitRefusal(conversationId, now, menusOnly)
         }
         val service = db.dao().service(session.service.orEmpty())
         val expected = MenuSnapshot.read(db.menus().get(conversationId))
@@ -1776,12 +1777,21 @@ class PersistentConversationCoordinator(
         return db.dao().upcoming(clientId, now).count { exceptId == null || it.id != exceptId } >= 2
     }
 
-    private suspend fun bookingLimitRefusal(conversationId: String): Transition {
-        db.menus().delete(conversationId)
-        return Transition(
-            Session(step = Step.START),
-            "Você já tem 2 horários marcados com a gente. Para marcar mais, fale direto com a barbearia.",
-        )
+    private suspend fun bookingLimitRefusal(conversationId: String, now: Long, menusOnly: Boolean): Transition {
+        saveMenu(conversationId, now, MenuSnapshot("MAIN"))
+        val reply = if (menusOnly) {
+            joinBlocks(
+                "Você já tem 2 horários marcados com a gente. Para marcar mais, fale direto com a barbearia.",
+                MenuCopy.BOOKING_LIMIT_OPTIONS + MenuCopy.menusFooter(true),
+            )
+        } else {
+            joinBlocks(
+                "Você já tem 2 horários marcados com a gente. Para marcar mais, fale direto com a barbearia.",
+                MenuCopy.BOOKING_LIMIT_OPTIONS,
+                "Responda com o *número* da opção ou digite *menu* para voltar.",
+            )
+        }
+        return Transition(Session(step = Step.SERVICE), reply, menuRebuilt = true)
     }
 
     private suspend fun confirmedClientName(clientId: String): String? =
@@ -2332,8 +2342,10 @@ class PersistentConversationCoordinator(
             if (offsets.size != 1) null else local.toInstant(offsets.single()).toEpochMilli()
         } catch (_: java.time.DateTimeException) { null }
     }
-    private fun normalize(value: String): String = Normalizer.normalize(value.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD)
-        .replace(Regex("\\p{M}+"), "").replace(Regex("\\s+"), " ")
+    private fun normalize(value: String): String = Normalizer.normalize(
+        stripInvisibleChars(normalizeUnicodeSpaces(value)).trim().lowercase(Locale.ROOT),
+        Normalizer.Form.NFD,
+    ).replace(Regex("\\p{M}+"), "").replace(Regex("\\s+"), " ")
     private fun attendantCommand(normalized: String): String? =
         normalized.trim { !it.isLetterOrDigit() }.takeIf { it in ATTENDANT_COMMANDS }
     private fun Session.completedAppointmentId(bookingKey: String): String? = if (step != Step.COMPLETE) null else if (mode == ConversationMode.BOOK) bookingKey else targetAppointmentId

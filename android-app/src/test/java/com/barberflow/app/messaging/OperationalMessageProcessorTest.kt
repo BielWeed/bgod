@@ -432,10 +432,15 @@ class OperationalMessageProcessorTest {
         val waClientId = requireNotNull(bindings.get(waChat)!!.clientId)
         assertEquals(2, db.dao().upcoming(waClientId, t).size)
 
-        // 3º horário futuro do cliente WhatsApp é recusado com a frase exata, já no "1" (Agendar).
+        // 3º horário futuro do cliente WhatsApp é recusado com o menu de opções, já no "1" (Agendar).
         listOf("menu", "1").forEach { sendTo(waChat, "Bruno", it) }
+        assertEquals("SERVICE", db.dao().conversation(waChat)?.step)
+        assertEquals("MAIN", db.menus().get(waChat)?.kind)
         assertEquals(
-            "Você já tem 2 horários marcados com a gente. Para marcar mais, fale direto com a barbearia.",
+            "Você já tem 2 horários marcados com a gente. Para marcar mais, fale direto com a barbearia.\n\n" +
+                "2️⃣ *Consultar ou alterar agendamento*\n" +
+                "3️⃣ *Falar com atendente*\n" +
+                "0️⃣ Menu principal",
             fake.sent.last().second,
         )
         assertEquals(2, db.dao().upcoming(waClientId, t).size)
@@ -4661,11 +4666,14 @@ class OperationalMessageProcessorTest {
             "\u200D" to "Cliente WhatsApp",
             "\u2060" to "Cliente WhatsApp",
             "\uFE0F" to "Cliente WhatsApp",
+            "\u061C\u200B" to "Cliente WhatsApp",
+            "\u00AD\u034F\u180E\u2061" to "Cliente WhatsApp",
             "\u202A\u202E\u2066\u2069" to "Cliente WhatsApp",
             " \u200B\u00A0\u2028 " to "Cliente WhatsApp",
             "\u0085" to "Cliente WhatsApp",
             "\u0085Ana\u0085" to "Ana",
             "Ana\u0085Silva" to "Ana Silva",
+            "Ana \u2702\uFE0F" to "Ana \u2702\uFE0F",
             "\u200D".repeat(50) + "Ana" to "Ana",
             "João\u200B Silva" to "João Silva",
             "João $zwj" to "João $zwj",
@@ -4682,6 +4690,32 @@ class OperationalMessageProcessorTest {
             val provisional = requireNotNull(db.dao().client(clientId))
             assertEquals("nome provisório incorreto para caso $index", esperado, provisional.name)
             assertFalse("não pode terminar em high surrogate no caso $index", provisional.name.last().isHighSurrogate())
+        }
+    }
+
+    @Test fun `owner speech pauses conversation without burning client event when listener dropped while on`() = runBlocking {
+        val settings = MessagingSettings(context).apply {
+            clearLocalData()
+            operationalEnabled = true
+            paused = false
+            setListenerConnected(false)
+        }
+        try {
+            val proc = OperationalMessageProcessor(db, fake, enabled = { false }, now = { clock }, settings = settings)
+            val result = proc.process(
+                batch(
+                    event("cust-drop", "oi", own = false, time = clock - 1_000L),
+                    event("own-drop", "Já te atendo", own = true, time = clock - 500L),
+                ),
+            )
+            assertNull(result)
+            assertTrue(fake.sent.isEmpty())
+            assertTrue("fala do dono deve pausar a conversa mesmo com ouvinte caído", bindings.get(chat)!!.paused)
+            assertTrue("fala do dono deve ser gravada para evitar repausa duplicada", hasInboundEvent("own-drop"))
+            assertFalse("mensagem do cliente não pode ser queimada com ouvinte caído", hasInboundEvent("cust-drop"))
+        } finally {
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
         }
     }
 }

@@ -120,9 +120,13 @@ class ConversationBugFixesTest {
         val third = listOf("0", "1")
             .map { send(it, chat = "wa-chat", clientId = "wa-client") }
             .last()
-        assertEquals(Step.START, third.session.step)
+        assertEquals(Step.SERVICE, third.session.step)
+        assertEquals("MAIN", db.menus().get("wa-chat")?.kind)
         assertEquals(
-            "Você já tem 2 horários marcados com a gente. Para marcar mais, fale direto com a barbearia.",
+            "Você já tem 2 horários marcados com a gente. Para marcar mais, fale direto com a barbearia.\n\n" +
+                "2️⃣ *Consultar ou alterar agendamento*\n" +
+                "3️⃣ *Falar com atendente*\n" +
+                "0️⃣ Menu principal",
             third.reply,
         )
         assertEquals(2, db.dao().upcoming("wa-client", now).size)
@@ -396,7 +400,8 @@ class ConversationBugFixesTest {
         assertEquals(Step.COMPLETE, send("1").session.step)
     }
 
-    // Defeito 8: Após recusa por limite de 2 agendamentos ou horário já começado em confirmExisting, próxima mensagem reabre menu principal.
+    // Defeito 8: Após recusa por limite de 2 agendamentos, MAIN permanece ativo e texto inválido reexibe MAIN_LINES;
+    // em confirmExisting (horário já começado, defect 8b), próxima mensagem reabre o menu principal limpo.
     @Test
     fun `defect 8 - after booking limit or started appointment refusal next message reopens main menu cleanly`() = runBlocking {
         // Subcaso A: recusa pelo limite de 2 agendamentos.
@@ -409,19 +414,43 @@ class ConversationBugFixesTest {
         val limited = listOf("menu", "1")
             .map { send(it, chat = "limit-chat", clientId = "wa-client") }
             .last()
-        assertEquals(Step.START, limited.session.step)
-        assertNull(db.menus().get("limit-chat"))
+        assertEquals(Step.SERVICE, limited.session.step)
+        assertEquals("MAIN", db.menus().get("limit-chat")?.kind)
         assertEquals(
-            "Você já tem 2 horários marcados com a gente. Para marcar mais, fale direto com a barbearia.",
+            "Você já tem 2 horários marcados com a gente. Para marcar mais, fale direto com a barbearia.\n\n" +
+                "2️⃣ *Consultar ou alterar agendamento*\n" +
+                "3️⃣ *Falar com atendente*\n" +
+                "0️⃣ Menu principal",
             limited.reply,
         )
 
+        // Com o menu MAIN mantido ativo após a recusa, texto inválido ("ok") reexibe MAIN sem perder o estado.
         val nextAfterLimit = send("ok", chat = "limit-chat", clientId = "wa-client")
         assertEquals(Step.SERVICE, nextAfterLimit.session.step)
-        assertFalse(nextAfterLimit.unrecognizedInput)
+        assertTrue(nextAfterLimit.unrecognizedInput)
         assertEquals("MAIN", db.menus().get("limit-chat")?.kind)
         assertTrue(nextAfterLimit.reply!!.contains("1️⃣ *Agendar horário*"))
         assertFalse(nextAfterLimit.reply!!.contains("Escolha um serviço"))
+
+        // Logo após a recusa, "2", "menu", "0" e "3" funcionam diretamente.
+        assertEquals(Step.SERVICE, send("1", chat = "limit-chat", clientId = "wa-client").session.step)
+        val appts = send("2", chat = "limit-chat", clientId = "wa-client")
+        assertEquals("APPOINTMENTS", db.menus().get("limit-chat")?.kind)
+        assertTrue(appts.reply!!.contains("1️⃣ Corte com João"))
+
+        send("0", chat = "limit-chat", clientId = "wa-client")
+        assertEquals(Step.SERVICE, send("1", chat = "limit-chat", clientId = "wa-client").session.step)
+        val mainByWord = send("menu", chat = "limit-chat", clientId = "wa-client")
+        assertEquals(Step.SERVICE, mainByWord.session.step)
+        assertTrue(mainByWord.reply!!.contains("1️⃣ *Agendar horário*"))
+
+        assertEquals(Step.SERVICE, send("1", chat = "limit-chat", clientId = "wa-client").session.step)
+        val mainByZero = send("0", chat = "limit-chat", clientId = "wa-client")
+        assertEquals(Step.SERVICE, mainByZero.session.step)
+        assertTrue(mainByZero.reply!!.contains("1️⃣ *Agendar horário*"))
+
+        assertEquals(Step.SERVICE, send("1", chat = "limit-chat", clientId = "wa-client").session.step)
+        assertEquals(Step.HUMAN, send("3", chat = "limit-chat", clientId = "wa-client").session.step)
 
     }
 
@@ -541,5 +570,36 @@ class ConversationBugFixesTest {
         assertEquals("MAIN", db.menus().get("stale-chat")?.kind)
         assertTrue(next.reply!!.contains("1️⃣ *Agendar horário*"))
         assertFalse(next.reply!!.contains("Escolha um serviço"))
+    }
+
+    @Test
+    fun `voltar after completed cancel stays in complete instead of reopening main menu`() = runBlocking {
+        assertTrue(
+            BookingStore(db).reserve(
+                AppointmentEntity("cancel-done", "client", "barber", "cut", now + 60 * minute, now + 90 * minute, "CONFIRMED"),
+            ),
+        )
+        send("agendamentos", chat = "cancel-complete")
+        send("1", chat = "cancel-complete")
+        assertEquals(Step.REVIEW, send("2", chat = "cancel-complete").session.step)
+        val completed = send("1", chat = "cancel-complete")
+        assertEquals(Step.COMPLETE, completed.session.step)
+        assertEquals(ConversationMode.CANCEL, completed.session.mode)
+        assertEquals("CANCELLED", db.dao().appointment("cancel-done")?.status)
+
+        val afterBack = send("voltar", chat = "cancel-complete")
+        assertEquals(Step.COMPLETE, afterBack.session.step)
+        assertEquals(ConversationMode.CANCEL, afterBack.session.mode)
+        assertFalse(afterBack.unrecognizedInput)
+        assertNull(db.menus().get("cancel-complete"))
+        val reply = requireNotNull(afterBack.reply)
+        assertTrue(reply, reply.contains("*Essa ação já foi concluída.*"))
+        assertTrue(reply, reply.contains("0️⃣ Menu principal"))
+        assertFalse(reply, reply.contains("1️⃣ *Agendar horário*"))
+        assertFalse(reply, reply.contains("Digite menu"))
+
+        val backToMain = send("0", chat = "cancel-complete")
+        assertEquals(Step.SERVICE, backToMain.session.step)
+        assertEquals("MAIN", db.menus().get("cancel-complete")?.kind)
     }
 }
