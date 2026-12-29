@@ -185,6 +185,7 @@ internal class RoboGuiaActionViewModel : ViewModel() {
 
     fun salvarTermo(appContext: Context, passoAtual: Int?) {
         if (!inFlight.compareAndSet(false, true)) return
+        val cleaned = AtomicBoolean(false)
         mutationGeneration.incrementAndGet()
         salvandoTermo = true
         discardPending = false
@@ -220,30 +221,36 @@ internal class RoboGuiaActionViewModel : ViewModel() {
                         }
                     }
                 } finally {
-                    mutationGeneration.incrementAndGet()
-                    salvandoTermo = false
-                    discardPending = false
-                    inFlight.set(false)
+                    if (cleaned.compareAndSet(false, true)) {
+                        salvandoTermo = false
+                        discardPending = false
+                        mutationGeneration.incrementAndGet()
+                        inFlight.set(false)
+                    }
                 }
             }
         } catch (failure: Throwable) {
-            mutationGeneration.incrementAndGet()
-            salvandoTermo = false
-            discardPending = false
-            inFlight.set(false)
+            if (cleaned.compareAndSet(false, true)) {
+                salvandoTermo = false
+                discardPending = false
+                mutationGeneration.incrementAndGet()
+                inFlight.set(false)
+            }
             throw failure
         }
         job.invokeOnCompletion {
-            if (inFlight.compareAndSet(true, false)) {
-                mutationGeneration.incrementAndGet()
+            if (cleaned.compareAndSet(false, true)) {
                 salvandoTermo = false
                 discardPending = false
+                mutationGeneration.incrementAndGet()
+                inFlight.set(false)
             }
         }
     }
 
     fun ligarRobo(appContext: Context) {
         if (!inFlight.compareAndSet(false, true)) return
+        val cleaned = AtomicBoolean(false)
         mutationGeneration.incrementAndGet()
         ligandoRobo = true
         discardPending = false
@@ -319,24 +326,29 @@ internal class RoboGuiaActionViewModel : ViewModel() {
                         }
                     }
                 } finally {
-                    mutationGeneration.incrementAndGet()
-                    ligandoRobo = false
-                    discardPending = false
-                    inFlight.set(false)
+                    if (cleaned.compareAndSet(false, true)) {
+                        ligandoRobo = false
+                        discardPending = false
+                        mutationGeneration.incrementAndGet()
+                        inFlight.set(false)
+                    }
                 }
             }
         } catch (failure: Throwable) {
-            mutationGeneration.incrementAndGet()
-            ligandoRobo = false
-            discardPending = false
-            inFlight.set(false)
+            if (cleaned.compareAndSet(false, true)) {
+                ligandoRobo = false
+                discardPending = false
+                mutationGeneration.incrementAndGet()
+                inFlight.set(false)
+            }
             throw failure
         }
         job.invokeOnCompletion {
-            if (inFlight.compareAndSet(true, false)) {
-                mutationGeneration.incrementAndGet()
+            if (cleaned.compareAndSet(false, true)) {
                 ligandoRobo = false
                 discardPending = false
+                mutationGeneration.incrementAndGet()
+                inFlight.set(false)
             }
         }
     }

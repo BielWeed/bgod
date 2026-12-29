@@ -102,12 +102,12 @@ private fun rememberPermitirEncaixeHolder(context: Context): EncaixeStateHolder 
                     lerEncaixeForaDaThreadPrincipal { permitirEncaixe(appContext) }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Throwable) {
+                } catch (_: Exception) {
                     return@launch
                 }
                 if (disposed.get() || seq < holder.requestSeq.get()) return@launch
                 mainHandler.post {
-                    if (!disposed.get() && seq >= holder.appliedSeq.get()) {
+                    if (!disposed.get() && seq > holder.appliedSeq.get()) {
                         holder.appliedSeq.set(seq)
                         holder.state.value = valor
                     }
@@ -170,7 +170,7 @@ internal fun rememberPermitirEncaixeControl(): Pair<Boolean, (Boolean) -> Unit> 
                             }
                         } catch (e: CancellationException) {
                             throw e
-                        } catch (_: Throwable) {
+                        } catch (_: Exception) {
                             valorAnterior
                         }
                         val writeSeq = holder.requestSeq.incrementAndGet()
@@ -178,12 +178,12 @@ internal fun rememberPermitirEncaixeControl(): Pair<Boolean, (Boolean) -> Unit> 
                             lerEncaixeForaDaThreadPrincipal { permitirEncaixe(appContext) }
                         } catch (e: CancellationException) {
                             throw e
-                        } catch (_: Throwable) {
+                        } catch (_: Exception) {
                             salvo
                         }
                         handedOffToMain = mainHandler.post {
                             try {
-                                if (!disposed.get() && writeSeq >= holder.appliedSeq.get()) {
+                                if (!disposed.get() && writeSeq > holder.appliedSeq.get()) {
                                     holder.appliedSeq.set(writeSeq)
                                     state.value = valorFinal
                                 }
