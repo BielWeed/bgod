@@ -270,6 +270,9 @@ internal fun operationalExecute(
     }
 }
 
+private const val FEEDBACK_BANNER_MAX_HEIGHT_FRACTION = 0.45f
+private val FEEDBACK_BANNER_FALLBACK_MAX_HEIGHT = 240.dp
+
 @Composable
 internal fun FeedbackBanner(
     message: String,
@@ -293,9 +296,14 @@ internal fun FeedbackBanner(
     val regionMode = feedbackLiveRegion(kind)
     val scrollState = rememberScrollState()
     LaunchedEffect(message) {
-        scrollState.scrollTo(0)
+        if (scrollState.value != 0) scrollState.scrollTo(0)
     }
-    val screenMaxHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.45f).coerceAtLeast(48.dp)
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val screenMaxHeight = if (screenHeightDp > 0) {
+        (screenHeightDp * FEEDBACK_BANNER_MAX_HEIGHT_FRACTION).dp.coerceAtLeast(48.dp)
+    } else {
+        FEEDBACK_BANNER_FALLBACK_MAX_HEIGHT
+    }
     Surface(
         onClick = onDismiss,
         modifier = modifier

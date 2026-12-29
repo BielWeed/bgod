@@ -54,10 +54,12 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import java.time.LocalDate
 import java.time.ZoneId
 
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @RunWith(FreshSandboxRunner::class)
 @Config(sdk = [34], qualifiers = "w320dp-h640dp-xhdpi")
 class UiDialogsA11y0585Test : ClientesHarness() {
@@ -315,8 +317,8 @@ class UiDialogsA11y0585Test : ClientesHarness() {
         )
         settle()
         assertTrue(
-            "resumo deve manter 10:00 apos carregar blocos e agendamentos; textos=${texts()}",
-            texts().any { it.contains("10:00") },
+            "resumo deve manter 10:00 às 10:30 apos carregar blocos e agendamentos; textos=${texts()}",
+            texts().any { it.contains("10:00 às 10:30") },
         )
 
         // Abre dialogo de novo cliente com clientsLoaded = false e nome preenchido.
