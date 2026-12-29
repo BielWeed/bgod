@@ -34,10 +34,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -113,6 +115,13 @@ internal fun textoRemocaoRecusada(motivo: PodeRemover, zone: ZoneId, nowEpochMs:
     PodeRemover.NaoExiste -> CLIENT_DELETED_ERROR_MESSAGE
 }
 
+// Guarda apenas o valor imutável no Bundle para que onDispose na destruição da Activity
+// não mute a mesma MutableState viva antes da restauração pós-rotação.
+private val BooleanStateSaver: Saver<MutableState<Boolean>, Boolean> = Saver(
+    save = { it.value },
+    restore = { mutableStateOf(it) },
+)
+
 /**
  * Cadastrar ([cliente] nulo) ou editar um cliente (04g a 04i). É o formulário que morava na tela Clientes, agora numa folha
  * própria, com o "Remover cliente" no pé.
@@ -143,6 +152,7 @@ internal fun ClienteEditarSheet(
     val ocupadoAgora by rememberUpdatedState(host.busy)
     val onErroMudouAgora by rememberUpdatedState(onErroMudou)
     val executionState = LocalOperationalExecutionState.current
+    val executionStateNow by rememberUpdatedState(executionState)
     val isOverlayActive = rememberOverlayMounted()
     val pendingNotificationNavigationNow by rememberUpdatedState(LocalPendingNotificationNavigation.current)
     val executionFailureSeq = executionState?.failureSeq ?: 0
@@ -151,11 +161,11 @@ internal fun ClienteEditarSheet(
     val nomeInicial = rememberSaveable(cliente?.id) { cliente?.name.orEmpty() }
     var nome by rememberSaveable { mutableStateOf(nomeInicial) }
     var telefone by rememberSaveable { mutableStateOf(cliente?.phone.orEmpty()) }
-    var erroNome by rememberSaveable { mutableStateOf(false) }
-    var erroTelefone by rememberSaveable { mutableStateOf(false) }
+    var erroNome by rememberSaveable(saver = BooleanStateSaver) { mutableStateOf(false) }
+    var erroTelefone by rememberSaveable(saver = BooleanStateSaver) { mutableStateOf(false) }
     var erro by rememberSaveable { mutableStateOf<String?>(null) }
     var duplicadoId by rememberSaveable { mutableStateOf<String?>(null) }
-    var confirmandoRemocao by rememberSaveable { mutableStateOf(false) }
+    var confirmandoRemocao by rememberSaveable(saver = BooleanStateSaver) { mutableStateOf(false) }
     // O id do cliente novo nasce junto com a folha: tocar duas vezes em Adicionar grava o MESMO cliente, não dois.
     val idNovo = rememberSaveable { UUID.randomUUID().toString() }
     val editando = cliente != null
@@ -168,7 +178,7 @@ internal fun ClienteEditarSheet(
     var salvandoAlvoId by rememberSaveable { mutableStateOf<String?>(null) }
     var salvandoNome by rememberSaveable { mutableStateOf("") }
     var salvandoTelefone by rememberSaveable { mutableStateOf("") }
-    var salvandoSemMudanca by rememberSaveable { mutableStateOf(false) }
+    var salvandoSemMudanca by rememberSaveable(saver = BooleanStateSaver) { mutableStateOf(false) }
     var falhaSeqAoIniciar by rememberSaveable { mutableIntStateOf(0) }
 
     LaunchedEffect(host.busy, salvandoAcao, falhaSeqAoIniciar, executionFailureSeq) {
@@ -181,7 +191,7 @@ internal fun ClienteEditarSheet(
             salvandoAcao = null
             salvandoAlvoId = null
             if (!pendingNotificationNavigationNow) {
-                executionState?.claimFailure()?.let { mensagem ->
+                executionStateNow?.claimFailure()?.let { mensagem ->
                     // Recusa de remoção volta para a faixa própria na folha (não duplica em ErroDaFolha).
                     if (acao == "remover" &&
                         (mensagem == ClientesTextos.REMOVER_RECUSADO_HISTORICO || mensagem.startsWith("Tem horário em "))
@@ -250,7 +260,7 @@ internal fun ClienteEditarSheet(
                     onErroMudouAgora(it)
                 },
                 isActive = isOverlayActive,
-                shouldShowInHost = { pendingNotificationNavigationNow || executionState?.pendingNotificationNavigation == true },
+                shouldShowInHost = { pendingNotificationNavigationNow || executionStateNow?.pendingNotificationNavigation == true },
             ) {
                 finishDespiteRotation {
                     db.withTransaction {
@@ -299,13 +309,13 @@ internal fun ClienteEditarSheet(
 
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { alvo -> alvo != SheetValue.Hidden || canDismissClientesSheet(ocupadoAgora) },
+        confirmValueChange = { alvo -> alvo != SheetValue.Hidden || canDismissClientesSheet(ocupadoAgora || executionStateNow?.busy == true) },
     )
     val fechamento = rememberFechamentoDaFolha(
         sheetState = sheetState,
         podeFechar = canDismissClientesSheet(host.busy),
-        onFechar = { if (canDismissClientesSheet(ocupadoAgora)) onFechar() },
-        podeFecharAoVivo = { canDismissClientesSheet(ocupadoAgora || executionState?.busy == true) },
+        onFechar = { if (canDismissClientesSheet(ocupadoAgora || executionStateNow?.busy == true)) onFechar() },
+        podeFecharAoVivo = { canDismissClientesSheet(ocupadoAgora || executionStateNow?.busy == true) },
     )
     ModalBottomSheet(
         onDismissRequest = fechamento.aoDispensar,
@@ -511,7 +521,7 @@ internal fun ClienteEditarSheet(
                             onErroMudouAgora(it)
                         },
                         isActive = isOverlayActive,
-                        shouldShowInHost = { pendingNotificationNavigationNow || executionState?.pendingNotificationNavigation == true },
+                        shouldShowInHost = { pendingNotificationNavigationNow || executionStateNow?.pendingNotificationNavigation == true },
                     ) {
                         val agora = clientesNowEpochMs()
                         when (val r = finishDespiteRotation { acoes.removerCliente(cliente.id, agora) }) {

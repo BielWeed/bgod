@@ -60,6 +60,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -674,8 +675,17 @@ private data class BarbeariaDerivedState(
     val clearForSectionRequest: Boolean,
     val activeSelectedProfessionalId: String?,
     val selectedProfessional: ProfessionalEntity?,
+    val detailActiveOnScreen: Boolean,
+    val detailBackBlocked: Boolean,
     val confirmDeactivateService: ServiceEntity?,
     val confirmDeactivatePro: ProfessionalEntity?,
+)
+
+// Guarda apenas o valor imutável no Bundle para que onDispose na destruição da Activity
+// não mute a mesma MutableState viva antes da restauração pós-rotação.
+private val BooleanStateSaver: Saver<MutableState<Boolean>, Boolean> = Saver(
+    save = { it.value },
+    restore = { mutableStateOf(it) },
 )
 
 @Composable
@@ -737,8 +747,8 @@ private fun rememberBarbeariaServiceSaveState(): BarbeariaServiceSaveState {
     val savingName = rememberSaveable { mutableStateOf("") }
     val savingDuration = rememberSaveable { mutableIntStateOf(0) }
     val savingPrice = rememberSaveable { mutableLongStateOf(-1L) }
-    val savingInFlight = rememberSaveable { mutableStateOf(false) }
-    val savingUnchangedClose = rememberSaveable { mutableStateOf(false) }
+    val savingInFlight = rememberSaveable(saver = BooleanStateSaver) { mutableStateOf(false) }
+    val savingUnchangedClose = rememberSaveable(saver = BooleanStateSaver) { mutableStateOf(false) }
     val savingFailureSeq = rememberSaveable { mutableIntStateOf(0) }
     val togglingId = rememberSaveable { mutableStateOf<String?>(null) }
     val togglingFailureSeq = rememberSaveable { mutableIntStateOf(0) }
@@ -894,7 +904,7 @@ private fun BarbeariaScreenContent(
 
     if (derived.selectedProfessional != null) {
         BarbeariaProfessionalDetailHost(ctx, isOverlayActive, proDetail, nav, derived)
-    } else if (derived.activeSelectedProfessionalId != null && !data.professionalsLoaded) {
+    } else if (derived.detailActiveOnScreen) {
         Box(Modifier.fillMaxSize())
     } else {
         BarbeariaMainListContent(
@@ -968,6 +978,11 @@ private fun rememberBarbeariaDerivedState(
         !hasUnsavedForSectionRequest
     val activeSelectedProfessionalId = if (clearForSectionRequest) null else proDetail.selectedId
     val selectedProfessional = activeSelectedProfessionalId?.let { id -> data.professionals.find { it.id == id } }
+    val detailActiveOnScreen = !clearForSectionRequest &&
+        (selectedProfessional != null || (proDetail.selectedId != null && !data.professionalsLoaded))
+    val detailBackBlocked = detailActiveOnScreen &&
+        host.busy &&
+        (proDetail.nameBeingSaved == null || executionFailureSeq != proDetail.nameSaveFailureSeq)
     val confirmDeactivateService = service.feedback.confirmDeactivateId?.let { id ->
         data.services.find { it.id == id && it.active }
     }
@@ -985,6 +1000,8 @@ private fun rememberBarbeariaDerivedState(
         clearForSectionRequest = clearForSectionRequest,
         activeSelectedProfessionalId = activeSelectedProfessionalId,
         selectedProfessional = selectedProfessional,
+        detailActiveOnScreen = detailActiveOnScreen,
+        detailBackBlocked = detailBackBlocked,
         confirmDeactivateService = confirmDeactivateService,
         confirmDeactivatePro = confirmDeactivatePro,
     )
@@ -1003,6 +1020,13 @@ private fun BarbeariaSectionAndProEffects(
     val data = ctx.data
     val host = ctx.host
     val executionState = ctx.executionState
+    // Mantém o BackHandler ativo durante host.busy e no quadro 0 pós-rotação (professionalsLoaded == false)
+    // para que o Voltar não vaze para AppShell nem engula confirmações NeedsConfirmation.
+    // Não bloqueia LocalBottomBarBlocked aqui: trocar de aba durante checagens de conflito ou gravações
+    // de TeamSchedulePanel precisa continuar livre para exibir QUESTION_LOST_NOTICE (BarbeariaAbasEInvisiveisTest).
+    BackHandler(enabled = derived.detailActiveOnScreen) {
+        requestCloseProfessionalDetail(ctx, proDetail, nav, derived)
+    }
     LaunchedEffect(sectionRequest, data.professionalsLoaded, data.servicesLoaded, derived.waitingLoadedForSectionRequest, host.busy) {
         if (sectionRequest > nav.handledSectionRequest && !derived.waitingLoadedForSectionRequest && !host.busy) {
             when {
@@ -1112,7 +1136,7 @@ private fun BarbeariaSheetEffects(
     val dao = ctx.db.dao()
     val data = ctx.data
     val host = ctx.host
-    val executionState = ctx.executionState
+    val executionStateNow by rememberUpdatedState(ctx.executionState)
     LaunchedEffect(data.servicesLoaded, service.draft.sheetOpen, service.draft.editingId, derived.editingService) {
         if (data.servicesLoaded && service.draft.sheetOpen && service.draft.editingId != null && derived.editingService == null) {
             service.closeSheet()
@@ -1186,7 +1210,7 @@ private fun BarbeariaSheetEffects(
                 if (service.draft.sheetOpen && (service.draft.editingId == null || derived.editingService != null) &&
                     !derived.clearForSectionRequest && !pendingNotificationNavigationNow.value
                 ) {
-                    executionState?.claimFailure()?.let {
+                    executionStateNow?.claimFailure()?.let {
                         service.feedback.sheetNotice = null
                         service.feedback.sheetError = it
                     }
@@ -1207,7 +1231,7 @@ private fun BarbeariaSheetEffects(
             if (service.draft.sheetOpen && derived.editingService?.id == pendingId &&
                 !derived.clearForSectionRequest && !pendingNotificationNavigationNow.value
             ) {
-                executionState?.claimFailure()?.let { message ->
+                executionStateNow?.claimFailure()?.let { message ->
                     val isActiveNotice = message.startsWith(SERVICE_ACTIVE_UPDATED_MESSAGE) ||
                         message.startsWith(SERVICE_ACTIVATED_PENDING_MESSAGE) ||
                         message.startsWith(SERVICE_DEACTIVATED_PENDING_MESSAGE)
@@ -1230,7 +1254,7 @@ private fun BarbeariaSheetEffects(
         } else if (derived.executionFailureSeq != newPro.savingFailureSeq) {
             newPro.savingId = null
             if (newPro.sheetOpen && !derived.clearForSectionRequest && !pendingNotificationNavigationNow.value) {
-                executionState?.claimFailure()?.let { newPro.saveError = it }
+                executionStateNow?.claimFailure()?.let { newPro.saveError = it }
             }
         }
     }
@@ -1582,7 +1606,7 @@ private fun requestCloseProfessionalDetail(
 ) {
     // Permite sair/perguntar descarte durante gravação do nome (nameBeingSaved),
     // mas bloqueia durante outras ações busy para não engolir confirmações NeedsConfirmation.
-    if (ctx.host.busy && (proDetail.nameBeingSaved == null || derived.executionFailureSeq != proDetail.nameSaveFailureSeq)) return
+    if (derived.detailBackBlocked) return
     if (derived.hasUnsavedProDetail) {
         proDetail.confirmDiscard = true
     } else {
@@ -1600,9 +1624,6 @@ private fun BarbeariaProfessionalDetailHost(
     derived: BarbeariaDerivedState,
 ) {
     val selectedProfessional = derived.selectedProfessional ?: return
-    BackHandler {
-        requestCloseProfessionalDetail(ctx, proDetail, nav, derived)
-    }
     ProfessionalDetailView(
         db = ctx.db,
         data = ctx.data,
@@ -1848,16 +1869,17 @@ private fun BarbeariaServiceEditorSheet(
     nav: BarbeariaNavState,
     derived: BarbeariaDerivedState,
 ) {
+    val executionStateNowState = rememberUpdatedState(ctx.executionState)
     val busyNowState = rememberUpdatedState(ctx.host.busy)
     val hasUnsavedServiceNowState = rememberUpdatedState(derived.hasUnsavedServiceChanges)
     val closeSheet = {
-        if (canDismissBarbeariaSheet(busyNowState.value)) {
+        if (canDismissBarbeariaSheet(busyNowState.value || executionStateNowState.value?.busy == true)) {
             service.closeSheet()
             nav.pendingSectionScrollOnDiscard = false
         }
     }
     val requestCloseSheet = {
-        if (canDismissBarbeariaSheet(busyNowState.value)) {
+        if (canDismissBarbeariaSheet(busyNowState.value || executionStateNowState.value?.busy == true)) {
             if (hasUnsavedServiceNowState.value) {
                 service.feedback.confirmDiscard = true
             } else {
@@ -1871,7 +1893,7 @@ private fun BarbeariaServiceEditorSheet(
         confirmValueChange = { target ->
             when {
                 target != SheetValue.Hidden -> true
-                !canDismissBarbeariaSheet(busyNowState.value) -> false
+                !canDismissBarbeariaSheet(busyNowState.value || executionStateNowState.value?.busy == true) -> false
                 hasUnsavedServiceNowState.value -> {
                     service.feedback.confirmDiscard = true
                     false
@@ -1884,7 +1906,7 @@ private fun BarbeariaServiceEditorSheet(
         sheetState = sheetState,
         podeFechar = canDismissBarbeariaSheet(ctx.host.busy),
         onFechar = closeSheet,
-        podeFecharAoVivo = { canDismissBarbeariaSheet(busyNowState.value || ctx.executionState?.busy == true) },
+        podeFecharAoVivo = { canDismissBarbeariaSheet(busyNowState.value || executionStateNowState.value?.busy == true) },
     )
     ModalBottomSheet(
         onDismissRequest = fechamento.aoDispensar,
@@ -2128,16 +2150,17 @@ private fun BarbeariaNewProfessionalSheet(
     nav: BarbeariaNavState,
     derived: BarbeariaDerivedState,
 ) {
+    val executionStateNowState = rememberUpdatedState(ctx.executionState)
     val busyNowState = rememberUpdatedState(ctx.host.busy)
     val hasUnsavedNewProNowState = rememberUpdatedState(derived.hasUnsavedNewProChanges)
     val closeSheet = {
-        if (canDismissBarbeariaSheet(busyNowState.value)) {
+        if (canDismissBarbeariaSheet(busyNowState.value || executionStateNowState.value?.busy == true)) {
             newPro.closeSheet()
             nav.pendingSectionScrollOnDiscard = false
         }
     }
     val requestCloseSheet = {
-        if (canDismissBarbeariaSheet(busyNowState.value)) {
+        if (canDismissBarbeariaSheet(busyNowState.value || executionStateNowState.value?.busy == true)) {
             if (hasUnsavedNewProNowState.value) {
                 newPro.confirmDiscard = true
             } else {
@@ -2151,7 +2174,7 @@ private fun BarbeariaNewProfessionalSheet(
         confirmValueChange = { target ->
             when {
                 target != SheetValue.Hidden -> true
-                !canDismissBarbeariaSheet(busyNowState.value) -> false
+                !canDismissBarbeariaSheet(busyNowState.value || executionStateNowState.value?.busy == true) -> false
                 hasUnsavedNewProNowState.value -> {
                     newPro.confirmDiscard = true
                     false
@@ -2164,7 +2187,7 @@ private fun BarbeariaNewProfessionalSheet(
         sheetState = sheetState,
         podeFechar = canDismissBarbeariaSheet(ctx.host.busy),
         onFechar = closeSheet,
-        podeFecharAoVivo = { canDismissBarbeariaSheet(busyNowState.value || ctx.executionState?.busy == true) },
+        podeFecharAoVivo = { canDismissBarbeariaSheet(busyNowState.value || executionStateNowState.value?.busy == true) },
     )
     ModalBottomSheet(
         onDismissRequest = fechamento.aoDispensar,

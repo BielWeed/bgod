@@ -108,9 +108,11 @@ import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.TabHeader
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalTime
 import java.util.Locale
@@ -133,7 +135,7 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 nowEpochMs = agendaNowEpochMs()
-                delay(CLOCK_REFRESH_MS)
+                withContext(Dispatchers.Main.immediate) { delay(CLOCK_REFRESH_MS) }
             }
         }
     }
