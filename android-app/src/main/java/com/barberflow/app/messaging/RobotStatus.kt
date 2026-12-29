@@ -433,7 +433,7 @@ suspend fun readRobotStatus(
     sdkInt: Int = robotSdkIntProvider(),
     now: Long = System.currentTimeMillis(),
 ): RobotStatus = withContext(Dispatchers.IO) {
-    val settings = MessagingSettings(context)
+    val settings = MessagingSettings(context, now = { now })
     val activation = ActivationRuntime.get(context).also { it.initialize() }
     val view = activation.view()
     val licensed = view.automationAllowed
@@ -445,7 +445,7 @@ suspend fun readRobotStatus(
     // Esta leitura roda a cada 1,5 s com a tela aberta: entrega aqui o aviso que a trava deixou gravado (fora dela) e,
     // se o robô voltou, apaga o aviso. Nunca derruba a leitura.
     try {
-        RobotAlerts(context).also {
+        RobotAlerts(context, now = { now }).also {
             it.drain(settings)
             if (licensed) it.clearActivationAlert()
             it.clearIfRunning(settings, licensed = licensed)

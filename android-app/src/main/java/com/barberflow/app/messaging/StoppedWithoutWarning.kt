@@ -40,7 +40,7 @@ internal object StoppedWithoutWarning {
     ) {
         try {
             val app = context.applicationContext
-            val state = RobotWatchState(app)
+            val state = RobotWatchState(app, now = { now })
             val wasConnected = state.lastKnownConnected
             val bootCount = bootCountProvider(app)
             val updated = state.lastVersionCode != versionCode
@@ -50,7 +50,7 @@ internal object StoppedWithoutWarning {
             // Celular reiniciado (mesmo que o aviso de boot nunca tenha chegado, como em alguns MIUI e Samsung) ou app
             // atualizado (idem): a bandeja foi esvaziada pelo Android, então o "já avisei" gravado antes não vale mais.
             if (rebooted || updated) {
-                RobotAlerts(app).forgetAfterReboot()
+                RobotAlerts(app, now = { now }).forgetAfterReboot()
                 if (rebooted) state.lastBootAlertCleared = bootCount
                 if (updated) handledUpdateVersionCode = versionCode
             }
@@ -60,7 +60,7 @@ internal object StoppedWithoutWarning {
             // A marca é sempre limpa: este processo começa do zero e só `onListenerConnected` a liga de novo.
             state.lastKnownConnected = false
             if (updated || rebooted) return
-            val settings = MessagingSettings(app)
+            val settings = MessagingSettings(app, now = { now })
             if (settings.operationalEnabled && !settings.pausedAsStored) state.recordStoppedWithoutWarning(now, keepAliveOn)
         } catch (error: Exception) {
             Log.w("StoppedWithoutWarning", "contador falhou: ${error.javaClass.simpleName}")
