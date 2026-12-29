@@ -190,8 +190,8 @@ class UiDelaysSaversEncaixe0587Test {
         assertTrue(
             "atualizacoes assincronas devem descartar leituras atrasadas com requestSeq e appliedSeq",
             src.contains("holder.requestSeq.incrementAndGet()") &&
-                src.contains("seq >= holder.appliedSeq.get()") &&
-                src.contains("writeSeq >= holder.appliedSeq.get()"),
+                src.contains("seq > holder.appliedSeq.get()") &&
+                src.contains("writeSeq > holder.appliedSeq.get()"),
         )
     }
 
