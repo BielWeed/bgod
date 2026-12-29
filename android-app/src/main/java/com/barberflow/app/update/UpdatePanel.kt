@@ -29,6 +29,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,18 +55,36 @@ import com.barberflow.app.instalacao.InstalacaoCard
 import com.barberflow.app.messaging.rememberEnableAlerts
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 @Composable
 fun UpdatePanel() {
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext ?: context }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val alertsReadSeq = remember(appContext) { AtomicLong(0L) }
     val state by UpdateRuntime.state.collectAsState()
-    var updateAlertsEnabled by remember(context) {
-        mutableStateOf(UpdateNotification.areAlertsEnabled(context))
+    var updateAlertsEnabled by remember(appContext) { mutableStateOf(true) }
+    val refreshAlertsEnabled: () -> Unit = {
+        val seq = alertsReadSeq.incrementAndGet()
+        scope.launch {
+            val enabled = try {
+                withContext(Dispatchers.IO) { UpdateNotification.areAlertsEnabled(appContext) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (enabled != null && alertsReadSeq.get() == seq) {
+                updateAlertsEnabled = enabled
+            }
+        }
     }
-    val enableAlerts = rememberEnableAlerts {
-        updateAlertsEnabled = UpdateNotification.areAlertsEnabled(context)
-    }
+    val enableAlerts = rememberEnableAlerts { refreshAlertsEnabled() }
 
     LaunchedEffect(Unit) {
         try {
@@ -77,11 +96,11 @@ fun UpdatePanel() {
         }
     }
 
-    DisposableEffect(lifecycleOwner, context) {
+    DisposableEffect(lifecycleOwner, appContext) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
-                    updateAlertsEnabled = UpdateNotification.areAlertsEnabled(context)
+                    refreshAlertsEnabled()
                     UpdateRuntime.onResumeInUpdatePanel(context)
                 }
                 Lifecycle.Event.ON_PAUSE -> UpdateRuntime.onPauseInUpdatePanel()

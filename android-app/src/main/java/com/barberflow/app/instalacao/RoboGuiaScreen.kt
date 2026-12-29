@@ -83,6 +83,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -421,24 +422,37 @@ fun RoboGuiaScreen(
         }
     }
 
+    val atualizarMutex = remember { Mutex() }
+    val atualizarPendente = remember { AtomicBoolean(false) }
     val atualizarEstados: suspend () -> Unit = {
-        val pausadoAgora = lerPausadoForaDaThreadPrincipal { settings.paused }
-        val (notificacoesAgora, whatsappAgora, avisosAgora) = lerForaDaThreadPrincipal {
-            Triple(
-                lerNotificacoesLiberadas(context),
-                isWhatsAppBusinessInstalled(context),
-                RobotAlerts.areAlertsEnabled(context),
-            )
+        atualizarPendente.set(true)
+        while (atualizarMutex.tryLock()) {
+            try {
+                while (atualizarPendente.getAndSet(false)) {
+                    val pausadoAgora = lerPausadoForaDaThreadPrincipal { settings.paused }
+                    val (notificacoesAgora, whatsappAgora, avisosAgora) = lerForaDaThreadPrincipal {
+                        Triple(
+                            lerNotificacoesLiberadas(context),
+                            isWhatsAppBusinessInstalled(context),
+                            RobotAlerts.areAlertsEnabled(context),
+                        )
+                    }
+                    val servicoAgora = lerForaDaThreadPrincipal { settings.listenerConnected }
+                    val (termoAgora, acaoAgora) = lerForaDaThreadPrincipal { settings.operationalEnabled to currentAlertsAction(context, avisosAgora) }
+                    termoAceito = termoAgora
+                    notificacoesLiberadas = notificacoesAgora
+                    servicoConectado = servicoAgora
+                    pausado = pausadoAgora
+                    whatsappBusinessInstalado = whatsappAgora
+                    avisosLigados = avisosAgora
+                    acaoAvisos = acaoAgora
+                    estadosLidos = true
+                }
+            } finally {
+                atualizarMutex.unlock()
+            }
+            if (!atualizarPendente.get()) break
         }
-        val (termoAgora, acaoAgora) = lerForaDaThreadPrincipal { settings.operationalEnabled to currentAlertsAction(context, avisosAgora) }
-        termoAceito = termoAgora
-        notificacoesLiberadas = notificacoesAgora
-        servicoConectado = settings.listenerConnected
-        pausado = pausadoAgora
-        whatsappBusinessInstalado = whatsappAgora
-        avisosLigados = avisosAgora
-        acaoAvisos = acaoAgora
-        estadosLidos = true
     }
 
     DisposableEffect(lifecycleOwner, context) {
@@ -460,7 +474,7 @@ fun RoboGuiaScreen(
             while (true) {
                 atualizarEstados()
                 licencaAtiva = lerLicencaAtiva(context)
-                delay(POLL_INTERVAL_MS)
+                withContext(Dispatchers.Main.immediate) { delay(POLL_INTERVAL_MS) }
             }
         }
     }
@@ -520,7 +534,7 @@ fun RoboGuiaScreen(
         if (androidSuportado && progresso.passoAtual == 3) {
             demorandoConectar = false
             withContext(Dispatchers.IO) { AppStartup.rebindListener(context) }
-            delay(REBIND_WAIT_MS)
+            withContext(Dispatchers.Main.immediate) { delay(REBIND_WAIT_MS) }
             demorandoConectar = true
         } else {
             demorandoConectar = false

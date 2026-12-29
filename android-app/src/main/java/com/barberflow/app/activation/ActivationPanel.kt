@@ -387,7 +387,10 @@ fun ActivationPanel(
     LaunchedEffect(Unit) {
         val active = withContext(Dispatchers.IO) { ActivationRuntime.get(context).also { it.initialize() } }
         controller = active
-        while (true) { view = active.view(); delay(1000) }
+        while (true) {
+            view = active.view()
+            withContext(Dispatchers.Main.immediate) { delay(1000) }
+        }
     }
 
     // O título "Ativação" vem do cabeçalho da Instalação › item; repetir aqui mostrava a palavra duas vezes.

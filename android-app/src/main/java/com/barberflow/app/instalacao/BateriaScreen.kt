@@ -3,6 +3,7 @@ package com.barberflow.app.instalacao
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -41,6 +42,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,6 +58,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.barberflow.app.BuildConfig
 import com.barberflow.app.messaging.BatteryReminder
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val IllustrationStripBackground = Color(0xFFECE8E2)
 private val IllustrationSideBackground = Color(0xFFE6E1D9)
@@ -70,6 +77,13 @@ internal var bateriaManufacturerProvider: () -> String = { Build.MANUFACTURER.or
 @Volatile
 internal var directBatteryExemptionEnabled: () -> Boolean = { BuildConfig.DIRECT_BATTERY_EXEMPTION }
 
+private data class BateriaSnapshot(
+    val prefs: SharedPreferences,
+    val bateriaLivre: Boolean?,
+    val passo2: Boolean,
+    val passo3: Boolean,
+)
+
 /**
  * Tela "Deixar o robô sempre ligado" (desenhos 08 e 08b aprovados):
  * passo a passo de 3 etapas para evitar que o Android pare o robô com a tela apagada.
@@ -83,18 +97,20 @@ fun BateriaScreen(
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext ?: context }
     val lifecycleOwner = LocalLifecycleOwner.current
-    val prefs = remember(context) {
-        (context.applicationContext ?: context).getSharedPreferences(PREFS_BATERIA, Context.MODE_PRIVATE)
-    }
+    val scope = rememberCoroutineScope()
+    var prefsRef by remember(appContext) { mutableStateOf<SharedPreferences?>(null) }
+    val writeSeq = remember(appContext) { AtomicLong(0L) }
 
     val manufacturer = remember { bateriaManufacturerProvider() }
     val marca = remember(manufacturer) { marcaDe(manufacturer) }
     val nomeMarca = remember(manufacturer) { nomeDaMarca(manufacturer) }
 
-    var bateriaLivre by remember { mutableStateOf(lerBateriaLivre(context)) }
-    var passo2Feito by remember { mutableStateOf(prefs.getBoolean(KEY_PASSO2_FEITO, false)) }
-    var passo3Feito by remember { mutableStateOf(prefs.getBoolean(KEY_PASSO3_FEITO, false)) }
+    var bateriaLivre by remember(appContext) { mutableStateOf<Boolean?>(null) }
+    var passo2Feito by remember(appContext) { mutableStateOf(false) }
+    var passo3Feito by remember(appContext) { mutableStateOf(false) }
+    var carregado by remember(appContext) { mutableStateOf(false) }
     var aguardandoVoltaPasso2 by rememberSaveable { mutableStateOf(false) }
     var podeConfirmarPasso2 by rememberSaveable { mutableStateOf(false) }
     var telaAbertaPasso2Name by rememberSaveable { mutableStateOf<String?>(null) }
@@ -124,16 +140,57 @@ fun BateriaScreen(
         erroPasso2 = novo.erro
     }
 
-    DisposableEffect(lifecycleOwner, context) {
+    fun salvarPasso(chave: String) {
+        writeSeq.incrementAndGet()
+        val carregadoPrefs = prefsRef
+        if (carregadoPrefs != null) {
+            carregadoPrefs.edit().putBoolean(chave, true).apply()
+        } else {
+            scope.launch(Dispatchers.IO) {
+                val p = appContext.getSharedPreferences(PREFS_BATERIA, Context.MODE_PRIVATE)
+                p.edit().putBoolean(chave, true).apply()
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, appContext) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                val livre = lerBateriaLivre(context)
-                bateriaLivre = livre
-                if (livre == true) {
-                    erroPasso1 = null
-                    BatteryReminder.cancel(context)
-                }
                 aplicarEstadoPasso2(aoVoltarNoPasso2(lerEstadoPasso2()))
+                val seqAtStart = writeSeq.get()
+                scope.launch {
+                    val snapshot = try {
+                        withContext(Dispatchers.IO) {
+                            val prefs = appContext.getSharedPreferences(PREFS_BATERIA, Context.MODE_PRIVATE)
+                            val livre = lerBateriaLivre(appContext)
+                            if (livre == true) {
+                                BatteryReminder.cancel(appContext)
+                            }
+                            BateriaSnapshot(
+                                prefs = prefs,
+                                bateriaLivre = livre,
+                                passo2 = prefs.getBoolean(KEY_PASSO2_FEITO, false),
+                                passo3 = prefs.getBoolean(KEY_PASSO3_FEITO, false),
+                            )
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (snapshot != null) {
+                        prefsRef = snapshot.prefs
+                        bateriaLivre = snapshot.bateriaLivre
+                        if (snapshot.bateriaLivre == true) {
+                            erroPasso1 = null
+                        }
+                        if (writeSeq.get() == seqAtStart) {
+                            passo2Feito = snapshot.passo2
+                            passo3Feito = snapshot.passo3
+                        }
+                        carregado = true
+                    }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -182,6 +239,10 @@ fun BateriaScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
+                if (!carregado) {
+                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.navigationBarsPadding())
+                } else {
                 Spacer(Modifier.height(16.dp))
                 GuiaProgressHeader(
                     states = listOf(estadoPasso1, estadoPasso2, estadoPasso3),
@@ -226,7 +287,7 @@ fun BateriaScreen(
                                     GuiaPrimaryStepButton(
                                         label = "Já fiz",
                                         onClick = {
-                                            prefs.edit().putBoolean(KEY_PASSO2_FEITO, true).apply()
+                                            salvarPasso(KEY_PASSO2_FEITO)
                                             passo2Feito = true
                                             erroPasso2 = null
                                         },
@@ -272,7 +333,7 @@ fun BateriaScreen(
                             GuiaPrimaryStepButton(
                                 label = "Já fiz",
                                 onClick = {
-                                    prefs.edit().putBoolean(KEY_PASSO3_FEITO, true).apply()
+                                    salvarPasso(KEY_PASSO3_FEITO)
                                     passo3Feito = true
                                     erroPasso2 = null
                                 },
@@ -292,10 +353,11 @@ fun BateriaScreen(
                 } else {
                     Spacer(Modifier.height(16.dp))
                 }
+                }
             }
         }
 
-        if (tudoFeito && etapasPendentes != null) {
+        if (carregado && tudoFeito && etapasPendentes != null) {
             val proxima = if (onProximo != null) proximaEtapa(etapasPendentes, atual = EtapaInstalacao.BATERIA) else null
             Box(
                 modifier = Modifier

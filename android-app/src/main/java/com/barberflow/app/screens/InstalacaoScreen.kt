@@ -193,7 +193,7 @@ private fun rememberInstalacaoRobotStatusSamples(db: AppDatabase): InstalacaoRob
                     null
                 }
                 sample.value = InstalacaoRobotStatusSample(pollTick = seq, status = read)
-                delay(1500)
+                withContext(Dispatchers.Main.immediate) { delay(1500) }
             }
         }
     }
@@ -250,7 +250,8 @@ internal fun <T> outboxCountsResilientFlow(
         if (cause is CancellationException) throw cause
         if (cause !is Exception) throw cause
         onFailure()
-        delay(retryDelayMs)
+        // Roda no Dispatchers.IO: evita AndroidUiDispatcher sem Delay no Compose e deadlock em testes com runBlocking na Main.
+        withContext(Dispatchers.IO) { delay(retryDelayMs) }
         true
     }
 
