@@ -12,6 +12,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,6 +23,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * A permissão de LER os contatos do celular (nunca de gravar). O app só pergunta ao Android quando a dona toca em
@@ -73,7 +77,10 @@ internal interface PediuAntes {
 
 /** [PediuAntes] guardado no aparelho, em arquivo próprio e só com este aviso: nada sobre os contatos fica gravado. */
 internal class ContatosPermissaoPrefs(context: Context) : PediuAntes {
-    private val preferencias = context.applicationContext.getSharedPreferences(ARQUIVO, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val preferencias by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        appContext.getSharedPreferences(ARQUIVO, Context.MODE_PRIVATE)
+    }
 
     // apply(), nunca commit(): gravar na thread principal sem bloquear (mesma regra das outras marcas do app).
     override var pediuAntes: Boolean
@@ -103,25 +110,52 @@ internal class ContatosPermissaoControle(
     private val memoria: PediuAntes,
     private val pedir: () -> Unit,
     private val abrirConfiguracoes: () -> Boolean,
+    aguardarMemoria: Boolean = false,
 ) {
+    private val concedidaInicial = concedida()
+    private val podePerguntarInicial = podePerguntarDeNovo()
+
+    /** `true` enquanto `pediuAntes` ainda está sendo lido em `Dispatchers.IO` no único caso em que ele decide a tela inicial. */
+    var aguardandoPediuAntes: Boolean by mutableStateOf(aguardarMemoria && !concedidaInicial && !podePerguntarInicial)
+        private set
+
+    /** `true` depois que o usuário ou o Android já decidiram algo nesta instância (impede leitura inicial atrasada de sobrescrever). */
+    private var interagiu = false
+
     var tela: ContatosPermissaoTela by mutableStateOf(
-        telaAoEntrar(concedida(), memoria.pediuAntes, podePerguntarDeNovo())
-            .let { if (it == ContatosPermissaoTela.EXPLICACAO && pedido.negouUmaVez) ContatosPermissaoTela.NEGOU_UMA_VEZ else it },
+        telaAoEntrar(
+            concedida = concedidaInicial,
+            pediuAntes = if (aguardarMemoria) false else memoria.pediuAntes,
+            podePerguntarDeNovo = podePerguntarInicial,
+        ).let { if (it == ContatosPermissaoTela.EXPLICACAO && pedido.negouUmaVez) ContatosPermissaoTela.NEGOU_UMA_VEZ else it },
     )
         private set
 
     /** Há um pedido aberto esperando a resposta do Android: toques repetidos esperam, para não perguntar duas vezes. */
     private var pedindo = false
 
+    /** Aplica o `pediuAntes` carregado fora da Main Thread, sem sobrescrever estado mais novo nem pedir antes da hora. */
+    fun aplicarPediuAntesInicial(pediuAntes: Boolean) {
+        if (!aguardandoPediuAntes) return
+        aguardandoPediuAntes = false
+        if (pediuAntes && !interagiu && !pedindo && tela != ContatosPermissaoTela.LIBERADA && !concedida() && !podePerguntarDeNovo()) {
+            tela = ContatosPermissaoTela.NEGOU_DE_VEZ
+        }
+    }
+
     /** "Continuar" (07) e "Tentar de novo" (08). Na tela das configurações não há o que pedir. */
     fun aoContinuar() {
         if (concedida()) {
+            aguardandoPediuAntes = false
+            interagiu = true
             tela = ContatosPermissaoTela.LIBERADA
             return
         }
+        if (aguardandoPediuAntes) return
         if (tela != ContatosPermissaoTela.EXPLICACAO && tela != ContatosPermissaoTela.NEGOU_UMA_VEZ) return
         if (pedindo) return
         pedido.podiaPerguntarAntes = podePerguntarDeNovo()
+        interagiu = true
         pedindo = true
         try {
             pedir()
@@ -146,6 +180,8 @@ internal class ContatosPermissaoControle(
      * a primeira vez fica em "Tentar de novo", sem marcar nada; a segunda seguida vai aos passos das configurações.
      */
     fun aoResponder(concedida: Boolean) {
+        aguardandoPediuAntes = false
+        interagiu = true
         pedindo = false
         responder(concedida)
         pedido.negouUmaVez = tela == ContatosPermissaoTela.NEGOU_UMA_VEZ
@@ -173,7 +209,11 @@ internal class ContatosPermissaoControle(
 
     /** O app voltou à frente (depois da janela do Android ou das configurações). Se agora tem a permissão, a lista abre. */
     fun aoVoltarAoApp() {
-        if (concedida()) tela = ContatosPermissaoTela.LIBERADA
+        if (concedida()) {
+            aguardandoPediuAntes = false
+            interagiu = true
+            tela = ContatosPermissaoTela.LIBERADA
+        }
     }
 
     /** O celular não tem a tela de configurações do app (ou recusou abrir): a tela 08b escreve o caminho. */
@@ -250,17 +290,30 @@ internal fun rememberContatosPermissaoControle(): ContatosPermissaoControle {
     val context = LocalContext.current
     val ponte = remember { PonteDaResposta() }
     val pedido = rememberSaveable(saver = PedidoDePermissao.Saver) { PedidoDePermissao() }
+    val prefs = remember(context) { ContatosPermissaoPrefs(context) }
     val lancador = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { concedida ->
         ponte.controle?.aoResponder(concedida)
     }
-    return remember(context, lancador) {
+    val controle = remember(context, lancador) {
         ContatosPermissaoControle(
             pedido = pedido,
             concedida = { temPermissaoDeContatos(context) },
             podePerguntarDeNovo = { androidAindaPergunta(context) },
-            memoria = ContatosPermissaoPrefs(context),
+            memoria = prefs,
             pedir = { lancador.launch(PERMISSAO_CONTATOS) },
             abrirConfiguracoes = { abrirConfiguracoesDoApp(context) },
+            aguardarMemoria = true,
         ).also { ponte.controle = it }
     }
+    LaunchedEffect(controle, prefs) {
+        val jaPediu = try {
+            withContext(Dispatchers.IO) { prefs.pediuAntes }
+        } catch (cancelado: CancellationException) {
+            throw cancelado
+        } catch (_: Exception) {
+            false
+        }
+        controle.aplicarPediuAntesInicial(jaPediu)
+    }
+    return controle
 }
