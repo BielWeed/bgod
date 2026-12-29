@@ -184,7 +184,8 @@ class UnicodeSearchLetter0588Test {
         assertEquals("$mathBoldA$mathBoldLowerA", extractFirstName("$mathBoldA$mathBoldLowerA Silva"))
         assertEquals("$mathBoldA-$mathBoldLowerA", extractFirstName("$mathBoldA-$mathBoldLowerA"))
         assertEquals("D'${mathBoldA}vila", extractFirstName("d'${mathBoldA}vila"))
-        assertEquals(mathBoldA, extractFirstName(mathBoldA))
+        // Na 0.5.89, codePointCount conta 1 letra suplementar como 1 code point (abaixo do minimo de 2).
+        assertNull(extractFirstName(mathBoldA))
 
         // Digitos, pontuacao invalida, emojis nao-letra e surrogates isolados.
         assertNull(extractFirstName(""))
@@ -235,7 +236,8 @@ class UnicodeSearchLetter0588Test {
 
         // :214 — surrogate isolado na abreviacao e ponto fora de abreviacoes permitidas.
         assertNull(parseClientName("Dr$highSurrogateOnly. Carlos"))
-        assertNull(parseClientName("$mathBoldA. Carlos"))
+        // Na 0.5.89, isAllowedDottedWord usa codePointCount, aceitando 1 inicial suplementar com ponto.
+        assertEquals("$mathBoldA. Carlos", parseClientName("$mathBoldA. Carlos"))
 
         // Digitos, pontuacao interna, emojis nao-letra e surrogates isolados.
         assertNull(parseClientName("1234"))

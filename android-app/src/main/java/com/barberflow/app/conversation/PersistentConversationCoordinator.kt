@@ -219,7 +219,7 @@ private fun allCodePointsAreLetters(text: String): Boolean {
     return true
 }
 
-private fun allCodePointsAreNameChars(text: String): Boolean {
+internal fun allCodePointsAreNameChars(text: String): Boolean {
     var index = 0
     while (index < text.length) {
         val cp = Character.codePointAt(text, index)
@@ -250,11 +250,27 @@ private fun trimStartNonLetterCodePoints(text: String): String {
     return ""
 }
 
+internal fun trimNonLetterOrDigitCodePoints(text: String): String {
+    var start = 0
+    var end = text.length
+    while (start < end) {
+        val cp = Character.codePointAt(text, start)
+        if (Character.isLetterOrDigit(cp)) break
+        start += Character.charCount(cp)
+    }
+    while (end > start) {
+        val cp = Character.codePointBefore(text, end)
+        if (Character.isLetterOrDigit(cp)) break
+        end -= Character.charCount(cp)
+    }
+    return text.substring(start, end)
+}
+
 private fun isAllowedDottedWord(word: String, isLastWord: Boolean): Boolean {
     if (isLastWord || !word.endsWith('.')) return false
     val base = word.dropLast(1)
     if (base.isEmpty() || !allCodePointsAreLetters(base)) return false
-    return base.length == 1 || stripAccentsLower(base) in ALLOWED_NAME_ABBREVIATIONS
+    return base.codePointCount(0, base.length) == 1 || stripAccentsLower(base) in ALLOWED_NAME_ABBREVIATIONS
 }
 
 /** Validates and formats a customer name replied on first WhatsApp contact (2..40 chars, <= 4 words, no digits, >= 1 letter). */
@@ -269,7 +285,7 @@ internal fun parseClientName(raw: String): String? {
     val collapsed = trimmed.replace(Regex("\\s+"), " ")
     if (collapsed.isEmpty()) return null
     val cleaned = stripIntroPhrase(collapsed)
-    if (cleaned.length !in 2..40) return null
+    if (cleaned.codePointCount(0, cleaned.length) !in 2..40) return null
     if (!hasSearchTextLetter(cleaned) || cleaned.any { it.isDigit() }) return null
     val rawWords = cleaned.split(" ")
     if (rawWords.size > 4) return null
@@ -292,7 +308,7 @@ internal fun parseClientName(raw: String): String? {
     if (hasInvalidWord) return null
     if (hasAllowedDottedWord && words.none { !it.endsWith('.') && countLetterCodePoints(it) >= 2 }) return null
     val joined = words.joinToString(" ")
-    if (joined.length !in 2..40) return null
+    if (joined.codePointCount(0, joined.length) !in 2..40) return null
     val normalized = trimStartNonLetterCodePoints(stripAccentsLower(joined))
     if (REJECTED_NAME_PREFIXES.any { prefix ->
             normalized == prefix ||
@@ -2439,7 +2455,7 @@ class PersistentConversationCoordinator(
         Normalizer.Form.NFD,
     ).replace(Regex("\\p{M}+"), "").replace(Regex("\\s+"), " ")
     private fun attendantCommand(normalized: String): String? =
-        normalized.trim { !it.isLetterOrDigit() }.takeIf { it in ATTENDANT_COMMANDS }
+        trimNonLetterOrDigitCodePoints(normalized).takeIf { it in ATTENDANT_COMMANDS }
     private fun Session.completedAppointmentId(bookingKey: String): String? = if (step != Step.COMPLETE) null else if (mode == ConversationMode.BOOK) bookingKey else targetAppointmentId
     private fun ConversationSessionEntity.toSession() = Session(Step.valueOf(step), service, professional, date, time, paused, ConversationMode.valueOf(mode), targetAppointmentId)
     private fun Session.toEntity(conversationId: String, clientId: String, now: Long, bookingKey: String) =

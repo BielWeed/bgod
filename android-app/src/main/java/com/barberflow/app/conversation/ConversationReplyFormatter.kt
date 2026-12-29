@@ -34,14 +34,9 @@ internal fun extractFirstName(raw: String): String? {
     if (cleaned.startsWith("wa:", ignoreCase = true)) return null
     if (PHONE_DIGIT_RUN.containsMatchIn(cleaned)) return null
     val first = cleaned.substringBefore(" ").trim { it == '-' || it == '\'' }
-    if (first.length !in 2..40) return null
+    if (first.codePointCount(0, first.length) !in 2..40) return null
     if (!hasSearchTextLetter(first) || first.any { it.isDigit() }) return null
-    var index = 0
-    while (index < first.length) {
-        val cp = Character.codePointAt(first, index)
-        if (!Character.isLetter(cp) && cp != '-'.code && cp != '\''.code) return null
-        index += Character.charCount(cp)
-    }
+    if (!allCodePointsAreNameChars(first)) return null
     val lower = first.lowercase(PT_BR_LOCALE)
     return lower.replaceFirstChar { ch ->
         if (ch.isLowerCase()) ch.titlecase(PT_BR_LOCALE) else ch.toString()
