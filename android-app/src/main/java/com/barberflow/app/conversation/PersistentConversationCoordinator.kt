@@ -2,6 +2,7 @@ package com.barberflow.app.conversation
 
 import androidx.room.withTransaction
 import com.barberflow.app.agenda.FreeSlotsIndex
+import com.barberflow.app.barbearia.hasSearchTextLetter
 import com.barberflow.app.data.*
 import com.barberflow.app.messaging.isInvisibleChar
 import com.barberflow.app.messaging.stripInvisibleChars
@@ -208,10 +209,51 @@ private fun stripIntroPhrase(text: String): String {
     return text
 }
 
+private fun allCodePointsAreLetters(text: String): Boolean {
+    var index = 0
+    while (index < text.length) {
+        val cp = Character.codePointAt(text, index)
+        if (!Character.isLetter(cp)) return false
+        index += Character.charCount(cp)
+    }
+    return true
+}
+
+private fun allCodePointsAreNameChars(text: String): Boolean {
+    var index = 0
+    while (index < text.length) {
+        val cp = Character.codePointAt(text, index)
+        if (!Character.isLetter(cp) && cp != '-'.code && cp != '\''.code) return false
+        index += Character.charCount(cp)
+    }
+    return true
+}
+
+private fun countLetterCodePoints(text: String): Int {
+    var count = 0
+    var index = 0
+    while (index < text.length) {
+        val cp = Character.codePointAt(text, index)
+        if (Character.isLetter(cp)) count += 1
+        index += Character.charCount(cp)
+    }
+    return count
+}
+
+private fun trimStartNonLetterCodePoints(text: String): String {
+    var index = 0
+    while (index < text.length) {
+        val cp = Character.codePointAt(text, index)
+        if (Character.isLetter(cp)) return text.substring(index)
+        index += Character.charCount(cp)
+    }
+    return ""
+}
+
 private fun isAllowedDottedWord(word: String, isLastWord: Boolean): Boolean {
     if (isLastWord || !word.endsWith('.')) return false
     val base = word.dropLast(1)
-    if (base.isEmpty() || !base.all { it.isLetter() }) return false
+    if (base.isEmpty() || !allCodePointsAreLetters(base)) return false
     return base.length == 1 || stripAccentsLower(base) in ALLOWED_NAME_ABBREVIATIONS
 }
 
@@ -228,7 +270,7 @@ internal fun parseClientName(raw: String): String? {
     if (collapsed.isEmpty()) return null
     val cleaned = stripIntroPhrase(collapsed)
     if (cleaned.length !in 2..40) return null
-    if (cleaned.none { it.isLetter() } || cleaned.any { it.isDigit() }) return null
+    if (!hasSearchTextLetter(cleaned) || cleaned.any { it.isDigit() }) return null
     val rawWords = cleaned.split(" ")
     if (rawWords.size > 4) return null
     var hasAllowedDottedWord = false
@@ -244,17 +286,17 @@ internal fun parseClientName(raw: String): String? {
         if (isAllowedDottedWord(rawWords[idx], idx == rawWords.lastIndex) && word == rawWords[idx]) {
             false
         } else {
-            word.none { it.isLetter() } || !word.all { it.isLetter() || it == '-' || it == '\'' }
+            !hasSearchTextLetter(word) || !allCodePointsAreNameChars(word)
         }
     }
     if (hasInvalidWord) return null
-    if (hasAllowedDottedWord && words.none { !it.endsWith('.') && it.count(Char::isLetter) >= 2 }) return null
+    if (hasAllowedDottedWord && words.none { !it.endsWith('.') && countLetterCodePoints(it) >= 2 }) return null
     val joined = words.joinToString(" ")
     if (joined.length !in 2..40) return null
-    val normalized = stripAccentsLower(joined).trimStart { !it.isLetter() }
+    val normalized = trimStartNonLetterCodePoints(stripAccentsLower(joined))
     if (REJECTED_NAME_PREFIXES.any { prefix ->
             normalized == prefix ||
-                (normalized.startsWith(prefix) && !normalized[prefix.length].isLetter())
+                (normalized.startsWith(prefix) && !Character.isLetter(Character.codePointAt(normalized, prefix.length)))
         }
     ) return null
     if (HOLIDAY_WISH.containsMatchIn(normalized) ||

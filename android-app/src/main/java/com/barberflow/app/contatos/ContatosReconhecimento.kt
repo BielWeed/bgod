@@ -3,6 +3,7 @@ package com.barberflow.app.contatos
 import com.barberflow.app.barbearia.canonicalPhoneEqualityKey
 import com.barberflow.app.barbearia.digitsOnly
 import com.barberflow.app.barbearia.hasCompletePhoneKey
+import com.barberflow.app.barbearia.hasSearchTextLetter
 import com.barberflow.app.barbearia.normalizeSearchText
 import com.barberflow.app.barbearia.phoneComparisonKey
 import com.barberflow.app.barbearia.phoneMatchesDigitQuery
@@ -542,7 +543,7 @@ internal fun buscarContatos(lista: List<ContatoReconhecido>, busca: String): Lis
     val termo = busca.trim()
     if (termo.isEmpty()) return lista
     val termoNormalizado = normalizeSearchText(termo)
-    val porDigitos = digitsOnly(termo).isNotEmpty() && termoNormalizado.none { it.isLetter() }
+    val porDigitos = digitsOnly(termo).isNotEmpty() && !hasSearchTextLetter(termoNormalizado)
     return lista.filter { item ->
         normalizeSearchText(item.contato.nome).contains(termoNormalizado) ||
             item.contato.numeros.any { numero ->

@@ -1,5 +1,6 @@
 package com.barberflow.app.conversation
 
+import com.barberflow.app.barbearia.hasSearchTextLetter
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.data.effectivePriceCents
@@ -34,8 +35,13 @@ internal fun extractFirstName(raw: String): String? {
     if (PHONE_DIGIT_RUN.containsMatchIn(cleaned)) return null
     val first = cleaned.substringBefore(" ").trim { it == '-' || it == '\'' }
     if (first.length !in 2..40) return null
-    if (first.none { it.isLetter() } || first.any { it.isDigit() }) return null
-    if (!first.all { it.isLetter() || it == '-' || it == '\'' }) return null
+    if (!hasSearchTextLetter(first) || first.any { it.isDigit() }) return null
+    var index = 0
+    while (index < first.length) {
+        val cp = Character.codePointAt(first, index)
+        if (!Character.isLetter(cp) && cp != '-'.code && cp != '\''.code) return null
+        index += Character.charCount(cp)
+    }
     val lower = first.lowercase(PT_BR_LOCALE)
     return lower.replaceFirstChar { ch ->
         if (ch.isLowerCase()) ch.titlecase(PT_BR_LOCALE) else ch.toString()
