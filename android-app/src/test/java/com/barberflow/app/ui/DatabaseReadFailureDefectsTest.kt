@@ -6,6 +6,7 @@ import android.content.pm.PackageInfo
 import android.database.sqlite.SQLiteException
 import android.os.Bundle
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
@@ -583,7 +584,9 @@ class DatabaseReadFailureDefectsTest {
             }
         }
 
-        val clickedAtMs = System.nanoTime() / 1_000_000L
+        // OperationalApp usa Dispatchers.Main.immediate (relogio do Looper = SystemClock.uptimeMillis()),
+        // entao no Robolectric o idleFor avanca o relogio virtual em vez do tempo de parede (System.nanoTime()).
+        val clickedAtMs = SystemClock.uptimeMillis()
         activity.click("Tentar de novo")
         awaitCondition { attempts.get() >= 2 }
 
@@ -605,7 +608,7 @@ class DatabaseReadFailureDefectsTest {
             Thread.sleep(25)
             settle()
         }
-        val elapsedMs = System.nanoTime() / 1_000_000L - clickedAtMs
+        val elapsedMs = SystemClock.uptimeMillis() - clickedAtMs
         assertTrue("esperava ao menos 550 ms segurando Tentando…; durou ${elapsedMs}ms", elapsedMs >= 550L)
         activity.shows("Não deu para carregar agora", "Tentar de novo")
         activity.doesNotShow("Tentando…")
