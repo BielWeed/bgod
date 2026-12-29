@@ -94,11 +94,12 @@ class UnicodeCodePoints0589Test {
         assertEquals(mixedForty, parseClientName(mixedForty))
         assertNull(parseClientName("João ${mathBoldA.repeat(36)}"))
 
-        // Digito suplementar, emoji nao-letra e surrogates isolados continuam rejeitados.
+        // Digito suplementar, emoji nao-letra (puro ou interno) e surrogates isolados continuam rejeitados; emoji na borda e aparado.
         assertNull(parseClientName("$mathBoldA$mathDigitZero"))
         assertNull(parseClientName("$mathDigitZero$mathDigitZero"))
         assertNull(parseClientName("$grinningEmoji$grinningEmoji"))
-        assertNull(parseClientName("João$grinningEmoji"))
+        assertEquals("João", parseClientName("João$grinningEmoji"))
+        assertNull(parseClientName("Jo${grinningEmoji}ão"))
         assertNull(parseClientName(highSurrogateOnly))
         assertNull(parseClientName(lowSurrogateOnly))
         assertNull(parseClientName("$lowSurrogateOnly$highSurrogateOnly"))
