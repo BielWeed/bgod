@@ -22,7 +22,141 @@ if ([string]::IsNullOrWhiteSpace($CsrfToken)) {
 } else {
   throw "CsrfToken invalido: esperado hexadecimal de 32 a 128 caracteres."
 }
-$html = [System.IO.File]::ReadAllText($HtmlPath)
+function Assert-NotReparsePoint([string]$path) {
+  if ([System.IO.File]::Exists($path) -or [System.IO.Directory]::Exists($path)) {
+    $attrs = [System.IO.File]::GetAttributes($path)
+    if ($attrs -band [System.IO.FileAttributes]::ReparsePoint) {
+      throw "Caminho nao pode ser reparse point: $path"
+    }
+  }
+}
+function New-OwnerOnlyFileSecurity {
+  $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+  if ($null -eq $sid) {
+    throw "Nao foi possivel obter SID do usuario atual."
+  }
+  $acl = New-Object System.Security.AccessControl.FileSecurity
+  $acl.SetAccessRuleProtection($true, $false)
+  $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+    $sid,
+    [System.Security.AccessControl.FileSystemRights]::FullControl,
+    [System.Security.AccessControl.AccessControlType]::Allow
+  )
+  $acl.AddAccessRule($rule)
+  return $acl
+}
+function Set-OwnerOnlyAcl([string]$filePath) {
+  Assert-NotReparsePoint $filePath
+  $acl = New-OwnerOnlyFileSecurity
+  if ($PSVersionTable.PSVersion.Major -ge 6) {
+    [System.IO.FileSystemAclExtensions]::SetAccessControl([System.IO.FileInfo]::new($filePath), $acl)
+  } else {
+    Set-Acl -LiteralPath $filePath -AclObject $acl -ErrorAction Stop
+  }
+}
+function Write-AtomicFile([string]$destPath, [string]$content, [bool]$restrictAcl = $false) {
+  $fullDest = [System.IO.Path]::GetFullPath($destPath)
+  $dir = [System.IO.Path]::GetDirectoryName($fullDest)
+  if (-not [string]::IsNullOrEmpty($dir)) {
+    if ([System.IO.File]::Exists($dir) -or [System.IO.Directory]::Exists($dir)) {
+      Assert-NotReparsePoint $dir
+      if (-not [System.IO.Directory]::Exists($dir)) {
+        throw "Diretorio pai nao e uma pasta: $dir"
+      }
+    } else {
+      [System.IO.Directory]::CreateDirectory($dir) | Out-Null
+      Assert-NotReparsePoint $dir
+    }
+  }
+  Assert-NotReparsePoint $fullDest
+  if ([System.IO.Directory]::Exists($fullDest)) {
+    throw "Caminho de destino e um diretorio: $fullDest"
+  }
+  $bytes = $utf8.GetBytes($content)
+  $tmpPath = "$fullDest.tmp." + [guid]::NewGuid().ToString('N')
+  $tmpCreated = $false
+  $needsPostCloseAcl = $false
+  try {
+    $fs = $null
+    if ($restrictAcl) {
+      $acl = New-OwnerOnlyFileSecurity
+      if ($PSVersionTable.PSVersion.Major -lt 6) {
+        $fs = New-Object System.IO.FileStream(
+          $tmpPath,
+          [System.IO.FileMode]::CreateNew,
+          [System.Security.AccessControl.FileSystemRights]::WriteData,
+          [System.IO.FileShare]::None,
+          4096,
+          [System.IO.FileOptions]::None,
+          $acl
+        )
+      } else {
+        $aclExtType = 'System.IO.FileSystemAclExtensions' -as [type]
+        $createMethod = if ($null -ne $aclExtType) {
+          $aclExtType.GetMethod('Create', [type[]]@(
+            [System.IO.FileInfo],
+            [System.IO.FileMode],
+            [System.Security.AccessControl.FileSystemRights],
+            [System.IO.FileShare],
+            [int],
+            [System.IO.FileOptions],
+            [System.Security.AccessControl.FileSecurity]
+          ))
+        } else {
+          $null
+        }
+        if ($null -ne $createMethod) {
+          $fs = [System.IO.FileSystemAclExtensions]::Create(
+            [System.IO.FileInfo]::new($tmpPath),
+            [System.IO.FileMode]::CreateNew,
+            [System.Security.AccessControl.FileSystemRights]::WriteData,
+            [System.IO.FileShare]::None,
+            4096,
+            [System.IO.FileOptions]::None,
+            $acl
+          )
+        } else {
+          $fs = [System.IO.File]::Open($tmpPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+          $needsPostCloseAcl = $true
+        }
+      }
+    } else {
+      $fs = [System.IO.File]::Open($tmpPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+    }
+    $tmpCreated = $true
+    try {
+      $fs.Write($bytes, 0, $bytes.Length)
+      $fs.Flush($true)
+    } finally {
+      $fs.Dispose()
+    }
+    if ($needsPostCloseAcl) {
+      Set-OwnerOnlyAcl $tmpPath
+    }
+    if (-not [string]::IsNullOrEmpty($dir)) {
+      Assert-NotReparsePoint $dir
+    }
+    Assert-NotReparsePoint $fullDest
+    if ([System.IO.Directory]::Exists($fullDest)) {
+      throw "Caminho de destino e um diretorio: $fullDest"
+    }
+    Move-Item -LiteralPath $tmpPath -Destination $fullDest -Force -ErrorAction Stop
+    if ($restrictAcl) {
+      Assert-NotReparsePoint $fullDest
+      Set-OwnerOnlyAcl $fullDest
+    }
+  } finally {
+    if ($tmpCreated -and (Test-Path -LiteralPath $tmpPath)) {
+      Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
+$fullHtmlPath = [System.IO.Path]::GetFullPath($HtmlPath)
+Assert-NotReparsePoint $fullHtmlPath
+if ([System.IO.Directory]::Exists($fullHtmlPath) -or -not [System.IO.File]::Exists($fullHtmlPath)) {
+  throw "Arquivo HTML do painel invalido ou ausente: $fullHtmlPath"
+}
+$html = [System.IO.File]::ReadAllText($fullHtmlPath, $utf8)
 $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $done = $false
@@ -82,17 +216,25 @@ function Test-DecidirCsrf($headers, [int]$boundPort, [string]$expectedToken) {
   return (Test-ConstantTimeEqual $tokValues[0].Trim() $expectedToken)
 }
 function Grava-Chave([string]$chave) {
+  $fullEnvPath = [System.IO.Path]::GetFullPath($EnvPath)
+  Assert-NotReparsePoint $fullEnvPath
+  if ([System.IO.Directory]::Exists($fullEnvPath)) {
+    throw "Caminho do .env e um diretorio: $fullEnvPath"
+  }
   $linhas = @()
-  if ([System.IO.File]::Exists($EnvPath)) {
-    $linhas = [System.IO.File]::ReadAllLines($EnvPath)
-    Copy-Item $EnvPath ($EnvPath + ".bak") -Force
+  if ([System.IO.File]::Exists($fullEnvPath)) {
+    $conteudoOriginal = [System.IO.File]::ReadAllText($fullEnvPath, $utf8)
+    Assert-NotReparsePoint ($fullEnvPath + ".bak")
+    Write-AtomicFile ($fullEnvPath + ".bak") $conteudoOriginal $true
+    $linhas = [System.IO.File]::ReadAllLines($fullEnvPath, $utf8)
   }
   $achou = $false
   for ($i = 0; $i -lt $linhas.Count; $i++) {
     if ($linhas[$i] -like "SUPABASE_SERVICE_ROLE_KEY=*") { $linhas[$i] = "SUPABASE_SERVICE_ROLE_KEY=$chave"; $achou = $true }
   }
   if (-not $achou) { $linhas += "SUPABASE_SERVICE_ROLE_KEY=$chave" }
-  [System.IO.File]::WriteAllLines($EnvPath, $linhas, $utf8)
+  $novoConteudo = if ($linhas.Count -gt 0) { ($linhas -join [Environment]::NewLine) + [Environment]::NewLine } else { "" }
+  Write-AtomicFile $fullEnvPath $novoConteudo $true
 }
 function Find-HeaderEnd([byte[]]$bytes, [int]$length, [int]$startAt = 0) {
   $begin = [Math]::Max(0, $startAt)
@@ -211,7 +353,7 @@ try {
         if ($chave.Length -ge 20 -and $chave -notmatch '\s') {
           Grava-Chave $chave
           $json = [ordered]@{ decisao = "service_role recebida e gravada no .env"; hora = (Get-Date -Format "yyyy-MM-dd HH:mm:ss") } | ConvertTo-Json -Compress
-          [System.IO.File]::WriteAllText($JsonPath, $json, $utf8)
+          Write-AtomicFile $JsonPath $json $true
           $corpo = "<html><body style='font-family:system-ui,sans-serif;background:#0f1220;color:#7dd487;text-align:center;padding-top:20vh'><h1>Chave recebida!</h1><p>O agente ja tem controle do Supabase. Pode fechar esta pagina.</p></body></html>"
           $done = $true
         } else {
@@ -227,7 +369,7 @@ try {
           $op = [System.Uri]::UnescapeDataString($Matches[1])
         }
         $json = [ordered]@{ decisao = $op; hora = (Get-Date -Format "yyyy-MM-dd HH:mm:ss") } | ConvertTo-Json -Compress
-        [System.IO.File]::WriteAllText($JsonPath, $json, $utf8)
+        Write-AtomicFile $JsonPath $json $true
         $corpo = "<html><body style='font-family:system-ui,sans-serif;background:#0f1220;color:#7dd487;text-align:center;padding-top:20vh'><h1>Decisao registrada!</h1><p>Pode fechar esta pagina.</p></body></html>"
         $done = $true
       } else {

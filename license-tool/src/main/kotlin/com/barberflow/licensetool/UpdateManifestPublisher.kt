@@ -1,7 +1,6 @@
 package com.barberflow.licensetool
 
 import java.io.File
-import java.io.FileInputStream
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -9,6 +8,7 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
@@ -527,21 +527,35 @@ class UpdateManifestPublisher(
     private val clock: () -> Instant = Instant::now,
 ) {
     fun readOutputMetadata(metadataFile: File, apkFile: File): ApkMetadata {
-        require(apkFile.isFile) { "Arquivo APK não encontrado: ${apkFile.path}" }
-        require(metadataFile.isFile) {
+        val apkPath = apkFile.toPath()
+        val metadataPath = metadataFile.toPath()
+        require(!Files.isSymbolicLink(apkPath)) {
+            "Arquivo APK não pode ser um link simbólico: ${apkFile.path}"
+        }
+        require(!Files.isSymbolicLink(metadataPath)) {
+            "Arquivo output-metadata.json não pode ser um link simbólico: ${metadataFile.path}"
+        }
+        require(Files.isRegularFile(apkPath, LinkOption.NOFOLLOW_LINKS)) {
+            "Arquivo APK não encontrado: ${apkFile.path}"
+        }
+        require(Files.isRegularFile(metadataPath, LinkOption.NOFOLLOW_LINKS)) {
             "Arquivo output-metadata.json não encontrado: ${metadataFile.path}"
         }
-        val apkParent = apkFile.toPath().toRealPath().parent
-        val metadataParent = metadataFile.toPath().toRealPath().parent
+        val apkParent = apkPath.toRealPath().parent
+        val metadataParent = metadataPath.toRealPath().parent
         require(apkParent != null && metadataParent != null && Files.isSameFile(apkParent, metadataParent)) {
             "O arquivo output-metadata.json (${metadataFile.path}) precisa estar na mesma pasta do APK (${apkFile.path})."
         }
 
-        val metadataPath = metadataFile.toPath()
-        require(Files.size(metadataPath) <= MAX_METADATA_BYTES) {
-            "Arquivo output-metadata.json excede o tamanho máximo permitido (256 KB)."
-        }
-        val raw = decodeStrictUtf8(Files.readAllBytes(metadataPath), "output-metadata.json", subject = "Arquivo")
+        val metadataBytes = readRegularFileNoFollowOrThrow(
+            path = metadataPath,
+            maxBytes = MAX_METADATA_BYTES,
+            missingMessage = "Arquivo output-metadata.json não encontrado: ${metadataFile.path}",
+            symlinkMessage = "Arquivo output-metadata.json não pode ser um link simbólico: ${metadataFile.path}",
+            tooLargeMessage = "Arquivo output-metadata.json excede o tamanho máximo permitido (256 KB).",
+            unreadableMessage = "Não foi possível ler output-metadata.json: ${metadataFile.path}",
+        )
+        val raw = decodeStrictUtf8(metadataBytes, "output-metadata.json", subject = "Arquivo")
             .trimStart('\uFEFF')
         val root = try {
             SimpleJson.parseObject(raw)
@@ -601,20 +615,39 @@ class UpdateManifestPublisher(
     }
 
     fun computeFileSha256(apkFile: File): String {
-        require(apkFile.isFile) { "Arquivo APK não encontrado: ${apkFile.path}" }
-        val size = apkFile.length()
-        require(size > 0L) { "Arquivo APK está vazio: ${apkFile.path}" }
-        require(size <= MAX_APK_BYTES) { "Arquivo APK ultrapassa o limite de 150 MB suportado pelo app." }
+        val apkPath = apkFile.toPath()
+        val opened = VaultFileSecurity.openRegularFileNoFollow(apkPath, MAX_APK_BYTES)
+        val channel = when (opened) {
+            is RegularFileOpenResult.Opened -> opened.channel
+            RegularFileOpenResult.Missing -> throw IllegalArgumentException("Arquivo APK não encontrado: ${apkFile.path}")
+            RegularFileOpenResult.SymbolicLink -> throw IllegalArgumentException(
+                "Arquivo APK não pode ser um link simbólico: ${apkFile.path}",
+            )
+            RegularFileOpenResult.TooLarge -> throw IllegalArgumentException(
+                "Arquivo APK ultrapassa o limite de 150 MB suportado pelo app.",
+            )
+            RegularFileOpenResult.NotRegular,
+            RegularFileOpenResult.Unreadable,
+            -> throw IllegalArgumentException("Não foi possível ler o arquivo APK: ${apkFile.path}")
+        }
 
         val digest = MessageDigest.getInstance("SHA-256")
-        FileInputStream(apkFile).use { input ->
-            val buffer = ByteArray(16 * 1024)
+        var totalRead = 0L
+        channel.use { ch ->
+            val buffer = ByteBuffer.allocate(16 * 1024)
             while (true) {
-                val read = input.read(buffer)
+                buffer.clear()
+                val read = ch.read(buffer)
                 if (read == -1) break
-                digest.update(buffer, 0, read)
+                totalRead += read
+                require(totalRead <= MAX_APK_BYTES) {
+                    "Arquivo APK ultrapassa o limite de 150 MB suportado pelo app."
+                }
+                buffer.flip()
+                digest.update(buffer)
             }
         }
+        require(totalRead > 0L) { "Arquivo APK está vazio: ${apkFile.path}" }
         return digest.digest().toLowerHex()
     }
 
@@ -657,14 +690,16 @@ class UpdateManifestPublisher(
 
         var previousText: String? = null
         if (previousFile != null) {
-            require(previousFile.isFile) {
-                "Manifesto anterior não encontrado: ${previousFile.path}"
-            }
-            require(Files.size(previousFile.toPath()) <= UpdateManifestValidator.MAX_ENVELOPE_BYTES.toLong()) {
-                "Manifesto anterior excede o tamanho máximo permitido."
-            }
+            val previousBytes = readRegularFileNoFollowOrThrow(
+                path = previousFile.toPath(),
+                maxBytes = UpdateManifestValidator.MAX_ENVELOPE_BYTES.toLong(),
+                missingMessage = "Manifesto anterior não encontrado: ${previousFile.path}",
+                symlinkMessage = "Manifesto anterior não pode ser um link simbólico: ${previousFile.path}",
+                tooLargeMessage = "Manifesto anterior excede o tamanho máximo permitido.",
+                unreadableMessage = "Não foi possível ler o manifesto anterior: ${previousFile.path}",
+            )
             val loadedPrevious = decodeStrictUtf8(
-                Files.readAllBytes(previousFile.toPath()),
+                previousBytes,
                 "manifesto anterior",
                 subject = "Arquivo",
             )
@@ -681,14 +716,16 @@ class UpdateManifestPublisher(
 
         var channelText: String? = null
         if (channelFile != null) {
-            require(channelFile.isFile) {
-                "Manifesto do canal não encontrado: ${channelFile.path}"
-            }
-            require(Files.size(channelFile.toPath()) <= UpdateManifestValidator.MAX_ENVELOPE_BYTES.toLong()) {
-                "Manifesto do canal excede o tamanho máximo permitido."
-            }
+            val channelBytes = readRegularFileNoFollowOrThrow(
+                path = channelFile.toPath(),
+                maxBytes = UpdateManifestValidator.MAX_ENVELOPE_BYTES.toLong(),
+                missingMessage = "Manifesto do canal não encontrado: ${channelFile.path}",
+                symlinkMessage = "Manifesto do canal não pode ser um link simbólico: ${channelFile.path}",
+                tooLargeMessage = "Manifesto do canal excede o tamanho máximo permitido.",
+                unreadableMessage = "Não foi possível ler o manifesto do canal: ${channelFile.path}",
+            )
             val loadedChannel = decodeStrictUtf8(
-                Files.readAllBytes(channelFile.toPath()),
+                channelBytes,
                 "manifesto do canal",
                 subject = "Arquivo",
             )
@@ -767,6 +804,9 @@ class UpdateManifestPublisher(
         }
 
         val targetPath = request.outputFile.toPath()
+        require(!Files.isSymbolicLink(targetPath)) {
+            "O arquivo de saída não pode ser um link simbólico: ${request.outputFile.path}"
+        }
         val parentPath = request.outputFile.absoluteFile.parentFile?.toPath()
             ?: throw IllegalArgumentException("Caminho de saída inválido: ${request.outputFile.path}")
         Files.createDirectories(parentPath)
@@ -779,6 +819,7 @@ class UpdateManifestPublisher(
                 tempPath,
                 StandardOpenOption.WRITE,
                 StandardOpenOption.TRUNCATE_EXISTING,
+                LinkOption.NOFOLLOW_LINKS,
             ).use { ch ->
                 val buffer = ByteBuffer.wrap(envelopeBytes)
                 while (buffer.hasRemaining()) {
@@ -786,8 +827,16 @@ class UpdateManifestPublisher(
                 }
                 ch.force(true)
             }
+            val tempBytes = readRegularFileNoFollowOrThrow(
+                path = tempPath,
+                maxBytes = UpdateManifestValidator.MAX_ENVELOPE_BYTES.toLong(),
+                missingMessage = "Arquivo temporário do manifesto não encontrado.",
+                symlinkMessage = "Arquivo temporário do manifesto não pode ser um link simbólico.",
+                tooLargeMessage = "Arquivo temporário do manifesto excede o tamanho máximo permitido.",
+                unreadableMessage = "Não foi possível reabrir o arquivo temporário do manifesto.",
+            )
             val reopenedTemp = decodeStrictUtf8(
-                Files.readAllBytes(tempPath),
+                tempBytes,
                 "temporário do manifesto",
                 subject = "Arquivo",
             )
@@ -800,6 +849,9 @@ class UpdateManifestPublisher(
             check(verifiedTemp == expectedPayload) {
                 "Falha na auto-conferência ao reabrir o arquivo temporário."
             }
+            require(!Files.isSymbolicLink(targetPath)) {
+                "O arquivo de saída não pode ser um link simbólico: ${request.outputFile.path}"
+            }
             try {
                 Files.move(tempPath, targetPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             } catch (_: AtomicMoveNotSupportedException) {
@@ -810,8 +862,16 @@ class UpdateManifestPublisher(
         }
 
         // Reabre o arquivo final gravado e confirma novamente com a chave pública.
+        val finalBytes = readRegularFileNoFollowOrThrow(
+            path = targetPath,
+            maxBytes = UpdateManifestValidator.MAX_ENVELOPE_BYTES.toLong(),
+            missingMessage = "Manifesto final não encontrado em ${request.outputFile.path}.",
+            symlinkMessage = "O manifesto final não pode ser um link simbólico: ${request.outputFile.path}",
+            tooLargeMessage = "Manifesto final excede o tamanho máximo permitido.",
+            unreadableMessage = "Não foi possível reabrir o manifesto final em ${request.outputFile.path}.",
+        )
         val finalContent = decodeStrictUtf8(
-            Files.readAllBytes(targetPath),
+            finalBytes,
             "manifesto final",
             subject = "Arquivo",
         )
@@ -830,6 +890,23 @@ class UpdateManifestPublisher(
             publicKeyBase64 = publicKeyBase64,
             outputFile = request.outputFile,
         )
+    }
+
+    private fun readRegularFileNoFollowOrThrow(
+        path: Path,
+        maxBytes: Long,
+        missingMessage: String,
+        symlinkMessage: String,
+        tooLargeMessage: String,
+        unreadableMessage: String,
+    ): ByteArray = when (val result = VaultFileSecurity.readRegularFileBytesNoFollow(path, maxBytes)) {
+        is RegularFileReadResult.Ok -> result.bytes
+        RegularFileReadResult.Missing -> throw IllegalArgumentException(missingMessage)
+        RegularFileReadResult.SymbolicLink -> throw IllegalArgumentException(symlinkMessage)
+        RegularFileReadResult.TooLarge -> throw IllegalArgumentException(tooLargeMessage)
+        RegularFileReadResult.NotRegular,
+        RegularFileReadResult.Unreadable,
+        -> throw IllegalArgumentException(unreadableMessage)
     }
 
     private fun requireNewerIssuedAt(newIssuedAt: Long, referenceIssuedAt: Long, referenceLabel: String) {
