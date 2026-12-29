@@ -214,7 +214,7 @@ class UiA11yBusyRotacao0584Test : ClientesTelaHarness() {
         link.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
         nodeWithText("André Souza").config.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
         settle()
-        naoMostra(ClientesTextos.EDITAR_TITULO, ClientesTextos.SALVAR_CLIENTE)
+        naoMostra(ClientesTextos.BOTAO_EDITAR, ClientesTextos.EDITAR_TITULO, ClientesTextos.SALVAR_CLIENTE)
     }
 
     @Test

@@ -71,6 +71,8 @@ class UiDialogsMetricsHealth0584Test : ClientesHarness() {
         assertNotNull(saved)
         assertEquals(original, ConversationMetricsListSaver.restore(saved!!))
 
+        assertEquals(emptyList<ConversationMetricsEntity>(), ConversationMetricsListSaver.restore("nao-lista"))
+        assertEquals(emptyList<ConversationMetricsEntity>(), ConversationMetricsListSaver.restore(123))
         assertEquals(emptyList<ConversationMetricsEntity>(), ConversationMetricsListSaver.restore(emptyList<Any>()))
         assertEquals(emptyList<ConversationMetricsEntity>(), ConversationMetricsListSaver.restore(listOf("operational", 1L)))
         assertEquals(
@@ -120,7 +122,7 @@ class UiDialogsMetricsHealth0584Test : ClientesHarness() {
     }
 
     @Test
-    fun `SettingsPanel confirmRevoke em 320dp 2_0x tem heading, scroll, botoes >= 48dp e bloqueia durante busy`() {
+    fun `SettingsPanel confirmRevoke em 320dp 2_0x tem heading, scroll, botoes pelo menos 48dp e bloqueia durante busy`() {
         runBlocking {
             db.dao().saveConversationPreferences(ConversationPreferencesEntity(metricsConsent = true))
         }
@@ -162,7 +164,7 @@ class UiDialogsMetricsHealth0584Test : ClientesHarness() {
     }
 
     @Test
-    fun `SettingsPanel confirmDiscardExit em 320dp 2_0x tem heading, botoes >= 48dp e bloqueia durante busy`() {
+    fun `SettingsPanel confirmDiscardExit em 320dp 2_0x tem heading, botoes pelo menos 48dp e bloqueia durante busy`() {
         var busy by mutableStateOf(false)
         var backCalls = 0
         mostrar(fontScale = 2.0f) {
@@ -200,7 +202,7 @@ class UiDialogsMetricsHealth0584Test : ClientesHarness() {
     }
 
     @Test
-    fun `DadosDanificadosTela AlertDialog em 320dp 2_0x tem heading, scroll vertical e botoes >= 48dp`() {
+    fun `DadosDanificadosTela AlertDialog em 320dp 2_0x tem heading, scroll vertical e botoes pelo menos 48dp`() {
         mostrar(fontScale = 2.0f) {
             DadosDanificadosTela(
                 db = db,

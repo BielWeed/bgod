@@ -153,9 +153,9 @@ internal val ConversationPreferencesSaver: Saver<ConversationPreferencesEntity, 
     )
 
 internal val ConversationMetricsListSaver: Saver<List<ConversationMetricsEntity>, Any> =
-    listSaver<List<ConversationMetricsEntity>, Any>(
+    Saver(
         save = { items ->
-            buildList(items.size * 5) {
+            ArrayList<Any>(items.size * 5).apply {
                 for (item in items) {
                     add(item.source)
                     add(item.started)
@@ -165,7 +165,8 @@ internal val ConversationMetricsListSaver: Saver<List<ConversationMetricsEntity>
                 }
             }
         },
-        restore = { raw ->
+        restore = { value ->
+            val raw = value as? List<*> ?: return@Saver emptyList()
             if (raw.isEmpty() || raw.size % 5 != 0) {
                 emptyList()
             } else {
@@ -688,7 +689,6 @@ fun SettingsPanel(
                         modifier = Modifier
                             .fillMaxWidth()
                             .semantics {
-                                liveRegion = LiveRegionMode.Polite
                                 contentDescription = "Carregando mensagens…"
                             },
                     )
