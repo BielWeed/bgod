@@ -78,7 +78,7 @@ class MedirConversaTest {
                         for (d in r.dias) dao.saveWorkingHours(WorkingHoursEntity("w$p-$d", "p$p", d, 540, r.fim))
                     }
                     val fake = FakeMessagingAdapter()
-                    val chat = "%064x".format(i + 1)
+                    val chat = "wa:" + "%064x".format(i + 1)
                     var clock = base
                     var respostas = 0
                     var letras = 0
