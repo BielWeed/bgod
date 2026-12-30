@@ -163,4 +163,7 @@ class DesistirNoResumoTest {
         }
     }
 
+    @Test fun `only giving up counts as giving up`() {
+        for (text in listOf("sim", "1", "2", "0", "ok", "confirmar", "pode marcar", "banana", "opa", "valeu", "Leo", "corte e barba", "vou sim")) assertFalse(text, givesUp(text))
+    }
 }

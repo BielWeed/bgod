@@ -22,6 +22,11 @@ private val SUPPORT_WORDS = ASKING_WORDS + setOf(
 )
 internal val SERVICE_EQUIVALENTS = listOf(setOf("corte", "cabelo", "cortar"), setOf("degrade", "fade"))
 private val APPOINTMENT_COMMANDS = setOf("cancelar", "cancela", "desmarcar", "desmarca", "remarcar", "remarca", "reagendar", "reagenda")
+private val GIVING_UP_WORDS = listOf("cancel", "desmarc", "desmarq", "desist")
+private val GIVING_UP_PHRASES = listOf(
+    "deixa pra la", "deixa para la", "deixa quieto", "esquece", "nao vou", "nao quero", "nao posso", "nao consigo", "nao da", "nao vai dar",
+    "nao poderei", "nao irei", "nao preciso",
+)
 private val REFUSALS = setOf("nao", "nem", "nunca", "menos", "exceto")
 internal val REFUSAL_SIGNS = listOf("👎", "❌", "🚫", "🙅")
 private const val EITHER = "ou"
@@ -41,6 +46,14 @@ internal fun isAppointmentCommand(text: String): Boolean {
     if (writtenWords(text).any { it in REFUSALS }) return false
     val words = recognizedQuery(text, SUPPORT_WORDS).split(' ')
     return words.size <= MAX_SEARCH_WORDS && words.any { it in APPOINTMENT_COMMANDS }
+}
+
+/** Parece que o cliente quer desistir: "cancelar", "deixa pra lá", "não vou mais poder ir", "não". Só serve para explicar, nunca decide nada. */
+internal fun givesUp(text: String): Boolean {
+    val words = writtenWords(text)
+    if (words.any { word -> GIVING_UP_WORDS.any(word::startsWith) } || isPlainNo(text)) return true
+    val spoken = words.joinToString(" ", " ", " ")
+    return GIVING_UP_PHRASES.any { " $it " in spoken }
 }
 
 /** Procura [text] em [names] (id e nome); com [nicknames], o começo do nome também serve. Nulo = o texto não é uma busca (número, "sim", recusa, frase longa, só palavras de apoio). */
