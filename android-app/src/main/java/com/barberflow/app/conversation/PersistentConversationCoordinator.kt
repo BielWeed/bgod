@@ -1457,6 +1457,15 @@ class PersistentConversationCoordinator(
         if (isAppointmentCommand(text) &&
             ((current.step == Step.SERVICE && snapshot?.kind in setOf("MAIN", "SERVICES")) || (current.step == Step.PROFESSIONAL && snapshot?.kind == "PROFESSIONALS"))
         ) {
+            // Sem horário marcado, fica no menu e conta como não entendida: "para remarcar ou cancelar, ligue" é resposta de robô.
+            if (snapshot.kind == "MAIN" && db.dao().upcoming(clientId, now).isEmpty()) {
+                return Transition(
+                    current,
+                    joinBlocks("Você ainda não tem próximos horários marcados.", MenuCopy.MAIN_LINES, MenuCopy.MAIN_FOOTER),
+                    unrecognizedInput = true,
+                    menuRebuilt = menuUndelivered,
+                )
+            }
             // Um número junto na rajada ainda é da lista de antes, não desta.
             return appointmentsMenu(conversationId, clientId, now, menusOnly, zone = zone).let { it.copy(menuRebuilt = it.session.step == Step.SERVICE) }
         }
