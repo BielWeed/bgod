@@ -518,8 +518,7 @@ class PersistentConversationCoordinator(
         val optionNumber = menuOptionNumber(text)
         val initialMenu = MenuSnapshot.read(db.menus().get(conversationId))
         // "Sim" escrito só vale como resposta ao que o cliente já recebeu. O número 1 continua com a regra dele.
-        // Com resposta ainda na fila, o cliente disse algo antes ("só muda o horário" + "ok"): o "sim" não confirma o resumo antigo.
-        val clearYes = isClearYes(text) && pendingPrompt == null &&
+        val clearYes = isClearYes(text) &&
             (!preservePendingPrompt || answersShownMessage(conversationId, initialMenu?.rebuiltOutboxId, sentAt))
         if (pendingPrompt != null) {
             if (!isEffectiveInputForCurrentStep(conversationId, current, text, normalizedInput, initialMenu, menusOnly, zone, clearYes)) {
@@ -722,14 +721,16 @@ class PersistentConversationCoordinator(
     /**
      * A resposta escrita em [sentAt] é ao que está na tela? A mensagem [shownId] (resumo ou "Você quis dizer?") tem de ter saído,
      * depois dela só podem ter saído respostas comuns do robô, e a resposta tem de ser mais nova que a última delas.
+     * A linha mais nova da conversa tem de ter saído: se está na fila, falhou ou foi cancelada, o cliente disse algo que ficou sem
+     * resposta ("só muda o horário" + "ok"). O que o robô viu e nem respondeu zera a hora do envio ([BarberDao.forgetOutboxSentAt]).
      */
     private suspend fun answersShownMessage(conversationId: String, shownId: String?, sentAt: Long): Boolean {
         val rows = db.dao().outboxForConversation(conversationId, 100)
         val shown = rows.indexOfFirst { it.id == shownId }
         if (shown < 0 || rows[shown].state != "SENT") return false
-        val arrived = rows.take(shown + 1).filter { it.podeTerChegado }
-        val last = arrived.first()
-        return last.state == "SENT" && last.nextAttemptAt in 1..sentAt && arrived.all { it.deduplicationKey == it.id }
+        val last = rows.first()
+        return last.state == "SENT" && last.nextAttemptAt in 1..sentAt &&
+            rows.take(shown + 1).filter { it.podeTerChegado }.all { it.deduplicationKey == it.id }
     }
 
     /** Compara o antes com o depois: só devolve mudança quando a loja realmente mudou (reserve/cancel/reschedule são idempotentes). */
