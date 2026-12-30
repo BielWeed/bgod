@@ -39,6 +39,16 @@ class CumprimentosNaRajadaTest : BarberWaitingTestBase() {
         assertEquals(confirmation, sent().last())
     }
 
+    @Test fun `automatic answer about cancelling cannot loop with the robot`() = runBlocking {
+        clientSays("d1", "oi", 0)
+        clientSays("d2", "Para remarcar ou cancelar, ligue", 1)
+        assertTrue(sent().last(), sent().last().startsWith("Você ainda não tem próximos horários marcados.\n\n1️⃣ *Agendar horário*"))
+        clientSays("d3", "Para remarcar ou cancelar, ligue", 2)
+        assertEquals("SERVICE", step())
+        clientSays("d4", "Para remarcar ou cancelar, ligue", 3)
+        assertEquals("HUMAN", step())
+    }
+
     @Test fun `ok or 1 after a greeting whose answer failed never books blindly`() = runBlocking {
         for ((i, text) in listOf("oi", "1", "1", "1", "1", "1").withIndex()) clientSays("c$i", text, i.toLong())
         assertEquals("REVIEW", step())
