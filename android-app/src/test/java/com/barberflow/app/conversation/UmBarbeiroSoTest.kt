@@ -74,9 +74,22 @@ class UmBarbeiroSoTest {
         assertTrue(services, services.contains("1️⃣ Corte"))
         send("1")
         assertEquals("DATE", step())
-        send("voltar")
-        send("voltar")
-        assertTrue(send("menu").contains("Que bom ter você"))
+        assertTrue(send("voltar").contains("1️⃣ Corte"))
+        assertEquals("SERVICE", step())
+        val main = send("voltar")
+        assertTrue(main, main.contains("1️⃣ *Agendar horário*"))
+        assertEquals("MAIN", db.menus().get("chat")?.kind)
+    }
+
+    @Test fun `going back from the days after the service was removed shows only what is still offered`() = runBlocking {
+        db.dao().saveService(ServiceEntity("beard", "Barba", 20, 2500))
+        for (text in listOf("oi", "1", "2")) send(text)
+        assertEquals("cut", db.dao().conversation("chat")?.service)
+        db.dao().saveService(ServiceEntity("cut", "Corte", 30, 4000, active = false))
+        val services = send("voltar")
+        assertEquals("SERVICE", step())
+        assertTrue(services, services.contains("1️⃣ Barba"))
+        assertFalse(services, services.contains("️⃣ Corte"))
     }
 
     @Test fun `the number of the back option on the days leads to the services`() = runBlocking {
@@ -161,6 +174,8 @@ class UmBarbeiroSoTest {
             val next = result(text)
             assertFalse("$text nao conta como erro", next.unrecognizedInput)
             assertEquals("$text nao chama o barbeiro", "SERVICE", step())
+            assertEquals("$text nao comeca a marcar", "MAIN", db.menus().get("chat")?.kind)
+            assertTrue("$text: ${next.reply}", requireNotNull(next.reply).contains("1️⃣ *Agendar horário*"))
         }
         send("menu")
         send("2")
@@ -168,7 +183,17 @@ class UmBarbeiroSoTest {
         assertTrue(services, services.contains("1️⃣ Corte"))
     }
 
-    @Test fun `without services or barbers the message also offers a way out that works`() = runBlocking {
+    @Test fun `without services the message also offers a way out that works`() = runBlocking {
+        db.dao().saveService(ServiceEntity("cut", "Corte", 30, 4000, active = false))
+        send("oi")
+        val none = send("1")
+        assertTrue(none, none.contains("Nenhum serviço disponível no momento."))
+        assertTrue(none, none.contains("3️⃣ *Falar com atendente*"))
+        result("3")
+        assertEquals("HUMAN", step())
+    }
+
+    @Test fun `without barbers the message also offers a way out that works`() = runBlocking {
         db.dao().saveProfessional(ProfessionalEntity("leo", "Leo", active = false))
         send("oi")
         send("1")
@@ -191,12 +216,28 @@ class UmBarbeiroSoTest {
     }
 
     @Test fun `rescheduling with a single barber keeps the same booking and barber`() = runBlocking {
-        for (text in listOf("oi", "1", "1", "2", "1", "1", "menu", "2", "1", "1")) send(text)
+        for (text in listOf("oi", "1", "1", "2", "1", "1")) send(text)
+        val before = db.dao().appointments().first().single()
+        for (text in listOf("menu", "2", "1", "1")) send(text)
         assertEquals("DATE", step())
         for (text in listOf("3", "1", "1")) send(text)
         assertEquals("COMPLETE", step())
         val booking = db.dao().appointments().first().single()
         assertEquals("leo", booking.professionalId)
         assertEquals("CONFIRMED", booking.status)
+        assertEquals("o mesmo agendamento muda de dia", before.id, booking.id)
+        assertTrue("o dia novo e depois do antigo", booking.startsAtEpochMs > before.startsAtEpochMs)
+    }
+
+    @Test fun `rescheduling without free days keeps the booking and the number shown lists it`() = runBlocking {
+        for (text in listOf("oi", "1", "1", "2", "1", "1")) send(text)
+        val before = db.dao().appointments().first().single()
+        for (day in 1..7) db.dao().deleteWorkingHours("leo-$day")
+        for (text in listOf("menu", "2", "1")) send(text)
+        val none = send("1")
+        assertTrue(none, none.contains("Nenhum dia disponível nos próximos 7 dias."))
+        val list = send("2")
+        assertTrue(list, list.contains("1️⃣ Corte"))
+        assertEquals("nada mudou na agenda", before, db.dao().appointments().first().single())
     }
 }

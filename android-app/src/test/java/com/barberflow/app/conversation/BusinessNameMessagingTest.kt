@@ -202,6 +202,8 @@ class BusinessNameMessagingTest {
         suspend fun runConversation(businessName: String): Map<String, String> {
             val replies = linkedMapOf<String, String>()
             withSeededDb(ConversationPreferencesEntity(frameTitle = encodeBusinessName(businessName))) { db ->
+                // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+                db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro"))
                 val coordinator = PersistentConversationCoordinator(db)
                 var seq = 0
                 suspend fun send(label: String, text: String, chat: String = "book", at: Long = now) {
@@ -235,6 +237,8 @@ class BusinessNameMessagingTest {
 
         val baseline = runConversation("")
         val withName = runConversation("Barbearia do Zé")
+        assertTrue(baseline.getValue("choose_service"), baseline.getValue("choose_service").contains("1️⃣ Corte"))
+        assertTrue(baseline.getValue("choose_professional"), baseline.getValue("choose_professional").contains("2️⃣ Pedro"))
 
         val greetingKeys = setOf("greeting", "menu_again", "invalid_greeting", "exp_greeting")
         assertEquals(baseline.keys, withName.keys)
