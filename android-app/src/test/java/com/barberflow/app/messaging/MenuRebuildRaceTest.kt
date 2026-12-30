@@ -148,6 +148,37 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         assertEquals("CONFIRMED", db.dao().appointment("mine")?.status)
     }
 
+    @Test fun `ok right after asking for a change never books the old time`() = runBlocking {
+        for ((i, text) in listOf("oi", "1", "1", "1", "1").withIndex()) clientSays("chg$i", text, i.toLong())
+        clientSays("chg-time", "1", 6)
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        val before = sent().size
+        // O resumo ja chegou; os dois baloes caem no mesmo lote.
+        t = clock + 8 * 60_000L
+        proc().process(batch(event("chg-ask", "só muda o horário pra 16h", t - 1_000L), event("chg-ok", "ok", t)))
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        assertTrue("o ok nao marca o horario que o cliente quis mudar", db.dao().appointments().first().isEmpty())
+        assertEquals("uma resposta so", before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("2️⃣ *Corrigir*"))
+        clientSays("chg-yes", "ok", 10)
+        assertEquals("COMPLETE", db.dao().conversation(chat)?.step)
+        assertEquals(1, db.dao().appointments().first().size)
+    }
+
+    @Test fun `ok right after asking for a change in another batch before the reply leaves never books`() = runBlocking {
+        for ((i, text) in listOf("oi", "1", "1", "1", "1").withIndex()) clientSays("two$i", text, i.toLong())
+        clientSays("two-time", "1", 6)
+        t = clock + 8 * 60_000L
+        var valid = true
+        val ask = event("two-ask", "só muda o horário pra 16h", t)
+        proc(pacing = ReplyPacing { valid = false }, snapshotCurrent = { valid }).process(batch(ask))
+        assertEquals("PENDING", db.dao().outboxMessage("reply:two-ask")?.state)
+        t += 1_000L
+        proc().process(batch(ask, event("two-ok", "ok", t)))
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        assertTrue(db.dao().appointments().first().isEmpty())
+    }
+
     @Test fun `three searches in a row that choose nothing still call the barber`() = runBlocking {
         clientSays("r1", "oi", 0)
         clientSays("r2", "1", 1)

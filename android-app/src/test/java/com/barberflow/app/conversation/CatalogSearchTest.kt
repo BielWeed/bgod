@@ -75,7 +75,7 @@ class CatalogSearchTest {
     }
 
     @Test fun `refusals are not a search and alternatives are listed`() {
-        for (text in listOf("nem sobrancelha", "não quero barba", "nem corte nem barba", "menos barba")) assertNull(text, services(text, *shop))
+        for (text in listOf("sobrancelha 👎", "corte ❌", "nem sobrancelha", "não quero barba", "nem corte nem barba", "menos barba")) assertNull(text, services(text, *shop))
         assertNull(people("nem rafael", "Leo Martins", "Rafael"))
         val either = services("corte ou barba", *shop)!!
         assertFalse(either.straight)
@@ -119,7 +119,7 @@ class CatalogSearchTest {
     }
 
     @Test fun `cancel and reschedule words come before the search`() {
-        for (text in listOf("cancelar", "Cancelar", "quero remarcar", "reagendar meu horário", "desmarcar", "quero cancelar meu corte", "remarcar com o rafael")) assertTrue(text, isAppointmentCommand(text))
-        for (text in listOf("corte", "cancela", "não quero cancelar corte", "")) assertFalse(text, isAppointmentCommand(text))
+        for (text in listOf("cancelar", "Cancelar", "quero remarcar", "reagendar meu horário", "desmarcar", "cancela", "remarca pra mim", "quero cancelar meu corte", "remarcar com o rafael")) assertTrue(text, isAppointmentCommand(text))
+        for (text in listOf("corte", "não quero cancelar corte", "não cancela", "")) assertFalse(text, isAppointmentCommand(text))
     }
 }

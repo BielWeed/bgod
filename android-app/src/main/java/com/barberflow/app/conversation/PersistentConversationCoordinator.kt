@@ -518,7 +518,8 @@ class PersistentConversationCoordinator(
         val optionNumber = menuOptionNumber(text)
         val initialMenu = MenuSnapshot.read(db.menus().get(conversationId))
         // "Sim" escrito só vale como resposta ao que o cliente já recebeu. O número 1 continua com a regra dele.
-        val clearYes = isClearYes(text) &&
+        // Com resposta ainda na fila, o cliente disse algo antes ("só muda o horário" + "ok"): o "sim" não confirma o resumo antigo.
+        val clearYes = isClearYes(text) && pendingPrompt == null &&
             (!preservePendingPrompt || answersShownMessage(conversationId, initialMenu?.rebuiltOutboxId, sentAt))
         if (pendingPrompt != null) {
             if (!isEffectiveInputForCurrentStep(conversationId, current, text, normalizedInput, initialMenu, menusOnly, zone, clearYes)) {
