@@ -1342,6 +1342,7 @@ class ConversationRobotDefectsTest {
         // Serviço e profissional com asteriscos e quebras de linha em reviewFor, confirm, rescheduled e cancelled.
         db.dao().saveService(ServiceEntity("cut", "Corte *Especial*\nVIP", 30, 3500))
         db.dao().saveProfessional(ProfessionalEntity("barber", "Pedro *Top*\r\nPro"))
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Zeca"))
 
         listOf("oi", "1", "1", "1", "1").forEach { send(it, chat = "chat-t7b") }
         val review = requireNotNull(send("1", chat = "chat-t7b").reply)

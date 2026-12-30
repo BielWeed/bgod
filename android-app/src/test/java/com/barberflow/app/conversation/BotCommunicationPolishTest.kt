@@ -562,6 +562,7 @@ class BotCommunicationPolishTest {
         }
         // Seed 11 active professionals (+ "Qualquer disponível" = 12 options).
         db.dao().saveProfessional(ProfessionalEntity("rafa", "Rafa", active = false))
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Zeca", active = false))
         for (i in 1..11) {
             val code = "%02d".format(Locale.ROOT, i)
             db.dao().saveProfessional(ProfessionalEntity("prof-$code", "Barbeiro $code", active = true))

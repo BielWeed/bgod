@@ -254,6 +254,8 @@ class ServicePriceMessagingTest {
             db.dao().saveClient(ClientEntity("client", "Maria", ""))
             db.dao().saveService(ServiceEntity("svc-long", longService, 30, 3500L))
             db.dao().saveProfessional(ProfessionalEntity("pro-long", longProf))
+            // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+            db.dao().saveProfessional(ProfessionalEntity("barber2", "Zeca"))
             db.dao().saveWorkingHours(WorkingHoursEntity("wed", "pro-long", 3, 9 * 60, 18 * 60))
             db.dao().saveWorkingHours(WorkingHoursEntity("thu", "pro-long", 4, 9 * 60, 18 * 60))
 
@@ -337,8 +339,6 @@ class ServicePriceMessagingTest {
 
             // 5) Aviso de profissional sem vaga nos próximos 7 dias.
             db.dao().saveProfessional(ProfessionalEntity("pro-free", "Carlos"))
-            // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
-            db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro"))
             db.dao().saveWorkingHours(WorkingHoursEntity("wed-free", "pro-free", 3, 9 * 60, 18 * 60))
             db.dao().deleteWorkingHours("wed")
             db.dao().deleteWorkingHours("thu")
@@ -381,6 +381,8 @@ class ServicePriceMessagingTest {
             db.dao().saveClient(ClientEntity("client", "Maria", ""))
             db.dao().saveService(ServiceEntity("svc-120", exactService, 30, 3500L))
             db.dao().saveProfessional(ProfessionalEntity("pro-120", exactProf))
+            // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+            db.dao().saveProfessional(ProfessionalEntity("barber2", "Zeca"))
             db.dao().saveWorkingHours(WorkingHoursEntity("wed", "pro-120", 3, 9 * 60, 18 * 60))
 
             var seq = 0

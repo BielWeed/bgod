@@ -69,6 +69,7 @@ class PromptDefectsTest {
 
     @Test fun `catalogo de profissionais vazio nao pede resposta numerica`() = runBlocking {
         db.dao().saveProfessional(ProfessionalEntity("barber-private", "João").copy(active = false))
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro", active = false))
         send("oi"); send("1")
         val reply = send("1").reply.orEmpty()
         assertTrue(reply.contains("enhum profissional disponível"))

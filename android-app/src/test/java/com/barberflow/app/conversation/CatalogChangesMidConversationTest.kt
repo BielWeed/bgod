@@ -478,9 +478,11 @@ class CatalogChangesMidConversationTest {
         assertEquals("barber2", db.dao().appointment(requireNotNull(confirmed.bookingId))?.professionalId)
 
         // Caso B: todos os profissionais pausados antes de entrada inválida -> limpa menu e volta a START.
+        db.dao().saveProfessional(ProfessionalEntity("barber", "Joao", active = true))
         send("oi", chat = "h3-empty")
         send("1", chat = "h3-empty")
         assertEquals(Step.PROFESSIONAL, send("1", chat = "h3-empty").session.step)
+        db.dao().saveProfessional(ProfessionalEntity("barber", "Joao", active = false))
         db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro", active = false))
         val emptyRetry = send("9", chat = "h3-empty")
         assertEquals(Step.START, emptyRetry.session.step)
@@ -893,7 +895,7 @@ class CatalogChangesMidConversationTest {
         assertTrue(retrySvc.reply!!.contains("🔟 Ver mais"))
 
         // Caso B: PROFESSIONALS (withBack = true) passa de 9 opções (8 profissionais + Qualquer, hasMore = false) para 10 (hasMore = true).
-        for (i in 2..8) {
+        for (i in 2..7) {
             db.dao().saveProfessional(ProfessionalEntity("pro-$i", "P%02d".format(i), active = true))
             db.dao().saveWorkingHours(WorkingHoursEntity("wed-p$i", "pro-$i", 3, 9 * 60, 18 * 60))
         }

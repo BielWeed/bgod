@@ -324,6 +324,7 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
 
     @Test fun `professionals pagination - burst more or previous then 1 does not select unseen page item until sent`() = runBlocking {
         db.dao().saveProfessional(ProfessionalEntity("barber", "João", active = false))
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro", active = false))
         for (i in 1..10) {
             val code = "%02d".format(Locale.ROOT, i)
             db.dao().saveProfessional(ProfessionalEntity("prof-$code", "Barbeiro $code", active = true))
