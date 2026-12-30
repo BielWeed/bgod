@@ -49,18 +49,20 @@ class CumprimentosNaRajadaTest : BarberWaitingTestBase() {
         assertEquals("HUMAN", step())
     }
 
-    @Test fun `ok or 1 after a greeting whose answer failed never books blindly`() = runBlocking {
+    /** Cada resposta na sua conversa: cumprimento, "ok" recusado e outro cumprimento já somam os três que chamam o barbeiro. */
+    private suspend fun neverBooksBlindly(answer: String) {
         for ((i, text) in listOf("oi", "1", "1", "1", "1", "1").withIndex()) clientSays("c$i", text, i.toLong())
         assertEquals("REVIEW", step())
-        for ((i, answer) in listOf("ok", "1").withIndex()) {
-            t = clock + (10 + i * 5) * 60_000L
-            proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("c-opa$i", "opa", t)))
-            clientSays("c-answer$i", answer, 11L + i * 5)
-            assertEquals(answer, "REVIEW", step())
-            assertTrue(answer, agenda().isEmpty())
-        }
-        clientSays("c-yes", "1", 20)
+        t = clock + 10 * 60_000L
+        proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("c-opa", "opa", t)))
+        clientSays("c-answer", answer, 11)
+        assertEquals("REVIEW", step())
+        assertTrue(agenda().isEmpty())
+        clientSays("c-yes", "1", 12)
         assertEquals("COMPLETE", step())
         assertEquals(1, agenda().size)
     }
+
+    @Test fun `ok after a greeting whose answer failed never books blindly`() = runBlocking { neverBooksBlindly("ok") }
+    @Test fun `1 after a greeting whose answer failed never books blindly`() = runBlocking { neverBooksBlindly("1") }
 }
