@@ -681,7 +681,7 @@ class OperationalMessageProcessor(
         val dao = db.dao()
         dao.cancelPendingOutbox(ctx.batch.identityHash)
         val rowIds = dao.insertEvents(ctx.eventsAndCarried.map { InboundEventEntity(it.eventKey, ctx.currentTime) })
-        if (ctx.eventsAndCarried.indices.any { rowIds[it] != -1L && !ctx.eventsAndCarried[it].own }) dao.forgetOutboxSentAt(ctx.batch.identityHash)
+        if (ctx.eventsAndCarried.indices.any { rowIds[it] != -1L && clientSpoke(ctx.eventsAndCarried[it]) }) dao.forgetOutboxSentAt(ctx.batch.identityHash)
         var newInbound = false
         for (i in ctx.eventsAndCarried.indices) {
             val event = ctx.eventsAndCarried[i]
@@ -786,7 +786,7 @@ class OperationalMessageProcessor(
         cancelAllPendingInTx(ctx, collectors)
         val dao = db.dao()
         val rowIds = dao.insertEvents(ctx.eventsAndCarried.map { InboundEventEntity(it.eventKey, ctx.currentTime) })
-        if (ctx.eventsAndCarried.indices.any { rowIds[it] != -1L && !ctx.eventsAndCarried[it].own }) dao.forgetOutboxSentAt(ctx.batch.identityHash)
+        if (ctx.eventsAndCarried.indices.any { rowIds[it] != -1L && clientSpoke(ctx.eventsAndCarried[it]) }) dao.forgetOutboxSentAt(ctx.batch.identityHash)
         var ownSeen = false
         var ownSpeechAt = 0L
         var newInbound = false
@@ -2286,6 +2286,10 @@ class OperationalMessageProcessor(
             snapshot.status in setOf("CONFIRMED", "CANCELLED")
     }
 
+    /** O cliente disse algo que pode mudar o combinado? Reagir com 👍 ao resumo não é pedir mudança. */
+    private fun clientSpoke(event: OperationalEvent): Boolean =
+        !event.own && !(event.media && OperationalNotificationParser.isPlainReaction(event.body))
+
     private suspend fun recordIgnoredInbound(
         conversationId: String,
         ignoredInbound: List<OperationalEvent>,
@@ -2298,7 +2302,7 @@ class OperationalMessageProcessor(
         val dao = db.dao()
         if (ignoredInbound.isNotEmpty()) {
             val rowIds = dao.insertEvents(ignoredInbound.map { InboundEventEntity(it.eventKey, currentTime) })
-            if (ignoredInbound.indices.any { rowIds[it] != -1L && ignoredInbound[it] in unanswered }) dao.forgetOutboxSentAt(conversationId)
+            if (ignoredInbound.indices.any { rowIds[it] != -1L && ignoredInbound[it] in unanswered && clientSpoke(ignoredInbound[it]) }) dao.forgetOutboxSentAt(conversationId)
         }
         if (bindingToSave != null) {
             dao.saveMessagingBinding(bindingToSave)

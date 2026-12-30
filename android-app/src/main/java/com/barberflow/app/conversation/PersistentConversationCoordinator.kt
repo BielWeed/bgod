@@ -517,7 +517,7 @@ class PersistentConversationCoordinator(
         val normalizedInput = normalize(text)
         val optionNumber = menuOptionNumber(text)
         val initialMenu = MenuSnapshot.read(db.menus().get(conversationId))
-        // "Sim" escrito só vale como resposta ao que o cliente já recebeu. O número 1 continua com a regra dele.
+        // "Sim" escrito só vale como resposta ao que o cliente já recebeu. O número 1 tem regra própria: ver [unansweredSinceReview].
         val clearYes = isClearYes(text) &&
             (!preservePendingPrompt || answersShownMessage(conversationId, initialMenu?.rebuiltOutboxId, sentAt))
         if (pendingPrompt != null) {

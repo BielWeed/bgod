@@ -347,12 +347,26 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         assertEquals(1, db.dao().appointments().first().size)
     }
 
+    private suspend fun dbg(i: Int, base: Long) {
+        val session = db.dao().conversation(chat)
+        val menu = db.menus().get(chat)
+        val total = db.dao().appointments().first().size
+        println("DBG " + i + " t=" + (t - base) + " appts=" + total + " session=" + session)
+        println("DBG   menu=" + menu)
+        println("DBG   sent=" + sent().last().replace("\n", "|"))
+        val rows = db.dao().outboxForConversation(chat, 4)
+        for (row in rows) {
+            println("DBG   " + row.id + " key=" + (row.deduplicationKey == row.id) + " " + row.state + " next=" + (row.nextAttemptAt - base))
+        }
+    }
+
     @Test fun `phone clock ahead repeats the summary only once`() = runBlocking {
         untilReview("skew")
         val base = clock + 8 * 60_000L
         for ((i, text) in listOf("só muda o horário pra 16h", "1", "1").withIndex()) {
             t = base + i * 60_000L + 90_000L
             proc().process(batch(event("skew$i", text, base + i * 60_000L)))
+            dbg(i, base)
             if (i == 1) assertEquals("o primeiro 1 repete o resumo", "REVIEW", db.dao().conversation(chat)?.step)
         }
         assertEquals("COMPLETE", db.dao().conversation(chat)?.step)
