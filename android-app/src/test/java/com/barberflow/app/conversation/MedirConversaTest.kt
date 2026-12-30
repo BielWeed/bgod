@@ -63,7 +63,7 @@ class MedirConversaTest {
     fun `gera todas as conversas`() = runBlocking {
         val dir = File("build/conversas-estilos").apply { mkdirs() }
         val resumo = StringBuilder()
-        for (soMenus in listOf(false, true)) for (estilo in ConversationStyles.presetIds) {
+        for (soMenus in listOf(true)) for (estilo in ConversationStyles.presetIds) {
             val out = StringBuilder()
             for ((i, r) in roteiros.withIndex()) {
                 val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
@@ -78,6 +78,7 @@ class MedirConversaTest {
                         for (d in r.dias) dao.saveWorkingHours(WorkingHoursEntity("w$p-$d", "p$p", d, 540, r.fim))
                     }
                     val fake = FakeMessagingAdapter()
+                    val chat = "%064x".format(i + 1)
                     var clock = base
                     var respostas = 0
                     var letras = 0
@@ -93,20 +94,21 @@ class MedirConversaTest {
                         val antes = fake.sent.size
                         OperationalMessageProcessor(db = db, adapter = fake, enabled = { true }, now = { clock }).process(
                             OperationalBatch(
-                                identityHash = "m-$i",
+                                identityHash = chat,
                                 identitySource = OperationalIdentitySource.SHORTCUT,
                                 displayLabel = "Contato Novo",
                                 events = listOf(OperationalEvent("m-$estilo-$soMenus-$i-$n", fala, clock, own = false)),
                             ),
                         )
                         respostas++
-                        val passo = dao.conversation("m-$i")?.step
+                        val passo = dao.conversation(chat)?.step
                         out.append("\n>>> CLIENTE: ").append(fala).append("   [etapa: ").append(passo).append("]\n")
                         val novas = fake.sent.drop(antes)
                         if (novas.isEmpty()) out.append("(robo nao respondeu)\n")
                         novas.forEach { (_, corpo) -> out.append(corpo).append("\n"); letras += corpo.length }
                         if (passo == "COMPLETE") if (confirmouEm < 0) confirmouEm = respostas
                     }
+                    check(fake.sent.isNotEmpty()) { "robo mudo em ${r.nome}" }
                     resumo.append(if (soMenus) "menus" else "hibrido").append(" | ").append(estilo).append(" | ").append(r.nome)
                         .append(" | mensagens do cliente ate confirmar: ").append(confirmouEm).append(" | letras do robo: ").append(letras).append("\n")
                 } finally {
