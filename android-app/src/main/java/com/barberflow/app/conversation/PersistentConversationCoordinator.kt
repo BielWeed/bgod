@@ -2093,7 +2093,7 @@ class PersistentConversationCoordinator(
         searchCatalog(text, db.dao().activeServices().map { it.id to it.name }, SERVICE_EQUIVALENTS)
 
     private suspend fun searchProfessionals(text: String): CatalogMatch? =
-        searchCatalog(text, professionalChoices(db.dao().activeProfessionals()).map { it.id to it.label }, nicknames = true)
+        searchCatalog(text, professionalChoices(db.dao().activeProfessionals()).map { it.id to it.label }, nicknames = searchServices(text)?.ids.isNullOrEmpty())
 
     private fun notFound(current: Session, notice: String, instructions: String) =
         Transition(current, joinBlocks(notice, instructions), unrecognizedInput = true)

@@ -99,7 +99,7 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         val before = sent().size
         t = clock + 60_000L
         proc().process(
-            batch(event("q2", "1", t - 3), event("q3", "quanto custa o corte?", t - 2), event("q4", "tem corte?", t - 1), event("q5", "e o corte", t)),
+            batch(event("q2", "1", t - 3), event("q3", "quanto custa o corte", t - 2), event("q4", "tem corte?", t - 1), event("q5", "e o corte", t)),
         )
         assertEquals("SERVICE", db.dao().conversation(chat)?.step)
         assertEquals("uma resposta so", before + 1, sent().size)

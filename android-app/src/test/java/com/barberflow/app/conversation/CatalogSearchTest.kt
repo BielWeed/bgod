@@ -86,6 +86,12 @@ class CatalogSearchTest {
         assertFound(listOf("Rafael"), false, people("rafael?", "Leo Martins", "Rafael"))
         assertFound(listOf("Rafael"), false, people("bom dia rafael", "Leo Martins", "Rafael"))
         assertFound(listOf("Sobrancelha"), false, services("vocês fazem sobrancelha?", *shop))
+        for (text in listOf("quanto custa a sobrancelha", "qual o valor da sobrancelha", "vocês fazem sobrancelha", "quanto é a sobrancelha", "tem sobrancelha", "e a sobrancelha")) {
+            assertFound(listOf("Sobrancelha"), false, services(text, *shop))
+        }
+        for (text in listOf("tem horário com o rafael", "rafael disponivel")) assertFound(listOf("Rafael"), false, people(text, "Leo Martins", "Rafael"))
+        assertFound(listOf("Qualquer disponível"), true, people("qualquer disponível", "Rafael", "Qualquer disponível"))
+        assertFound(listOf("Tem de tudo"), true, services("tem de tudo", "Tem de tudo", "Barba"))
         assertNull(people("tem horário disponível?", "Rafael", "Qualquer disponível"))
     }
 
