@@ -411,6 +411,8 @@ data class ConversationSessionEntity(
     @Query("UPDATE outbox SET state=:state WHERE id=:id AND state='UNCERTAIN'") suspend fun finishOutbox(id: String, state: String)
     /** A linha que saiu não tem próxima tentativa: a coluna passa a guardar a hora do envio, para um "ok" escrito antes do resumo não valer. */
     @Query("UPDATE outbox SET nextAttemptAt=:at WHERE id=:id AND state='SENT'") suspend fun recordOutboxSentAt(id: String, at: Long)
+    /** O cliente mandou algo que o robô viu e não respondeu (áudio, foto): o "ok" que vier depois não vale para o que já tinha saído. */
+    @Query("UPDATE outbox SET nextAttemptAt=0 WHERE conversationId=:conversationId AND state='SENT' AND nextAttemptAt<>0") suspend fun forgetOutboxSentAt(conversationId: String)
     @Query("UPDATE outbox SET state='FAILED', nextAttemptAt=-1 WHERE state='UNCERTAIN'") suspend fun acknowledgeUncertainOutbox(): Int
     @Query(
         "SELECT " +

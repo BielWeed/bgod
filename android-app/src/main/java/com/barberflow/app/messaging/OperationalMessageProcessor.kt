@@ -681,6 +681,7 @@ class OperationalMessageProcessor(
         val dao = db.dao()
         dao.cancelPendingOutbox(ctx.batch.identityHash)
         val rowIds = dao.insertEvents(ctx.eventsAndCarried.map { InboundEventEntity(it.eventKey, ctx.currentTime) })
+        if (ctx.eventsAndCarried.indices.any { rowIds[it] != -1L && !ctx.eventsAndCarried[it].own }) dao.forgetOutboxSentAt(ctx.batch.identityHash)
         var newInbound = false
         for (i in ctx.eventsAndCarried.indices) {
             val event = ctx.eventsAndCarried[i]
@@ -785,6 +786,7 @@ class OperationalMessageProcessor(
         cancelAllPendingInTx(ctx, collectors)
         val dao = db.dao()
         val rowIds = dao.insertEvents(ctx.eventsAndCarried.map { InboundEventEntity(it.eventKey, ctx.currentTime) })
+        if (ctx.eventsAndCarried.indices.any { rowIds[it] != -1L && !ctx.eventsAndCarried[it].own }) dao.forgetOutboxSentAt(ctx.batch.identityHash)
         var ownSeen = false
         var ownSpeechAt = 0L
         var newInbound = false
@@ -1005,7 +1007,7 @@ class OperationalMessageProcessor(
     ): TransactionOutcome {
         val existingClient = initialBinding.clientId
         if (existingClient == null) {
-            recordIgnoredInbound(classified.ignoredInbound, ctx.currentTime)
+            recordIgnoredInbound(ctx.batch.identityHash, classified.ignoredInbound, ctx.currentTime)
             return TransactionOutcome.Nothing
         }
         val nextProcessedAt = if (classified.repeatedInbound.isNotEmpty()) {
@@ -1050,7 +1052,7 @@ class OperationalMessageProcessor(
             confirmationsOnly = watermarkFallback.confirmationsOnly,
         )
         if (pendingResult.dispatchItems.isEmpty()) {
-            recordIgnoredInbound(classified.ignoredInbound, ctx.currentTime, advancedBinding)
+            recordIgnoredInbound(ctx.batch.identityHash, classified.ignoredInbound, ctx.currentTime, advancedBinding)
             return TransactionOutcome.Nothing
         }
         if (!snapshotCurrent()) throw StaleBatchException()
@@ -1058,7 +1060,7 @@ class OperationalMessageProcessor(
             ?: OperationalQuotaResult.ALLOWED
         return when (quota) {
             OperationalQuotaResult.ALLOWED -> {
-                recordIgnoredInbound(classified.ignoredInbound, ctx.currentTime, advancedBinding)
+                recordIgnoredInbound(ctx.batch.identityHash, classified.ignoredInbound, ctx.currentTime, advancedBinding)
                 val idsToDispatch = buildSet {
                     for (item in pendingResult.dispatchItems) {
                         add(item.outboxId)
@@ -1085,13 +1087,13 @@ class OperationalMessageProcessor(
             }
             OperationalQuotaResult.CONVERSATION_MINUTE_LIMIT,
             OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT -> {
-                recordIgnoredInbound(classified.ignoredInbound, ctx.currentTime)
+                recordIgnoredInbound(ctx.batch.identityHash, classified.ignoredInbound, ctx.currentTime)
                 pauseForConversationQuota(effectiveBinding, ctx.currentTime)
                 cancelAllPendingInTx(ctx, collectors)
                 TransactionOutcome.ConversationQuotaPaused(quota, effectiveBinding.automationSince)
             }
             OperationalQuotaResult.GLOBAL_HOURLY_LIMIT -> {
-                recordIgnoredInbound(classified.ignoredInbound, ctx.currentTime, advancedBinding)
+                recordIgnoredInbound(ctx.batch.identityHash, classified.ignoredInbound, ctx.currentTime, advancedBinding)
                 TransactionOutcome.GlobalQuotaPaused
             }
             OperationalQuotaResult.REJECTED ->
@@ -1110,7 +1112,7 @@ class OperationalMessageProcessor(
         ignoredInbound: List<OperationalEvent>,
         advancedBinding: ConversationBinding?,
     ): WatermarkFallbackResult {
-        recordIgnoredInbound(ignoredInbound, ctx.currentTime, advancedBinding)
+        recordIgnoredInbound(ctx.batch.identityHash, ignoredInbound, ctx.currentTime, advancedBinding)
         val latestSeenTimestamp = inboundInWindow.lastOrNull()?.timestamp
             ?: return WatermarkFallbackResult(continueProcessing = false, confirmationsOnly = false)
         if (latestSeenTimestamp < effectiveBinding.lastProcessedAt) {
@@ -1280,6 +1282,7 @@ class OperationalMessageProcessor(
             OperationalQuotaResult.GLOBAL_HOURLY_LIMIT -> {
                 if (!snapshotCurrent()) throw StaleBatchException()
                 dao.insertEvents(ctx.events.map { InboundEventEntity(it.eventKey, ctx.currentTime) })
+                dao.forgetOutboxSentAt(ctx.batch.identityHash)
                 return TransactionOutcome.GlobalQuotaPaused
             }
             OperationalQuotaResult.REJECTED ->
@@ -1315,7 +1318,14 @@ class OperationalMessageProcessor(
         eligibleInbound: List<OperationalEvent>,
         ignoredInbound: List<OperationalEvent>,
     ): ConversationBinding {
-        recordIgnoredInbound(ignoredInbound, ctx.currentTime)
+        // Figurinha depois do "ok" não desfaz o "ok"; áudio antes dele, sim.
+        val lastText = ctx.events.indexOf(eligibleInbound.last())
+        recordIgnoredInbound(
+            ctx.batch.identityHash,
+            ignoredInbound,
+            ctx.currentTime,
+            unanswered = ignoredInbound.filter { ctx.events.indexOf(it) < lastText },
+        )
         if (initialBinding.clientId != null) return initialBinding
         val dao = db.dao()
         val provisionalId = UUID.randomUUID().toString()
@@ -2277,15 +2287,18 @@ class OperationalMessageProcessor(
     }
 
     private suspend fun recordIgnoredInbound(
+        conversationId: String,
         ignoredInbound: List<OperationalEvent>,
         currentTime: Long,
         bindingToSave: ConversationBinding? = null,
+        unanswered: List<OperationalEvent> = ignoredInbound,
     ) {
         if (ignoredInbound.isEmpty() && bindingToSave == null) return
         if (!snapshotCurrent()) throw StaleBatchException()
         val dao = db.dao()
         if (ignoredInbound.isNotEmpty()) {
-            dao.insertEvents(ignoredInbound.map { InboundEventEntity(it.eventKey, currentTime) })
+            val rowIds = dao.insertEvents(ignoredInbound.map { InboundEventEntity(it.eventKey, currentTime) })
+            if (ignoredInbound.indices.any { rowIds[it] != -1L && ignoredInbound[it] in unanswered }) dao.forgetOutboxSentAt(conversationId)
         }
         if (bindingToSave != null) {
             dao.saveMessagingBinding(bindingToSave)
