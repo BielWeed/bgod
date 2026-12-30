@@ -1394,22 +1394,15 @@ class PersistentConversationCoordinator(
                             else ->
                                 reviewFor(engine, current.copy(step = Step.TIME, time = null), time, menusOnly)
                                     .takeIf { it.session.step == Step.REVIEW }
+                                    ?.let { if (givesUp(text)) it.copy(reply = joinBlocks(nothingDoneYet(current, clientId, now), it.reply)) else it }
                                     ?: timeMenu(conversationId, now, current.copy(step = Step.TIME, time = null), menusOnly = menusOnly, page = menu?.page ?: 0, withEmojis = withEmojis, zone = zone)
                                         .let { it.copy(menuRebuilt = it.menuRebuilt || it.session.step == Step.TIME) }
                         }
                     }
                 }
-                // Quem escreve "cancelar" no resumo da remarcação não pode ver só "1 Confirmar": o 1 muda o horário. Conta como não entendida.
-                if (menusOnly && current.mode == ConversationMode.RESCHEDULE && mentionsCancelling(text)) {
-                    return Transition(
-                        current,
-                        joinBlocks(
-                            "*Ainda não mudei o horário.*",
-                            "Para cancelar o agendamento, responda *0* e, no menu principal, *2*.",
-                            "Para ficar com o novo horário:\n$reviewCta",
-                        ),
-                        unrecognizedInput = true,
-                    )
+                // Quem quer desistir não pode ver só "1 Confirmar": o 1 marca ou muda o horário. Conta como não entendida.
+                if (menusOnly && current.mode != ConversationMode.CANCEL && givesUp(text)) {
+                    return Transition(current, explainedChoices(current, clientId, now, reviewCta), unrecognizedInput = true)
                 }
                 val reviewTransition = when {
                     menusOnly && (optionNumber == 1 || confirmsBooking(current, clearYes)) -> engine.handle(current, "confirmar")
@@ -1426,7 +1419,9 @@ class PersistentConversationCoordinator(
                     else -> engine.handle(current, text)
                 }
                 if (menusOnly && reviewTransition.unrecognizedInput) {
-                    engine.invalid(reviewTransition.session, reviewCta)
+                    // Cumprimento e "tudo certo" só repetem as opções.
+                    val onlyChoices = current.mode == ConversationMode.CANCEL || smallTalkReply(text) != null
+                    engine.invalid(reviewTransition.session, if (onlyChoices) reviewCta else explainedChoices(current, clientId, now, reviewCta))
                 } else {
                     reviewTransition
                 }
@@ -2597,6 +2592,28 @@ class PersistentConversationCoordinator(
         }
         return if (occupiedByBooking) SlotAvailability.OCCUPIED else SlotAvailability.UNAVAILABLE
     }
+    /** No resumo de um horário novo ou de uma remarcação: nada foi feito ainda, e como sair. Os números são os do menu principal ([MenuCopy.MAIN_LINES]). */
+    private suspend fun nothingDoneYet(current: Session, clientId: String, now: Long): String =
+        if (current.mode == ConversationMode.RESCHEDULE) {
+            joinBlocks(
+                "*Ainda não mudei o horário.*",
+                "Para deixar como estava, responda *0*.\nPara cancelar o agendamento, responda *0* e, no menu principal, *2*.",
+            )
+        } else {
+            val booked = db.dao().upcoming(clientId, now).isNotEmpty()
+            joinBlocks(
+                "*Ainda não marquei este horário.*",
+                "Para desistir, responda *0*." +
+                    if (booked) "\nPara cancelar um horário que já estava marcado, responda *0* e, no menu principal, *2*." else "",
+            )
+        }
+
+    /** O que ainda não foi feito, como sair e o que o 1 faz, antes das opções do resumo. */
+    private suspend fun explainedChoices(current: Session, clientId: String, now: Long, reviewCta: String): String = joinBlocks(
+        nothingDoneYet(current, clientId, now),
+        (if (current.mode == ConversationMode.RESCHEDULE) "Para ficar com o novo horário:" else "Para marcar este horário:") + "\n$reviewCta",
+    )
+
     private suspend fun reviewFor(engine: ConversationEngine, current: Session, time: String, menusOnly: Boolean): Transition =
         engine.handle(current, time).let { result ->
             if (result.session.step != Step.REVIEW) result
