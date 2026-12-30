@@ -593,7 +593,7 @@ class ConversationBugFixesTest {
         assertFalse(afterBack.unrecognizedInput)
         assertNull(db.menus().get("cancel-complete"))
         val reply = requireNotNull(afterBack.reply)
-        assertTrue(reply, reply.contains("*Essa ação já foi concluída.*"))
+        assertTrue(reply, reply.contains("*Tudo certo por aqui!*"))
         assertTrue(reply, reply.contains("0️⃣ Menu principal"))
         assertFalse(reply, reply.contains("1️⃣ *Agendar horário*"))
         assertFalse(reply, reply.contains("Digite menu"))

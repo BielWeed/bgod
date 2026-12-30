@@ -189,7 +189,7 @@ class BookingActionsConversationTest {
         assertEquals("CONFIRMED", db.dao().appointment("mine")!!.status)
         assertEquals(now + 60 * minute, db.dao().appointment("mine")!!.startsAtEpochMs)
         assertEquals(
-            "O agendamento original foi mantido. Esse horário ficou indisponível.\n\nNenhum dia disponível nos próximos 7 dias. Para falar com um atendente, escolha *3* no menu principal.\n0️⃣ Menu principal",
+            "O agendamento original foi mantido. Esse horário ficou indisponível.\n\nNenhum dia disponível nos próximos 7 dias.\n\n2️⃣ *Consultar ou alterar agendamento*\n3️⃣ *Falar com atendente*\n0️⃣ Menu principal",
             refused.reply,
         )
 
@@ -237,7 +237,7 @@ class BookingActionsConversationTest {
         assertEquals("CONFIRMED", db.dao().appointment("mine")!!.status)
         assertEquals(now + 120 * minute, db.dao().appointment("mine")!!.startsAtEpochMs)
         assertEquals(
-            "Esse horário já passou. O agendamento original foi mantido.\n\nNenhum dia disponível nos próximos 7 dias. Para falar com um atendente, escolha *3* no menu principal.\n0️⃣ Menu principal",
+            "Esse horário já passou. O agendamento original foi mantido.\n\nNenhum dia disponível nos próximos 7 dias.\n\n2️⃣ *Consultar ou alterar agendamento*\n3️⃣ *Falar com atendente*\n0️⃣ Menu principal",
             refusedB.reply,
         )
         assertFalse(refusedB.reply!!.contains("Informe"))

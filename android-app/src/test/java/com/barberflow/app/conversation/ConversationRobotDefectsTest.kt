@@ -407,7 +407,7 @@ class ConversationRobotDefectsTest {
             val reply = requireNotNull(empty.reply)
             assertEquals(
                 "[$style] Deve enviar só o aviso de 7 dias indisponíveis sem choose_date",
-                "Nenhum dia disponível nos próximos 7 dias. Para falar com um atendente, escolha *3* no menu principal.\n0️⃣ Menu principal",
+                "Nenhum dia disponível nos próximos 7 dias.\n\n2️⃣ *Consultar ou alterar agendamento*\n3️⃣ *Falar com atendente*\n0️⃣ Menu principal",
                 reply,
             )
             assertFalse("[$style] Não pode conter pergunta choose_date:\n$reply", reply.contains("Qual dia", ignoreCase = true))
@@ -445,7 +445,7 @@ class ConversationRobotDefectsTest {
         assertEquals(Step.START, emptyFromDate.session.step)
         assertNull(db.menus().get("chat-r2-from-date"))
         assertEquals(
-            "Nenhum dia disponível nos próximos 7 dias. Para falar com um atendente, escolha *3* no menu principal.\n0️⃣ Menu principal",
+            "Nenhum dia disponível nos próximos 7 dias.\n\n2️⃣ *Consultar ou alterar agendamento*\n3️⃣ *Falar com atendente*\n0️⃣ Menu principal",
             emptyFromDate.reply,
         )
 
@@ -472,7 +472,7 @@ class ConversationRobotDefectsTest {
         assertEquals(Step.START, emptyFromTime.session.step)
         assertNull(db.menus().get("chat-r2-from-time"))
         assertEquals(
-            "Esse horário acabou de ser ocupado.\n\nNenhum dia disponível nos próximos 7 dias. Para falar com um atendente, escolha *3* no menu principal.\n0️⃣ Menu principal",
+            "Esse horário acabou de ser ocupado.\n\nNenhum dia disponível nos próximos 7 dias.\n\n2️⃣ *Consultar ou alterar agendamento*\n3️⃣ *Falar com atendente*\n0️⃣ Menu principal",
             emptyFromTime.reply,
         )
 
@@ -734,7 +734,7 @@ class ConversationRobotDefectsTest {
             val reply = requireNotNull(empty.reply)
             assertEquals(
                 "[$style] Menu de agendamentos vazio não deve ter cabeçalho de lista",
-                "Você ainda não tem próximos horários marcados.\n\nPara agendar, volte ao menu principal.\n0️⃣ Menu principal",
+                "Você ainda não tem próximos horários marcados.\n\n1️⃣ *Agendar horário*\n0️⃣ Menu principal",
                 reply,
             )
             assertFalse("[$style] Não pode anunciar 'Seus próximos horários':\n$reply", reply.contains("Seus próximos horários"))
@@ -864,7 +864,7 @@ class ConversationRobotDefectsTest {
         assertEquals(Step.START, allBlocked.session.step)
         assertNull(db.menus().get("chat-all-blocked"))
         assertEquals(
-            "Nenhum dia disponível nos próximos 7 dias. Para falar com um atendente, escolha *3* no menu principal.\n0️⃣ Menu principal",
+            "Nenhum dia disponível nos próximos 7 dias.\n\n2️⃣ *Consultar ou alterar agendamento*\n3️⃣ *Falar com atendente*\n0️⃣ Menu principal",
             allBlocked.reply,
         )
 
@@ -881,7 +881,7 @@ class ConversationRobotDefectsTest {
         assertEquals(Step.START, reschedBlocked.session.step)
         assertNull(db.menus().get("chat-resched-blocked"))
         assertEquals(
-            "Nenhum dia disponível nos próximos 7 dias. Para falar com um atendente, escolha *3* no menu principal.\n0️⃣ Menu principal",
+            "Nenhum dia disponível nos próximos 7 dias.\n\n2️⃣ *Consultar ou alterar agendamento*\n3️⃣ *Falar com atendente*\n0️⃣ Menu principal",
             reschedBlocked.reply,
         )
     }
@@ -1228,7 +1228,7 @@ class ConversationRobotDefectsTest {
         assertEquals(Step.START, noDays.session.step)
         assertNull(db.menus().get("chat-date-none"))
         assertEquals(
-            "Esse dia não está mais disponível.\n\nNenhum dia disponível nos próximos 7 dias. Para falar com um atendente, escolha *3* no menu principal.\n0️⃣ Menu principal",
+            "Esse dia não está mais disponível.\n\nNenhum dia disponível nos próximos 7 dias.\n\n2️⃣ *Consultar ou alterar agendamento*\n3️⃣ *Falar com atendente*\n0️⃣ Menu principal",
             noDays.reply,
         )
     }

@@ -863,7 +863,11 @@ class PersistentConversationCoordinator(
                 Step.START, Step.ASK_NAME -> mainMenu(conversationId, now, engine)
                 Step.SERVICE -> servicesMenu(conversationId, now, menusOnly)
                     .let { it.copy(menuRebuilt = it.session.step == Step.SERVICE) }
-                Step.PROFESSIONAL -> invalidSelectedServiceTransition(conversationId, clientId, now, back.session, menu, menusOnly)
+                // Um barbeiro so: a lista de barbeiros foi pulada na ida, entao voltar dos dias leva aos servicos.
+                Step.PROFESSIONAL -> if (onlyActiveProfessional() != null) {
+                    servicesMenu(conversationId, now, menusOnly)
+                        .let { it.copy(menuRebuilt = it.session.step == Step.SERVICE) }
+                } else invalidSelectedServiceTransition(conversationId, clientId, now, back.session, menu, menusOnly)
                     ?: professionalsMenu(conversationId, now, back.session, menu?.service, menusOnly, header = text("professional_question"))
                         .let { it.copy(menuRebuilt = it.session.step == Step.PROFESSIONAL) }
                 Step.DATE, Step.TIME -> invalidSelectedServiceTransition(conversationId, clientId, now, back.session, menu, menusOnly)
@@ -949,7 +953,17 @@ class PersistentConversationCoordinator(
                     ).copy(menuRebuilt = rebuiltChanged || !canSelectFromMenu)
                 } else if (services.none { serviceChoice(it) == selected }) {
                     staleServiceTransition(conversationId, now, menusOnly)
-                } else professionalsMenu(conversationId, now, engine.handle(current, selected.id).session, selected, menusOnly)
+                } else {
+                    val withService = engine.handle(current, selected.id).session
+                    val onlyProfessional = onlyActiveProfessional()
+                    if (onlyProfessional == null) {
+                        professionalsMenu(conversationId, now, withService, selected, menusOnly)
+                    } else {
+                        // Um barbeiro so: nao ha o que escolher, vai direto aos dias. O nome dele aparece na revisao.
+                        saveMenu(conversationId, now, MenuSnapshot("ACTIVE", service = selected, professional = onlyProfessional))
+                        engine.handle(withService, onlyProfessional.id)
+                    }
+                }
             }
             Step.PROFESSIONAL -> {
                 invalidSelectedServiceTransition(conversationId, clientId, now, current, menu, menusOnly)?.let { return it }
@@ -1200,7 +1214,8 @@ class PersistentConversationCoordinator(
                                         menuRebuilt = menuChanged,
                                     )
                                 }
-                                Step.START -> retry
+                                // Sem dia livre: a mensagem ja traz as opcoes; nao conta como resposta errada do cliente.
+                                Step.START, Step.SERVICE -> retry
                                 else -> retry.copy(unrecognizedInput = true, menuRebuilt = retry.menuRebuilt || retry.session.step == Step.DATE)
                             }
                         }
@@ -2035,6 +2050,9 @@ class PersistentConversationCoordinator(
             menuRendered = header != null,
         )
     }
+    private suspend fun onlyActiveProfessional(): MenuChoice? =
+        db.dao().activeProfessionals().singleOrNull()?.let(::professionalChoice)
+
     private suspend fun dayHasHours(professionalId: String, date: LocalDate): Boolean {
         val dao = db.dao()
         val professionals = if (professionalId == "qualquer") dao.activeProfessionals().map { it.id }
@@ -2095,12 +2113,26 @@ class PersistentConversationCoordinator(
                     header = joinBlocks(emptyPrefix.orEmpty(), noDaysNotice),
                 ).let { it.copy(menuRendered = true, menuRebuilt = it.session.step == Step.PROFESSIONAL) }
             }
+            if (menusOnly) {
+                // As opcoes vem na propria mensagem: antes ela mandava "escolher 3 no menu principal" sem o 3 valer ali.
+                saveMenu(id, now, MenuSnapshot("MAIN"))
+                return Transition(
+                    Session(step = Step.SERVICE),
+                    joinBlocks(
+                        emptyPrefix.orEmpty(),
+                        "Nenhum dia disponível nos próximos 7 dias.",
+                        MenuCopy.BOOKING_LIMIT_OPTIONS + menusFooter(true),
+                    ),
+                    menuRendered = true,
+                    menuRebuilt = true,
+                )
+            }
             db.menus().delete(id)
             return Transition(
                 Session(step = Step.START),
                 joinBlocks(
                     emptyPrefix.orEmpty(),
-                    "Nenhum dia disponível nos próximos 7 dias. ${MenuCopy.helpHint(menusOnly)}" + menusFooter(menusOnly),
+                    "Nenhum dia disponível nos próximos 7 dias. ${MenuCopy.helpHint(menusOnly)}",
                 ),
                 menuRendered = true,
             )
@@ -2388,10 +2420,17 @@ class PersistentConversationCoordinator(
         }
         val bookings = db.dao().upcoming(clientId, now)
         val menu = buildAppointmentsSnapshot(bookings, page, zone)
+        if (menusOnly && menu.items.isEmpty()) {
+            saveMenu(id, now, MenuSnapshot("MAIN"))
+            return Transition(
+                Session(step = Step.SERVICE),
+                joinBlocks("Você ainda não tem próximos horários marcados.", MenuCopy.BOOK_OPTION + menusFooter(true)),
+                menuRebuilt = true,
+            )
+        }
         if (menu.items.isEmpty()) db.menus().delete(id) else saveMenu(id, now, menu)
         val listing = if (menu.items.isEmpty()) {
-            if (menusOnly) "Você ainda não tem próximos horários marcados.\n\nPara agendar, volte ao menu principal." + menusFooter(true)
-            else "Você ainda não tem próximos horários marcados.\n\nResponda *menu* para agendar."
+            "Você ainda não tem próximos horários marcados.\n\nResponda *menu* para agendar."
         } else {
             val instruction = if (menusOnly) {
                 "Responda com o *número* para reagendar ou cancelar."
