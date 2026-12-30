@@ -1,7 +1,7 @@
 name: Medir conversa
 on:
   push:
-    branches: ['medir-conversa']
+    branches: ['medir-busca']
 permissions:
   contents: read
 jobs:
