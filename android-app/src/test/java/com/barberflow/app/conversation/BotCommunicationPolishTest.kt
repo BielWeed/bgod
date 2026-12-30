@@ -98,6 +98,8 @@ class BotCommunicationPolishTest {
         db.dao().saveSettings(BotSettingsEntity(paused = false, timezone = "America/Sao_Paulo"))
         db.dao().saveService(ServiceEntity("cut", "Corte", 30, 4000))
         db.dao().saveProfessional(ProfessionalEntity("rafa", "Rafa"))
+        // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Zeca"))
         db.dao().saveWorkingHours(WorkingHoursEntity("wed", "rafa", 3, 9 * 60, 18 * 60))
         db.dao().saveWorkingHours(WorkingHoursEntity("thu", "rafa", 4, 9 * 60, 18 * 60))
         db.dao().saveClient(ClientEntity("client", "carlos eduardo", "", source = null, nameConfirmed = true))
@@ -560,6 +562,7 @@ class BotCommunicationPolishTest {
         }
         // Seed 11 active professionals (+ "Qualquer disponível" = 12 options).
         db.dao().saveProfessional(ProfessionalEntity("rafa", "Rafa", active = false))
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Zeca", active = false))
         for (i in 1..11) {
             val code = "%02d".format(Locale.ROOT, i)
             db.dao().saveProfessional(ProfessionalEntity("prof-$code", "Barbeiro $code", active = true))

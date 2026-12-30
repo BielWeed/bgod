@@ -67,6 +67,8 @@ class ReplyPacingTest {
         db.dao().saveClient(ClientEntity("client", "Cliente", ""))
         db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
         db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
+        // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro"))
         db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 9 * 60, 18 * 60))
         bindings.observe(chat, "Cliente", clock)
         assertTrue(bindings.link(chat, "client"))

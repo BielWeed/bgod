@@ -59,6 +59,8 @@ class ConversationBugFixesTest {
         db.dao().saveSettings(BotSettingsEntity(paused = false, timezone = "America/Sao_Paulo"))
         db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
         db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
+        // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro"))
         db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 9 * 60, 18 * 60))
         db.dao().saveClient(ClientEntity("client", "Maria", "", source = null, nameConfirmed = true))
         db.dao().saveClient(ClientEntity("other", "Carlos", "", source = null, nameConfirmed = true))
@@ -535,7 +537,7 @@ class ConversationBugFixesTest {
         send("oi", chat = "empty-appts")
         val empty = send("2", chat = "empty-appts")
         assertEquals(Step.START, empty.session.step)
-        assertNull(db.menus().get("empty-appts"))
+        assertEquals("NO_APPOINTMENTS", db.menus().get("empty-appts")?.kind)
         assertTrue(empty.reply!!.contains("Você ainda não tem próximos horários marcados."))
 
         val next = send("ok", chat = "empty-appts")
@@ -593,7 +595,7 @@ class ConversationBugFixesTest {
         assertFalse(afterBack.unrecognizedInput)
         assertNull(db.menus().get("cancel-complete"))
         val reply = requireNotNull(afterBack.reply)
-        assertTrue(reply, reply.contains("*Essa ação já foi concluída.*"))
+        assertTrue(reply, reply.contains("*Tudo certo por aqui!*"))
         assertTrue(reply, reply.contains("0️⃣ Menu principal"))
         assertFalse(reply, reply.contains("1️⃣ *Agendar horário*"))
         assertFalse(reply, reply.contains("Digite menu"))

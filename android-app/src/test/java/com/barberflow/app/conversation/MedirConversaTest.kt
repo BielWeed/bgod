@@ -42,21 +42,21 @@ class MedirConversaTest {
 
     private val todos = (1..7).toList()
     private val roteiros = listOf(
-        Roteiro("A. Novo, 1 barbeiro e 1 servico", 1, 1, todos, 1140, listOf("oi", "Carlos", "1", "1", "1", "1", "1", "1")),
-        Roteiro("B. Novo, 1 barbeiro e 2 servicos", 1, 2, todos, 1140, listOf("oi", "Carlos", "1", "2", "1", "2", "3", "1")),
+        Roteiro("A. Novo, 1 barbeiro e 1 servico", 1, 1, todos, 1140, listOf("oi", "Carlos", "1", "1", "1", "1", "1")),
+        Roteiro("B. Novo, 1 barbeiro e 2 servicos", 1, 2, todos, 1140, listOf("oi", "Carlos", "1", "2", "2", "3", "1")),
         Roteiro("C. Novo, 2 barbeiros e 2 servicos", 2, 2, todos, 1140, listOf("oi", "Carlos", "1", "2", "1", "2", "3", "1")),
         Roteiro("D. Marca, agradece, volta depois de 3 horas e marca outro", 2, 2, todos, 1140,
             listOf("oi", "Carlos", "1", "2", "1", "2", "3", "1", "obrigado", "+180", "oi", "1", "1", "1", "3", "2", "1", "+60", "oi", "1")),
-        Roteiro("E. Barbearia com dias fechados e hoje ja encerrado", 1, 2, listOf(2, 5), 600, listOf("oi", "Carlos", "1", "2", "1", "1", "1", "1")),
-        Roteiro("F. Nenhum horario nos proximos dias", 1, 2, emptyList(), 0, listOf("oi", "Carlos", "1", "2", "1", "1", "0")),
+        Roteiro("E. Barbearia com dias fechados e hoje ja encerrado", 1, 2, listOf(2, 5), 600, listOf("oi", "Carlos", "1", "2", "1", "1", "1")),
+        Roteiro("F. Nenhum horario nos proximos dias", 1, 2, emptyList(), 0, listOf("oi", "Carlos", "1", "2", "obrigado", "1", "2", "2", "0")),
         Roteiro("G. Resposta errada em cada etapa", 2, 2, todos, 1140,
             listOf("oi", "Carlos", "quero cortar o cabelo", "1", "cabelo", "2", "tanto faz", "3", "sabado", "2", "10h", "2", "sim", "1", "blz")),
         Roteiro("H. Corrigir na revisao", 2, 2, todos, 1140,
             listOf("oi", "Carlos", "1", "2", "1", "2", "3", "2", "1", "1", "1", "1", "1")),
         Roteiro("I. Tres erros seguidos", 2, 2, todos, 1140, listOf("oi", "Carlos", "abc", "abc", "abc", "abc", "1")),
         Roteiro("J. Remarcar e cancelar o que marcou", 1, 2, todos, 1140,
-            listOf("oi", "Carlos", "1", "2", "1", "2", "3", "1", "menu", "2", "1", "1", "3", "2", "1", "menu", "2", "1", "2", "1", "menu", "2")),
-        Roteiro("K. Consultar sem ter nada marcado", 1, 2, todos, 1140, listOf("oi", "Carlos", "2", "0", "3", "0")),
+            listOf("oi", "Carlos", "1", "2", "2", "3", "1", "menu", "2", "1", "1", "3", "2", "1", "menu", "2", "1", "2", "1", "menu", "2")),
+        Roteiro("K. Consultar sem ter nada marcado", 1, 2, todos, 1140, listOf("oi", "Carlos", "2", "ok", "2", "1", "0")),
     )
 
     @Test

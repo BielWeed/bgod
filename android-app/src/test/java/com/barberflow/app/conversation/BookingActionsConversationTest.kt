@@ -34,6 +34,8 @@ class BookingActionsConversationTest {
         db.dao().saveSettings(BotSettingsEntity(paused = false))
         db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
         db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
+        // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro"))
         db.dao().saveClient(ClientEntity("client", "Maria", ""))
         db.dao().saveClient(ClientEntity("other", "Outra pessoa", ""))
         db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 9 * 60, 18 * 60))
@@ -185,11 +187,11 @@ class BookingActionsConversationTest {
         assertTrue(BookingStore(db).reserve(booking("taken-last", "other", now + 30 * minute)))
         val refused = send("1")
         assertEquals(Step.START, refused.session.step)
-        assertNull(db.menus().get("chat"))
+        assertEquals("NO_AVAILABILITY", db.menus().get("chat")?.kind)
         assertEquals("CONFIRMED", db.dao().appointment("mine")!!.status)
         assertEquals(now + 60 * minute, db.dao().appointment("mine")!!.startsAtEpochMs)
         assertEquals(
-            "O agendamento original foi mantido. Esse horário ficou indisponível.\n\nNenhum dia disponível nos próximos 7 dias. Para falar com um atendente, escolha *3* no menu principal.\n0️⃣ Menu principal",
+            "O agendamento original foi mantido. Esse horário ficou indisponível.\n\nNenhum dia disponível nos próximos 7 dias.\n\n2️⃣ *Consultar ou alterar agendamento*\n3️⃣ *Falar com atendente*\n0️⃣ Menu principal",
             refused.reply,
         )
 
@@ -233,11 +235,11 @@ class BookingActionsConversationTest {
 
         val refusedB = sendAt("chat-past-b", "1", confirmAt)
         assertEquals(Step.START, refusedB.session.step)
-        assertNull(db.menus().get("chat-past-b"))
+        assertEquals("NO_AVAILABILITY", db.menus().get("chat-past-b")?.kind)
         assertEquals("CONFIRMED", db.dao().appointment("mine")!!.status)
         assertEquals(now + 120 * minute, db.dao().appointment("mine")!!.startsAtEpochMs)
         assertEquals(
-            "Esse horário já passou. O agendamento original foi mantido.\n\nNenhum dia disponível nos próximos 7 dias. Para falar com um atendente, escolha *3* no menu principal.\n0️⃣ Menu principal",
+            "Esse horário já passou. O agendamento original foi mantido.\n\nNenhum dia disponível nos próximos 7 dias.\n\n2️⃣ *Consultar ou alterar agendamento*\n3️⃣ *Falar com atendente*\n0️⃣ Menu principal",
             refusedB.reply,
         )
         assertFalse(refusedB.reply!!.contains("Informe"))

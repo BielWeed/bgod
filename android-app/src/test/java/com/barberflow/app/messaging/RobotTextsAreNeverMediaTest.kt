@@ -146,6 +146,8 @@ class RobotTextsAreNeverMediaTest {
 
     @Test fun `no real reply of a full journey is read as media, in every preset and for a named and an unnamed client`() = runBlocking {
         db.dao().saveClient(ClientEntity("fresh", "Visitante", ""))
+        // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro"))
         val replies = mutableListOf<String>()
         var event = 0
         for (preset in ConversationStyles.presetIds) {

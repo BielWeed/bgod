@@ -64,6 +64,8 @@ class NumbersOnlyConversationTest {
         db.dao().saveClient(ClientEntity("client", "Maria", ""))
         db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
         db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
+        // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro"))
         db.dao().saveWorkingHours(WorkingHoursEntity("hours", "barber", 3, 540, 1080))
     }
     @After fun tearDown() { db.close() }
@@ -144,7 +146,7 @@ class NumbersOnlyConversationTest {
         val again = send("oi")
         assertEquals(Step.COMPLETE, again.session.step)
         val reply = again.reply!!
-        assertTrue(reply, reply.contains("Essa ação já foi concluída."))
+        assertTrue(reply, reply.contains("*Tudo certo por aqui!*"))
         assertFalse(reply, reply.contains("*menu*"))
         assertFalse(reply, reply.contains("*agendamentos*"))
         assertTrue(reply, reply.endsWith(zero))
@@ -199,8 +201,11 @@ class NumbersOnlyConversationTest {
         sendAll("0", "1", "x", "0")
         db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
         db.dao().saveProfessional(ProfessionalEntity("barber", "João", active = false))
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro", active = false))
         sendAll("0", "1", "1", "x", "0")
+        assertTrue("a varredura precisa passar por sem profissional", seen.any { it.contains("Nenhum profissional disponível") })
         db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro"))
         db.dao().saveWorkingHours(WorkingHoursEntity("hours", "barber", 3, 540, 540 + 30))
         sendAll("0", "1", "1", "1", "x", "0")
         db.dao().saveWorkingHours(WorkingHoursEntity("hours", "barber", 3, 540, 1080))

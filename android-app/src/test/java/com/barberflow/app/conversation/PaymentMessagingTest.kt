@@ -40,6 +40,8 @@ class PaymentMessagingTest {
             db.dao().saveClient(ClientEntity("client", "Maria", ""))
             db.dao().saveService(ServiceEntity("cut", "Corte", 30, 3500L))
             db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
+            // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+            db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro"))
             db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 9 * 60, 18 * 60))
             db.dao().saveWorkingHours(WorkingHoursEntity("thu", "barber", 4, 9 * 60, 18 * 60))
             db.dao().saveConversationPreferences(preferences)
