@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.After
+import org.junit.Assert.assertNotNull
 import org.junit.Before
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -168,6 +169,13 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
             horaDe(andre.id, "10:00", "2026-11-28"), horaDe(bruno.id, "10:00", "2026-12-03"), horaDe(rodrigo.id, "10:00", "2026-10-14"),
         ),
     )
+
+    /** Toca no cartão e espera passar a trava contra o segundo toque de um toque duplo. */
+    protected fun abrirSemCadastro() {
+        clicar(ClientesTextos.SEM_CADASTRO_TITULO)
+        settle()
+        assertNotNull("a página abriu", nodeWithDescriptionOrNull("Voltar"))
+    }
 
     protected fun topo(texto: String): Float = nodeWithText(texto).boundsInRoot.top
 
