@@ -29,7 +29,7 @@ private val WITH = Regex("\\s+com\\s+", RegexOption.IGNORE_CASE)
 private val NOT_LETTERS = Regex("[^a-z0-9]+")
 
 /** Todas as palavras escritas, sem acento: [recognizedQuery] tira "ou" e "nem", que mudam o sentido. */
-private fun writtenWords(text: String): List<String> =
+internal fun writtenWords(text: String): List<String> =
     java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
         .lowercase(java.util.Locale.ROOT).split(NOT_LETTERS).filter { it.isNotEmpty() }
 
@@ -64,7 +64,7 @@ internal fun searchCatalog(
     fun find(part: String) = findByName(part, entries, SUPPORT_WORDS, equivalents = equivalents)
     val match = find(text)
     val either = EITHER in spoken
-    val found = if (words.size > 1 && WITHOUT_WORD !in words && (either || match is NameMatch.Maybe || match == NameMatch.None)) {
+    val found = if (words.size > 1 && smallTalkReply(text) == null && WITHOUT_WORD !in words && (either || match is NameMatch.Maybe || match == NameMatch.None)) {
         // "Cabelo e barba" sem combo, "corte ou barba": mostra tudo o que serve para cada palavra.
         val each = words.map(::find).filter { it !is NameMatch.Maybe }.flatMap { it.ids() } + match.ids()
         names.map { it.first }.filter { it in each }

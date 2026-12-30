@@ -413,7 +413,7 @@ class PersistentConversationCoordinator(
             if (pendingPrompt != null &&
                 current.step == Step.ASK_NAME &&
                 attendant == null &&
-                (!nameQuestionReachedClient(conversationId, clientId, bookingKey) || parseClientName(text) == null)
+                (!nameQuestionReachedClient(conversationId, clientId, bookingKey) || smallTalkReply(text) != null || parseClientName(text) == null)
             ) {
                 return@withTransaction ProcessResult(
                     session = current,
@@ -430,7 +430,8 @@ class PersistentConversationCoordinator(
                 current.step == Step.ASK_NAME &&
                     !expired &&
                     (!preservePendingPrompt || nameQuestionReachedClient(conversationId, clientId, bookingKey)) -> {
-                    val parsedName = parseClientName(text)
+                    val greeted = smallTalkReply(text)
+                    val parsedName = if (greeted == null) parseClientName(text) else null
                     if (parsedName != null) {
                         dao.saveClient(client.copy(name = parsedName, nameConfirmed = true))
                         saveMenu(conversationId, now, MenuSnapshot("MAIN"))
@@ -445,6 +446,9 @@ class PersistentConversationCoordinator(
                         )
                     } else if (operational && handoffOnUnrecognized) {
                         engine.handle(current, "atendente").copy(unrecognizedInput = true)
+                    } else if (greeted != null) {
+                        // Ainda conta no limite contra robô: outro robô também cumprimenta.
+                        Transition(Session(step = Step.ASK_NAME), joinBlocks(greeted, "Antes de começarmos, qual é o seu *nome*?"), unrecognizedInput = true)
                     } else {
                         Transition(
                             Session(step = Step.ASK_NAME),
@@ -595,6 +599,9 @@ class PersistentConversationCoordinator(
                 }
             else -> transition
         }
+        // Continua contando como não entendida: a proteção contra robô falando com robô não muda.
+        val greeted = if (transition.unrecognizedInput) smallTalk(current, initialMenu, text) else null
+        if (greeted != null) transition = repeatQuestion(transition)
         if (operational && handoffOnUnrecognized && transition.unrecognizedInput) {
             transition = engine.handle(current, "atendente").copy(unrecognizedInput = true)
         }
@@ -624,7 +631,7 @@ class PersistentConversationCoordinator(
         val robotGaveUp = enteredHuman && transition.unrecognizedInput
         val humanRequested = enteredHuman && !robotGaveUp
         val reply = if (next.step != Step.HUMAN && (transition.reply.isNotBlank() || transition.messageKey != null)) {
-            ConversationReplyFormatter(db).format(transition, clientId, preferences).takeIf { it.isNotBlank() }
+            joinBlocks(greeted.orEmpty(), ConversationReplyFormatter(db).format(transition, clientId, preferences)).takeIf { it.isNotBlank() }
         } else if (enteredHuman) HumanWaiting.CONFIRMATION else null
         val completedAppointmentId = next.completedAppointmentId(bookingKey)
         val isConfirmation = confirmationAction && next.step == Step.COMPLETE
@@ -946,7 +953,10 @@ class PersistentConversationCoordinator(
                         }
                         optionNumber == 2 -> appointmentsMenu(conversationId, clientId, now, menusOnly, zone = zone)
                         optionNumber == 3 -> engine.handle(current, "atendente")
-                        else -> engine.invalid(current, joinBlocks(MenuCopy.MAIN_LINES, MenuCopy.MAIN_FOOTER))
+                        // "Opa, quero cortar o cabelo": mostra o que achou e pergunta, como na tela de serviços. Nada é escolhido aqui.
+                        else -> (if (bookingLimitReached(clientId, now)) null else serviceSearchMenu(conversationId, now, text.trim(), 0))
+                            ?.copy(unrecognizedInput = true)
+                            ?: engine.invalid(current, joinBlocks(MenuCopy.MAIN_LINES, MenuCopy.MAIN_FOOTER))
                     }
                 }
                 val serviceSnapshot = menu?.takeIf { it.kind == "SERVICES" }
@@ -956,7 +966,9 @@ class PersistentConversationCoordinator(
                             .let { it.copy(menuRebuilt = it.session.step == Step.SERVICE) }
                 // A lista não chegou: manda de novo, sem escolher nem contar erro.
                 if (serviceSnapshot != null && menuUndelivered) return shownList(serviceSnapshot.page)
-                val typed = serviceSnapshot?.let { searchServices(text) }
+                val greeted = smallTalk(current, menu, text) != null
+                if (greeted && serviceSnapshot?.query != null) return shownList(serviceSnapshot.page).copy(unrecognizedInput = true)
+                val typed = serviceSnapshot?.takeUnless { greeted }?.let { searchServices(text) }
                 if (typed != null && typed.ids.isNotEmpty() && !typed.straight) {
                     return shownList(0, text.trim()).copy(unrecognizedInput = true)
                 }
@@ -1043,7 +1055,9 @@ class PersistentConversationCoordinator(
                             header = if (professionalSnapshot?.query == null) null else text("professional_question"),
                         ).let { it.copy(menuRebuilt = it.session.step == Step.PROFESSIONAL) }
                 if (professionalSnapshot != null && menuUndelivered) return shownList(professionalSnapshot.page)
-                val typed = professionalSnapshot?.let { searchProfessionals(text) }
+                val greeted = smallTalk(current, menu, text) != null
+                if (greeted && professionalSnapshot?.query != null) return shownList(professionalSnapshot.page).copy(unrecognizedInput = true)
+                val typed = professionalSnapshot?.takeUnless { greeted }?.let { searchProfessionals(text) }
                 if (typed != null && typed.ids.isNotEmpty() && !typed.straight) {
                     return shownList(0, text.trim()).copy(unrecognizedInput = true)
                 }
@@ -1429,9 +1443,9 @@ class PersistentConversationCoordinator(
         }
         if (attendantCommand(input) != null || input in setOf("menu", "reiniciar")) return null
         val snapshot = MenuSnapshot.read(db.menus().get(conversationId))
-        // Nas telas de busca, "cancelar" e "remarcar" abrem a lista de agendamentos; o resto é decidido lá, por número.
+        // No menu principal e nas telas de busca, "cancelar" e "remarcar" abrem a lista de agendamentos; o resto é decidido lá, por número.
         if (isAppointmentCommand(text) &&
-            ((current.step == Step.SERVICE && snapshot?.kind == "SERVICES") || (current.step == Step.PROFESSIONAL && snapshot?.kind == "PROFESSIONALS"))
+            ((current.step == Step.SERVICE && snapshot?.kind in setOf("MAIN", "SERVICES")) || (current.step == Step.PROFESSIONAL && snapshot?.kind == "PROFESSIONALS"))
         ) {
             // Um número junto na rajada ainda é da lista de antes, não desta.
             return appointmentsMenu(conversationId, clientId, now, menusOnly, zone = zone).let { it.copy(menuRebuilt = it.session.step == Step.SERVICE) }
@@ -2111,6 +2125,27 @@ class PersistentConversationCoordinator(
 
     private suspend fun searchProfessionals(text: String): CatalogMatch? =
         searchCatalog(text, professionalChoices(db.dao().activeProfessionals()).map { it.id to it.label }, nicknames = searchServices(text)?.ids.isNullOrEmpty())
+
+    /** O cumprimento a devolver quando [text] só puxa conversa. Serviço ou barbeiro com nome parecido ganha. */
+    private suspend fun smallTalk(current: Session, menu: MenuSnapshot?, text: String): String? = smallTalkReply(text)?.takeIf {
+        when {
+            menu?.kind == "MAIN" || current.step == Step.SERVICE && menu?.kind == "SERVICES" -> searchServices(text)
+            current.step == Step.PROFESSIONAL && menu?.kind == "PROFESSIONALS" -> searchProfessionals(text)
+            else -> null
+        }?.ids.isNullOrEmpty()
+    }
+
+    /** Tira o "não entendi" e deixa a pergunta do passo. */
+    private fun repeatQuestion(transition: Transition): Transition {
+        if (transition.messageKey != "invalid") return transition
+        val question = transition.reply.removePrefix(ConversationPreferencesEntity().invalidInput).trimStart()
+        return when {
+            transition.session.step == Step.DATE -> transition.copy(reply = question, messageKey = "choose_date")
+            transition.session.step == Step.TIME -> transition.copy(reply = question, messageKey = "choose_time")
+            question.startsWith(MenuCopy.MAIN_LINES) -> transition.copy(reply = joinBlocks(text("menu_question"), question), messageKey = null)
+            else -> transition.copy(reply = question, messageKey = null)
+        }
+    }
 
     private fun notFound(current: Session, notice: String, instructions: String) =
         Transition(current, joinBlocks(notice, instructions), unrecognizedInput = true)
