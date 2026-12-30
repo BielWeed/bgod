@@ -1416,7 +1416,8 @@ class PersistentConversationCoordinator(
         if (isAppointmentCommand(text) &&
             ((current.step == Step.SERVICE && snapshot?.kind == "SERVICES") || (current.step == Step.PROFESSIONAL && snapshot?.kind == "PROFESSIONALS"))
         ) {
-            return appointmentsMenu(conversationId, clientId, now, menusOnly, zone = zone)
+            // Um número junto na rajada ainda é da lista de antes, não desta.
+            return appointmentsMenu(conversationId, clientId, now, menusOnly, zone = zone).let { it.copy(menuRebuilt = it.session.step == Step.SERVICE) }
         }
         if (snapshot?.kind == "APPOINTMENTS") {
             if (input == "voltar") return null
@@ -2092,7 +2093,7 @@ class PersistentConversationCoordinator(
         searchCatalog(text, db.dao().activeServices().map { it.id to it.name }, SERVICE_EQUIVALENTS)
 
     private suspend fun searchProfessionals(text: String): CatalogMatch? =
-        searchCatalog(text, professionalChoices(db.dao().activeProfessionals()).map { it.id to it.label })
+        searchCatalog(text, professionalChoices(db.dao().activeProfessionals()).map { it.id to it.label }, nicknames = true)
 
     private fun notFound(current: Session, notice: String, instructions: String) =
         Transition(current, joinBlocks(notice, instructions), unrecognizedInput = true)

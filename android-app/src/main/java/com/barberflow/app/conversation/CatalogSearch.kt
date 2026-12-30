@@ -39,11 +39,12 @@ internal fun isAppointmentCommand(text: String): Boolean {
     return words.size <= MAX_SEARCH_WORDS && words.any { it in APPOINTMENT_COMMANDS }
 }
 
-/** Procura [text] em [names] (id e nome). Nulo = o texto não é uma busca (número, "sim", recusa, frase longa, só palavras de apoio). */
+/** Procura [text] em [names] (id e nome); com [nicknames], o começo do nome também serve. Nulo = o texto não é uma busca (número, "sim", recusa, frase longa, só palavras de apoio). */
 internal fun searchCatalog(
     text: String,
     names: List<Pair<String, String>>,
     equivalents: List<Set<String>> = emptyList(),
+    nicknames: Boolean = false,
 ): CatalogMatch? {
     if ('\n' in text.trim() || menuOptionNumber(text) != null || isClearYes(text)) return null
     val spoken = writtenWords(text)
@@ -66,7 +67,10 @@ internal fun searchCatalog(
     } else {
         match.ids()
     }
-    val ids = (same + found).distinct()
+    val ids = (same + found).distinct().ifEmpty {
+        // "Rafa" é Rafael: começo do nome só serve para perguntar, nunca para escolher.
+        if (!nicknames || words.size > 1) emptyList() else names.filter { (_, name) -> writtenWords(name).any { it.startsWith(query) } }.map { it.first }
+    }
     // Pergunta ("Rafael?"), saudação ("bom dia, Rafael") e alternativa nunca escolhem: o robô confirma antes.
     val stated = !either && '?' !in text && query == recognizedQuery(text, SUPPORT_WORDS - GREETINGS)
     return CatalogMatch(ids, straight = stated && same.size == 1 && ids.size == 1)

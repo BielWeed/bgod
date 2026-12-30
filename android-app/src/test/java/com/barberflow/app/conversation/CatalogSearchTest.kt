@@ -9,7 +9,7 @@ import org.junit.Test
 /** Busca por nome de serviço e de barbeiro. Nomes inventados. */
 class CatalogSearchTest {
     private fun services(text: String, vararg names: String) = searchCatalog(text, names.map { it to it }, SERVICE_EQUIVALENTS)
-    private fun people(text: String, vararg names: String) = searchCatalog(text, names.map { it to it })
+    private fun people(text: String, vararg names: String) = searchCatalog(text, names.map { it to it }, nicknames = true)
     private val shop = arrayOf("Corte", "Corte + Barba", "Barba", "Corte infantil", "Degradê", "Sobrancelha")
 
     private fun assertFound(expected: List<String>, straight: Boolean, match: CatalogMatch?) =
@@ -87,6 +87,19 @@ class CatalogSearchTest {
         assertFound(listOf("Rafael"), false, people("bom dia rafael", "Leo Martins", "Rafael"))
         assertFound(listOf("Sobrancelha"), false, services("vocês fazem sobrancelha?", *shop))
         assertNull(people("tem horário disponível?", "Rafael", "Qualquer disponível"))
+    }
+
+    @Test fun `a nickname asks and never chooses`() {
+        assertFound(listOf("Rafael"), false, people("rafa", "Leo Martins", "Rafael"))
+        assertFound(listOf("Rafael", "Rafaela"), false, people("com o rafa", "Rafael", "Rafaela", "Leo"))
+        assertFound(listOf("Fernando"), false, people("fer", "Fernando", "Leo"))
+        assertEquals(emptyList<String>(), people("fael", "Rafael")!!.ids)
+        assertEquals(emptyList<String>(), services("sobran", "Sobrancelha")!!.ids)
+    }
+
+    @Test fun `the exact name wins over a longer one`() {
+        assertFound(listOf("Rafael"), true, people("rafael", "Rafael", "Rafaela"))
+        assertFound(listOf("Rafaela"), true, people("rafaela", "Rafael", "Rafaela"))
     }
 
     @Test fun `two services without a combo show everything for each one`() {

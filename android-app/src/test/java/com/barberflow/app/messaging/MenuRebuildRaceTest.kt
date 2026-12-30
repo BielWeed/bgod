@@ -42,16 +42,15 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
     @Test fun `ok written before the summary left never books and ok written after it does`() = runBlocking {
         for ((i, text) in listOf("oi", "1", "1", "1", "1").withIndex()) clientSays("late$i", text, i.toLong())
         assertEquals("TIME", db.dao().conversation(chat)?.step)
-        // No mesmo lote: o resumo ainda nem saiu.
+        // O resumo demora 3 segundos para sair; o "ok" foi escrito no primeiro deles.
         t = clock + 6 * 60_000L
-        proc().process(batch(event("late-time", "1", t - 1_000L), event("late-same", "ok", t)))
+        val askedAt = t
+        proc(pacing = ReplyPacing { t += 3_000L }).process(batch(event("late-time", "1", askedAt)))
         assertEquals("REVIEW", db.dao().conversation(chat)?.step)
-        val shownAt = requireNotNull(db.dao().outboxMessage("reply:late-time")).nextAttemptAt
-        assertTrue("a hora do envio fica gravada", shownAt >= t)
-        // Escrito antes do envio e lido depois.
-        val lateOk = event("late-ok", "ok", shownAt - 1L)
-        t = shownAt + 1_000L
-        proc().process(batch(lateOk))
+        assertEquals("a hora do envio fica gravada", askedAt + 3_000L, db.dao().outboxMessage("reply:late-time")?.nextAttemptAt)
+        t += 1_000L
+        proc().process(batch(event("late-ok", "ok", askedAt + 1_000L)))
+        assertNotNull("o ok atrasado chegou ao robo e foi recusado por ele", db.dao().outboxMessage("reply:late-ok"))
         assertEquals("REVIEW", db.dao().conversation(chat)?.step)
         assertTrue(db.dao().appointments().first().isEmpty())
         clientSays("late-yes", "ok", 9)
@@ -105,6 +104,48 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         assertEquals("SERVICE", db.dao().conversation(chat)?.step)
         assertEquals("uma resposta so", before + 1, sent().size)
         assertTrue(sent().last(), sent().last().contains("Responda com o *número* ou escreva o nome do serviço."))
+    }
+
+    @Test fun `ok in the same batch as the time never books`() = runBlocking {
+        for ((i, text) in listOf("oi", "1", "1", "1", "1").withIndex()) clientSays("same$i", text, i.toLong())
+        t = clock + 6 * 60_000L
+        proc().process(batch(event("same-time", "1", t - 1_000L), event("same-ok", "ok", t)))
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        assertTrue(db.dao().appointments().first().isEmpty())
+    }
+
+    @Test fun `yes and 1 together answer the question and never pick a barber`() = runBlocking {
+        clientSays("y1", "oi", 0)
+        clientSays("y2", "1", 1)
+        clientSays("y3", "cabelo", 2)
+        assertTrue(sent().last(), sent().last().startsWith("Você quis dizer *Corte*?"))
+        t = clock + 3 * 60_000L
+        proc().process(batch(event("y4", "sim", t - 1), event("y5", "1", t)))
+        assertEquals("cut", db.dao().conversation(chat)?.service)
+        assertEquals("PROFESSIONAL", db.dao().conversation(chat)?.step)
+        assertNull(db.dao().conversation(chat)?.professional)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ João"))
+    }
+
+    @Test fun `with one barber a name and 1 together never pick the day`() = runBlocking {
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro", active = false))
+        clientSays("o1", "oi", 0)
+        clientSays("o2", "1", 1)
+        t = clock + 2 * 60_000L
+        proc().process(batch(event("o3", "corte", t - 1), event("o4", "1", t)))
+        assertEquals("DATE", db.dao().conversation(chat)?.step)
+        assertNull(db.dao().conversation(chat)?.date)
+    }
+
+    @Test fun `cancel and 1 together open the list and no booking card`() = runBlocking {
+        val start = clock + 24 * 60 * 60_000L
+        db.dao().insertAppointment(AppointmentEntity("mine", "client", "barber", "cut", start, start + 30 * 60_000L, "CONFIRMED"))
+        clientSays("c1", "oi", 0)
+        clientSays("c2", "1", 1)
+        t = clock + 2 * 60_000L
+        proc().process(batch(event("c3", "cancelar", t - 1), event("c4", "1", t)))
+        assertEquals("APPOINTMENTS", MenuSnapshot.read(db.menus().get(chat))?.kind)
+        assertEquals("CONFIRMED", db.dao().appointment("mine")?.status)
     }
 
     @Test fun `three searches in a row that choose nothing still call the barber`() = runBlocking {

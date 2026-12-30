@@ -49,7 +49,7 @@ class LocalConversationConfigurationTest {
         assertTrue(first.reply.contains("1️⃣ *Agendar"))
         assertFalse(first.reply.contains("cut"))
         send("services", "1")
-        val invalid = send("invalid", "serviço inexistente")
+        val invalid = send("invalid", "99")
         assertFalse(invalid.reply!!.contains("Confira sua resposta."))
         assertTrue(invalid.reply.contains(MessageTemplates.defaultBody("invalid")))
         assertTrue(invalid.reply.contains("Escolha um serviço pelo *número* ou escreva o nome:"))

@@ -221,6 +221,7 @@ class BuscaPorNomeTest {
     }
 
     @Test fun `the shortcut to book respects the limit of two bookings`() = runBlocking {
+        db.dao().saveClient(ClientEntity("client", "Maria", "", source = "whatsapp"))
         for (text in listOf("oi", "2")) send(text)
         assertEquals("NO_APPOINTMENTS", db.menus().get("chat")?.kind)
         for (day in 1L..2L) {
@@ -228,7 +229,8 @@ class BuscaPorNomeTest {
             db.dao().insertAppointment(AppointmentEntity("b$day", "client", "leo", "cut", start, start + 30 * 60_000L, "CONFIRMED"))
         }
         val reply = send("1")
-        assertFalse(reply, reply.contains("Qual serviço você deseja?"))
+        assertTrue(reply, reply.contains("2 horários"))
+        assertFalse(reply, reply.contains("Sobrancelha"))
         assertEquals(2, bookings().size)
     }
 }
