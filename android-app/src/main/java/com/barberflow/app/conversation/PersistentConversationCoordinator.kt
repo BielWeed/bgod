@@ -2470,14 +2470,18 @@ class PersistentConversationCoordinator(
         val at = Instant.ofEpochMilli(value.startsAtEpochMs).atZone(zone ?: ZoneId.of("America/Sao_Paulo"))
         val service = truncateWithEllipsis(db.dao().service(value.serviceId)?.name ?: "Serviço", 28)
         val professional = truncateWithEllipsis(db.dao().professional(value.professionalId)?.name ?: "Profissional", 20)
+        fun label(day: String) = "$service com $professional, $day às ${at.format(DateTimeFormatter.ofPattern("HH:mm"))}"
+        // Nomes compridos: sai o dia da semana, nunca o horário (a linha do menu é cortada no fim).
+        val full = label(dateWithWeekday(at.toLocalDate()))
+        val fits = full.length <= MAX_MENU_LINE_LENGTH - MENU_NUMBER_PREFIX_LENGTH
         return MenuChoice(
             value.id,
-            "$service com $professional, ${at.format(DateTimeFormatter.ofPattern("dd/MM/yyyy 'às' HH:mm"))}",
+            if (fits) full else label(at.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))),
             bookingRevision(value),
         )
     }
     private fun displayDate(date: String?): String = try {
-        LocalDate.parse(date).format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+        dateWithWeekday(LocalDate.parse(date))
     } catch (_: java.time.DateTimeException) { "data a conferir" }
     private fun parseDate(input: String, today: LocalDate): LocalDate? =
         parseStrictDate(input, today.year, today)

@@ -71,9 +71,9 @@ class ConversationReplyFormatter(private val db: AppDatabase) {
             catch (_: java.time.DateTimeException) { null }
         val targetTime = if (target != null && zone != null) Instant.ofEpochMilli(target.startsAtEpochMs).atZone(zone) else null
         val date = session.date?.let {
-            try { LocalDate.parse(it).format(DateTimeFormatter.ofPattern("dd/MM/yyyy")) }
+            try { dateWithWeekday(LocalDate.parse(it)) }
             catch (_: java.time.DateTimeException) { null }
-        } ?: targetTime?.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+        } ?: targetTime?.let { dateWithWeekday(it.toLocalDate()) }
         val confirmedClient = db.dao().client(clientId)?.takeIf { it.nameConfirmed }?.name
         val firstName = confirmedClient?.let(::extractFirstName)
         val values = buildMap {

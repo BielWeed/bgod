@@ -38,7 +38,6 @@ import org.robolectric.annotation.Config
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -111,7 +110,7 @@ class ConcurrentClientsTest {
         date.atTime(LocalTime.parse(time)).atZone(zone).toInstant().toEpochMilli()
 
     private fun displayDate(date: LocalDate): String =
-        date.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+        com.barberflow.app.conversation.dateWithWeekday(date)
 
     private fun optionNumberForLabel(reply: String, target: String): String {
         val prefixes = listOf("1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟")

@@ -432,7 +432,7 @@ class StyleJourneyTranscriptTest {
         val review = requireNotNull(driver.send("2"))
         assertTrue(review.contains("*Serviço:* Corte"))
         assertTrue(review.contains("*Profissional:* Rafa"))
-        assertTrue(review.contains("*Dia:* 15/09/2026"))
+        assertTrue(review.contains("*Dia:* terça, 15/09/2026"))
         assertTrue(review.contains("*Hora:* 11:30"))
         assertTrue(review.contains("1️⃣ *Confirmar*"))
 
@@ -510,7 +510,7 @@ class StyleJourneyTranscriptTest {
             "[${spec.id} J3] Revisão deve conter exatamente o horário '$displayedTime' exibido na tela:\n$review",
             review.contains("*Hora:* $displayedTime"),
         )
-        assertTrue(review.contains("*Dia:* 16/09/2026"))
+        assertTrue(review.contains("*Dia:* quarta, 16/09/2026"))
         assertTrue(review.contains("*Profissional:* Leo"))
 
         val confirmed = requireNotNull(driver.send("1"))
@@ -641,7 +641,7 @@ class StyleJourneyTranscriptTest {
 
         // 2 = Consultar ou alterar agendamento
         val listing = requireNotNull(driver.send("2"))
-        assertTrue(listing.contains("1️⃣ Corte com Rafa, 15/09/2026 às 16:00"))
+        assertTrue(listing.contains("1️⃣ Corte com Rafa, terça, 15/09/2026 às 16:00"))
 
         // 1 = Seleciona o agendamento
         val actions = requireNotNull(driver.send("1"))
@@ -696,7 +696,7 @@ class StyleJourneyTranscriptTest {
 
         // 2 = Consultar ou alterar agendamento
         val listing = requireNotNull(driver.send("2"))
-        assertTrue(listing.contains("1️⃣ Barba com Rafa, 15/09/2026 às 17:00"))
+        assertTrue(listing.contains("1️⃣ Barba com Rafa, terça, 15/09/2026 às 17:00"))
 
         // 1 = Seleciona o agendamento
         val actions = requireNotNull(driver.send("1"))
@@ -716,7 +716,7 @@ class StyleJourneyTranscriptTest {
         assertTrue(review.contains("*Novo horário:*"))
         assertTrue(review.contains("*Serviço:* Barba"))
         assertTrue(review.contains("*Profissional:* Rafa"))
-        assertTrue(review.contains("*Dia:* 16/09/2026"))
+        assertTrue(review.contains("*Dia:* quarta, 16/09/2026"))
         assertTrue(review.contains("*Hora:* 09:00"))
 
         // 1 = Confirmar

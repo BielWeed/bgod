@@ -290,7 +290,8 @@ class BookingActionsConversationTest {
         assertNotEquals("Os dois horários do mesmo combo devem aparecer distintos:\n$reply", line1, line2)
         assertTrue("Linha 1 não pode ultrapassar $MAX_MENU_LINE_LENGTH chars (${line1.length}): $line1", line1.length <= MAX_MENU_LINE_LENGTH)
         assertTrue("Linha 2 não pode ultrapassar $MAX_MENU_LINE_LENGTH chars (${line2.length}): $line2", line2.length <= MAX_MENU_LINE_LENGTH)
-        assertTrue("Linha 1 deve preservar data e hora: $line1", line1.endsWith("16/09/2026 às 10:00"))
+        assertTrue("Linha 1 deve preservar data e hora: $line1", line1.endsWith(", 16/09/2026 às 10:00"))
+        assertFalse("Nome comprido: sai o dia da semana, nunca o horário: $line1", line1.contains("quarta"))
         assertTrue("Linha 2 deve preservar data e hora: $line2", line2.endsWith("16/09/2026 às 13:00"))
 
         val retry = send("99")
