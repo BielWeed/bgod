@@ -352,7 +352,7 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         val base = clock + 8 * 60_000L
         for ((i, text) in listOf("só muda o horário pra 16h", "1", "1").withIndex()) {
             t = base + i * 60_000L + 90_000L
-            proc().process(batch(event("skew$i", text, base + i * 60_000L)))
+            proc().process(batch(event("ahead$i", text, base + i * 60_000L)))
             if (i == 1) assertEquals("o primeiro 1 repete o resumo", "REVIEW", db.dao().conversation(chat)?.step)
         }
         assertEquals("COMPLETE", db.dao().conversation(chat)?.step)
