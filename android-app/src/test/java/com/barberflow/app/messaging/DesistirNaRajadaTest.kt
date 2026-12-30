@@ -11,7 +11,7 @@ class DesistirNaRajadaTest : BarberWaitingTestBase() {
     private suspend fun step() = db.dao().conversation(chat)?.step
     private suspend fun agenda() = db.dao().appointments().first()
     private val newBooking = listOf("oi", "1", "1", "1", "1", "1")
-    private val reschedule = newBooking + listOf("1", "0", "2", "1", "1", "2", "1")
+    private val reschedule = newBooking + listOf("1", "0", "2", "1", "1", "1", "1")
 
     private suspend fun open(path: List<String>) {
         for ((i, text) in path.withIndex()) clientSays("p$i", text, i.toLong())
