@@ -52,7 +52,7 @@ class LocalConversationConfigurationTest {
         val invalid = send("invalid", "serviço inexistente")
         assertFalse(invalid.reply!!.contains("Confira sua resposta."))
         assertTrue(invalid.reply.contains(MessageTemplates.defaultBody("invalid")))
-        assertTrue(invalid.reply.contains("Escolha um serviço pelo *número*:"))
+        assertTrue(invalid.reply.contains("Escolha um serviço pelo *número* ou escreva o nome:"))
         settings.save(30, "Nova saudação", "Resposta incorreta")
         assertFalse(send("restart", "menu").reply!!.contains("Nova saudação"))
         assertTrue(send("other", chat = "other").reply!!.contains("*Olá, Cliente!* Que bom ter você por aqui. ✂️"))

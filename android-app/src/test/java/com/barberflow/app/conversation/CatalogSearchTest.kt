@@ -1,0 +1,81 @@
+package com.barberflow.app.conversation
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Busca por nome de serviço e de barbeiro. Nomes inventados. */
+class CatalogSearchTest {
+    private fun services(text: String, vararg names: String) = searchCatalog(text, names.map { it to it }, SERVICE_EQUIVALENTS)
+    private fun people(text: String, vararg names: String) = searchCatalog(text, names.map { it to it })
+    private val shop = arrayOf("Corte", "Corte + Barba", "Barba", "Corte infantil", "Degradê", "Sobrancelha")
+
+    private fun assertFound(expected: List<String>, straight: Boolean, match: CatalogMatch?) =
+        assertEquals(CatalogMatch(expected, straight), match)
+
+    @Test fun `a word shows everything related with the same name first`() {
+        assertFound(listOf("Barba", "Corte + Barba"), false, services("barba", *shop))
+        assertFound(listOf("Corte", "Corte + Barba", "Corte infantil"), false, services("corte", *shop))
+        assertEquals(setOf("Corte", "Corte + Barba", "Corte infantil"), services("quero cortar o cabelo por favor", *shop)!!.ids.toSet())
+        assertFound(listOf("Degradê"), false, services("fade", *shop))
+    }
+
+    @Test fun `only the literal name with nothing else related goes straight`() {
+        assertFound(listOf("Sobrancelha"), true, services("SOBRANCELHA", *shop))
+        assertFound(listOf("Sobrancelha"), true, services("quero a sobrancelha, por favor", *shop))
+        assertFound(listOf("Corte + Barba"), true, services("corte e barba", *shop))
+        assertFound(listOf("Degradê"), true, services("degrade", *shop))
+        assertFound(listOf("Corte"), false, services("cabelo", "Corte"))
+        assertFound(listOf("Corte degradê"), false, services("corte", "Corte degradê"))
+        assertFound(listOf("Sobrancelha"), false, services("sombrancelha", *shop))
+        assertFound(listOf("Dia do noivo"), true, services("dia do noivo", "Dia do noivo", "Barba"))
+    }
+
+    @Test fun `a combo written with com is found by both of its services`() {
+        assertFound(listOf("Barba", "Corte com barba"), false, services("barba", "Corte com barba", "Barba"))
+        assertFound(listOf("Corte com barba"), true, services("corte com barba", "Corte com barba", "Barba"))
+    }
+
+    @Test fun `two services with the same name are listed and never chosen`() {
+        val match = searchCatalog("corte", listOf("a" to "Corte", "b" to "Corte"))
+        assertFound(listOf("a", "b"), false, match)
+    }
+
+    @Test fun `without asks for what says without and never offers what has it`() {
+        assertEquals(emptyList<String>(), services("corte sem barba", "Corte com barba", "Barba")!!.ids)
+        assertFound(listOf("Progressiva sem formol"), true, services("progressiva sem formol", "Progressiva sem formol", "Progressiva"))
+        assertFalse("Progressiva" in services("progressiva sem formol/amônia", "Progressiva sem formol", "Progressiva")!!.ids)
+    }
+
+    @Test fun `similar looking words that are something else do not match`() {
+        for ((text, name) in listOf("cor" to "Corte", "cortesia" to "Corte", "cabelo" to "Sobrancelha", "bárbara" to "Barba")) {
+            assertEquals("$text x $name", emptyList<String>(), services(text, name)?.ids.orEmpty())
+        }
+    }
+
+    @Test fun `numbers yes support words and long texts are not a search`() {
+        val notSearch = listOf(
+            "1", "opção 2", "quero 2", "às 2", "15:30", "sim", "ok", "pode", "👍", "oi", "de", "com", "e", "quero", "por favor", "pé", "",
+            "corte\nbarba", "corte barba sobrancelha pezinho luzes hidratacao",
+            "vocês trabalham com corte de cabelo no domingo de manhã também?",
+        )
+        for (text in notSearch) assertNull("\"$text\"", services(text, *shop))
+    }
+
+    @Test fun `a barber is found by part of the name and gender is always asked`() {
+        assertFound(listOf("Leo Martins"), false, people("leo", "Leo Martins", "Rafael"))
+        assertFound(listOf("Leo Martins"), true, people("com o léo martins", "Leo Martins", "Rafael"))
+        assertFound(listOf("Adriana"), false, people("adriano", "Adriana", "Leo"))
+        assertFound(listOf("Zé"), true, people("ze", "Zé", "Leo"))
+        assertNull(people("jo", "João", "Leo"))
+        assertFalse(people("fernando", "Fernanda", "Leo")!!.straight)
+        assertFound(listOf("Qualquer disponível"), false, people("qualquer um", "Leo", "Qualquer disponível"))
+    }
+
+    @Test fun `cancel and reschedule words come before the search`() {
+        for (text in listOf("cancelar", "Cancelar", "quero remarcar", "reagendar meu horário", "desmarcar")) assertTrue(text, isAppointmentCommand(text))
+        for (text in listOf("corte", "cancela", "não quero cancelar corte", "")) assertFalse(text, isAppointmentCommand(text))
+    }
+}

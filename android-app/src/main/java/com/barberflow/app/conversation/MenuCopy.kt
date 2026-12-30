@@ -28,6 +28,8 @@ object MenuCopy {
     fun afternoonHeader(withEmojis: Boolean): String = if (withEmojis) AFTERNOON_HEADER else AFTERNOON_HEADER_PLAIN
     fun eveningHeader(withEmojis: Boolean): String = if (withEmojis) EVENING_HEADER else EVENING_HEADER_PLAIN
     const val BACK_LABEL = "Voltar"
+    const val SERVICE_INSTRUCTION = "Responda com o *número* ou escreva o nome do serviço."
+    const val PROFESSIONAL_INSTRUCTION = "Responda com o *número* ou escreva o nome do profissional."
     /** [backOption] é o número de "Voltar" da lista mostrada ([MenuSnapshot.backOptionNumber]); nulo quando voltar seria o próprio menu principal. */
     fun menusFooter(menusOnly: Boolean, backOption: Int? = null) = if (menusOnly) {
         (if (backOption == null) "" else "\n${numberPrefix(backOption)} $BACK_LABEL") + "\n0️⃣ Menu principal"

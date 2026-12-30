@@ -37,6 +37,59 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         assertEquals("o cliente viu 1 = Barba", "beard", session?.service)
     }
 
+    @Test fun `ok written before the summary left never books and ok written after it does`() = runBlocking {
+        for ((i, text) in listOf("oi", "1", "1", "1", "1").withIndex()) clientSays("late$i", text, i.toLong())
+        assertEquals("TIME", db.dao().conversation(chat)?.step)
+        // No mesmo lote: o resumo ainda nem saiu.
+        t = clock + 6 * 60_000L
+        proc().process(batch(event("late-time", "1", t - 1_000L), event("late-same", "ok", t)))
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        val shownAt = requireNotNull(db.dao().outboxMessage("reply:late-time")).nextAttemptAt
+        assertTrue("a hora do envio fica gravada", shownAt >= t)
+        // Escrito antes do envio e lido depois.
+        val lateOk = event("late-ok", "ok", shownAt - 1L)
+        t = shownAt + 1_000L
+        proc().process(batch(lateOk))
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        assertTrue(db.dao().appointments().first().isEmpty())
+        clientSays("late-yes", "ok", 9)
+        assertEquals("COMPLETE", db.dao().conversation(chat)?.step)
+        assertEquals(1, db.dao().appointments().first().size)
+    }
+
+    @Test fun `ok with the summary not delivered resends it and books only after it arrives`() = runBlocking {
+        for ((i, text) in listOf("oi", "1", "1", "1", "1").withIndex()) clientSays("fail$i", text, i.toLong())
+        t = clock + 6 * 60_000L
+        assertTrue(proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("fail-time", "1", t))) is SendResult.Failed)
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        clientSays("fail-ok", "ok", 7)
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        assertTrue(db.dao().appointments().first().isEmpty())
+        assertTrue(sent().last(), sent().last().contains("1️⃣ *Confirmar*"))
+        clientSays("fail-yes", "ok", 8)
+        assertEquals("COMPLETE", db.dao().conversation(chat)?.step)
+    }
+
+    @Test fun `number sent together with a search never picks from the short list the client did not see`() = runBlocking {
+        db.dao().saveService(ServiceEntity("beard", "Barba", 20, 2500))
+        clientSays("n1", "oi", 0)
+        clientSays("n2", "1", 1)
+        t = clock + 2 * 60_000L
+        proc().process(batch(event("n3", "cabelo", t - 1), event("n4", "1", t)))
+        assertNull(db.dao().conversation(chat)?.service)
+        assertTrue(sent().last(), sent().last().startsWith("Você quis dizer *Corte*?"))
+        clientSays("n5", "sim", 3)
+        assertEquals("cut", db.dao().conversation(chat)?.service)
+    }
+
+    @Test fun `three searches in a row that choose nothing still call the barber`() = runBlocking {
+        clientSays("r1", "oi", 0)
+        clientSays("r2", "1", 1)
+        for (i in 3L..5L) clientSays("r$i", "cabelo", i)
+        assertEquals("HUMAN", db.dao().conversation(chat)?.step)
+        assertTrue(db.dao().appointments().first().isEmpty())
+    }
+
     @Test fun `deactivated service - number typed from the menu on screen is never silently remapped`() = runBlocking {
         db.dao().saveService(ServiceEntity("beard", "Barba", 20, 2500))
         clientSays("d1", "oi", 0)

@@ -417,7 +417,7 @@ class CatalogChangesMidConversationTest {
         assertTrue(beforePrice.reply!!.contains("1️⃣ Corte — R$ 35 · 30 min"))
 
         db.dao().saveService(ServiceEntity("cut", "Corte", 30, 5000L, active = true))
-        val retryPrice = send("Corte", chat = "h2-price")
+        val retryPrice = send("abc", chat = "h2-price")
         assertEquals(Step.SERVICE, retryPrice.session.step)
         assertTrue(retryPrice.unrecognizedInput)
         val priceReply = requireNotNull(retryPrice.reply)
@@ -710,7 +710,7 @@ class CatalogChangesMidConversationTest {
 
         db.dao().saveProfessional(ProfessionalEntity("barber0", "Alberto", active = true))
         db.dao().saveWorkingHours(WorkingHoursEntity("wed0", "barber0", 3, 9 * 60, 18 * 60))
-        val retryProf = send("joao", chat = "add-svc")
+        val retryProf = send("abc", chat = "add-svc")
         assertEquals(Step.PROFESSIONAL, retryProf.session.step)
         assertTrue(retryProf.unrecognizedInput)
         assertTrue(retryProf.reply!!.contains("1️⃣ Joao"))

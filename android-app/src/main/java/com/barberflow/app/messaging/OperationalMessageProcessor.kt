@@ -1420,6 +1420,7 @@ class OperationalMessageProcessor(
                 ctx.currentTime,
                 preservePendingPrompt = true,
                 handoffOnUnrecognized = state.streak + 1 >= LOOP_BREAKER_LIMIT,
+                sentAt = event.timestamp,
             )
             if (!result.duplicate && result.reply != null) {
                 if (result.robotGaveUp) {
