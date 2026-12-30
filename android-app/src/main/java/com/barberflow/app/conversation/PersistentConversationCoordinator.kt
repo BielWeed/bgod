@@ -1399,6 +1399,18 @@ class PersistentConversationCoordinator(
                         }
                     }
                 }
+                // Quem escreve "cancelar" no resumo da remarcação não pode ver só "1 Confirmar": o 1 muda o horário. Conta como não entendida.
+                if (menusOnly && current.mode == ConversationMode.RESCHEDULE && mentionsCancelling(text)) {
+                    return Transition(
+                        current,
+                        joinBlocks(
+                            "*Ainda não mudei o horário.*",
+                            "Para cancelar o agendamento, responda *0* e, no menu principal, *2*.",
+                            "Para ficar com o novo horário:\n$reviewCta",
+                        ),
+                        unrecognizedInput = true,
+                    )
+                }
                 val reviewTransition = when {
                     menusOnly && (optionNumber == 1 || confirmsBooking(current, clearYes)) -> engine.handle(current, "confirmar")
                     menusOnly && optionNumber == 2 -> if (current.mode == ConversationMode.CANCEL) {
