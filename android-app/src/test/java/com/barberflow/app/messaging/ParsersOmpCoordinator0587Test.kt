@@ -121,6 +121,8 @@ class ParsersOmpCoordinator0587Test : BarberWaitingTestBase() {
             hookedDb.dao().saveSettings(BotSettingsEntity(paused = false, timezone = "America/Sao_Paulo"))
             hookedDb.dao().saveService(ServiceEntity("cut", "Corte", 30, 3500))
             hookedDb.dao().saveProfessional(ProfessionalEntity("barber", "João"))
+            // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+            hookedDb.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro"))
             hookedDb.dao().saveClient(ClientEntity("client", "Maria", "", source = null, nameConfirmed = true))
             hookedDb.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 9 * 60, 18 * 60))
             block(hookedDb, counter) { nextHook ->

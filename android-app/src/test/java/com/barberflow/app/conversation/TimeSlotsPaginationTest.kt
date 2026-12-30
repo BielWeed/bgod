@@ -58,6 +58,8 @@ class TimeSlotsPaginationTest {
         db.dao().saveClient(ClientEntity("client", "Maria", ""))
         db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
         db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
+        // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro"))
         // 09:00..19:30 com serviço de 30 min e now=09:00 => exatamente 20 horários livres (09:30..19:00).
         db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 9 * 60, 19 * 60 + 30))
     }

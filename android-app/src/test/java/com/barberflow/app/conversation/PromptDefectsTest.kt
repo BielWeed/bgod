@@ -35,6 +35,8 @@ class PromptDefectsTest {
         db.dao().saveClient(ClientEntity("client", "Maria", ""))
         db.dao().saveService(ServiceEntity("service-private", "Corte", 30, 1990))
         db.dao().saveProfessional(ProfessionalEntity("barber-private", "João"))
+        // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro"))
         db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber-private", 3, 540, 1080))
     }
     @After fun cleanup() { db.close(); context.deleteDatabase("prompt-defects.db") }

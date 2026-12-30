@@ -525,6 +525,8 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-b6", "João Silva", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro"))
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -660,6 +662,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-skew", "Cliente", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("skew-day-$day", "barber", day, 0, 24 * 60))
             }
@@ -787,6 +790,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-skew-u", "Cliente", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("skew-u-day-$day", "barber", day, 0, 24 * 60))
             }
@@ -908,6 +912,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-skew-ex", "Cliente", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("skew-ex-day-$day", "barber", day, 0, 24 * 60))
             }
@@ -1008,6 +1013,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-skew-rb", "Cliente", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("skew-rb-day-$day", "barber", day, 0, 24 * 60))
             }
@@ -1216,6 +1222,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-a2", "João Silva", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -1506,6 +1513,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-a4a", "Paulo Mendes", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -1636,6 +1644,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-a4b", "Tiago Nunes", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -1765,6 +1774,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-a4c", "Bruno Farias", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -1904,6 +1914,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-a4e", "Lucas Prado", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -2135,6 +2146,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-d2", "Fábio Costa", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -2287,6 +2299,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-d2c", "Carla Dias", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -2395,6 +2408,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-d3b", "Marina Souza", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -2636,6 +2650,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-stuck", "Marcos Prado", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -2754,6 +2769,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-owner-wait", "Lucas Braga", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -2904,6 +2920,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-stale-own-2", "Helena Costa", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -3048,6 +3065,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-late1", "Caio Ferraz", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -3155,6 +3173,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-matches2", "Daniel Moura", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -3265,6 +3284,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-late4", "Eduardo Ramos", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -3473,6 +3493,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-late-post", "Felipe Duarte", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -3617,6 +3638,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-flap1", "Gustavo Neves", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -3733,6 +3755,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-flap2", "Rafael Mendes", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }
@@ -3871,6 +3894,7 @@ class RealPhoneServiceR6Test {
             dao.saveClient(ClientEntity("client-flap3", "Thiago Barros", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 1990))
             dao.saveProfessional(ProfessionalEntity("barber", "João"))
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro")) // segundo barbeiro: mantem a pergunta
             for (day in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("day-$day", "barber", day, 0, 24 * 60))
             }

@@ -76,7 +76,7 @@ class UmBarbeiroSoTest {
         assertEquals("DATE", step())
         send("voltar")
         send("voltar")
-        assertTrue(send("oi").contains("Agendar horário"))
+        assertTrue(send("menu").contains("Que bom ter você"))
     }
 
     @Test fun `the number of the back option on the days leads to the services`() = runBlocking {
@@ -114,22 +114,89 @@ class UmBarbeiroSoTest {
         assertTrue(send("menu").contains("Agendar horário"))
     }
 
-    @Test fun `without free days the number 3 shown in the message really calls the barber`() = runBlocking {
+    private suspend fun result(text: String) =
+        PersistentConversationCoordinator(db).process("um-${event++}", "chat", "client", text, now)
+
+    private suspend fun reachNoFreeDays(): String {
         for (day in 1..7) db.dao().deleteWorkingHours("leo-$day")
         send("oi")
         send("1")
-        val none = send("1")
+        return send("1")
+    }
+
+    @Test fun `without free days the numbers shown in the message work`() = runBlocking {
+        val none = reachNoFreeDays()
+        assertTrue(none, none.contains("2️⃣ *Consultar ou alterar agendamento*"))
         assertTrue(none, none.contains("3️⃣ *Falar com atendente*"))
-        send("3")
+        assertFalse(none, none.contains("1️⃣"))
+        val list = send("2")
+        assertTrue(list, list.contains("Você ainda não tem próximos horários marcados."))
+        send("menu")
+        send("1")
+        send("1")
+        // No simulador o robo se cala ao passar para o barbeiro: so o estado prova.
+        result("3")
         assertEquals("HUMAN", step())
     }
 
-    @Test fun `without bookings the number 1 shown in the message really starts the booking`() = runBlocking {
-        send("oi")
-        val empty = send("2")
-        assertTrue(empty, empty.contains("Você ainda não tem próximos horários marcados."))
-        assertTrue(empty, empty.contains("1️⃣ *Agendar horário*"))
+    @Test fun `without free days a number not shown or a polite word opens the main menu and is not an error`() = runBlocking {
+        for (text in listOf("1", "ok", "obrigado", "oi", "0")) {
+            db.dao().deleteConversation("chat")
+            db.menus().delete("chat")
+            reachNoFreeDays()
+            val next = result(text)
+            assertFalse("$text nao conta como erro", next.unrecognizedInput)
+            assertTrue("$text: ${next.reply}", requireNotNull(next.reply).contains("1️⃣ *Agendar horário*"))
+        }
+    }
+
+    @Test fun `without bookings only the number shown starts the booking`() = runBlocking {
+        for (text in listOf("2", "3", "ok")) {
+            db.dao().deleteConversation("chat")
+            db.menus().delete("chat")
+            send("oi")
+            val empty = send("2")
+            assertTrue(empty, empty.contains("Você ainda não tem próximos horários marcados."))
+            assertTrue(empty, empty.contains("1️⃣ *Agendar horário*"))
+            val next = result(text)
+            assertFalse("$text nao conta como erro", next.unrecognizedInput)
+            assertEquals("$text nao chama o barbeiro", "SERVICE", step())
+        }
+        send("menu")
+        send("2")
         val services = send("1")
         assertTrue(services, services.contains("1️⃣ Corte"))
+    }
+
+    @Test fun `without services or barbers the message also offers a way out that works`() = runBlocking {
+        db.dao().saveProfessional(ProfessionalEntity("leo", "Leo", active = false))
+        send("oi")
+        send("1")
+        val none = send("1")
+        assertTrue(none, none.contains("Nenhum profissional disponível no momento."))
+        assertTrue(none, none.contains("3️⃣ *Falar com atendente*"))
+        result("3")
+        assertEquals("HUMAN", step())
+    }
+
+    @Test fun `correcting at the review with a single barber goes back to the times and still books once`() = runBlocking {
+        for (text in listOf("oi", "1", "1", "2", "1")) send(text)
+        assertEquals("REVIEW", step())
+        send("2")
+        assertEquals("TIME", step())
+        send("2")
+        send("1")
+        assertEquals("COMPLETE", step())
+        assertEquals("leo", db.dao().appointments().first().single().professionalId)
+    }
+
+    @Test fun `rescheduling with a single barber keeps the same booking and barber`() = runBlocking {
+        for (text in listOf("oi", "1", "1", "2", "1", "1", "menu", "2", "1", "1")) send(text)
+        assertEquals("DATE", step())
+        for (text in listOf("3", "1", "1")) send(text)
+        assertEquals("COMPLETE", step())
+        val booking = db.dao().appointments().first().single()
+        assertEquals("leo", booking.professionalId)
+        assertEquals("CONFIRMED", booking.status)
     }
 }

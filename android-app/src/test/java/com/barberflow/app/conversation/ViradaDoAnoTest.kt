@@ -53,6 +53,8 @@ class ViradaDoAnoTest {
         db.dao().saveClient(ClientEntity(id = CLIENTE_ID, name = "Lucas Ferreira", phone = "", nameConfirmed = true))
         db.dao().saveService(ServiceEntity(id = SERVICO_ID, name = "Corte", durationMinutes = 30, priceCents = 3500L))
         db.dao().saveProfessional(ProfessionalEntity(id = PROFISSIONAL_ID, name = "Rafael"))
+        // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Zeca"))
         // Expediente todos os dias (1=segunda .. 7=domingo) das 09:00 às 18:00.
         for (diaDaSemana in 1..7) {
             db.dao().saveWorkingHours(

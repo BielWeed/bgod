@@ -34,6 +34,8 @@ class BookingActionsConversationTest {
         db.dao().saveSettings(BotSettingsEntity(paused = false))
         db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
         db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
+        // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+        db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro"))
         db.dao().saveClient(ClientEntity("client", "Maria", ""))
         db.dao().saveClient(ClientEntity("other", "Outra pessoa", ""))
         db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 9 * 60, 18 * 60))
@@ -185,7 +187,7 @@ class BookingActionsConversationTest {
         assertTrue(BookingStore(db).reserve(booking("taken-last", "other", now + 30 * minute)))
         val refused = send("1")
         assertEquals(Step.START, refused.session.step)
-        assertNull(db.menus().get("chat"))
+        assertEquals("NO_AVAILABILITY", db.menus().get("chat")?.kind)
         assertEquals("CONFIRMED", db.dao().appointment("mine")!!.status)
         assertEquals(now + 60 * minute, db.dao().appointment("mine")!!.startsAtEpochMs)
         assertEquals(
@@ -233,7 +235,7 @@ class BookingActionsConversationTest {
 
         val refusedB = sendAt("chat-past-b", "1", confirmAt)
         assertEquals(Step.START, refusedB.session.step)
-        assertNull(db.menus().get("chat-past-b"))
+        assertEquals("NO_AVAILABILITY", db.menus().get("chat-past-b")?.kind)
         assertEquals("CONFIRMED", db.dao().appointment("mine")!!.status)
         assertEquals(now + 120 * minute, db.dao().appointment("mine")!!.startsAtEpochMs)
         assertEquals(

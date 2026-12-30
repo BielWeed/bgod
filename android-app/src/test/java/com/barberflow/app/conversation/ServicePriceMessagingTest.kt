@@ -337,6 +337,8 @@ class ServicePriceMessagingTest {
 
             // 5) Aviso de profissional sem vaga nos próximos 7 dias.
             db.dao().saveProfessional(ProfessionalEntity("pro-free", "Carlos"))
+            // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+            db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro"))
             db.dao().saveWorkingHours(WorkingHoursEntity("wed-free", "pro-free", 3, 9 * 60, 18 * 60))
             db.dao().deleteWorkingHours("wed")
             db.dao().deleteWorkingHours("thu")

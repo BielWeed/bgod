@@ -296,6 +296,8 @@ class SlotWindowPerformanceAndParityTest {
             dao.saveClient(ClientEntity("other", "Carlos", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 3500))
             dao.saveProfessional(ProfessionalEntity("pro-1", "João"))
+            // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro"))
             dao.saveWorkingHours(WorkingHoursEntity("wed", "pro-1", 3, 9 * 60, 12 * 60))
             dao.saveWorkingHours(WorkingHoursEntity("thu", "pro-1", 4, 9 * 60, 12 * 60))
 
@@ -373,6 +375,8 @@ class SlotWindowPerformanceAndParityTest {
             dao.saveClient(ClientEntity("other", "Carlos", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 3500))
             dao.saveProfessional(ProfessionalEntity("pro-1", "João"))
+            // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro"))
             for (dow in 1..7) {
                 dao.saveWorkingHours(WorkingHoursEntity("am-$dow", "pro-1", dow, 8 * 60, 10 * 60))
                 dao.saveWorkingHours(WorkingHoursEntity("pm-$dow", "pro-1", dow, 20 * 60, 22 * 60))
@@ -426,6 +430,8 @@ class SlotWindowPerformanceAndParityTest {
             dao.saveClient(ClientEntity("other", "Carlos", ""))
             dao.saveService(ServiceEntity("cut", "Corte", 30, 3500))
             dao.saveProfessional(ProfessionalEntity("pro-1", "João"))
+            // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+            dao.saveProfessional(ProfessionalEntity("barber2", "Pedro"))
             dao.saveWorkingHours(WorkingHoursEntity("wed-one", "pro-1", 3, 10 * 60, 10 * 60 + 30))
             dao.saveWorkingHours(WorkingHoursEntity("thu-two", "pro-1", 4, 9 * 60, 10 * 60))
             insertOldHistory(db, listOf("pro-1"), appointmentCount = 15_000, blockCount = 100)

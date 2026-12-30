@@ -73,6 +73,8 @@ class BookingCancelDropsConfirmationTest {
         val duration = 30 * 60_000L
         dao.saveService(ServiceEntity("s1", "Corte", 30, 3_500L))
         dao.saveProfessional(ProfessionalEntity("p1", "João"))
+        // Segundo barbeiro, sem expediente: com um so o robo nao pergunta com quem agendar.
+        dao.saveProfessional(ProfessionalEntity("barber2", "Pedro"))
         dao.saveClient(ClientEntity("client-x", "Maria", "+5511999999999"))
         dao.saveClient(ClientEntity("client-y", "Carlos", "+5511988888888"))
         dao.saveWorkingHours(WorkingHoursEntity("wed", "p1", 3, 9 * 60, 18 * 60))
