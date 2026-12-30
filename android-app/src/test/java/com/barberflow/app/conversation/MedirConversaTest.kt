@@ -44,7 +44,7 @@ class MedirConversaTest {
     private val roteiros = listOf(
         Roteiro("A. Marca escrevendo os nomes", 2, 4, todos, 1140, listOf("oi", "Carlos", "1", "cabelo", "2", "rafael", "2", "3", "sim")),
         Roteiro("B. Escreve errado e o robo pergunta", 2, 4, todos, 1140, listOf("oi", "Carlos", "1", "sombrancelha", "sim", "rafa", "1", "1", "2", "ok")),
-        Roteiro("C. Pede o que nao existe", 2, 4, todos, 1140, listOf("oi", "Carlos", "1", "massagem", "corte ou barba", "barba", "1")),
+        Roteiro("C. Pede o que nao existe", 2, 4, todos, 1140, listOf("oi", "Carlos", "1", "massagem", "quanto custa a sobrancelha", "não", "corte ou barba", "barba", "1")),
         Roteiro("D. Um ok nunca cancela nem remarca", 2, 4, todos, 1140,
             listOf("oi", "Carlos", "1", "barba", "1", "leo", "2", "3", "sim", "menu", "1", "quero cancelar meu corte", "1", "2", "ok", "1")),
         Roteiro("E. Tres buscas sem escolher", 2, 4, todos, 1140, listOf("oi", "Carlos", "1", "cabelo", "cabelo", "cabelo")),
