@@ -318,6 +318,27 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         assertOneShowsSummaryAgainAndNextOneBooks("aud1")
     }
 
+    private suspend fun likeThen(yes: String) {
+        untilReview("like")
+        t = clock + 8 * 60_000L
+        proc().process(batch(OperationalEvent("like-media", "Reagiu com 👍 a: \"Confira seu horário\"", t, own = false, media = true)))
+        clientSays("like-yes", yes, 9)
+        assertEquals("COMPLETE", db.dao().conversation(chat)?.step)
+        assertEquals(1, db.dao().appointments().first().size)
+    }
+
+    @Test fun `a thumbs up reaction to the summary does not get in the way of 1`() = runBlocking { likeThen("1") }
+
+    @Test fun `a thumbs up reaction to the summary does not get in the way of ok`() = runBlocking { likeThen("ok") }
+
+    @Test fun `a thumbs down reaction to the summary makes 1 show it again`() = runBlocking {
+        untilReview("dislike")
+        t = clock + 8 * 60_000L
+        proc().process(batch(OperationalEvent("dislike-media", "Reagiu com 👎 a: \"Confira seu horário\"", t, own = false, media = true)))
+        clientSays("dislike-one", "1", 9)
+        assertOneShowsSummaryAgainAndNextOneBooks("dislike")
+    }
+
     @Test fun `1 after reading the reply to the change books at once`() = runBlocking {
         untilReview("read1")
         clientSays("read1-ask", "só muda o horário pra 16h", 8)
@@ -332,6 +353,7 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         for ((i, text) in listOf("só muda o horário pra 16h", "1", "1").withIndex()) {
             t = base + i * 60_000L + 90_000L
             proc().process(batch(event("skew$i", text, base + i * 60_000L)))
+            if (i == 1) assertEquals("o primeiro 1 repete o resumo", "REVIEW", db.dao().conversation(chat)?.step)
         }
         assertEquals("COMPLETE", db.dao().conversation(chat)?.step)
         assertEquals(1, db.dao().appointments().first().size)
