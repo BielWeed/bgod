@@ -35,6 +35,8 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         proc().process(batch(event("r3", "barba", t - 1), event("r4", "1", t)))
         val session = db.dao().conversation(chat)
         assertEquals("o cliente viu 1 = Barba", "beard", session?.service)
+        assertEquals("o 1 da lista de servicos nao escolhe barbeiro", "PROFESSIONAL", session?.step)
+        assertNull(session?.professional)
     }
 
     @Test fun `ok written before the summary left never books and ok written after it does`() = runBlocking {
@@ -80,6 +82,29 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         assertTrue(sent().last(), sent().last().startsWith("Você quis dizer *Corte*?"))
         clientSays("n5", "sim", 3)
         assertEquals("cut", db.dao().conversation(chat)?.service)
+    }
+
+    @Test fun `ok after a summary that may not have arrived never books`() = runBlocking {
+        for ((i, text) in listOf("oi", "1", "1", "1", "1").withIndex()) clientSays("unc$i", text, i.toLong())
+        clientSays("unc-time", "1", 6)
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        db.openHelper.writableDatabase.execSQL("UPDATE outbox SET state = 'UNCERTAIN' WHERE id = 'reply:unc-time'")
+        clientSays("unc-hello", "alô?", 7)
+        clientSays("unc-ok", "beleza", 8)
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        assertTrue(db.dao().appointments().first().isEmpty())
+    }
+
+    @Test fun `common questions in the same burst do not replace the list nor call the barber`() = runBlocking {
+        clientSays("q1", "oi", 0)
+        val before = sent().size
+        t = clock + 60_000L
+        proc().process(
+            batch(event("q2", "1", t - 3), event("q3", "quanto custa o corte?", t - 2), event("q4", "tem corte?", t - 1), event("q5", "e o corte", t)),
+        )
+        assertEquals("SERVICE", db.dao().conversation(chat)?.step)
+        assertEquals("uma resposta so", before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("Responda com o *número* ou escreva o nome do serviço."))
     }
 
     @Test fun `three searches in a row that choose nothing still call the barber`() = runBlocking {

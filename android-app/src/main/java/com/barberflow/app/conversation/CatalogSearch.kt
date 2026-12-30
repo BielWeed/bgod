@@ -11,40 +11,74 @@ internal data class CatalogMatch(val ids: List<String>, val straight: Boolean = 
 private const val MAX_SEARCH_WORDS = 5
 private const val MIN_SEARCH_LETTERS = 3
 
-private val SUPPORT_WORDS = setOf(
-    "oi", "ola", "bom dia", "boa tarde", "boa noite", "eu", "quero", "queria", "gostaria", "preciso", "vou", "quer", "ser", "pode ser",
-    "fazer", "agendar", "marcar", "um", "uma", "uns", "umas", "meu", "minha", "horario", "agendamento", "por favor", "favor", "pfv",
-    "servico", "barbeiro", "barbeira", "profissional",
+private val GREETINGS = setOf("oi", "ola", "bom dia", "boa tarde", "boa noite")
+private val SUPPORT_WORDS = GREETINGS + setOf(
+    "eu", "me", "quero", "queria", "gostaria", "preciso", "vou", "posso", "quer", "ser", "pode ser", "tem", "teria", "fazer", "faz", "fazem",
+    "voce", "voces", "vc", "vcs", "agendar", "marcar", "um", "uma", "uns", "umas", "meu", "minha", "horario", "agendamento",
+    "por favor", "favor", "pfv", "quanto", "custa", "qual", "valor", "preco", "servico", "barbeiro", "barbeira", "profissional", "disponivel",
 )
 internal val SERVICE_EQUIVALENTS = listOf(setOf("corte", "cabelo", "cortar"), setOf("degrade", "fade"))
 private val APPOINTMENT_COMMANDS = setOf("cancelar", "desmarcar", "remarcar", "reagendar")
+private val REFUSALS = setOf("nao", "nem", "nunca", "menos", "exceto")
+private const val EITHER = "ou"
 private val WITH = Regex("\\s+com\\s+", RegexOption.IGNORE_CASE)
+private val NOT_LETTERS = Regex("[^a-z0-9]+")
 
-/** "Quero cancelar meu horário": vem antes da busca e só abre a lista de agendamentos; nada é cancelado aqui. */
-internal fun isAppointmentCommand(text: String): Boolean = recognizedQuery(text, SUPPORT_WORDS) in APPOINTMENT_COMMANDS
+/** Todas as palavras escritas, sem acento: [recognizedQuery] tira "ou" e "nem", que mudam o sentido. */
+private fun writtenWords(text: String): List<String> =
+    java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
+        .lowercase(java.util.Locale.ROOT).split(NOT_LETTERS).filter { it.isNotEmpty() }
 
-/** Procura [text] em [names] (id e nome). Nulo = o texto não é uma busca (número, "sim", frase longa, só palavras de apoio). */
+/** "Não", "não!": só isso, sem mais nada. */
+internal fun isPlainNo(text: String): Boolean = writtenWords(text) == listOf("nao")
+
+/** "Quero cancelar meu corte": vem antes da busca e só abre a lista de agendamentos; nada é cancelado aqui. */
+internal fun isAppointmentCommand(text: String): Boolean {
+    if (writtenWords(text).any { it in REFUSALS }) return false
+    val words = recognizedQuery(text, SUPPORT_WORDS).split(' ')
+    return words.size <= MAX_SEARCH_WORDS && words.any { it in APPOINTMENT_COMMANDS }
+}
+
+/** Procura [text] em [names] (id e nome). Nulo = o texto não é uma busca (número, "sim", recusa, frase longa, só palavras de apoio). */
 internal fun searchCatalog(
     text: String,
     names: List<Pair<String, String>>,
     equivalents: List<Set<String>> = emptyList(),
 ): CatalogMatch? {
     if ('\n' in text.trim() || menuOptionNumber(text) != null || isClearYes(text)) return null
-    val written = setOf(recognizedQuery(text), recognizedQuery(text, SUPPORT_WORDS)) - ""
+    val spoken = writtenWords(text)
+    if (spoken.any { it in REFUSALS }) return null
+    val query = recognizedQuery(text, SUPPORT_WORDS)
+    val written = setOf(recognizedQuery(text), query) - ""
     val same = names.filter { (_, name) -> recognizedQuery(name) in written }.map { it.first }
-    val words = recognizedQuery(text, SUPPORT_WORDS).split(' ')
+    val words = query.split(' ')
     val searchable = words.size <= MAX_SEARCH_WORDS && words.any { word -> word.count(Char::isLetter) >= MIN_SEARCH_LETTERS }
     if (same.isEmpty() && !searchable) return null
     // "Corte com barba" oferece as duas coisas: para a busca, a barba vale tanto quanto o corte.
     val entries = names.map { (id, name) -> NameEntry(id, WITH.replace(name, " + "), group = "") }
-    val found = when (val match = findByName(text, entries, SUPPORT_WORDS, equivalents = equivalents)) {
-        is NameMatch.Clear -> listOf(match.id)
-        is NameMatch.Several -> match.ids
-        is NameMatch.Maybe -> match.ids
-        is NameMatch.Type -> match.ids
-        is NameMatch.Related -> match.ids
-        NameMatch.None -> emptyList()
+    fun find(part: String) = findByName(part, entries, SUPPORT_WORDS, equivalents = equivalents)
+    val match = find(text)
+    val either = EITHER in spoken
+    val found = if (words.size > 1 && WITHOUT_WORD !in words && (either || match is NameMatch.Maybe || match == NameMatch.None)) {
+        // "Cabelo e barba" sem combo, "corte ou barba": mostra tudo o que serve para cada palavra.
+        val each = words.map(::find).filter { it !is NameMatch.Maybe }.flatMap { it.ids() } + match.ids()
+        names.map { it.first }.filter { it in each }
+    } else {
+        match.ids()
     }
     val ids = (same + found).distinct()
-    return CatalogMatch(ids, straight = same.size == 1 && ids.size == 1)
+    // Pergunta ("Rafael?"), saudação ("bom dia, Rafael") e alternativa nunca escolhem: o robô confirma antes.
+    val stated = !either && '?' !in text && query == recognizedQuery(text, SUPPORT_WORDS - GREETINGS)
+    return CatalogMatch(ids, straight = stated && same.size == 1 && ids.size == 1)
+}
+
+private const val WITHOUT_WORD = "sem"
+
+private fun NameMatch.ids(): List<String> = when (this) {
+    is NameMatch.Clear -> listOf(id)
+    is NameMatch.Several -> ids
+    is NameMatch.Maybe -> ids
+    is NameMatch.Type -> ids
+    is NameMatch.Related -> ids
+    NameMatch.None -> emptyList()
 }

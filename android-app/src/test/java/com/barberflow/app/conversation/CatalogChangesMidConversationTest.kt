@@ -683,7 +683,7 @@ class CatalogChangesMidConversationTest {
         assertTrue(initialSvc.reply.contains("2️⃣ Corte — R$ 35 · 30 min"))
 
         db.dao().saveService(ServiceEntity("acab", "Acabamento", 10, 1000L, active = true))
-        val retrySvc = send("barba", chat = "add-svc")
+        val retrySvc = send("abc", chat = "add-svc")
         assertEquals(Step.SERVICE, retrySvc.session.step)
         assertTrue(retrySvc.unrecognizedInput)
         assertTrue(retrySvc.reply!!.contains("1️⃣ Barba — R$ 25 · 20 min"))
@@ -747,7 +747,7 @@ class CatalogChangesMidConversationTest {
         deliver(sendOp("1", "race-svc").outboxId)
         db.dao().saveService(ServiceEntity("beard", "Barba", 20, 2500L, active = false))
 
-        val rebuiltSvc = sendOp("barba", "race-svc")
+        val rebuiltSvc = sendOp("abc", "race-svc")
         assertEquals(Step.SERVICE, rebuiltSvc.session.step)
         assertTrue(rebuiltSvc.reply!!.contains("1️⃣ Corte"))
         assertFalse(rebuiltSvc.reply.contains("Barba"))
@@ -824,7 +824,7 @@ class CatalogChangesMidConversationTest {
         deliver(sendOp("1", "race-fail").outboxId)
         db.dao().saveService(ServiceEntity("beard", "Barba", 20, 2500L, active = false))
 
-        val rebuiltFail = sendOp("barba", "race-fail")
+        val rebuiltFail = sendOp("abc", "race-fail")
         val rebuiltFailId = requireNotNull(rebuiltFail.outboxId)
         assertTrue(
             OutboxDispatcher(db, FakeMessagingAdapter(fail = true), pauseGate = { false })

@@ -103,7 +103,7 @@ class BuscaPorNomeTest {
     }
 
     @Test fun `no and unclear answers to the question never choose`() = runBlocking {
-        for (answer in listOf("não", "2", "simm", "acho que sim", "sim?", "pode ser")) {
+        for (answer in listOf("não", "Não!", "2", "simm", "acho que sim", "sim?", "pode ser")) {
             for (text in listOf("menu", "1", "sombrancelha")) send(text)
             val reply = send(answer)
             assertEquals(answer, "SERVICE", step())
@@ -136,6 +136,14 @@ class BuscaPorNomeTest {
         for (text in listOf("oi", "1", "sombrancelha")) send(text)
         db.dao().saveService(ServiceEntity("brow", "Sobrancelha", 15, 9900))
         val reply = send("sim")
+        assertNull(session().service)
+        assertTrue(reply, reply.contains("R$ 99"))
+    }
+
+    @Test fun `the literal name of a service whose price changed is not chosen in silence`() = runBlocking {
+        for (text in listOf("oi", "1")) send(text)
+        db.dao().saveService(ServiceEntity("brow", "Sobrancelha", 15, 9900))
+        val reply = send("sobrancelha")
         assertNull(session().service)
         assertTrue(reply, reply.contains("R$ 99"))
     }

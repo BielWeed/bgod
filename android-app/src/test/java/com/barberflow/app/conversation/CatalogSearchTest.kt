@@ -74,8 +74,33 @@ class CatalogSearchTest {
         assertFound(listOf("Qualquer disponível"), false, people("qualquer um", "Leo", "Qualquer disponível"))
     }
 
+    @Test fun `refusals are not a search and alternatives are listed`() {
+        for (text in listOf("nem sobrancelha", "não quero barba", "nem corte nem barba", "menos barba")) assertNull(text, services(text, *shop))
+        assertNull(people("nem rafael", "Leo Martins", "Rafael"))
+        val either = services("corte ou barba", *shop)!!
+        assertFalse(either.straight)
+        assertTrue(either.toString(), either.ids.containsAll(listOf("Corte", "Barba", "Corte + Barba")))
+    }
+
+    @Test fun `questions and greetings ask before choosing`() {
+        assertFound(listOf("Rafael"), false, people("rafael?", "Leo Martins", "Rafael"))
+        assertFound(listOf("Rafael"), false, people("bom dia rafael", "Leo Martins", "Rafael"))
+        assertFound(listOf("Sobrancelha"), false, services("vocês fazem sobrancelha?", *shop))
+        assertNull(people("tem horário disponível?", "Rafael", "Qualquer disponível"))
+    }
+
+    @Test fun `two services without a combo show everything for each one`() {
+        val names = (1..8).map { "Corte $it" } + "Barba"
+        assertEquals(names.toSet(), services("cabelo e barba", *names.toTypedArray())!!.ids.toSet())
+    }
+
+    @Test fun `plain no is only no`() {
+        for (text in listOf("não", "Não!", "nao.")) assertTrue(text, isPlainNo(text))
+        for (text in listOf("não quero", "nem", "")) assertFalse(text, isPlainNo(text))
+    }
+
     @Test fun `cancel and reschedule words come before the search`() {
-        for (text in listOf("cancelar", "Cancelar", "quero remarcar", "reagendar meu horário", "desmarcar")) assertTrue(text, isAppointmentCommand(text))
+        for (text in listOf("cancelar", "Cancelar", "quero remarcar", "reagendar meu horário", "desmarcar", "quero cancelar meu corte", "remarcar com o rafael")) assertTrue(text, isAppointmentCommand(text))
         for (text in listOf("corte", "cancela", "não quero cancelar corte", "")) assertFalse(text, isAppointmentCommand(text))
     }
 }

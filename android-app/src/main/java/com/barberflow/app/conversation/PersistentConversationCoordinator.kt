@@ -725,7 +725,7 @@ class PersistentConversationCoordinator(
     private suspend fun answersShownMessage(conversationId: String, shownId: String?, sentAt: Long): Boolean {
         val rows = db.dao().outboxForConversation(conversationId, 100)
         val shown = rows.indexOfFirst { it.id == shownId }
-        if (shown < 0 || !rows[shown].podeTerChegado) return false
+        if (shown < 0 || rows[shown].state != "SENT") return false
         val arrived = rows.take(shown + 1).filter { it.podeTerChegado }
         val last = arrived.first()
         return last.state == "SENT" && last.nextAttemptAt in 1..sentAt && arrived.all { it.deduplicationKey == it.id }
@@ -793,24 +793,26 @@ class PersistentConversationCoordinator(
                 null -> input in setOf("oi", "ola", "inicio")
                 "MAIN" -> rebuiltMenuReachedClient(conversationId, menu) &&
                     (optionNumber == 1 || optionNumber == 2 || optionNumber == 3 || input == "agendar")
-                "SERVICES" -> isAppointmentCommand(text) || searchServices(text)?.ids?.isNotEmpty() == true ||
+                "SERVICES" -> isAppointmentCommand(text) ||
                     rebuiltMenuReachedClient(conversationId, menu) && (
-                        (menu.hasMore && menu.isMoreChoice(text)) ||
+                        searchServices(text)?.straight == true ||
+                            (menu.hasMore && menu.isMoreChoice(text)) ||
                             (menu.hasPrevious && menu.isPreviousChoice(text)) ||
                             menu.isBackChoice(text) ||
                             menu.choice(text) != null ||
-                            answersSuggestion(menu, input, clearYes)
+                            answersSuggestion(menu, text, clearYes)
                         )
                 else -> false
             }
             Step.PROFESSIONAL -> menu?.kind == "PROFESSIONALS" && (
-                isAppointmentCommand(text) || searchProfessionals(text)?.ids?.isNotEmpty() == true ||
+                isAppointmentCommand(text) ||
                     rebuiltMenuReachedClient(conversationId, menu) && (
-                        (menu.hasMore && menu.isMoreChoice(text)) ||
+                        searchProfessionals(text)?.straight == true ||
+                            (menu.hasMore && menu.isMoreChoice(text)) ||
                             (menu.hasPrevious && menu.isPreviousChoice(text)) ||
                             menu.isBackChoice(text) ||
                             menu.choice(text) != null ||
-                            answersSuggestion(menu, input, clearYes)
+                            answersSuggestion(menu, text, clearYes)
                         )
                 )
             Step.DATE -> zone == null || (
@@ -835,8 +837,8 @@ class PersistentConversationCoordinator(
     private fun confirmsBooking(current: Session, clearYes: Boolean): Boolean = clearYes && current.mode == ConversationMode.BOOK
 
     /** "Você quis dizer X?" respondido por escrito: um sim claro escolhe X, "não" mostra a lista toda. */
-    private fun answersSuggestion(menu: MenuSnapshot, input: String, clearYes: Boolean): Boolean =
-        menu.suggestion != null && (clearYes || input == "nao")
+    private fun answersSuggestion(menu: MenuSnapshot, text: String, clearYes: Boolean): Boolean =
+        menu.suggestion != null && (clearYes || isPlainNo(text))
 
     private suspend fun validatedTransition(
         current: Session,
@@ -935,26 +937,30 @@ class PersistentConversationCoordinator(
                     query?.let { serviceSearchMenu(conversationId, now, it, page) }
                         ?: servicesMenu(conversationId, now, menusOnly, page = if (serviceSnapshot?.query == null) page else 0)
                             .let { it.copy(menuRebuilt = it.session.step == Step.SERVICE) }
+                // A lista não chegou: manda de novo, sem escolher nem contar erro.
+                if (serviceSnapshot != null && menuUndelivered) return shownList(serviceSnapshot.page)
                 val typed = serviceSnapshot?.let { searchServices(text) }
                 if (typed != null && typed.ids.isNotEmpty() && !typed.straight) {
                     return shownList(0, text.trim()).copy(unrecognizedInput = true)
                 }
-                if (serviceSnapshot != null && menuUndelivered && typed?.straight != true) return shownList(serviceSnapshot.page)
                 val canSelectFromMenu = !menuUndelivered
                 if (serviceSnapshot != null && canSelectFromMenu) {
                     if (serviceSnapshot.hasMore && serviceSnapshot.isMoreChoice(text)) return shownList(serviceSnapshot.page + 1)
                     if (serviceSnapshot.hasPrevious && serviceSnapshot.isPreviousChoice(text)) {
                         return shownList((serviceSnapshot.page - 1).coerceAtLeast(0))
                     }
-                    if (serviceSnapshot.isBackChoice(text) || (serviceSnapshot.suggestion != null && input == "nao")) {
+                    if (serviceSnapshot.isBackChoice(text) || (serviceSnapshot.suggestion != null && isPlainNo(text))) {
                         return shownList(0, query = null)
                     }
                 }
                 val services = db.dao().activeServices()
                 val selected = if (menuOptionNumber(text) != null) {
                     if (serviceSnapshot == null || !canSelectFromMenu) null else serviceSnapshot.choice(text)
-                } else if (typed?.straight == true) services.firstOrNull { it.id == typed.ids.single() }?.let(::serviceChoice)
-                else if (clearYes && canSelectFromMenu && serviceSnapshot?.suggestion != null) serviceSnapshot.suggestion
+                } else if (typed?.straight == true) {
+                    // O que está na tela vale com o preço que o cliente viu: se mudou, cai na checagem de serviço alterado.
+                    val id = typed.ids.single()
+                    serviceSnapshot?.items?.firstOrNull { it.id == id } ?: services.firstOrNull { it.id == id }?.let(::serviceChoice)
+                } else if (clearYes && canSelectFromMenu && serviceSnapshot?.suggestion != null) serviceSnapshot.suggestion
                 else if (menusOnly) null
                 else services.filter { it.id == text.trim() || normalize(it.name) == input }.singleOrNull()?.let(::serviceChoice)
                 if (selected == null) {
@@ -994,13 +1000,15 @@ class PersistentConversationCoordinator(
                 } else {
                     val withService = engine.handle(current, selected.id).session
                     val onlyProfessional = onlyActiveProfessional()
-                    if (onlyProfessional == null) {
+                    val next = if (onlyProfessional == null) {
                         professionalsMenu(conversationId, now, withService, selected, menusOnly)
                     } else {
                         // Um barbeiro so: nao ha o que escolher, vai direto aos dias. O nome dele aparece na revisao.
                         saveMenu(conversationId, now, MenuSnapshot("ACTIVE", service = selected, professional = onlyProfessional))
                         engine.handle(withService, onlyProfessional.id)
                     }
+                    // Escolheu escrevendo: um número junto na rajada ainda é da lista anterior, não da próxima.
+                    if (optionNumber == null) next.copy(menuRebuilt = true) else next
                 }
             }
             Step.PROFESSIONAL -> {
@@ -1015,12 +1023,13 @@ class PersistentConversationCoordinator(
                             professionalSnapshot?.service,
                             menusOnly,
                             page = if (professionalSnapshot?.query == null) page else 0,
+                            header = if (professionalSnapshot?.query == null) null else text("professional_question"),
                         ).let { it.copy(menuRebuilt = it.session.step == Step.PROFESSIONAL) }
+                if (professionalSnapshot != null && menuUndelivered) return shownList(professionalSnapshot.page)
                 val typed = professionalSnapshot?.let { searchProfessionals(text) }
                 if (typed != null && typed.ids.isNotEmpty() && !typed.straight) {
                     return shownList(0, text.trim()).copy(unrecognizedInput = true)
                 }
-                if (professionalSnapshot != null && menuUndelivered && typed?.straight != true) return shownList(professionalSnapshot.page)
                 val canSelectFromMenu = !menuUndelivered
                 if (professionalSnapshot != null && canSelectFromMenu) {
                     if (professionalSnapshot.hasMore && professionalSnapshot.isMoreChoice(text)) return shownList(professionalSnapshot.page + 1)
@@ -1028,7 +1037,7 @@ class PersistentConversationCoordinator(
                         return shownList((professionalSnapshot.page - 1).coerceAtLeast(0))
                     }
                     if (professionalSnapshot.query != null &&
-                        (professionalSnapshot.isBackChoice(text) || (professionalSnapshot.suggestion != null && input == "nao"))
+                        (professionalSnapshot.isBackChoice(text) || (professionalSnapshot.suggestion != null && isPlainNo(text)))
                     ) {
                         return shownList(0, query = null)
                     }
@@ -1095,7 +1104,7 @@ class PersistentConversationCoordinator(
                         }
                     else -> {
                         saveMenu(conversationId, now, MenuSnapshot("ACTIVE", service = menu?.service, professional = selected))
-                        engine.handle(current, selected.id)
+                        engine.handle(current, selected.id).copy(menuRebuilt = optionNumber == null)
                     }
                 }
             }
