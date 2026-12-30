@@ -37,7 +37,7 @@ class MedirRemarcacaoTest {
         "REMARCACAO: RESUMO" to listOf("oi", "Carlos", "1", "1", "1", "2", "3", "1", "menu", "2", "1", "1", "3", "2"),
     )
     private val frases = listOf(
-        listOf("cancelar", "1"), listOf("cancelar", "0", "2", "1", "2", "1"), listOf("não quero mais, pode cancelar"), listOf("desisto"),
+        listOf("cancelar", "1"), listOf("cancelar", "0", "2", "1", "2", "1"), listOf("não quero mais, pode cancelar"), listOf("desisto"), listOf("deixa pra lá", "1"), listOf("não vou mais poder ir", "0"), listOf("não"), listOf("banana"), listOf("opa"), listOf("tudo certo"), listOf("sim"),
         listOf("remarcar"), listOf("cancelar", "cancelar", "cancelar", "cancelar"),
     )
 

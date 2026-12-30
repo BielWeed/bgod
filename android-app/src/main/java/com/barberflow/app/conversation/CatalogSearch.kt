@@ -22,7 +22,6 @@ private val SUPPORT_WORDS = ASKING_WORDS + setOf(
 )
 internal val SERVICE_EQUIVALENTS = listOf(setOf("corte", "cabelo", "cortar"), setOf("degrade", "fade"))
 private val APPOINTMENT_COMMANDS = setOf("cancelar", "cancela", "desmarcar", "desmarca", "remarcar", "remarca", "reagendar", "reagenda")
-private val CANCELLING_WORDS = listOf("cancel", "desmarc", "desmarq", "desist")
 private val REFUSALS = setOf("nao", "nem", "nunca", "menos", "exceto")
 internal val REFUSAL_SIGNS = listOf("👎", "❌", "🚫", "🙅")
 private const val EITHER = "ou"
@@ -43,10 +42,6 @@ internal fun isAppointmentCommand(text: String): Boolean {
     val words = recognizedQuery(text, SUPPORT_WORDS).split(' ')
     return words.size <= MAX_SEARCH_WORDS && words.any { it in APPOINTMENT_COMMANDS }
 }
-
-/** O cliente falou em cancelar ou desistir, de qualquer jeito, até em "não quero mais, pode cancelar". Só serve para explicar: nunca cancela. */
-internal fun mentionsCancelling(text: String): Boolean =
-    writtenWords(text).any { word -> CANCELLING_WORDS.any(word::startsWith) }
 
 /** Procura [text] em [names] (id e nome); com [nicknames], o começo do nome também serve. Nulo = o texto não é uma busca (número, "sim", recusa, frase longa, só palavras de apoio). */
 internal fun searchCatalog(

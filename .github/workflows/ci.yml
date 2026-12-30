@@ -56,7 +56,7 @@ jobs:
       - name: Resolver os plugins do Gradle (com repeticao)
         run: bash scripts/plugins-ci.sh
       - name: Gerar as conversas
-        run: ./gradlew --no-daemon --console=plain :android-app:testDebugUnitTest --continue --tests "com.barberflow.app.conversation.MedirRemarcacaoTest" --tests "com.barberflow.app.conversation.CancelarNaRemarcacaoTest"
+        run: ./gradlew --no-daemon --console=plain :android-app:testDebugUnitTest --continue --tests "com.barberflow.app.conversation.MedirRemarcacaoTest" --tests "com.barberflow.app.conversation.DesistirNoResumoTest" --tests "com.barberflow.app.messaging.DesistirNaRajadaTest" --tests "com.barberflow.app.conversation.CumprimentosTest" --tests "com.barberflow.app.conversation.ConversationBugFixesTest"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
