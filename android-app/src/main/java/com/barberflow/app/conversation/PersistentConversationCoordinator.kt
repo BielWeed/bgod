@@ -517,7 +517,7 @@ class PersistentConversationCoordinator(
         val normalizedInput = normalize(text)
         val optionNumber = menuOptionNumber(text)
         val initialMenu = MenuSnapshot.read(db.menus().get(conversationId))
-        // "Sim" escrito só vale como resposta ao que o cliente já recebeu. O número 1 continua com a regra dele.
+        // "Sim" escrito só vale como resposta ao que o cliente já recebeu. O número 1 tem regra própria: ver [unansweredSinceReview].
         val clearYes = isClearYes(text) &&
             (!preservePendingPrompt || answersShownMessage(conversationId, initialMenu?.rebuiltOutboxId, sentAt))
         if (pendingPrompt != null) {
@@ -533,7 +533,11 @@ class PersistentConversationCoordinator(
         }
         val restart = normalizedInput in setOf("menu", "reiniciar") || (menusOnly && optionNumber == 0)
         // Olha o estado da resposta do menu ANTES de cancelSupersededOutbox cancelar pendentes de rajada.
-        val menuUndelivered = !timedOut && !restart && preservePendingPrompt && isMenuUndelivered(conversationId, initialMenu)
+        // O 1 do resumo depois de uma mensagem que ficou sem resposta também reenvia o resumo: o próximo 1 confirma.
+        val menuUndelivered = !timedOut && !restart && preservePendingPrompt && (
+            isMenuUndelivered(conversationId, initialMenu) ||
+                current.step == Step.REVIEW && optionNumber == 1 && unansweredSinceReview(conversationId, initialMenu?.rebuiltOutboxId, sentAt)
+            )
         // A newer inbound event supersedes unsent prompts while preserving pending confirmations. Never erase evidence of an attempted send.
         dao.cancelSupersededOutbox(conversationId)
         val wasComplete = current.step == Step.COMPLETE
@@ -721,14 +725,27 @@ class PersistentConversationCoordinator(
     /**
      * A resposta escrita em [sentAt] é ao que está na tela? A mensagem [shownId] (resumo ou "Você quis dizer?") tem de ter saído,
      * depois dela só podem ter saído respostas comuns do robô, e a resposta tem de ser mais nova que a última delas.
+     * A linha mais nova da conversa tem de ter saído: se está na fila, falhou ou foi cancelada, o cliente disse algo que ficou sem
+     * resposta ("só muda o horário" + "ok"). O que o robô viu e nem respondeu zera a hora do envio ([BarberDao.forgetOutboxSentAt]).
      */
     private suspend fun answersShownMessage(conversationId: String, shownId: String?, sentAt: Long): Boolean {
         val rows = db.dao().outboxForConversation(conversationId, 100)
         val shown = rows.indexOfFirst { it.id == shownId }
         if (shown < 0 || rows[shown].state != "SENT") return false
-        val arrived = rows.take(shown + 1).filter { it.podeTerChegado }
-        val last = arrived.first()
-        return last.state == "SENT" && last.nextAttemptAt in 1..sentAt && arrived.all { it.deduplicationKey == it.id }
+        val last = rows.first()
+        return last.state == "SENT" && last.nextAttemptAt in 1..sentAt &&
+            rows.take(shown + 1).filter { it.podeTerChegado }.all { it.deduplicationKey == it.id }
+    }
+
+    /**
+     * Depois do resumo [reviewId] o cliente mandou outra coisa ("só muda o horário") e a resposta não saiu, ou só saiu depois de
+     * ele escrever o 1? Vale também para o que o robô viu e não respondeu ([BarberDao.forgetOutboxSentAt]). Com o próprio resumo
+     * sendo a última mensagem, a hora do cliente não é comparada: relógio errado no celular não pode repetir o resumo sem fim.
+     */
+    private suspend fun unansweredSinceReview(conversationId: String, reviewId: String?, sentAt: Long): Boolean {
+        val last = db.dao().outboxForConversation(conversationId, 100).firstOrNull { it.deduplicationKey == it.id } ?: return false
+        return if (last.id == reviewId) last.state == "SENT" && last.nextAttemptAt == 0L
+        else last.state != "SENT" || last.nextAttemptAt !in 1..sentAt
     }
 
     /** Compara o antes com o depois: só devolve mudança quando a loja realmente mudou (reserve/cancel/reschedule são idempotentes). */
@@ -827,8 +844,8 @@ class PersistentConversationCoordinator(
                     menu.isBackChoice(text) ||
                     menu.choice(text.trim()) != null
                 )
-            Step.REVIEW -> rebuiltMenuReachedClient(conversationId, menu) &&
-                (if (menusOnly) optionNumber == 1 || optionNumber == 2 || confirmsBooking(current, clearYes) else input == "confirmar")
+            // Há resposta na fila: o cliente disse algo depois do resumo ("só muda o horário"), então o 1 espera ela chegar.
+            Step.REVIEW -> rebuiltMenuReachedClient(conversationId, menu) && (if (menusOnly) optionNumber == 2 else input == "confirmar")
             Step.START, Step.HUMAN -> false
         }
     }

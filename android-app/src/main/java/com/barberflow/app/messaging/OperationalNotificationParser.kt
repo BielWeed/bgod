@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.os.BundleCompat
 import com.barberflow.app.contatos.contactDisplayName
+import com.barberflow.app.conversation.REFUSAL_SIGNS
 import kotlinx.coroutines.CancellationException
 import java.security.MessageDigest
 import java.util.Locale
@@ -292,6 +293,13 @@ object OperationalNotificationParser {
         if (!trimmed.startsWith(DELETED_PREFIX)) return false
         val rest = stripInvisibleChars(trimmed.removePrefix(DELETED_PREFIX)).trim().lowercase(Locale.ROOT)
         return hasLetterOrDigit(rest) && !(SPEAKS_OF_DELETING.containsMatchIn(rest) && SPEAKS_OF_MESSAGE.containsMatchIn(rest))
+    }
+
+    /** Reação que não traz pedido nenhum ("Reagiu com 👍 a: ..."). A de recusa (👎, ❌) conta como fala do cliente. */
+    internal fun isPlainReaction(body: String): Boolean {
+        val normalized = stripInvisibleChars(body.trim { it.isWhitespace() || isInvisibleChar(it) }).lowercase(Locale.ROOT)
+        val reaction = REACTION_PREFIX.find(normalized) ?: MEDIA_REACTION_PREFIX.find(normalized) ?: return false
+        return REFUSAL_SIGNS.none { it in reaction.value }
     }
 
     private fun isNonTextBody(body: String, own: Boolean): Boolean {

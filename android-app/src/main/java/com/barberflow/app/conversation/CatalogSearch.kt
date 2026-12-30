@@ -21,8 +21,9 @@ private val SUPPORT_WORDS = ASKING_WORDS + setOf(
     "meu", "minha", "horario", "agendamento", "por favor", "favor", "pfv", "servico", "barbeiro", "barbeira", "profissional",
 )
 internal val SERVICE_EQUIVALENTS = listOf(setOf("corte", "cabelo", "cortar"), setOf("degrade", "fade"))
-private val APPOINTMENT_COMMANDS = setOf("cancelar", "desmarcar", "remarcar", "reagendar")
+private val APPOINTMENT_COMMANDS = setOf("cancelar", "cancela", "desmarcar", "desmarca", "remarcar", "remarca", "reagendar", "reagenda")
 private val REFUSALS = setOf("nao", "nem", "nunca", "menos", "exceto")
+internal val REFUSAL_SIGNS = listOf("👎", "❌", "🚫", "🙅")
 private const val EITHER = "ou"
 private val WITH = Regex("\\s+com\\s+", RegexOption.IGNORE_CASE)
 private val NOT_LETTERS = Regex("[^a-z0-9]+")
@@ -51,7 +52,7 @@ internal fun searchCatalog(
 ): CatalogMatch? {
     if ('\n' in text.trim() || menuOptionNumber(text) != null || isClearYes(text)) return null
     val spoken = writtenWords(text)
-    if (spoken.any { it in REFUSALS }) return null
+    if (spoken.any { it in REFUSALS } || REFUSAL_SIGNS.any { it in text }) return null
     val query = recognizedQuery(text, SUPPORT_WORDS)
     val written = setOf(recognizedQuery(text), query) - ""
     val same = names.filter { (_, name) -> recognizedQuery(name) in written }.map { it.first }

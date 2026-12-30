@@ -1,5 +1,6 @@
 package com.barberflow.app.messaging
 
+import android.content.Context
 import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.conversation.MenuSnapshot
 import com.barberflow.app.conversation.PersistentConversationCoordinator
@@ -146,6 +147,230 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         proc().process(batch(event("c3", "cancelar", t - 1), event("c4", "1", t)))
         assertEquals("APPOINTMENTS", MenuSnapshot.read(db.menus().get(chat))?.kind)
         assertEquals("CONFIRMED", db.dao().appointment("mine")?.status)
+    }
+
+    @Test fun `ok right after asking for a change never books the old time`() = runBlocking {
+        for ((i, text) in listOf("oi", "1", "1", "1", "1").withIndex()) clientSays("chg$i", text, i.toLong())
+        clientSays("chg-time", "1", 6)
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        val before = sent().size
+        // O resumo ja chegou; os dois baloes caem no mesmo lote.
+        t = clock + 8 * 60_000L
+        proc().process(batch(event("chg-ask", "só muda o horário pra 16h", t - 1_000L), event("chg-ok", "ok", t)))
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        assertTrue("o ok nao marca o horario que o cliente quis mudar", db.dao().appointments().first().isEmpty())
+        assertEquals("uma resposta so", before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("2️⃣ *Corrigir*"))
+        clientSays("chg-yes", "ok", 10)
+        assertEquals("COMPLETE", db.dao().conversation(chat)?.step)
+        assertEquals(1, db.dao().appointments().first().size)
+    }
+
+    @Test fun `ok right after asking for a change in another batch before the reply leaves never books`() = runBlocking {
+        for ((i, text) in listOf("oi", "1", "1", "1", "1").withIndex()) clientSays("two$i", text, i.toLong())
+        clientSays("two-time", "1", 6)
+        t = clock + 8 * 60_000L
+        var valid = true
+        val ask = event("two-ask", "só muda o horário pra 16h", t)
+        proc(pacing = ReplyPacing { valid = false }, snapshotCurrent = { valid }).process(batch(ask))
+        assertEquals("PENDING", db.dao().outboxMessage("reply:two-ask")?.state)
+        t += 1_000L
+        proc().process(batch(ask, event("two-ok", "ok", t)))
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        assertTrue(db.dao().appointments().first().isEmpty())
+    }
+
+    /** Leva a conversa ate o resumo entregue e devolve quantas mensagens ja sairam. */
+    private suspend fun untilReview(tag: String): Int {
+        for ((i, text) in listOf("oi", "1", "1", "1", "1", "1").withIndex()) clientSays("$tag$i", text, i.toLong())
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        return sent().size
+    }
+
+    private suspend fun assertOkRefusedAndNextOkBooks(tag: String) {
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        assertTrue("o ok nao marca", db.dao().appointments().first().isEmpty())
+        assertTrue(sent().last(), sent().last().contains("1️⃣ *Confirmar*"))
+        clientSays("$tag-next", "ok", 20)
+        assertEquals("COMPLETE", db.dao().conversation(chat)?.step)
+        assertEquals(1, db.dao().appointments().first().size)
+    }
+
+    private suspend fun okAfterLostReply(state: String) {
+        untilReview("lost")
+        t = clock + 8 * 60_000L
+        proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("lost-ask", "só muda o horário pra 16h", t)))
+        assertEquals("FAILED", db.dao().outboxMessage("reply:lost-ask")?.state)
+        db.openHelper.writableDatabase.execSQL("UPDATE outbox SET state = '$state' WHERE id = 'reply:lost-ask'")
+        clientSays("lost-ok", "ok", 10)
+        assertOkRefusedAndNextOkBooks("lost")
+    }
+
+    @Test fun `ok after a change whose reply failed never books the old time`() = runBlocking { okAfterLostReply("FAILED") }
+
+    @Test fun `ok after a change whose reply was cancelled never books the old time`() = runBlocking { okAfterLostReply("CANCELLED") }
+
+    @Test fun `ok after a change swallowed by the hourly limit never books`() = runBlocking {
+        untilReview("lim")
+        t = clock + 7 * 60_000L
+        var n = 0
+        while (settings.checkOperationalQuota("chat-$n", t, 0L) == OperationalQuotaResult.ALLOWED) {
+            settings.claimOperationalReplyOutcome("chat-$n", t)
+            n++
+        }
+        clientSays("lim-ask", "só muda o horário pra 16h", 8)
+        assertNull("engolida pelo limite", db.dao().outboxMessage("reply:lim-ask"))
+        context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE).edit().clear().commit()
+        settings.operationalEnabled = true
+        settings.paused = false
+        settings.setListenerConnected(true)
+        clientSays("lim-ok", "ok", 9)
+        assertOkRefusedAndNextOkBooks("lim")
+    }
+
+    @Test fun `ok after an audio in the same batch never books`() = runBlocking {
+        untilReview("aud")
+        t = clock + 8 * 60_000L
+        proc().process(batch(OperationalEvent("aud-media", "🎤 Áudio", t - 1_000L, own = false, media = true), event("aud-ok", "ok", t)))
+        assertOkRefusedAndNextOkBooks("aud")
+    }
+
+    @Test fun `ok after an audio in an earlier batch never books`() = runBlocking {
+        val before = untilReview("old")
+        t = clock + 8 * 60_000L
+        proc().process(batch(OperationalEvent("old-media", "🎤 Áudio", t, own = false, media = true)))
+        assertEquals("o robo nao responde audio", before, sent().size)
+        // A notificacao do audio ja sumiu: so o "ok" chega.
+        clientSays("old-ok", "ok", 9)
+        assertOkRefusedAndNextOkBooks("old")
+    }
+
+    @Test fun `sticker sent after the ok does not undo the ok`() = runBlocking {
+        untilReview("stk")
+        t = clock + 8 * 60_000L
+        proc().process(batch(event("stk-ok", "ok", t - 1_000L), OperationalEvent("stk-media", "Figurinha", t, own = false, media = true)))
+        assertEquals("COMPLETE", db.dao().conversation(chat)?.step)
+        assertEquals(1, db.dao().appointments().first().size)
+    }
+
+    @Test fun `ok after a change written while the robot was off never books`() = runBlocking {
+        untilReview("off")
+        settings.paused = true
+        clientSays("off-ask", "só muda o horário pra 16h", 8)
+        settings.paused = false
+        clientSays("off-ok", "ok", 9)
+        assertOkRefusedAndNextOkBooks("off")
+    }
+
+    /** O 1 volta com o resumo inteiro (dia e hora na tela) e o proximo 1 marca. */
+    private suspend fun assertOneShowsSummaryAgainAndNextOneBooks(tag: String) {
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        assertTrue("o 1 nao marca", db.dao().appointments().first().isEmpty())
+        assertTrue(sent().last(), sent().last().contains("*Hora:*"))
+        clientSays("$tag-next", "1", 20)
+        assertEquals("COMPLETE", db.dao().conversation(chat)?.step)
+        assertEquals(1, db.dao().appointments().first().size)
+    }
+
+    private suspend fun oneAfterLostReply(state: String) {
+        untilReview("lost1")
+        t = clock + 8 * 60_000L
+        proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("lost1-ask", "só muda o horário pra 16h", t)))
+        db.openHelper.writableDatabase.execSQL("UPDATE outbox SET state = '$state' WHERE id = 'reply:lost1-ask'")
+        clientSays("lost1-one", "1", 10)
+        assertOneShowsSummaryAgainAndNextOneBooks("lost1")
+    }
+
+    @Test fun `1 after a change whose reply failed shows the summary again`() = runBlocking { oneAfterLostReply("FAILED") }
+
+    @Test fun `1 after a change whose reply was cancelled shows the summary again`() = runBlocking { oneAfterLostReply("CANCELLED") }
+
+    @Test fun `1 after a change whose reply may not have arrived shows the summary again`() = runBlocking { oneAfterLostReply("UNCERTAIN") }
+
+    @Test fun `1 in the same batch as a change never books`() = runBlocking {
+        val before = untilReview("same1")
+        t = clock + 8 * 60_000L
+        proc().process(batch(event("same1-ask", "só muda o horário pra 16h", t - 1_000L), event("same1-one", "1", t)))
+        assertTrue(db.dao().appointments().first().isEmpty())
+        assertEquals("uma resposta so", before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("2️⃣ *Corrigir*"))
+        clientSays("same1-next", "1", 10)
+        assertEquals(1, db.dao().appointments().first().size)
+    }
+
+    @Test fun `1 typed before the reply to the change arrived shows the summary again`() = runBlocking {
+        untilReview("early1")
+        val asked = clock + 8 * 60_000L
+        val ask = event("early1-ask", "só muda o horário pra 16h", asked)
+        t = asked + 5_000L
+        proc().process(batch(ask))
+        assertEquals("SENT", db.dao().outboxMessage("reply:early1-ask")?.state)
+        t = asked + 8_000L
+        proc().process(batch(ask, event("early1-one", "1", asked + 2_000L)))
+        assertOneShowsSummaryAgainAndNextOneBooks("early1")
+    }
+
+    @Test fun `1 after an audio shows the summary again`() = runBlocking {
+        untilReview("aud1")
+        t = clock + 8 * 60_000L
+        proc().process(batch(OperationalEvent("aud1-media", "🎤 Áudio", t, own = false, media = true)))
+        clientSays("aud1-one", "1", 9)
+        assertOneShowsSummaryAgainAndNextOneBooks("aud1")
+    }
+
+    private suspend fun likeThen(yes: String) {
+        untilReview("like")
+        t = clock + 8 * 60_000L
+        proc().process(batch(OperationalEvent("like-media", "Reagiu com 👍 a: \"Confira seu horário\"", t, own = false, media = true)))
+        clientSays("like-yes", yes, 9)
+        assertEquals("COMPLETE", db.dao().conversation(chat)?.step)
+        assertEquals(1, db.dao().appointments().first().size)
+    }
+
+    @Test fun `a thumbs up reaction to the summary does not get in the way of 1`() = runBlocking { likeThen("1") }
+
+    @Test fun `a thumbs up reaction to the summary does not get in the way of ok`() = runBlocking { likeThen("ok") }
+
+    @Test fun `a thumbs down reaction to the summary makes 1 show it again`() = runBlocking {
+        untilReview("dislike")
+        t = clock + 8 * 60_000L
+        proc().process(batch(OperationalEvent("dislike-media", "Reagiu com 👎 a: \"Confira seu horário\"", t, own = false, media = true)))
+        clientSays("dislike-one", "1", 9)
+        assertOneShowsSummaryAgainAndNextOneBooks("dislike")
+    }
+
+    @Test fun `1 after reading the reply to the change books at once`() = runBlocking {
+        untilReview("read1")
+        clientSays("read1-ask", "só muda o horário pra 16h", 8)
+        clientSays("read1-one", "1", 9)
+        assertEquals("COMPLETE", db.dao().conversation(chat)?.step)
+        assertEquals(1, db.dao().appointments().first().size)
+    }
+
+    @Test fun `phone clock ahead repeats the summary only once`() = runBlocking {
+        untilReview("skew")
+        val base = clock + 8 * 60_000L
+        for ((i, text) in listOf("só muda o horário pra 16h", "1", "1").withIndex()) {
+            t = base + i * 60_000L + 90_000L
+            proc().process(batch(event("ahead$i", text, base + i * 60_000L)))
+            if (i == 1) assertEquals("o primeiro 1 repete o resumo", "REVIEW", db.dao().conversation(chat)?.step)
+        }
+        assertEquals("COMPLETE", db.dao().conversation(chat)?.step)
+        assertEquals(1, db.dao().appointments().first().size)
+    }
+
+    @Test fun `1 after a question on the cancel summary never cancels the booking at once`() = runBlocking {
+        val start = clock + 2 * 60 * 60_000L
+        db.dao().insertAppointment(AppointmentEntity("bk-un", "client", "barber", "cut", start, start + 30 * 60_000L, "CONFIRMED"))
+        for ((i, text) in listOf("oi", "2", "1", "2").withIndex()) clientSays("un$i", text, i.toLong())
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        t = clock + 5 * 60_000L
+        proc(adapter = FakeMessagingAdapter(fail = true)).process(batch(event("un-ask", "melhor só mudar a hora", t)))
+        clientSays("un-one", "1", 6)
+        assertEquals("CONFIRMED", db.dao().appointment("bk-un")?.status)
+        assertTrue(sent().last(), sent().last().contains("Cancelar *"))
+        clientSays("un-next", "1", 7)
+        assertEquals("CANCELLED", db.dao().appointment("bk-un")?.status)
     }
 
     @Test fun `three searches in a row that choose nothing still call the barber`() = runBlocking {
