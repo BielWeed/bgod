@@ -123,6 +123,21 @@ class BuscaPorNomeTest {
         assertEquals("rafa", session().professional)
     }
 
+    @Test fun `a question about the price asks before choosing`() = runBlocking {
+        for (text in listOf("oi", "1")) send(text)
+        assertTrue(send("quanto custa a sobrancelha").startsWith("Você quis dizer *Sobrancelha*?"))
+        assertNull(session().service)
+    }
+
+    @Test fun `a service name in the professional list is not taken for a nickname`() = runBlocking {
+        db.dao().saveProfessional(ProfessionalEntity("cora", "Corália"))
+        for (text in listOf("oi", "1", "sobrancelha")) send(text)
+        assertTrue(send("cora").startsWith("Você quis dizer *Corália*?"))
+        db.dao().saveProfessional(ProfessionalEntity("barb", "Bárbara"))
+        for (text in listOf("menu", "1", "sobrancelha")) send(text)
+        assertTrue(send("barba").startsWith("Não encontrei esse profissional."))
+    }
+
     @Test fun `nothing similar says so and shows the list and counts as not understood`() = runBlocking {
         for (text in listOf("oi", "1")) send(text)
         val none = result("massagem")

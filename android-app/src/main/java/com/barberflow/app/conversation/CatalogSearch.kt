@@ -11,11 +11,14 @@ internal data class CatalogMatch(val ids: List<String>, val straight: Boolean = 
 private const val MAX_SEARCH_WORDS = 5
 private const val MIN_SEARCH_LETTERS = 3
 
-private val GREETINGS = setOf("oi", "ola", "bom dia", "boa tarde", "boa noite")
-private val SUPPORT_WORDS = GREETINGS + setOf(
-    "eu", "me", "quero", "queria", "gostaria", "preciso", "vou", "posso", "quer", "ser", "pode ser", "tem", "teria", "fazer", "faz", "fazem",
-    "voce", "voces", "vc", "vcs", "agendar", "marcar", "um", "uma", "uns", "umas", "meu", "minha", "horario", "agendamento",
-    "por favor", "favor", "pfv", "quanto", "custa", "qual", "valor", "preco", "servico", "barbeiro", "barbeira", "profissional", "disponivel",
+/** Saudação e pergunta: com elas o texto nunca escolhe sozinho, mesmo sem ponto de interrogação ("quanto custa a barba"). */
+private val ASKING_WORDS = setOf(
+    "oi", "ola", "bom dia", "boa tarde", "boa noite", "tem", "teria", "faz", "fazem", "voce", "voces", "vc", "vcs", "posso", "quer",
+    "quanto", "custa", "qual", "valor", "preco", "disponivel",
+)
+private val SUPPORT_WORDS = ASKING_WORDS + setOf(
+    "eu", "me", "quero", "queria", "gostaria", "preciso", "vou", "ser", "pode ser", "fazer", "agendar", "marcar", "um", "uma", "uns", "umas",
+    "meu", "minha", "horario", "agendamento", "por favor", "favor", "pfv", "servico", "barbeiro", "barbeira", "profissional",
 )
 internal val SERVICE_EQUIVALENTS = listOf(setOf("corte", "cabelo", "cortar"), setOf("degrade", "fade"))
 private val APPOINTMENT_COMMANDS = setOf("cancelar", "desmarcar", "remarcar", "reagendar")
@@ -71,8 +74,10 @@ internal fun searchCatalog(
         // "Rafa" é Rafael: começo do nome só serve para perguntar, nunca para escolher.
         if (!nicknames || words.size > 1) emptyList() else names.filter { (_, name) -> writtenWords(name).any { it.startsWith(query) } }.map { it.first }
     }
-    // Pergunta ("Rafael?"), saudação ("bom dia, Rafael") e alternativa nunca escolhem: o robô confirma antes.
-    val stated = !either && '?' !in text && query == recognizedQuery(text, SUPPORT_WORDS - GREETINGS)
+    // Pergunta ("Rafael?", "e o corte"), saudação ("bom dia, Rafael") e alternativa nunca escolhem: o robô confirma antes.
+    val wholeName = names.any { (id, name) -> id in same && recognizedQuery(name) == recognizedQuery(text) }
+    val asking = '?' in text || spoken.first() == "e" || (!wholeName && query != recognizedQuery(text, SUPPORT_WORDS - ASKING_WORDS))
+    val stated = !either && !asking
     return CatalogMatch(ids, straight = stated && same.size == 1 && ids.size == 1)
 }
 
