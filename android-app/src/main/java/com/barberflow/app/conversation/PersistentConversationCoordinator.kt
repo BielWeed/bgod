@@ -525,7 +525,7 @@ class PersistentConversationCoordinator(
         val clearYes = isClearYes(text) &&
             (!preservePendingPrompt || answersShownMessage(conversationId, initialMenu?.rebuiltOutboxId, sentAt))
         if (pendingPrompt != null) {
-            if (!isEffectiveInputForCurrentStep(conversationId, current, text, normalizedInput, initialMenu, menusOnly, zone, clearYes)) {
+            if (!isEffectiveInputForCurrentStep(conversationId, current, text, normalizedInput, initialMenu, menusOnly, zone, clearYes, clientId, now)) {
                 return@withTransaction ProcessResult(
                     session = current,
                     reply = null,
@@ -602,6 +602,8 @@ class PersistentConversationCoordinator(
         // Continua contando como não entendida: a proteção contra robô falando com robô não muda.
         val greeted = if (transition.unrecognizedInput) smallTalk(current, initialMenu, text) else null
         if (greeted != null) transition = repeatQuestion(transition)
+        // "Tudo certo" no resumo não confirma nem é cumprimento: só repete as opções.
+        val greeting = greeted.orEmpty().takeUnless { current.step == Step.REVIEW && '?' !in text && it.endsWith("Tudo bem por aqui.") }.orEmpty()
         if (operational && handoffOnUnrecognized && transition.unrecognizedInput) {
             transition = engine.handle(current, "atendente").copy(unrecognizedInput = true)
         }
@@ -631,7 +633,7 @@ class PersistentConversationCoordinator(
         val robotGaveUp = enteredHuman && transition.unrecognizedInput
         val humanRequested = enteredHuman && !robotGaveUp
         val reply = if (next.step != Step.HUMAN && (transition.reply.isNotBlank() || transition.messageKey != null)) {
-            joinBlocks(greeted.orEmpty(), ConversationReplyFormatter(db).format(transition, clientId, preferences)).takeIf { it.isNotBlank() }
+            joinBlocks(greeting, ConversationReplyFormatter(db).format(transition, clientId, preferences)).takeIf { it.isNotBlank() }
         } else if (enteredHuman) HumanWaiting.CONFIRMATION else null
         val completedAppointmentId = next.completedAppointmentId(bookingKey)
         val isConfirmation = confirmationAction && next.step == Step.COMPLETE
@@ -795,6 +797,8 @@ class PersistentConversationCoordinator(
         menusOnly: Boolean,
         zone: ZoneId?,
         clearYes: Boolean,
+        clientId: String,
+        now: Long,
     ): Boolean {
         val optionNumber = menuOptionNumber(text)
         if (attendantCommand(input) != null || input in setOf("menu", "reiniciar", "voltar", "agendamentos", "meus agendamentos", "consultar")) {
@@ -816,7 +820,13 @@ class PersistentConversationCoordinator(
             Step.SERVICE -> when (menu?.kind) {
                 null -> input in setOf("oi", "ola", "inicio")
                 "MAIN" -> rebuiltMenuReachedClient(conversationId, menu) &&
-                    (optionNumber == 1 || optionNumber == 2 || optionNumber == 3 || input == "agendar")
+                    (optionNumber == 1 || optionNumber == 2 || optionNumber == 3 || input == "agendar" ||
+                        // "Opa" e, no balão seguinte, "quero cortar o cabelo": o pedido vale mais que a resposta do "opa" na fila.
+                        menu.outboxId?.let { db.dao().outboxMessage(it)?.podeTerChegado } == true && (
+                            isAppointmentCommand(text) ||
+                                !searchServices(text)?.ids.isNullOrEmpty() && !bookingLimitReached(clientId, now)
+                            )
+                        )
                 "SERVICES" -> isAppointmentCommand(text) ||
                     rebuiltMenuReachedClient(conversationId, menu) && (
                         searchServices(text)?.straight == true ||
@@ -954,8 +964,8 @@ class PersistentConversationCoordinator(
                         optionNumber == 2 -> appointmentsMenu(conversationId, clientId, now, menusOnly, zone = zone)
                         optionNumber == 3 -> engine.handle(current, "atendente")
                         // "Opa, quero cortar o cabelo": mostra o que achou e pergunta, como na tela de serviços. Nada é escolhido aqui.
+                        // É um pedido entendido, como o "agendar": quem disse "opa" e "tudo bem?" antes não cai no barbeiro.
                         else -> (if (bookingLimitReached(clientId, now)) null else serviceSearchMenu(conversationId, now, text.trim(), 0))
-                            ?.copy(unrecognizedInput = true)
                             ?: engine.invalid(current, joinBlocks(MenuCopy.MAIN_LINES, MenuCopy.MAIN_FOOTER))
                     }
                 }

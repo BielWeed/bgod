@@ -89,7 +89,11 @@ class CumprimentosTest {
     @Test fun `times`() = runBlocking { greetAt(listOf("oi", "1", "1", "1", "2"), "Escolha o melhor horário") }
     @Test fun `summary`() = runBlocking {
         greetAt(listOf("oi", "1", "1", "1", "2", "1"), "1️⃣ *Confirmar*")
-        assertTrue(bookings().isEmpty())
+        for (text in listOf("tudo certo", "opa, beleza", "valeu 👍")) {
+            assertTrue(send(text).contains("1️⃣ *Confirmar*"))
+            assertTrue("$text não confirma", bookings().isEmpty())
+        }
+        assertTrue(send("tudo certo").startsWith("1️⃣ *Confirmar*"))
         send("1")
         assertEquals("o 1 continua confirmando", 1, bookings().size)
     }
