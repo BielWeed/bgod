@@ -419,8 +419,10 @@ internal fun ClientesTela(
     // Sem nenhum cadastrado, bloqueado nem alguém esperando os filtros somem (só há "Nenhum cliente ainda"): quem estava num filtro quando isso
     // aconteceu (desbloqueou o último bloqueado) voltaria a ver uma lista vazia sem chips para sair dela. Só depois de os
     // dados chegarem: ao girar a tela eles vêm vazios por um instante e isto apagaria o filtro escolhido.
-    LaunchedEffect(carregando, modelo.mostraFiltros, filtro) {
-        if (!carregando && !modelo.mostraFiltros && filtro != FiltroClientes.TODOS) {
+    // Quem pediu o barbeiro só se sabe pelas conversas, que são lidas à parte.
+    val conversasDecididas = data.conversationsLoaded || data.conversationsFailed
+    LaunchedEffect(carregando, conversasDecididas, modelo.mostraFiltros, filtro) {
+        if (!carregando && conversasDecididas && !modelo.mostraFiltros && filtro != FiltroClientes.TODOS) {
             filtro = FiltroClientes.TODOS
         }
     }
@@ -689,6 +691,7 @@ internal fun ClientesTela(
                 item(key = "vazio-${modelo.vazio}") {
                     when (modelo.vazio) {
                         VazioClientes.TODOS -> ClientesVazioTodos(
+                            texto = if (modelo.queEscreveram.isEmpty()) ClientesTextos.VAZIO_TODOS_TEXTO else ClientesTextos.VAZIO_TODOS_TEXTO_COM_SEM_CADASTRO,
                             onTrazerDosContatos = trazerDosContatos,
                             onCadastrarAMao = novoCliente,
                             modifier = lateral,

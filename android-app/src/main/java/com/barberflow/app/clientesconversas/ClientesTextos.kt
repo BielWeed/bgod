@@ -102,6 +102,8 @@ internal object ClientesTextos {
     // ---- Telas vazias e erro (01e, 02c, 03b, 02d)
     const val VAZIO_TODOS_TITULO = "Nenhum cliente ainda"
     const val VAZIO_TODOS_TEXTO = "Traga os clientes dos contatos do celular. Quem escrever no WhatsApp, o robô cadastra sozinho."
+    // Com o cartão "Pessoas sem cadastro" logo acima, dizer que o robô cadastra quem escreve pareceria mentira.
+    const val VAZIO_TODOS_TEXTO_COM_SEM_CADASTRO = "Traga os clientes dos contatos do celular ou cadastre à mão."
     const val VAZIO_COM_VOCE_TITULO = "Ninguém esperando você"
     const val VAZIO_COM_VOCE_TEXTO = "O robô está cuidando de todas as conversas."
     // Robô desligado, pausado ou sem um passo feito: "o robô está cuidando" seria mentira.

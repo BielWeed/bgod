@@ -275,10 +275,55 @@ class PessoasSemCadastroTest : ClientesTelaHarness() {
         semear(emptyList(), listOf(ana, joao))
         abrirTela()
         mostra("Pessoas sem cadastro", "2 escreveram no WhatsApp", "Nenhum cliente ainda", "Cadastrar à mão", "Buscar por nome ou telefone")
+        mostra(ClientesTextos.VAZIO_TODOS_TEXTO_COM_SEM_CADASTRO)
+        naoMostra(ClientesTextos.VAZIO_TODOS_TEXTO)
         assertTrue(topo("Pessoas sem cadastro") < topo("Nenhum cliente ainda"))
         buscar("Ana")
         mostra("1 resultado em Todos", "Pessoas sem cadastro", "Ana Paula")
         naoMostra("Nenhum cliente ainda", "João Entregas")
+    }
+
+    @Test
+    fun `touching a phone notice closes the question and the page`() {
+        semear(listOf(andre), listOf(conversaAndre, ana))
+        abrirTela()
+        abrirSemCadastro()
+        tocar(nodeWithDescription("Bloquear Ana Paula"), "Bloquear Ana Paula")
+        mostra("Bloquear Ana Paula?")
+        avisosTocados++
+        esperar("a pergunta e a página fecharam") { !texts().contains("Bloquear Ana Paula?") && texts().contains("André Souza") }
+        assertFalse(binding(ana.conversationId)!!.blocked)
+    }
+
+    @Test
+    fun `when the save fails nobody is blocked, the line stays and there is no undo`() {
+        semear(listOf(andre), listOf(conversaAndre, ana))
+        abrirTela()
+        abrirSemCadastro()
+        val sql = db.openHelper.writableDatabase
+        for (quando in listOf("INSERT", "UPDATE")) {
+            sql.execSQL("CREATE TRIGGER falha_$quando BEFORE $quando ON messaging_bindings BEGIN SELECT RAISE(ABORT, 'falha simulada'); END")
+        }
+        bloquearNaPagina("Ana Paula")
+        esperar("a falha foi contada a quem usa") { avisosDoTopo.isNotEmpty() && !ocupado }
+        assertFalse(binding(ana.conversationId)!!.blocked)
+        assertNotNull("a linha ficou", nodeWithDescriptionOrNull("Bloquear Ana Paula"))
+        naoMostra("Desfazer")
+    }
+
+    @Test
+    fun `rotating in com voce keeps the filter while the conversations are still being read`() {
+        val sessao = ConversationSessionEntity(ana.conversationId, "", "HUMAN", null, null, null, null, false, at("09:05"), "k")
+        semear(emptyList(), listOf(ana), sessoes = listOf(sessao))
+        abrirTela()
+        clicar("Com você")
+        mostra("Ana Paula")
+        dados = lerDados().copy(conversations = emptyList(), conversationsLoaded = false)
+        girar()
+        repeat(2) { settle() }
+        dados = lerDados()
+        settle()
+        assertTrue("continua em Com você", filtroSelecionado("Com você, 1") == true)
     }
 
     @Test
