@@ -146,6 +146,31 @@ private class BusySchedule(
     }
 }
 
+private const val MINUTE_MS = 60_000L
+
+/** O fim de uma marcação ou folga vira opção arredondado para cima neste passo: 12:37 oferece 12:40. */
+private const val AFTER_BUSY_STEP_MS = 5 * MINUTE_MS
+
+/** Hoje, no meio do expediente, o começo oferecido é a próxima hora cheia ou meia hora: 12:05 oferece 12:30. */
+private const val AFTER_NOW_STEP_MS = 30 * MINUTE_MS
+
+private const val NO_START = Long.MAX_VALUE
+
+/** Quanto falta de [epochMs] até o próximo múltiplo de [stepMs] no relógio da loja; 0 se já está nele. */
+private fun untilClockStep(epochMs: Long, stepMs: Long, zone: ZoneId): Long {
+    val offsetMs = zone.rules.getOffset(Instant.ofEpochMilli(epochMs)).totalSeconds * 1_000L
+    return Math.floorMod(-(epochMs + offsetMs), stepMs)
+}
+
+/**
+ * Percorre os inícios livres do dia em ordem e sem repetir. Os candidatos são:
+ * 1. a grade: a abertura de cada janela e os passos de [durationMs] a partir dela;
+ * 2. o fim de cada ocupação ([AFTER_BUSY_STEP_MS]);
+ * 3. hoje, se agora é um momento livre, o próximo horário redondo ([AFTER_NOW_STEP_MS]).
+ *
+ * Sem 2 e 3 um serviço demorado some do dia: 240 min das 8h às 18h só testava 8:00 e 12:00. Todo candidato passa pela mesma
+ * checagem de ocupação, então nenhum deles pode cruzar outro horário. Dia futuro sem ocupação tem só a grade.
+ */
 private inline fun scanDaySlots(
     date: LocalDate,
     durationMs: Long,
@@ -165,15 +190,32 @@ private inline fun scanDaySlots(
     var busyIndex = if (busySize > 0) busy.firstEndingAfter(firstStart) else 0
 
     for ((from, until) in dayWindows) {
-        if (until - from < durationMs) continue
-        var start = if (from > nowEpochMs) {
-            from
-        } else {
-            if (nowEpochMs >= until || until - nowEpochMs <= durationMs) continue
-            val steps = (nowEpochMs - from) / durationMs + 1L
-            from + steps * durationMs
+        if (until - from < durationMs || until - nowEpochMs <= durationMs) continue
+        var gridStart = from
+        var afterNow = NO_START
+        if (from <= nowEpochMs) {
+            gridStart = from + ((nowEpochMs - from) / durationMs + 1L) * durationMs
+            val rounded = nowEpochMs + 1L + untilClockStep(nowEpochMs + 1L, AFTER_NOW_STEP_MS, zone)
+            // Com uma ocupação entre agora e o horário redondo, quem abre o espaço seguinte é o fim dela.
+            val nextBusy = busy.firstEndingAfter(nowEpochMs)
+            if (nextBusy >= busySize || mergedStarts[nextBusy] >= rounded) afterNow = rounded
         }
-        while (until - start >= durationMs) {
+        // Um fim que já passou ainda vale enquanto o arredondado está no futuro (acabou 12:37, agora são 12:38).
+        var endIndex = busy.firstEndingAfter(maxOf(from, nowEpochMs - AFTER_BUSY_STEP_MS))
+
+        while (true) {
+            val afterBusy = if (endIndex < busySize) {
+                mergedEnds[endIndex] + untilClockStep(mergedEnds[endIndex], AFTER_BUSY_STEP_MS, zone)
+            } else {
+                NO_START
+            }
+            val start = minOf(gridStart, afterNow, afterBusy)
+            if (until - start < durationMs) break
+            if (start == gridStart) gridStart += durationMs
+            if (start == afterNow) afterNow = NO_START
+            if (start == afterBusy) endIndex++
+            if (start <= nowEpochMs) continue
+
             val end = start + durationMs
             while (busyIndex < busySize && mergedEnds[busyIndex] <= start) {
                 busyIndex++
@@ -186,7 +228,6 @@ private inline fun scanDaySlots(
                     if (!onValidSlot(local.toLocalTime())) return
                 }
             }
-            start = end
         }
     }
 }
@@ -303,6 +344,8 @@ internal class FreeSlotsIndex(
  *   `date.dayOfWeek.value` (ISO: 1=segunda .. 7=domingo), fundindo janelas contíguas ou sobrepostas.
  * - Em cada janela `[from, until]`, percorre candidatos a partir de `from` em passos de [durationMs]
  *   enquanto o atendimento couber inteiro na janela (`start + durationMs <= until`).
+ * - Soma o fim de cada ocupação (arredondado para cima em 5 min) e, hoje, a próxima hora cheia ou meia hora
+ *   depois de agora, quando o atendimento couber. Dia futuro sem ocupação tem só a grade.
  * - Exige horário estritamente futuro (`start > nowEpochMs`).
  * - Exclui horários locais ambíguos ou inexistentes em transições de horário de verão
  *   (`zone.rules.getValidOffsets(local).size != 1`), espelhando `slot()` do coordenador.
