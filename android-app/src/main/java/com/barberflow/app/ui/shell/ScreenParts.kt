@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
@@ -31,6 +32,21 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.ajustarEstiloParaNaoPartirPalavra
+
+/**
+ * Tela larga (a janela do computador): a Instalação já está no menu ao lado, e o botão da tela sai de cima da lista e vai para o
+ * alto, junto do título. O valor de fábrica é o do celular, que fica como sempre foi.
+ */
+internal val LocalTelaLarga = staticCompositionLocalOf { false }
+
+/** Para onde o "Ligar" da faixa do robô desligado leva, na Hoje. O valor de fábrica é o do celular: Clientes, onde ele se liga. */
+internal val LocalDestinoDoLigar = staticCompositionLocalOf<Destination> { Destination.Tab(MainTab.CLIENTES) }
+
+/**
+ * Passa cada frase que manda "tocar" antes de ela ir para a tela: o computador troca por "clicar". O valor de fábrica devolve
+ * o texto como está, que é o do celular.
+ */
+internal val LocalTextoDoAparelho = staticCompositionLocalOf<(String) -> String> { { it } }
 
 /** Margem lateral das telas do desenho. */
 private val ScreenMargin = 24.dp
@@ -57,10 +73,17 @@ fun InstalacaoPill(onClick: () -> Unit, modifier: Modifier = Modifier, label: St
 /**
  * Cabeçalho das quatro abas: sobretítulo pequeno em caixa alta, título grande e a pílula Instalação
  * no canto direito. Toda tela de aba começa por ele. Com a letra tão grande que uma palavra do título não cabe ao lado da
- * pílula, ela desce para a linha de baixo.
+ * pílula, ela desce para a linha de baixo. Na tela larga ([LocalTelaLarga]) a pílula dá lugar a [acaoNaTelaLarga].
  */
 @Composable
-fun TabHeader(overline: String, title: String, onOpenInstalacao: () -> Unit, modifier: Modifier = Modifier) {
+fun TabHeader(
+    overline: String,
+    title: String,
+    onOpenInstalacao: () -> Unit,
+    modifier: Modifier = Modifier,
+    acaoNaTelaLarga: @Composable () -> Unit = {},
+) {
+    val telaLarga = LocalTelaLarga.current
     AoLadoOuEmbaixo(
         principal = {
             Column(Modifier.padding(end = 12.dp)) {
@@ -68,7 +91,7 @@ fun TabHeader(overline: String, title: String, onOpenInstalacao: () -> Unit, mod
                 Text(title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
             }
         },
-        lateral = { InstalacaoPill(onOpenInstalacao) },
+        lateral = { if (telaLarga) acaoNaTelaLarga() else InstalacaoPill(onOpenInstalacao) },
         modifier = modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
         vaoEmbaixo = 8.dp,
     )

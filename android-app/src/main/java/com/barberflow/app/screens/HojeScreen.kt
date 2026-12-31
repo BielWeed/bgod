@@ -90,7 +90,10 @@ import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.ajustarEstiloParaNaoPartirPalavra
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
+import com.barberflow.app.ui.shell.LocalDestinoDoLigar
+import com.barberflow.app.ui.shell.LocalTextoDoAparelho
 import com.barberflow.app.ui.shell.MainTab
+import com.barberflow.app.ui.shell.LocalTelaLarga
 import com.barberflow.app.ui.shell.TabHeader
 import com.barberflow.app.ui.theme.BarberColors
 import com.barberflow.app.update.UPDATE_BANNER_TITLE
@@ -175,6 +178,8 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     // cuidando de tudo" logo abaixo do aviso de que ele está desligado.
     val openClientesComVoce = { if (!host.busy) host.openClientesComVoce() }
     val openClientes = { if (!host.busy) host.navigate(Destination.Tab(MainTab.CLIENTES)) }
+    val destinoDoLigar = LocalDestinoDoLigar.current
+    val openLigarORobo = { if (!host.busy) host.navigate(destinoDoLigar) }
     val openBarbearia = { if (!host.busy) host.navigate(Destination.Tab(MainTab.BARBEARIA)) }
     val openRoboGuia = { if (!host.busy) host.navigate(Destination.RoboGuia) }
     val openAtualizacoes = { if (!host.busy) host.navigate(Destination.InstalacaoItem(InstallItem.ATUALIZACOES)) }
@@ -200,6 +205,8 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         }
     }
     val listState = rememberLazyListState()
+    val telaLarga = LocalTelaLarga.current
+    val abrirNovoAgendamento = { if (!host.busy) host.navigate(Destination.NovoAgendamento()) }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -218,6 +225,7 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     overline = view.dateHeader,
                     title = view.greeting,
                     onOpenInstalacao = host::openInstalacao,
+                    acaoNaTelaLarga = { NovoAgendamentoFab(onClick = abrirNovoAgendamento, enabled = !host.busy) },
                 )
             }
 
@@ -228,7 +236,7 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     bookingGapMessage = bookingGapMessage,
                     onOpenAtivacao = openAtivacao,
                     onOpenBarbearia = openBarbearia,
-                    onOpenConversas = openClientes,
+                    onOpenConversas = openLigarORobo,
                     onOpenRoboGuia = openRoboGuia,
                     onEnableAlerts = { if (!host.busy) enableAlerts() },
                     enabled = !host.busy,
@@ -304,11 +312,13 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             }
         }
 
-        NovoAgendamentoFab(
-            onClick = { if (!host.busy) host.navigate(Destination.NovoAgendamento()) },
-            modifier = Modifier.align(Alignment.BottomEnd),
-            enabled = !host.busy,
-        )
+        if (!telaLarga) {
+            NovoAgendamentoFab(
+                onClick = abrirNovoAgendamento,
+                modifier = Modifier.align(Alignment.BottomEnd),
+                enabled = !host.busy,
+            )
+        }
     }
 }
 
@@ -1518,7 +1528,7 @@ private fun EmptyUpcomingCard(hasAppointmentsToday: Boolean) {
                 text = if (hasAppointmentsToday) {
                     "Todos os atendimentos de hoje já passaram. Veja os próximos dias na agenda."
                 } else {
-                    "Toque em Novo agendamento para marcar o primeiro cliente de hoje."
+                    LocalTextoDoAparelho.current("Toque em Novo agendamento para marcar o primeiro cliente de hoje.")
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

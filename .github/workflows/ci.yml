@@ -329,7 +329,14 @@ jobs:
         run: |
           # Memoria do runner e os 3 processos que mais usam RAM, a cada minuto (sem JVM extra).
           ./scripts/memoria-ci.sh &
-          TEST_SOMENTE=outros ./scripts/test.sh
+          # Os testes de computador-telas que abrem uma janela de verdade (JanelaTest) sao PULADOS sem tela. O xvfb (tela
+          # virtual) ja vem no ubuntu-latest; sem ele a suite roda igual e a JanelaTest fica so como passo do Windows.
+          if command -v xvfb-run >/dev/null; then
+            SKIKO_RENDER_API=SOFTWARE TEST_SOMENTE=outros xvfb-run -a ./scripts/test.sh
+          else
+            echo "::warning::sem xvfb-run: a JanelaTest foi pulada; rodar no Windows"
+            TEST_SOMENTE=outros ./scripts/test.sh
+          fi
           ./scripts/lint.sh
           ./scripts/build.sh
       - name: Upload reports and APK
@@ -343,6 +350,10 @@ jobs:
             licensing-core/build/test-results/**
             license-tool/build/reports/**
             license-tool/build/test-results/**
+            computador/build/reports/**
+            computador/build/test-results/**
+            computador-telas/build/reports/**
+            computador-telas/build/test-results/**
             android-app/**/build/reports/**
             android-app/**/build/outputs/apk/debug/*.apk
 

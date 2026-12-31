@@ -107,6 +107,7 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.shell.Destination
+import com.barberflow.app.ui.shell.LocalTelaLarga
 import com.barberflow.app.ui.shell.TabHeader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -265,6 +266,18 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         }
     }
 
+    val telaLarga = LocalTelaLarga.current
+    val abrirNovoAgendamento = {
+        if (!host.busy) {
+            host.navigate(
+                Destination.NovoAgendamento(
+                    date = maxOf(today, selectedDate).toString(),
+                    professionalId = focusedProfessionalId,
+                ),
+            )
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -281,6 +294,7 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     overline = agendaHeaderOverline(selectedDate),
                     title = "Agenda",
                     onOpenInstalacao = host::openInstalacao,
+                    acaoNaTelaLarga = { NovoAgendamentoFab(onClick = abrirNovoAgendamento, enabled = !host.busy) },
                 )
             }
 
@@ -549,20 +563,13 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             }
         }
 
-        NovoAgendamentoFab(
-            onClick = {
-                if (!host.busy) {
-                    host.navigate(
-                        Destination.NovoAgendamento(
-                            date = maxOf(today, selectedDate).toString(),
-                            professionalId = focusedProfessionalId,
-                        ),
-                    )
-                }
-            },
-            modifier = Modifier.align(Alignment.BottomEnd),
-            enabled = !host.busy,
-        )
+        if (!telaLarga) {
+            NovoAgendamentoFab(
+                onClick = abrirNovoAgendamento,
+                modifier = Modifier.align(Alignment.BottomEnd),
+                enabled = !host.busy,
+            )
+        }
     }
 
     if (showDatePicker) {

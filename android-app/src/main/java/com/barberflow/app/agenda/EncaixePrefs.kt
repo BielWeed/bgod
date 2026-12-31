@@ -133,7 +133,7 @@ private fun rememberPermitirEncaixeHolder(context: Context): EncaixeStateHolder 
     DisposableEffect(appContext, lifecycleOwner, holder) {
         val lock = Any()
         var disposed = false
-        var registeredPrefs: SharedPreferences? = null
+        var pararDeOuvir: (() -> Unit)? = null
 
         fun isDisposed(): Boolean = synchronized(lock) { disposed }
 
@@ -158,11 +158,6 @@ private fun rememberPermitirEncaixeHolder(context: Context): EncaixeStateHolder 
                 }
             }
         }
-        val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == KEY_PERMITIR_ENCAIXE) {
-                refreshOnIo()
-            }
-        }
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 refreshOnIo()
@@ -176,18 +171,18 @@ private fun rememberPermitirEncaixeHolder(context: Context): EncaixeStateHolder 
                         if (isDisposed() || !isActive) return@withContext false
                         val prefs = encaixePrefs(appContext)
                         if (isDisposed() || !isActive) return@withContext false
-                        prefs.registerOnSharedPreferenceChangeListener(prefListener)
+                        val parar = ouvirChave(prefs, KEY_PERMITIR_ENCAIXE) { refreshOnIo() }
                         val keep = synchronized(lock) {
                             if (disposed || !isActive) {
                                 false
                             } else {
-                                registeredPrefs = prefs
+                                pararDeOuvir = parar
                                 true
                             }
                         }
                         if (!keep) {
                             try {
-                                prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+                                parar()
                             } catch (_: Exception) {
                                 // Contexto já encerrado; nada a desregistrar.
                             }
@@ -209,13 +204,13 @@ private fun rememberPermitirEncaixeHolder(context: Context): EncaixeStateHolder 
         onDispose {
             val toUnregister = synchronized(lock) {
                 disposed = true
-                registeredPrefs.also { registeredPrefs = null }
+                pararDeOuvir.also { pararDeOuvir = null }
             }
             registerJob?.cancel()
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
-            toUnregister?.let { prefs ->
+            toUnregister?.let { parar ->
                 try {
-                    prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+                    parar()
                 } catch (_: Exception) {
                     // Contexto já encerrado; nada a desregistrar.
                 }

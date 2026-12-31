@@ -1,6 +1,5 @@
 package com.barberflow.app.messaging
 
-import android.os.Build
 import androidx.room.withTransaction
 import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.conversation.OutboxDispatcher
@@ -39,7 +38,7 @@ class OperationalMessageProcessor(
     // Pass by name only: true when a fresh notification superseded a sleeping retry timer in WhatsAppNotificationService.
     private val resetBackoffOnEmpty: Boolean = false,
     // Pass by name only: Android API level (defaults to Build.VERSION.SDK_INT).
-    private val sdkInt: Int = Build.VERSION.SDK_INT,
+    private val sdkInt: Int = deviceSdkInt(),
     // Pass by name only: avisos ao dono (cliente pediu o barbeiro, horário marcado/cancelado/remarcado). Chamado DEPOIS que a
     // transação do lote gravou, nunca dentro dela, e uma falha aqui nunca derruba o robô.
     private val onOwnerNotice: suspend (OwnerNotice) -> Unit = {},
@@ -179,7 +178,7 @@ class OperationalMessageProcessor(
         if (hasInvalidTimestamp || hasFutureTimestamp) {
             val retryableFutureSkew = !hasInvalidTimestamp &&
                 hasFutureTimestamp &&
-                (maxFutureTimestamp - currentTime) <= OperationalEventDispatcher.MAX_RETRY_DELAY_MS
+                (maxFutureTimestamp - currentTime) <= OPERATIONAL_MAX_RETRY_DELAY_MS
             if (retryableFutureSkew) {
                 futureSkewRetryAt = if (maxFutureTimestamp > Long.MAX_VALUE - FUTURE_SKEW_BUFFER_MS) {
                     Long.MAX_VALUE
@@ -1072,7 +1071,7 @@ class OperationalMessageProcessor(
                     if (row.id in idsToDispatch && row.nextAttemptAt > 0L && (
                             shouldResetBackoff ||
                                 row.nextAttemptAt <= ctx.currentTime ||
-                                row.nextAttemptAt - ctx.currentTime > OperationalEventDispatcher.MAX_RETRY_DELAY_MS
+                                row.nextAttemptAt - ctx.currentTime > OPERATIONAL_MAX_RETRY_DELAY_MS
                             )
                     ) {
                         dao.resetPendingOutboxBackoff(row.id)
@@ -1973,12 +1972,7 @@ class OperationalMessageProcessor(
             null
         }
         if (fromSettings != null) return fromSettings
-        val context = AppDatabase.appContextFor(db) ?: return 0L
-        return try {
-            RobotWatchState(context).activeOwnSpeechCutoff(currentTime)
-        } catch (_: RuntimeException) {
-            0L
-        }
+        return deviceOwnSpeechCutoff(db, currentTime)
     }
 
     /**
@@ -2288,7 +2282,7 @@ class OperationalMessageProcessor(
 
     /** O cliente disse algo que pode mudar o combinado? Reagir com 👍 ao resumo não é pedir mudança. */
     private fun clientSpoke(event: OperationalEvent): Boolean =
-        !event.own && !(event.media && OperationalNotificationParser.isPlainReaction(event.body))
+        !event.own && !(event.media && isPlainReactionBody(event.body))
 
     private suspend fun recordIgnoredInbound(
         conversationId: String,
@@ -2624,7 +2618,7 @@ class OperationalMessageProcessor(
         val needsPrimaryBackoffReset = row.nextAttemptAt > nowMs
         if (needsPrimaryBackoffReset &&
             !resetBackoffOnEmpty &&
-            row.nextAttemptAt - nowMs <= OperationalEventDispatcher.MAX_RETRY_DELAY_MS
+            row.nextAttemptAt - nowMs <= OPERATIONAL_MAX_RETRY_DELAY_MS
         ) {
             return DispatchGate.Defer()
         }
@@ -2681,7 +2675,7 @@ class OperationalMessageProcessor(
             for (partnerId in confirmationIds) {
                 val partner = partnersById[partnerId] ?: continue
                 if (partner.state == "PENDING" && partner.nextAttemptAt > nowMs &&
-                    (resetBackoffOnEmpty || partner.nextAttemptAt - nowMs > OperationalEventDispatcher.MAX_RETRY_DELAY_MS)
+                    (resetBackoffOnEmpty || partner.nextAttemptAt - nowMs > OPERATIONAL_MAX_RETRY_DELAY_MS)
                 ) {
                     dao.resetPendingOutboxBackoff(partnerId)
                 }

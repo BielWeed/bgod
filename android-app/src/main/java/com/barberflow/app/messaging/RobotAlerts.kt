@@ -18,19 +18,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-/** Por que o robô parou (spec A). Os avisos graves tocam; a pausa da hora é só um aviso silencioso. */
-enum class RobotAlertKind { FALHAS, DESCONECTADO, PERMISSAO, PAUSA_HORA, ATIVACAO, TESTE_VENCIDO, PLANO_VENCIDO }
-
-/** Estado real dos avisos do app no celular: distingue parada sem aviso de um canal específico desligado. */
-sealed interface RobotAlertsState {
-    data object Enabled : RobotAlertsState
-    data object StopAlertsOff : RobotAlertsState
-    data class ChannelsOff(
-        val channelNames: List<String>,
-        val includesBarberRequest: Boolean,
-    ) : RobotAlertsState
-}
-
 /**
  * O aviso à dona, no celular, quando o robô para (spec aprovada 17/12/2026).
  *

@@ -170,6 +170,7 @@ class UiDelaysSaversEncaixe0587Test {
     // Contrato atualizado na 0.5.91: abertura, registro e leituras iniciais saem da main thread para Dispatchers.IO.
     fun `encaixe prefs starts from memory and moves every read off main thread`() {
         val src = read("src/main/java/com/barberflow/app/agenda/EncaixePrefs.kt")
+        val ouvinteSrc = read("src/main/java/com/barberflow/app/agenda/EncaixeNoAparelho.kt")
         assertFalse(
             "composicao inicial nao deve abrir barber_flow_agenda na main thread",
             src.contains("EncaixeStateHolder(mutableStateOf(permitirEncaixe(appContext)))"),
@@ -183,8 +184,9 @@ class UiDelaysSaversEncaixe0587Test {
             "primeiro quadro inicia com o valor conhecido em memoria e registra/le em Dispatchers.IO",
             src.contains("EncaixeStateHolder(mutableStateOf(encaixeDoPrimeiroQuadro(appContext)))") &&
                 src.contains("withContext(Dispatchers.IO)") &&
-                src.contains("registerOnSharedPreferenceChangeListener(prefListener)") &&
-                src.contains("unregisterOnSharedPreferenceChangeListener(prefListener)"),
+                src.contains("ouvirChave(prefs, KEY_PERMITIR_ENCAIXE) { refreshOnIo() }") &&
+                ouvinteSrc.contains("prefs.registerOnSharedPreferenceChangeListener(ouvinte)") &&
+                ouvinteSrc.contains("prefs.unregisterOnSharedPreferenceChangeListener(ouvinte)"),
         )
         assertFalse("nao deve manter syncOnMain lendo SharedPreferences na main thread", src.contains("fun syncOnMain()"))
         assertFalse(

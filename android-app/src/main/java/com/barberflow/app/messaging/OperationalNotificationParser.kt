@@ -17,81 +17,6 @@ import kotlinx.coroutines.CancellationException
 import java.security.MessageDigest
 import java.util.Locale
 
-enum class OperationalIdentitySource { SHORTCUT, PERSON_KEY, PERSON_URI }
-data class OperationalEvent(
-    val eventKey: String,
-    val body: String,
-    val timestamp: Long,
-    val own: Boolean,
-    val media: Boolean = false,
-    /**
-     * `media` veio SO do texto (começa com um marcador do WhatsApp, como "📷 Foto" ou "📍 ..."), sem anexo real na notificação
-     * (nenhum mime/uri). Texto não prova anexo: o eco de uma resposta do robô que COMEÇA com um marcador cai aqui, e o
-     * processador compara o texto com a fila antes de tratá-lo como fala do dono. `false` = anexo real (ou não é mídia).
-     */
-    val mediaFromBodyOnly: Boolean = false,
-) {
-    init {
-        require(!mediaFromBodyOnly || media) { "mediaFromBodyOnly exige media" }
-    }
-}
-data class OperationalBatch(
-    val identityHash: String,
-    val identitySource: OperationalIdentitySource,
-    val displayLabel: String,
-    val events: List<OperationalEvent>,
-)
-
-// Caracteres invisíveis fora de Char.isWhitespace() que podem mascarar mensagens vazias ou marcadores.
-internal fun isInvisibleChar(ch: Char): Boolean =
-    ch == '\u00AD' || ch == '\u034F' || ch == '\u061C' || ch == '\u180E' ||
-        ch in '\u200B'..'\u200F' || ch in '\u202A'..'\u202E' || ch == '\u2060' ||
-        ch in '\u2061'..'\u2065' || ch in '\u2066'..'\u2069' ||
-        ch in '\uFE00'..'\uFE0F' || ch == '\uFEFF'
-
-internal fun hasVisibleContent(text: String): Boolean =
-    text.any { !it.isWhitespace() && !isInvisibleChar(it) }
-
-internal fun stripInvisibleChars(
-    text: String,
-    keepZwj: Boolean = false,
-    keepVariationSelectors: Boolean = false,
-): String = text.filterNot { ch ->
-    isInvisibleChar(ch) &&
-        (!keepZwj || ch != '\u200D') &&
-        (!keepVariationSelectors || ch !in '\uFE00'..'\uFE0F')
-}
-
-/** Corpos exatos que o WhatsApp usa para mídia ou mensagem apagada (em minúsculas, sem `\uFE0F` nem ponto final). */
-internal val WHATSAPP_NON_TEXT_EXACT_BODIES = setOf(
-    "gif",
-    "\uD83D\uDC7E gif", // 👾 GIF
-    "figurinha",
-    "sticker",
-    "mensagem apagada",
-    "esta mensagem foi apagada",
-    "você apagou esta mensagem",
-    "voce apagou esta mensagem",
-    "this message was deleted",
-    "you deleted this message",
-    "se eliminó este mensaje",
-    "eliminaste este mensaje",
-    "mensaje eliminado",
-    "esta mensagem foi eliminada",
-    "eliminaste esta mensagem",
-    "apagou esta mensagem",
-)
-
-/** O WhatsApp varia a frase ("apagada pelo admin Bia", "Bia apagou esta mensagem"): basta falar de apagar E de mensagem. */
-private val SPEAKS_OF_DELETING = Regex("""\b(?:apagad\w*|apagou|deleted|eliminad\w*|eliminaste|eliminó)""")
-private val SPEAKS_OF_MESSAGE = Regex("""\b(?:mensage\w*|message|mensaje)""")
-
-/** Corta [text] para no máximo [maxChars] unidades UTF-16 sem partir grafemas visíveis (emojis, ZWJ, bandeiras, acentos combinantes). */
-internal fun safeTake(text: String, maxChars: Int): String {
-    if (maxChars <= 0 || text.isEmpty()) return ""
-    return text.substring(0, graphemeCutIndex(text, maxChars))
-}
-
 /** Resultado da busca de ação de resposta separando ausência real de falha transitória de IPC. */
 internal sealed interface OperationalReplyActionOutcome {
     data class Found(val action: Notification.Action, val remoteInput: RemoteInput) : OperationalReplyActionOutcome
@@ -119,38 +44,6 @@ object OperationalNotificationParser {
     ) {
         val isNotEmpty: Boolean get() = keys.isNotEmpty() || uris.isNotEmpty()
     }
-
-    private const val DELETED_PREFIX = "\uD83D\uDEAB" // 🚫 Mensagem apagada
-
-    private val NON_TEXT_PREFIXES = listOf(
-        "\uD83D\uDCF7", // 📷 Foto
-        "\uD83C\uDFA5", // 🎥 Vídeo
-        "\uD83D\uDCF9", // 📹 Vídeo
-        "\uD83C\uDF9E", // 🎞 GIF
-        "\uD83D\uDC7E", // 👾 GIF
-        "\uD83C\uDFA4", // 🎤 Mensagem de voz
-        "\uD83C\uDFB5", // 🎵 Áudio
-        "\uD83C\uDFA7", // 🎧 Áudio
-        "\uD83D\uDC9F", // 💟 Figurinha
-        "\uD83D\uDCC4", // 📄 Documento
-        "\uD83D\uDCCA", // 📊 Enquete
-        "\uD83D\uDCCD", // 📍 Localização
-        "\uD83D\uDC64", // 👤 Contato
-        DELETED_PREFIX,
-    )
-
-    private val REACTION_PREFIX = Regex(
-        "^(?:reagiu\\s+com\\s+\\S+\\s+[aà]|reacted\\s+\\S+\\s+to|reaccion[oó]\\s+con\\s+\\S+\\s+a)(?::|\\s+[\"\u201C\u00AB])",
-    )
-
-    /** O emoji da reação: nem letra, nem número, nem pontuação de quem digita ("Reagiu com ... a pomada" é o cliente falando). */
-    private const val REACTION_EMOJI = "(?:[0-9#*]\u20E3|[^\\p{L}\\p{N}\\s!-/:-@\\[-`\\{-~\u2013\u2014\u2026]+)"
-
-    /** Reação a foto, vídeo ou áudio vem sem aspas: "Reagiu com 👍 a uma foto". */
-    private val MEDIA_REACTION_PREFIX = Regex(
-        "^(?:reagiu\\s+com\\s+$REACTION_EMOJI\\s+(?:a|à|ao|às|aos)|reacted\\s+$REACTION_EMOJI\\s+to|" +
-            "reaccion[oó]\\s+con\\s+$REACTION_EMOJI\\s+(?:a|al))\\s+\\S",
-    )
 
     /** Metadata identifies an app conversation, not an authenticated customer. A local binding is still required. */
     fun parse(packageName: String, profileSerial: Long, notification: Notification): OperationalBatch? {
@@ -278,40 +171,7 @@ object OperationalNotificationParser {
         return OperationalBatch(conversation, source, label, events)
     }
 
-    private fun hasLetterOrDigit(text: String): Boolean {
-        var index = 0
-        while (index < text.length) {
-            val cp = Character.codePointAt(text, index)
-            if (Character.isLetterOrDigit(cp)) return true
-            index += Character.charCount(cp)
-        }
-        return false
-    }
-
-    /** "🚫 hoje não consigo ir" é recado do cliente. Só é mensagem apagada o 🚫 sozinho ou com uma frase que fala de apagar mensagem. */
-    private fun isTypedForbiddenSign(trimmed: String): Boolean {
-        if (!trimmed.startsWith(DELETED_PREFIX)) return false
-        val rest = stripInvisibleChars(trimmed.removePrefix(DELETED_PREFIX)).trim().lowercase(Locale.ROOT)
-        return hasLetterOrDigit(rest) && !(SPEAKS_OF_DELETING.containsMatchIn(rest) && SPEAKS_OF_MESSAGE.containsMatchIn(rest))
-    }
-
-    /** Reação que não traz pedido nenhum ("Reagiu com 👍 a: ..."). A de recusa (👎, ❌) conta como fala do cliente. */
-    internal fun isPlainReaction(body: String): Boolean {
-        val normalized = stripInvisibleChars(body.trim { it.isWhitespace() || isInvisibleChar(it) }).lowercase(Locale.ROOT)
-        val reaction = REACTION_PREFIX.find(normalized) ?: MEDIA_REACTION_PREFIX.find(normalized) ?: return false
-        return REFUSAL_SIGNS.none { it in reaction.value }
-    }
-
-    private fun isNonTextBody(body: String, own: Boolean): Boolean {
-        val trimmed = body.trim { it.isWhitespace() || isInvisibleChar(it) }
-        if (trimmed.isEmpty()) return false
-        // A mensagem da própria barbearia fica como está: o eco do robô é reconhecido a partir dela.
-        if (!own && isTypedForbiddenSign(trimmed)) return false
-        if (NON_TEXT_PREFIXES.any { trimmed.startsWith(it) }) return true
-        val normalized = stripInvisibleChars(trimmed).trimEnd('.').lowercase(Locale.ROOT)
-        return normalized in WHATSAPP_NON_TEXT_EXACT_BODIES || REACTION_PREFIX.containsMatchIn(normalized) ||
-            MEDIA_REACTION_PREFIX.containsMatchIn(normalized)
-    }
+    internal fun isPlainReaction(body: String): Boolean = isPlainReactionBody(body)
 
     private fun validIdentityKey(key: String?): String? =
         key?.takeIf { it.isNotBlank() && it.length <= MAX_IDENTITY }

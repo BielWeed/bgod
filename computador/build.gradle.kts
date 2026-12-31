@@ -1,0 +1,117 @@
+// Motor de conversa do Barber Flow numa JVM comum (Windows). Este módulo NÃO tem cópia da lógica: compila os mesmos
+// arquivos de android-app/src/main/java. Só ficam aqui as poucas peças que no celular são do Android: abertura do banco,
+// withTransaction, ajustes em arquivo e cofre do Windows (src/main/kotlin/plataforma) e as imitações mínimas de
+// `android.content` e `android.util` (src/main/kotlin/android).
+plugins {
+    id("org.jetbrains.kotlin.jvm")
+    id("com.google.devtools.ksp")
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+// Lista EXPLÍCITA do que vem do app. Arquivo novo do motor entra aqui; arquivo que ganhar import de Android quebra a
+// compilação deste módulo (é o aviso de que a parte pura precisa ficar num arquivo separado).
+val motorDoApp = listOf(
+    "agenda/AgendaLogic.kt",
+    "agenda/FreeSlots.kt",
+    "barbearia/ClientPresentation.kt",
+    "clientesconversas/ClientesModelo.kt",
+    "clientesconversas/ClientesTextos.kt",
+    "clientesconversas/ConversaEstado.kt",
+    "contatos/ContatosLeitor.kt",
+    "contatos/ContatosReconhecimento.kt",
+    "contatos/NomeWhatsApp.kt",
+    "contatos/ReconhecerNaPrimeiraMensagem.kt",
+    "conversas/ConversasPresentation.kt",
+    "conversation/CatalogSearch.kt",
+    "conversation/ClearYes.kt",
+    "conversation/ConversationEngine.kt",
+    "conversation/ConversationMenu.kt",
+    "conversation/ConversationReplyFormatter.kt",
+    "conversation/ConversationStyles.kt",
+    "conversation/HumanWaiting.kt",
+    "conversation/MenuCopy.kt",
+    "conversation/MessageTemplates.kt",
+    "conversation/NameSimilarity.kt",
+    "conversation/OutboxDispatcher.kt",
+    "conversation/PersistentConversationCoordinator.kt",
+    "conversation/SmallTalk.kt",
+    "data/AppDatabase.kt",
+    "data/ClientesDao.kt",
+    "data/DataMaintenanceLock.kt",
+    "data/MessageTemplateEntity.kt",
+    "diagnostics/DiagnosticReport.kt",
+    "domain/Models.kt",
+    "messaging/AjustesSemAndroid.kt",
+    "messaging/AvisoAoDono.kt",
+    "messaging/ConversationBindings.kt",
+    "messaging/CorposSemTexto.kt",
+    "messaging/CorteDeTexto.kt",
+    "messaging/EntregaOperacional.kt",
+    "messaging/Messaging.kt",
+    "messaging/MessagingSettings.kt",
+    "messaging/OperationalEventAge.kt",
+    "messaging/OperationalEvents.kt",
+    "messaging/OperationalMessageProcessor.kt",
+    "messaging/ReplyPacing.kt",
+    "messaging/RobotStatusPuro.kt",
+    "messaging/RobotWatchState.kt",
+    "messaging/RunCommittedTransaction.kt",
+    "messaging/SecretBox.kt",
+    "today/TodayPresentation.kt",
+    "today/TodaySummary.kt",
+).map { "com/barberflow/app/$it" }
+
+val fontesDoApp: java.io.File = rootProject.file("android-app/src/main/java")
+
+sourceSets {
+    main {
+        kotlin {
+            srcDir(fontesDoApp)
+            // Só os arquivos do APP são filtrados. Os deste módulo e o código que o Room gera (KSP) entram todos.
+            exclude { !it.isDirectory && it.file.startsWith(fontesDoApp) && it.file.relativeTo(fontesDoApp).invariantSeparatorsPath !in motorDoApp }
+        }
+    }
+    // Contrato que o teste daqui e o teste do app (Robolectric) rodam: os dois aparelhos têm de responder igual.
+    test { kotlin.srcDir("src/contratoDeTeste/kotlin") }
+}
+
+ksp { arg("room.schemaLocation", layout.buildDirectory.dir("schemas").get().asFile.path) }
+
+val room = "2.7.2"
+val jna = "5.19.1"
+
+dependencies {
+    api("androidx.room:room-runtime:$room")
+    ksp("androidx.room:room-compiler:$room")
+    implementation("androidx.sqlite:sqlite-bundled:2.5.1")
+    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
+    // O mesmo org.json do Android (código do AOSP publicado no Maven Central), não o org.json:json, que difere em detalhes.
+    implementation("com.vaadin.external.google:android-json:0.0.20131108.vaadin1")
+    // DPAPI do Windows para cifrar os avisos ao dono (JNA oficial, Apache-2.0 ou LGPL-2.1+).
+    implementation("net.java.dev.jna:jna:$jna")
+    implementation("net.java.dev.jna:jna-platform:$jna")
+    testImplementation("junit:junit:4.13.2")
+}
+
+tasks.withType<Test>().configureEach {
+    // O teste de paridade de esquema compara com o esquema exportado pelo app.
+    systemProperty("barberflow.esquemaDoApp", rootProject.file("android-app/schemas").path)
+    systemProperty("barberflow.esquemaDoComputador", layout.buildDirectory.dir("schemas").get().asFile.path)
+    // Os testes da ligação iniciam outros programas java (a ponte de mentira e o próprio robô).
+    doFirst { systemProperty("barberflow.classpath", classpath.asPath) }
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showStandardStreams = true
+    }
+}

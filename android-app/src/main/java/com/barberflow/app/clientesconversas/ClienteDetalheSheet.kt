@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -97,6 +98,7 @@ import com.barberflow.app.ui.rememberOverlayMounted
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.updateScreenAfterSave
+import com.barberflow.app.ui.shell.LocalTextoDoAparelho
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -824,7 +826,7 @@ private fun DetalheConteudo(
     StatusLinha(detalhe.status)
     if (erro != null) {
         Text(
-            text = erro,
+            text = LocalTextoDoAparelho.current(erro),
             style = MaterialTheme.typography.bodyMedium,
             color = cores.error,
             modifier = Modifier.padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Assertive },
@@ -938,9 +940,16 @@ private fun LinhaNome(rotulo: String, valor: String) {
     }
 }
 
+/** O que a ficha diz com o robô desligado. O valor de fábrica é o do celular, onde ele se liga no topo de Clientes. */
+internal val LocalTextoDoRoboDesligado = staticCompositionLocalOf { ClientesTextos.STATUS_DESLIGADO_TEXTO }
+
 @Composable
 private fun StatusLinha(status: StatusDetalhe) {
     val cores = MaterialTheme.colorScheme
+    val roboDesligado = LocalTextoDoRoboDesligado.current
+    val texto = LocalTextoDoAparelho.current(
+        if (status.texto == ClientesTextos.STATUS_DESLIGADO_TEXTO) roboDesligado else status.texto,
+    )
     Row(verticalAlignment = Alignment.Top) {
         Box(Modifier.width(28.dp).padding(top = 3.dp)) {
             val icone = status.icone
@@ -961,7 +970,7 @@ private fun StatusLinha(status: StatusDetalhe) {
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(text = status.titulo, style = MaterialTheme.typography.titleMedium, color = cores.onSurface)
-            Text(text = status.texto, style = MaterialTheme.typography.bodyMedium, color = cores.onSurfaceVariant)
+            Text(text = texto, style = MaterialTheme.typography.bodyMedium, color = cores.onSurfaceVariant)
             status.quandoLigar?.let {
                 Text(text = it, style = MaterialTheme.typography.bodyMedium, color = cores.onSurface, modifier = Modifier.padding(top = 4.dp))
             }

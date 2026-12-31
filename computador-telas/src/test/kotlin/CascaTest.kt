@@ -1,0 +1,143 @@
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import com.barberflow.app.clientesconversas.ClientesTextos
+import com.barberflow.app.contatos.SEM_CONTATOS_TITULO
+import com.barberflow.app.messaging.ROBO_NAO_LIGA_AQUI
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.Timeout
+
+@OptIn(ExperimentalTestApi::class)
+class CascaTest {
+    @get:Rule val teto = Timeout.seconds(90)
+
+    @Test
+    fun `Hoje mostra o dia do banco de exemplo e diz que o robo esta desligado`() = naCasca {
+        esperarTexto("Marcos Vieira")
+        esperarTexto("R$ 425", parte = true)
+        esperarTexto("2 já passaram · 6 pela frente")
+        esperarTexto("Robô desligado no WhatsApp")
+        esperarTexto("2 conversas precisam de você")
+        esperarTexto("QUARTA, 6 DE JANEIRO")
+        onNodeWithTag("menu-HOJE").assertIsSelected()
+    }
+
+    @Test
+    fun `Clientes lista quem esta no banco`() = naCasca {
+        irPara("CLIENTES")
+        esperarTexto("André Souza")
+        esperarTexto("Trazido dos contatos")
+        esperarTexto(ClientesTextos.ROBO_DESLIGADO)
+        esperarTexto("12 CADASTRADOS")
+        onNodeWithTag("menu-CLIENTES").assertIsSelected()
+    }
+
+    @Test
+    fun `o menu navega ate a Instalacao e volta`() = naCasca {
+        irPara("INSTALACAO")
+        esperarTexto("3 passos rápidos.")
+        onNodeWithTag("menu-INSTALACAO").assertIsSelected()
+        assertEquals(0, quantos("Marcos Vieira"), "Hoje continuou atrás da Instalação")
+        irPara("HOJE")
+        esperarTexto("Marcos Vieira")
+        assertEquals(0, quantos("3 passos rápidos."))
+    }
+
+    @Test
+    fun `um horario tocado na Hoje abre a folha de remarcar e cancelar`() = naCasca {
+        esperarTexto("Marcos Vieira")
+        onNodeWithText("Marcos Vieira").performClick()
+        esperarTexto("Cancelar agendamento")
+        esperarTexto("Remarcar horário")
+    }
+
+    @Test
+    fun `a busca filtra e a ficha abre`() = naCasca {
+        irPara("CLIENTES")
+        esperarTexto("André Souza")
+        onNode(hasSetTextAction()).performTextInput("bruno")
+        ate("André saiu da lista") { quantos("André Souza") == 0 }
+        onNodeWithText("Bruno Lima").performClick()
+        esperarTexto(ClientesTextos.BOTAO_DEVOLVER)
+        esperarTexto(ClientesTextos.BOTAO_EDITAR)
+    }
+
+    @Test
+    fun `Devolver ao robo na ficha grava no banco`() = naCasca { bancada ->
+        fun bruno() = runBlocking { bancada.db.dao().messagingBindings().first().single { it.clientId == "bruno" } }
+        assertTrue(bruno().paused)
+        irPara("CLIENTES")
+        esperarTexto("Bruno Lima")
+        onNodeWithText("Bruno Lima").performClick()
+        esperarTexto(ClientesTextos.BOTAO_DEVOLVER)
+        // Há outro "Devolver ao robô" atrás da folha (o cartão de quem pediu o barbeiro); o da ficha não leva o nome.
+        onNode(hasText(ClientesTextos.BOTAO_DEVOLVER).and(hasContentDescription("Renato", substring = true).not())).performClick()
+        ate("conversa devolvida no banco") { !bruno().paused }
+    }
+
+    @Test
+    fun `o cartao de conversas abre Clientes no filtro Com voce`() = naCasca {
+        esperarTexto("Conversas esperando você")
+        onNodeWithText("Conversas esperando você").performClick()
+        esperarTexto("Bruno Lima")
+        ate("filtro Com você sem os outros") { quantos("André Souza") == 0 }
+        onNodeWithTag("menu-CLIENTES").assertIsSelected()
+    }
+
+    @Test
+    fun `trazer dos contatos diz a verdade e nao grava nada`() = naCasca { bancada ->
+        fun clientes() = runBlocking { bancada.db.dao().clients().first().size }
+        val antes = clientes()
+        irPara("CLIENTES")
+        esperarTexto(ClientesTextos.LINK_TRAZER_DOS_CONTATOS)
+        onNodeWithText(ClientesTextos.LINK_TRAZER_DOS_CONTATOS).performClick()
+        esperarTexto(SEM_CONTATOS_TITULO)
+        onNodeWithText("Entendi").performClick()
+        ate("aviso fechou") { quantos(SEM_CONTATOS_TITULO) == 0 }
+        assertEquals(antes, clientes())
+    }
+
+    @Test
+    fun `a chave do robo diz que ainda nao liga e continua desligada`() = naCasca {
+        irPara("CLIENTES")
+        esperarTexto(ClientesTextos.ROBO_DESLIGADO)
+        onNodeWithContentDescription(ClientesTextos.DESCRICAO_CHAVE).assertIsOff().performClick()
+        esperarTexto(ROBO_NAO_LIGA_AQUI)
+        onNodeWithContentDescription(ClientesTextos.DESCRICAO_CHAVE).assertIsOff()
+    }
+
+    @Test
+    fun `banco vazio - Hoje diz dia livre e Clientes diz que nao ha ninguem`() = naCasca(comExemplo = false) {
+        esperarTexto("Dia livre por enquanto")
+        assertEquals(0, quantos("Conversas esperando você"))
+        irPara("CLIENTES")
+        esperarTexto(ClientesTextos.VAZIO_TODOS_TITULO)
+    }
+
+    @Test
+    fun `cadastrar um cliente a mao grava no banco`() = naCasca(comExemplo = false) { bancada ->
+        fun clientes() = runBlocking { bancada.db.dao().clients().first() }
+        irPara("CLIENTES")
+        esperarTexto(ClientesTextos.BOTAO_CADASTRAR_A_MAO)
+        onNodeWithText(ClientesTextos.BOTAO_CADASTRAR_A_MAO).performClick()
+        esperarTexto(ClientesTextos.ADICIONAR_CLIENTE)
+        onNode(hasSetTextAction().and(hasText(ClientesTextos.CAMPO_NOME))).performTextInput("Pessoa Inventada")
+        onNodeWithText(ClientesTextos.ADICIONAR_CLIENTE).performClick()
+        ate("cliente gravado") { clientes().any { it.name == "Pessoa Inventada" } }
+        esperarTexto("Pessoa Inventada")
+        assertEquals(1, clientes().size)
+    }
+}

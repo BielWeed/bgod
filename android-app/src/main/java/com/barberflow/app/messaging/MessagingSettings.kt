@@ -2,14 +2,7 @@ package com.barberflow.app.messaging
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.os.Build
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyPermanentlyInvalidatedException
-import android.security.keystore.KeyProperties
-import android.security.keystore.UserNotAuthenticatedException
 import android.util.Log
-import androidx.annotation.RequiresApi
-import com.barberflow.app.contatos.contactDisplayName
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.OutboxEntity
 import kotlinx.coroutines.CancellationException
@@ -19,409 +12,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.security.InvalidKeyException
-import java.security.Key
-import java.security.KeyStore
-import java.security.ProviderException
-import java.security.SecureRandom
-import java.security.UnrecoverableEntryException
-import java.security.UnrecoverableKeyException
-import java.util.Base64
-import java.util.Collections
-import java.util.IdentityHashMap
 import java.util.Locale
-import javax.crypto.AEADBadTagException
-import javax.crypto.BadPaddingException
-import javax.crypto.Cipher
-import javax.crypto.IllegalBlockSizeException
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.ShortBufferException
-import javax.crypto.spec.GCMParameterSpec
-
-/**
- * Cifra valores sensíveis curtos em repouso (ex.: avisos de confirmação com nome de cliente e chaves DEK).
- * Em aparelhos Android reais usa AES-256-GCM com chave não-exportável no `AndroidKeyStore`.
- */
-internal interface SecretBox {
-    /** Devolve o texto cifrado prefixado com `enc1:`, ou `null` quando a cifra não está disponível. */
-    fun encrypt(plaintext: String): String?
-
-    /** Decifra um texto produzido por [encrypt]; lança exceção em formato inválido, adulteração ou chave ausente. */
-    fun decrypt(ciphertext: String): String
-}
-
-/**
- * Cifra blocos binários curtos em repouso (ex.: DEK de 32 bytes para envelope encryption).
- * Em aparelhos Android reais usa AES-256-GCM com chave não-exportável no `AndroidKeyStore`.
- */
-internal interface ByteSecretBox {
-    /** Devolve `iv (12 B) || ciphertext+tag`, ou `null` quando a cifra não está disponível. */
-    fun encryptBytes(plaintext: ByteArray): ByteArray?
-
-    /** Decifra um bloco produzido por [encryptBytes]; lança exceção em formato inválido, adulteração ou chave ausente. */
-    fun decryptBytes(wrapped: ByteArray): ByteArray
-}
-
-internal interface KeyStoreHandle {
-    fun getKey(alias: String): Key?
-    fun containsAlias(alias: String): Boolean
-    fun deleteEntry(alias: String)
-}
-
-internal interface AndroidKeyStoreBridge {
-    fun openKeyStore(): KeyStoreHandle
-    fun generateKey(alias: String): SecretKey
-    fun createCipher(): Cipher
-}
-
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private object Api33KeyStoreFailureInspector {
-    fun isNodeTransientOrUserAuth(error: Throwable): Boolean =
-        error is android.security.KeyStoreException &&
-            (error.isTransientFailure || error.requiresUserAuthentication())
-
-    fun isPermanentKeyStoreException(error: Throwable): Boolean =
-        error is android.security.KeyStoreException &&
-            !error.isTransientFailure &&
-            !error.requiresUserAuthentication()
-}
-
-internal class AndroidKeyStoreSecretBox(
-    private val keyAlias: String,
-    aad: String,
-    private val tag: String,
-    private val encryptFailureMessage: String,
-    private val keyStoreUnavailableMessage: String,
-    private val prefix: String = MessagingSettings.DISMISSED_ENCRYPTED_PREFIX,
-    private val keyStoreBridge: AndroidKeyStoreBridge = SystemAndroidKeyStoreBridge,
-    private val useTestEphemeralFallback: Boolean = isRobolectricTestRuntime,
-) : SecretBox, ByteSecretBox {
-    private val aadBytes = aad.toByteArray(Charsets.UTF_8)
-    @Volatile private var testOnlyEphemeralKey: SecretKey? = null
-
-    private data class ResolvedEncryptKey(
-        val keyStore: KeyStoreHandle?,
-        val key: SecretKey,
-        val useExplicitIv: Boolean,
-        val freshlyCreated: Boolean,
-    )
-
-    override fun encrypt(plaintext: String): String? {
-        return try {
-            val (iv, encrypted) = encryptRaw(plaintext.toByteArray(Charsets.UTF_8)) ?: return null
-            val encoder = Base64.getEncoder()
-            "${prefix}${encoder.encodeToString(iv)}:${encoder.encodeToString(encrypted)}"
-        } catch (error: Exception) {
-            Log.w(tag, "$encryptFailureMessage:${errorName(error)}")
-            null
-        }
-    }
-
-    override fun decrypt(ciphertext: String): String {
-        require(ciphertext.startsWith(prefix)) { "invalid_prefix" }
-        val body = ciphertext.removePrefix(prefix)
-        val separator = body.indexOf(':')
-        require(separator > 0 && separator < body.lastIndex && body.indexOf(':', separator + 1) == -1) {
-            "invalid_format"
-        }
-        val decoder = Base64.getDecoder()
-        val iv = decoder.decode(body.substring(0, separator))
-        require(iv.size == GCM_IV_BYTES) { "invalid_iv" }
-        val encrypted = decoder.decode(body.substring(separator + 1))
-        require(encrypted.size >= GCM_TAG_BYTES) { "invalid_ciphertext" }
-        return String(decryptRaw(iv, encrypted), Charsets.UTF_8)
-    }
-
-    override fun encryptBytes(plaintext: ByteArray): ByteArray? {
-        return try {
-            val (iv, encrypted) = encryptRaw(plaintext) ?: return null
-            val wrapped = ByteArray(iv.size + encrypted.size)
-            System.arraycopy(iv, 0, wrapped, 0, iv.size)
-            System.arraycopy(encrypted, 0, wrapped, iv.size, encrypted.size)
-            wrapped
-        } catch (error: Exception) {
-            Log.w(tag, "$encryptFailureMessage:${errorName(error)}")
-            null
-        }
-    }
-
-    override fun decryptBytes(wrapped: ByteArray): ByteArray {
-        require(wrapped.size >= GCM_IV_BYTES + GCM_TAG_BYTES) { "invalid_envelope" }
-        val iv = wrapped.copyOfRange(0, GCM_IV_BYTES)
-        val encrypted = wrapped.copyOfRange(GCM_IV_BYTES, wrapped.size)
-        return decryptRaw(iv, encrypted)
-    }
-
-    private fun encryptRaw(plaintext: ByteArray): Pair<ByteArray, ByteArray>? {
-        var unavailableError: Throwable? = null
-        val deleteErrors = ArrayList<Throwable>(2)
-        val result = try {
-            synchronized(keyLock) {
-                val resolved = resolveKeyForEncryptLocked(
-                    deleteErrors = deleteErrors,
-                    onUnavailable = { unavailableError = it },
-                ) ?: return@synchronized null
-                try {
-                    performEncrypt(resolved.key, resolved.useExplicitIv, plaintext)
-                } catch (error: Exception) {
-                    if (resolved.useExplicitIv ||
-                        resolved.freshlyCreated ||
-                        resolved.keyStore == null ||
-                        !isRecoverableEncryptKeyFailure(error)
-                    ) {
-                        throw error
-                    }
-                    deleteAliasQuietly(resolved.keyStore, deleteErrors)
-                    val regenerated = try {
-                        ResolvedEncryptKey(
-                            keyStore = resolved.keyStore,
-                            key = keyStoreBridge.generateKey(keyAlias),
-                            useExplicitIv = false,
-                            freshlyCreated = true,
-                        )
-                    } catch (generateError: Exception) {
-                        fallbackOrUnavailable(generateError) { unavailableError = it } ?: return@synchronized null
-                    }
-                    performEncrypt(regenerated.key, regenerated.useExplicitIv, plaintext)
-                }
-            }
-        } finally {
-            deleteErrors.forEach { error ->
-                Log.w(tag, "falha ao remover alias do AndroidKeyStore:${errorName(error)}")
-            }
-        }
-        unavailableError?.let { error ->
-            Log.w(tag, "$keyStoreUnavailableMessage:${errorName(error)}")
-        }
-        return result
-    }
-
-    private fun performEncrypt(
-        key: SecretKey,
-        useExplicitIv: Boolean,
-        plaintext: ByteArray,
-    ): Pair<ByteArray, ByteArray> {
-        val cipher = keyStoreBridge.createCipher()
-        if (useExplicitIv) {
-            val iv = ByteArray(GCM_IV_BYTES).also { secureRandom.nextBytes(it) }
-            cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-        } else {
-            cipher.init(Cipher.ENCRYPT_MODE, key)
-        }
-        cipher.updateAAD(aadBytes)
-        val iv = cipher.iv
-        check(iv != null && iv.size == GCM_IV_BYTES)
-        val encrypted = cipher.doFinal(plaintext)
-        return iv to encrypted
-    }
-
-    private fun decryptRaw(iv: ByteArray, encrypted: ByteArray): ByteArray {
-        require(iv.size == GCM_IV_BYTES) { "invalid_iv" }
-        require(encrypted.size >= GCM_TAG_BYTES) { "invalid_ciphertext" }
-        return synchronized(keyLock) {
-            val key = resolveKeyForDecryptLocked() ?: throw IllegalStateException("key_unavailable")
-            val cipher = keyStoreBridge.createCipher()
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-            cipher.updateAAD(aadBytes)
-            cipher.doFinal(encrypted)
-        }
-    }
-
-    private fun resolveKeyForEncryptLocked(
-        deleteErrors: MutableList<Throwable>,
-        onUnavailable: (Throwable) -> Unit,
-    ): ResolvedEncryptKey? {
-        val keyStore = try {
-            keyStoreBridge.openKeyStore()
-        } catch (error: Exception) {
-            return fallbackOrUnavailable(error, onUnavailable)
-        }
-        val needsDeleteBeforeCreate = try {
-            val existing = keyStore.getKey(keyAlias)
-            when {
-                existing is SecretKey -> return ResolvedEncryptKey(
-                    keyStore = keyStore,
-                    key = existing,
-                    useExplicitIv = false,
-                    freshlyCreated = false,
-                )
-                existing == null -> keyStore.containsAlias(keyAlias)
-                else -> true
-            }
-        } catch (error: Exception) {
-            if (!isRecoverableGetKeyFailure(error)) {
-                return fallbackOrUnavailable(error, onUnavailable)
-            }
-            true
-        }
-        if (needsDeleteBeforeCreate) {
-            deleteAliasQuietly(keyStore, deleteErrors)
-        }
-        val created = try {
-            keyStoreBridge.generateKey(keyAlias)
-        } catch (error: Exception) {
-            return fallbackOrUnavailable(error, onUnavailable)
-        }
-        return ResolvedEncryptKey(
-            keyStore = keyStore,
-            key = created,
-            useExplicitIv = false,
-            freshlyCreated = true,
-        )
-    }
-
-    private fun fallbackOrUnavailable(
-        error: Throwable,
-        onUnavailable: (Throwable) -> Unit,
-    ): ResolvedEncryptKey? {
-        if (useTestEphemeralFallback) {
-            return ResolvedEncryptKey(
-                keyStore = null,
-                key = getOrCreateTestOnlyKey(),
-                useExplicitIv = true,
-                freshlyCreated = true,
-            )
-        }
-        onUnavailable(error)
-        return null
-    }
-
-    private fun resolveKeyForDecryptLocked(): SecretKey? = try {
-        val keyStore = keyStoreBridge.openKeyStore()
-        keyStore.getKey(keyAlias) as? SecretKey
-    } catch (error: Exception) {
-        if (useTestEphemeralFallback) {
-            testOnlyEphemeralKey
-        } else {
-            throw error
-        }
-    }
-
-    private fun deleteAliasQuietly(
-        keyStore: KeyStoreHandle,
-        deleteErrors: MutableList<Throwable>,
-    ) {
-        try {
-            keyStore.deleteEntry(keyAlias)
-        } catch (error: Exception) {
-            deleteErrors.add(error)
-        }
-    }
-
-    private fun isTransientOrUserAuthFailure(error: Throwable): Boolean {
-        var current: Throwable? = error
-        var depth = 0
-        val visited = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
-        while (current != null && depth < MAX_CAUSE_CHAIN_DEPTH && visited.add(current)) {
-            if (current is UserNotAuthenticatedException) return true
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                Api33KeyStoreFailureInspector.isNodeTransientOrUserAuth(current)
-            ) {
-                return true
-            }
-            current = current.cause
-            depth += 1
-        }
-        return false
-    }
-
-    private fun isApi33PermanentKeyStoreException(error: Throwable): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            Api33KeyStoreFailureInspector.isPermanentKeyStoreException(error)
-
-    private fun isRecoverableGetKeyFailure(error: Throwable): Boolean {
-        if (isTransientOrUserAuthFailure(error)) return false
-        return error is UnrecoverableKeyException ||
-            error is UnrecoverableEntryException ||
-            error is java.security.KeyStoreException ||
-            error is InvalidKeyException ||
-            error is ProviderException ||
-            isApi33PermanentKeyStoreException(error)
-    }
-
-    private fun isRecoverableEncryptKeyFailure(error: Throwable): Boolean {
-        if (error is AEADBadTagException ||
-            error is IllegalStateException ||
-            error is IllegalArgumentException ||
-            error is BadPaddingException ||
-            error is IllegalBlockSizeException ||
-            error is ShortBufferException
-        ) {
-            return false
-        }
-        if (isTransientOrUserAuthFailure(error)) return false
-        return error is KeyPermanentlyInvalidatedException ||
-            error is InvalidKeyException ||
-            error is UnrecoverableKeyException ||
-            error is UnrecoverableEntryException ||
-            error is ProviderException ||
-            error is java.security.KeyStoreException ||
-            isApi33PermanentKeyStoreException(error)
-    }
-
-    private fun getOrCreateTestOnlyKey(): SecretKey {
-        testOnlyEphemeralKey?.let { return it }
-        return KeyGenerator.getInstance("AES").apply { init(256, secureRandom) }.generateKey()
-            .also { testOnlyEphemeralKey = it }
-    }
-
-    private object SystemAndroidKeyStoreBridge : AndroidKeyStoreBridge {
-        override fun openKeyStore(): KeyStoreHandle {
-            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            return object : KeyStoreHandle {
-                override fun getKey(alias: String): Key? = keyStore.getKey(alias, null)
-                override fun containsAlias(alias: String): Boolean = keyStore.containsAlias(alias)
-                override fun deleteEntry(alias: String) {
-                    keyStore.deleteEntry(alias)
-                }
-            }
-        }
-
-        override fun generateKey(alias: String): SecretKey {
-            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-            generator.init(
-                KeyGenParameterSpec.Builder(
-                    alias,
-                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-                )
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .setRandomizedEncryptionRequired(true)
-                    .build(),
-            )
-            return generator.generateKey()
-        }
-
-        override fun createCipher(): Cipher = Cipher.getInstance(TRANSFORMATION)
-    }
-
-    companion object {
-        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        private const val TRANSFORMATION = "AES/GCM/NoPadding"
-        private const val GCM_TAG_BITS = 128
-        private const val GCM_TAG_BYTES = 16
-        private const val GCM_IV_BYTES = 12
-        private const val MAX_CAUSE_CHAIN_DEPTH = 8
-        private val keyLock = Any()
-        private val secureRandom = SecureRandom()
-
-        private fun errorName(error: Throwable): String =
-            error.javaClass.simpleName.ifBlank { "Exception" }
-
-        // Robolectric 4.14 não inclui provedor AndroidKeyStore (chegou no 4.19); em testes JVM usa chave AES-256-GCM
-        // efêmera em memória (nunca texto claro em disco). Em APK de produção a classe RuntimeEnvironment não existe.
-        private val isRobolectricTestRuntime: Boolean by lazy {
-            Build.FINGERPRINT == "robolectric" && try {
-                Class.forName("org.robolectric.RuntimeEnvironment")
-                true
-            } catch (_: Throwable) {
-                false
-            }
-        }
-    }
-}
 
 data class DismissedConfirmationWarning(
     val message: String,
@@ -435,14 +26,6 @@ internal sealed interface AlertSignal {
     data class HourlyPause(val resumeAt: Long) : AlertSignal
 }
 
-internal enum class OperationalQuotaResult {
-    ALLOWED,
-    CONVERSATION_MINUTE_LIMIT,
-    CONVERSATION_HOURLY_LIMIT,
-    GLOBAL_HOURLY_LIMIT,
-    REJECTED,
-}
-
 class MessagingSettings internal constructor(
     context: Context,
     private val now: () -> Long,
@@ -451,7 +34,7 @@ class MessagingSettings internal constructor(
     constructor(
         context: Context,
         now: () -> Long = System::currentTimeMillis,
-    ) : this(context, now, DEFAULT_SECRET_BOX)
+    ) : this(context, now, defaultMessagingSecretBox)
 
     private val appContext = context.applicationContext
     private val preferences = appContext.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
@@ -690,9 +273,9 @@ class MessagingSettings internal constructor(
 
     /** Claim before dispatch. An uncertain send is never retried: RemoteInput has no delivery receipt. */
     internal fun claim(message: IncomingMessage, now: Long): Boolean = synchronized(operationalLock) {
-        val eventKey = "event_${NotificationParser.digest(message.eventKey)}"
+        val eventKey = "event_${sha256Hex(message.eventKey)}"
         if (preferences.contains(eventKey)) return@synchronized false
-        val chatKey = "chat_${NotificationParser.digest(message.conversationId)}"
+        val chatKey = "chat_${sha256Hex(message.conversationId)}"
         val previous = preferences.getLong(chatKey, Long.MIN_VALUE)
         val inCooldown = previous != Long.MIN_VALUE &&
             (if (now >= previous) now - previous < 60_000 else previous - now <= CLOCK_BACK_SLACK_MS)
@@ -726,7 +309,7 @@ class MessagingSettings internal constructor(
     fun clearLocalData() = synchronized(operationalLock) { check(preferences.edit().clear().commit()) }
 
     fun conversationPauseReason(conversationId: String): String? = synchronized(operationalLock) {
-        preferences.getString("$KEY_CHAT_PAUSE_REASON_PREFIX${NotificationParser.digest(conversationId)}", null)
+        preferences.getString("$KEY_CHAT_PAUSE_REASON_PREFIX${sha256Hex(conversationId)}", null)
     }
 
     /** Pure quota check used before mutating conversation or booking state. */
@@ -1250,7 +833,7 @@ class MessagingSettings internal constructor(
         generation: Long?,
     ): QuotaEvaluation {
         if (now < 0) return QuotaEvaluation(OperationalQuotaResult.REJECTED)
-        val digest = NotificationParser.digest(conversationId)
+        val digest = sha256Hex(conversationId)
         val minKey = "$KEY_CHAT_MIN_WINDOW_PREFIX$digest"
         val minCountKey = "$KEY_CHAT_MIN_COUNT_PREFIX$digest"
         val chatHourKey = "$KEY_CHAT_HOUR_WINDOW_PREFIX$digest"
@@ -1316,7 +899,7 @@ class MessagingSettings internal constructor(
             OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT -> CONVERSATION_HOURLY_PAUSE_REASON
             else -> return
         }
-        val digest = NotificationParser.digest(conversationId)
+        val digest = sha256Hex(conversationId)
         val editor = preferences.edit().putString("$KEY_CHAT_PAUSE_REASON_PREFIX$digest", text)
         if (generation != null) editor.putLong("$KEY_CHAT_GEN_PREFIX$digest", generation)
         if (!isPausedForGlobalHourlyLimit() && !isPausedForFailures()) {
@@ -1483,16 +1066,9 @@ class MessagingSettings internal constructor(
         private const val SIGNAL_CLEAR = "clear"
         private const val SIGNAL_FAILURES = "failures"
         private const val SIGNAL_HOURLY_PREFIX = "hourly:"
-        private const val TAG = "MessagingSettings"
+        internal const val TAG = "MessagingSettings"
         private const val KEY_DISMISSED_CONFIRMATIONS = "op_dismissed_confirmations"
         internal const val DISMISSED_ENCRYPTED_PREFIX = "enc1:"
-        private val DEFAULT_SECRET_BOX = AndroidKeyStoreSecretBox(
-            keyAlias = "barberflow_dismissed_confirmations_v1",
-            aad = "op_dismissed_confirmations",
-            tag = TAG,
-            encryptFailureMessage = "dismissed_warnings_encrypt_failed",
-            keyStoreUnavailableMessage = "keystore_unavailable",
-        )
         private const val KEY_WARNED_CONFIRMATION_OUTBOX_IDS = "op_warned_confirmation_outbox_ids"
         internal const val MAX_DISMISSED_CONFIRMATION_WARNINGS = 5
         private const val MAX_WARNED_CONFIRMATION_OUTBOX_IDS = 64
@@ -1517,26 +1093,16 @@ class MessagingSettings internal constructor(
         internal const val HOUR_WINDOW_MS = 3_600_000L
         /** Folga para ajuste pequeno do relógio (rede) antes de tratar o recuo como "data errada acertada". */
         private const val CLOCK_BACK_SLACK_MS = 10 * 60_000L
-        internal const val HOURLY_LIMIT_DIAGNOSTIC = "Muitas respostas em pouco tempo; robô pausado por segurança."
+        internal const val HOURLY_LIMIT_DIAGNOSTIC = HOURLY_LIMIT_REASON
         internal const val HOURLY_LIMIT_RECOVERED_DIAGNOSTIC = "Limite da hora terminou; robô voltou a responder."
-        internal const val CONVERSATION_MINUTE_PAUSE_REASON =
-            "Conversa pausada por excesso de mensagens em 1 minuto; demais clientes seguem normalmente."
-        internal const val CONVERSATION_HOURLY_PAUSE_REASON =
-            "Conversa pausada por excesso de respostas na última hora; demais clientes seguem normalmente."
-        internal const val RATE_LIMIT_UNAVAILABLE_REASON = "Limite de envio atingido nesta conversa."
+        internal const val CONVERSATION_MINUTE_PAUSE_REASON = CONVERSATION_MINUTE_LIMIT_REASON
+        internal const val CONVERSATION_HOURLY_PAUSE_REASON = CONVERSATION_HOURLY_LIMIT_REASON
+        internal const val RATE_LIMIT_UNAVAILABLE_REASON = RATE_LIMIT_REASON
 
-        internal fun isQuotaUnavailable(result: SendResult): Boolean =
-            result is SendResult.Unavailable && result.reason in QUOTA_UNAVAILABLE_REASONS
+        internal fun isQuotaUnavailable(result: SendResult): Boolean = isQuotaUnavailableResult(result)
 
         internal fun isRaceUnavailable(result: SendResult): Boolean =
             result is SendResult.Unavailable && result.reason in RACE_UNAVAILABLE_REASONS
-
-        private val QUOTA_UNAVAILABLE_REASONS = setOf(
-            HOURLY_LIMIT_DIAGNOSTIC,
-            CONVERSATION_MINUTE_PAUSE_REASON,
-            CONVERSATION_HOURLY_PAUSE_REASON,
-            RATE_LIMIT_UNAVAILABLE_REASON,
-        )
 
         private val RACE_UNAVAILABLE_REASONS = setOf(
             "Notificação substituída",
@@ -1581,29 +1147,6 @@ class TestReplyProcessor(
         private val processing = Mutex()
         const val REPLY = "Barber Flow: resposta de teste recebida. Nenhum agendamento foi criado."
     }
-}
-
-private const val MAX_OWNER_DISPLAY_NAME_CHARS = 120
-
-/**
- * Sanitiza um nome de cliente para exibição ao dono (notificações e painel de saúde): remove marcas
- * invisíveis/bidi e controles C0/DEL/C1, normaliza espaços/quebras de linha (inclusive `\u0085`),
- * rejeita nomes vazios, só-ZWJ ou códigos técnicos (`wa:...`) e limita a 120 chars sem partir emoji.
- */
-internal fun sanitizeClientDisplayNameOrNull(raw: String?): String? {
-    if (raw == null) return null
-    val cleaned = contactDisplayName(raw)
-    val probe = cleaned.replace("\u200D", "").trim { it.isWhitespace() || Character.isSpaceChar(it) }
-    if (probe.isEmpty() || probe.startsWith("wa:", ignoreCase = true)) return null
-    val truncated = safeTake(cleaned, MAX_OWNER_DISPLAY_NAME_CHARS)
-        .trimEnd { it.isWhitespace() || Character.isSpaceChar(it) }
-    val truncatedProbe = truncated.replace("\u200D", "").trim { it.isWhitespace() || Character.isSpaceChar(it) }
-    return truncated.takeIf { truncatedProbe.isNotEmpty() }
-}
-
-internal fun unsentConfirmationWarningMessage(clientName: String?): String {
-    val resolved = sanitizeClientDisplayNameOrNull(clientName) ?: "cliente"
-    return "A resposta para $resolved já foi gravada na agenda, mas não foi enviada. Confira a conversa no WhatsApp."
 }
 
 internal suspend fun recordUnsentConfirmationWarning(

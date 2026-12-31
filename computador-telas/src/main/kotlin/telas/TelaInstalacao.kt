@@ -1,0 +1,374 @@
+// A Instalação do computador (desenho 3): os três passos para o robô responder daqui. A tela só mostra o que o
+// [ControleDaInstalacao] informa e só pede o que ele sabe fazer.
+package telas
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.Laptop
+import androidx.compose.material.icons.outlined.Smartphone
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.barberflow.app.ui.FeedbackBanner
+import com.barberflow.app.ui.FeedbackKind
+import com.barberflow.app.ui.theme.BarberColors
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+internal const val INSTALACAO_TITULO = "Ligar o robô neste computador"
+internal const val PASSO_WHATSAPP = "WhatsApp do Windows"
+internal const val PASSO_WHATSAPP_CONECTADO = "WhatsApp do Windows conectado"
+internal const val PASSO_LIGAR = "Ligar o robô"
+internal const val PASSO_LIGADO = "Robô ligado neste computador"
+internal const val PASSO_DORMIR = "Manter o computador ligado"
+internal const val NESTE_COMPUTADOR = "Neste computador"
+internal const val NO_CELULAR = "No celular"
+internal const val AVISO_DOS_DOIS = "O robô já está ligado no celular? Desligue lá primeiro."
+internal const val BOTAO_LIGAR = "Ligar o robô neste computador"
+internal const val BOTAO_DESLIGAR = "Desligar o robô deste computador"
+internal const val BOTAO_NAO_DORMIR = "Não deixar este computador dormir"
+internal const val FICA_NO_CELULAR = "O robô fica no celular. Este computador não responde ninguém."
+internal const val DESLIGUE_ANTES = "Para o robô responder no celular, desligue o deste computador primeiro."
+internal const val SELO_FEITO = "Feito"
+internal const val SELO_LIGADO = "Ligado"
+internal const val SELO_NAO_CONECTADO = "Não conectado"
+internal const val SELO_NAO_VERIFICADO = "Não verificado"
+internal const val NAO_DEU = "Não deu para fazer isso agora. Nada mudou."
+
+@Composable
+internal fun TelaInstalacao(controle: ControleDaInstalacao) {
+    val estado by remember(controle) { controle.estado }.collectAsState(null)
+    val escopo = rememberCoroutineScope()
+    var aviso by remember { mutableStateOf<String?>(null) }
+    var ocupado by remember { mutableStateOf(false) }
+    // Uma ação por vez: o segundo clique enquanto a primeira roda não repete o pedido.
+    fun fazer(acao: suspend () -> String?) {
+        if (ocupado) return
+        ocupado = true
+        aviso = null
+        escopo.launch {
+            try {
+                aviso = acao()
+            } catch (cancelada: CancellationException) {
+                throw cancelada
+            } catch (_: Exception) {
+                aviso = NAO_DEU
+            } finally {
+                ocupado = false
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 120.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Cabecalho()
+            val atual = estado
+            if (atual == null) {
+                Text("Conferindo…", style = MaterialTheme.typography.bodyLarge)
+            } else {
+                atual.problema?.let { problema ->
+                    CartaoDoProblema(
+                        problema,
+                        aoAbrirWhatsApp = { fazer(controle::abrirWhatsApp) },
+                        aoTentarDeNovo = { fazer(controle::tentarDeNovo) },
+                    )
+                }
+                // Com o problema à vista, o passo não pode continuar dizendo que está conectado.
+                val whatsapp = if (atual.problema != null) SituacaoDoWhatsApp.NAO_CONECTADO else atual.whatsapp
+                val daVez = when {
+                    whatsapp != SituacaoDoWhatsApp.CONECTADO -> 1
+                    !atual.roboLigado -> 2
+                    !atual.semDormir -> 3
+                    else -> 0
+                }
+                // Com o cartão do problema à vista, o botão de abrir o WhatsApp é o dele.
+                val abrirNoPasso: (() -> Unit)? = if (atual.problema == null) ({ fazer(controle::abrirWhatsApp) }) else null
+                PassoDoWhatsApp(whatsapp, atual.notaDoWhatsApp, daVez == 1, abrirNoPasso)
+                PassoDoRobo(
+                    ligado = atual.roboLigado,
+                    daVez = daVez == 2,
+                    ligar = { fazer(controle::ligar) },
+                    desligar = { fazer(controle::desligar) },
+                )
+                PassoDeNaoDormir(atual.semDormir, daVez == 3) { fazer(controle::naoDeixarDormir) }
+            }
+        }
+        aviso?.let {
+            FeedbackBanner(
+                message = it,
+                kind = FeedbackKind.WARNING,
+                onDismiss = { aviso = null },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun Cabecalho() {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF00695C)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.ContentCut, contentDescription = null, tint = Color.White)
+        }
+        Spacer(Modifier.width(16.dp))
+        Column {
+            Text(
+                INSTALACAO_TITULO,
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text("3 passos rápidos.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun PassoDoWhatsApp(situacao: SituacaoDoWhatsApp, nota: String?, daVez: Boolean, abrir: (() -> Unit)?) {
+    val conectado = situacao == SituacaoDoWhatsApp.CONECTADO
+    val (selo, frase) = when (situacao) {
+        SituacaoDoWhatsApp.CONECTADO -> SELO_FEITO to "As conversas da barbearia aparecem no WhatsApp deste computador."
+        SituacaoDoWhatsApp.NAO_CONECTADO ->
+            SELO_NAO_CONECTADO to "Abra o WhatsApp deste computador e conecte com o celular da barbearia."
+        SituacaoDoWhatsApp.NAO_VERIFICADO -> SELO_NAO_VERIFICADO to "Ainda não foi verificado."
+    }
+    CartaoDoPasso(
+        numero = 1,
+        titulo = if (conectado) PASSO_WHATSAPP_CONECTADO else PASSO_WHATSAPP,
+        frase = nota ?: frase,
+        daVez = daVez,
+        feito = conectado,
+        selo = selo,
+    ) {
+        if (!conectado && abrir != null) BotaoDeContorno(BOTAO_ABRIR_WHATSAPP, abrir)
+    }
+}
+
+@Composable
+private fun PassoDoRobo(ligado: Boolean, daVez: Boolean, ligar: () -> Unit, desligar: () -> Unit) {
+    var noComputador by rememberSaveable { mutableStateOf(true) }
+    CartaoDoPasso(
+        numero = 2,
+        titulo = if (ligado) PASSO_LIGADO else PASSO_LIGAR,
+        frase = "Onde o robô vai responder os clientes? Escolha um aparelho só.",
+        daVez = daVez,
+        feito = ligado,
+        selo = if (ligado) SELO_LIGADO else null,
+    ) {
+        Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Aparelho(Icons.Outlined.Laptop, NESTE_COMPUTADOR, "O celular não responde", noComputador, Modifier.weight(1f)) {
+                noComputador = true
+            }
+            Aparelho(Icons.Outlined.Smartphone, NO_CELULAR, "O computador não responde", !noComputador, Modifier.weight(1f)) {
+                noComputador = false
+            }
+        }
+        AvisoDosDois()
+        when {
+            ligado -> {
+                if (!noComputador) Text(DESLIGUE_ANTES, style = MaterialTheme.typography.bodyLarge)
+                OutlinedButton(onClick = desligar, modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
+                    Text(BOTAO_DESLIGAR, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+            noComputador -> Button(onClick = ligar, modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
+                Text(BOTAO_LIGAR, style = MaterialTheme.typography.titleMedium)
+            }
+            else -> Text(FICA_NO_CELULAR, style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+}
+
+@Composable
+private fun PassoDeNaoDormir(semDormir: Boolean, daVez: Boolean, pedir: () -> Unit) {
+    CartaoDoPasso(
+        numero = 3,
+        titulo = PASSO_DORMIR,
+        frase = "Se ele for desligado ou dormir, o robô não responde ninguém.",
+        daVez = daVez,
+        feito = semDormir,
+        selo = if (semDormir) SELO_FEITO else null,
+    ) {
+        if (!semDormir) BotaoDeContorno(BOTAO_NAO_DORMIR, pedir)
+    }
+}
+
+@Composable
+private fun CartaoDoPasso(
+    numero: Int,
+    titulo: String,
+    frase: String,
+    daVez: Boolean,
+    feito: Boolean,
+    selo: String?,
+    conteudo: @Composable ColumnScope.() -> Unit,
+) {
+    val cores = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = cores.surface,
+        border = if (daVez) BorderStroke(2.dp, cores.primary) else BorderStroke(1.dp, cores.outlineVariant),
+    ) {
+        Row(Modifier.padding(22.dp)) {
+            val fundo = when {
+                feito -> cores.tertiaryContainer
+                daVez -> cores.primary
+                else -> cores.surfaceVariant
+            }
+            Box(Modifier.size(36.dp).clip(CircleShape).background(fundo), contentAlignment = Alignment.Center) {
+                if (feito) {
+                    Icon(Icons.Outlined.Check, contentDescription = null, tint = BarberColors.OkText)
+                } else {
+                    Text("$numero", style = MaterialTheme.typography.titleMedium, color = if (daVez) cores.onPrimary else cores.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.width(18.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            titulo,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Text(frase, style = MaterialTheme.typography.bodyMedium, color = cores.onSurfaceVariant)
+                    }
+                    selo?.let {
+                        Spacer(Modifier.width(12.dp))
+                        Selo(it, feito)
+                    }
+                }
+                conteudo()
+            }
+        }
+    }
+}
+
+@Composable
+private fun Selo(texto: String, feito: Boolean) {
+    val cores = MaterialTheme.colorScheme
+    Surface(shape = CircleShape, color = if (feito) cores.tertiaryContainer else cores.surfaceVariant) {
+        Text(
+            texto,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (feito) BarberColors.OkText else cores.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun Aparelho(
+    icone: ImageVector,
+    nome: String,
+    efeito: String,
+    escolhido: Boolean,
+    modifier: Modifier,
+    escolher: () -> Unit,
+) {
+    val cores = MaterialTheme.colorScheme
+    val tinta = if (escolhido) cores.onPrimaryContainer else cores.onSurface
+    Surface(
+        modifier = modifier.fillMaxHeight(),
+        shape = RoundedCornerShape(16.dp),
+        color = if (escolhido) cores.primaryContainer else cores.surface,
+        border = if (escolhido) BorderStroke(2.dp, cores.primary) else BorderStroke(1.dp, cores.outline),
+    ) {
+        Row(
+            Modifier.selectable(selected = escolhido, role = Role.RadioButton, onClick = escolher).padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icone, contentDescription = null, tint = tinta)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(nome, style = MaterialTheme.typography.titleMedium, color = tinta)
+                Text(efeito, style = MaterialTheme.typography.bodySmall, color = cores.onSurfaceVariant)
+            }
+            RadioButton(selected = escolhido, onClick = null)
+        }
+    }
+}
+
+@Composable
+private fun AvisoDosDois() {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = BarberColors.WaitingCard,
+        border = BorderStroke(1.dp, BarberColors.WaitingBorder),
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = BarberColors.WaitingTitle)
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Text(
+                    AVISO_DOS_DOIS,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                    color = BarberColors.WaitingTitle,
+                )
+                Text(
+                    "Com os dois ligados, o cliente recebe resposta em dobro.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = BarberColors.WaitingHelp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BotaoDeContorno(rotulo: String, clicar: () -> Unit) {
+    OutlinedButton(onClick = clicar, modifier = Modifier.widthIn(min = 376.dp).heightIn(min = 50.dp)) {
+        Text(rotulo, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+    }
+}

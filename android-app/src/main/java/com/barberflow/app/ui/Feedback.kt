@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.barberflow.app.ScheduleInputException
+import com.barberflow.app.ui.shell.LocalTextoDoAparelho
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -358,7 +359,7 @@ internal fun FeedbackBanner(
                     )
                 }
                 Text(
-                    text = message,
+                    text = LocalTextoDoAparelho.current(message),
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                     color = contentColor,
                     modifier = Modifier.weight(1f),

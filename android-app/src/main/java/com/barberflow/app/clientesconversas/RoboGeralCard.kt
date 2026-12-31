@@ -60,6 +60,7 @@ import com.barberflow.app.instalacao.evaluateRobotSwitch
 import com.barberflow.app.messaging.RobotStatus
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
+import com.barberflow.app.ui.shell.LocalTextoDoAparelho
 import com.barberflow.app.ui.theme.BarberColors
 
 /** Como o robô geral aparece no topo de Clientes (telas 01, 01b, 01c, 01d). */
@@ -411,7 +412,7 @@ private fun ConfirmarDesligarDialogo(busy: Boolean, onConfirmar: () -> Unit, onC
                 )
                 Spacer(Modifier.size(12.dp))
                 Text(
-                    text = ClientesTextos.DESLIGAR_MENSAGEM,
+                    text = LocalTextoDoAparelho.current(ClientesTextos.DESLIGAR_MENSAGEM),
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.sp),
                     color = cores.onSurfaceVariant,
                 )

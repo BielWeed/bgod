@@ -71,11 +71,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -103,7 +99,6 @@ internal const val ERASE_COMPLETE_MESSAGE =
     "Dados excluídos. Automação pausada e consentimento removido."
 internal const val ERASE_PREFERENCES_CLEANUP_NOTICE =
     "Dados excluídos. A automação permanece pausada, mas não foi possível limpar suas preferências. Confira o consentimento em Instalação › Ligar o robô antes de reativar."
-internal const val CONVERSATIONS_RETRY_MIN_MS = 600L
 
 /** Costura de teste para controlar o atraso do auto-fechamento da faixa de feedback. */
 @Volatile
@@ -113,29 +108,6 @@ internal fun exportBackupFailureMessage(error: Throwable): String = when (error)
     is OutOfMemoryError -> EXPORT_OUT_OF_MEMORY_MESSAGE
     else -> EXPORT_ERROR_MESSAGE
 }
-
-/**
- * Envolve a criação e a coleta de um [Flow] do banco com [Flow.catch], preservando sempre
- * [CancellationException] e erros fatais fora de [Exception].
- */
-internal fun <T> safeDatabaseFlow(
-    create: () -> Flow<T>,
-    onFailure: () -> Unit = {},
-): Flow<T> = flow {
-    emitAll(create())
-}.catch { error ->
-    if (error is CancellationException) throw error
-    if (error !is Exception) throw error
-    onFailure()
-}
-
-internal fun <T> distinctSafeDatabaseFlow(
-    create: () -> Flow<T>,
-    onFailure: () -> Unit = {},
-): Flow<T> = safeDatabaseFlow(
-    create = { create().distinctUntilChanged() },
-    onFailure = onFailure,
-)
 
 internal enum class OpenRequestChannel {
     UPDATES,
@@ -298,33 +270,6 @@ internal data class OpenRequestTrackerState(
         val Saver: Saver<OpenRequestTrackerState, IntArray> = Saver(
             save = { it.encode() },
             restore = { decode(it) },
-        )
-    }
-}
-
-internal class OperationalDataFlows(
-    val services: () -> Flow<List<ServiceEntity>>,
-    val professionals: () -> Flow<List<ProfessionalEntity>>,
-    val clients: () -> Flow<List<ClientEntity>>,
-    val appointments: () -> Flow<List<AppointmentEntity>>,
-    val workingHours: () -> Flow<List<WorkingHoursEntity>>,
-    val timeBlocks: () -> Flow<List<TimeBlockEntity>>,
-    val messagingBindings: () -> Flow<List<MessagingBindingEntity>>,
-    val settings: () -> Flow<BotSettingsEntity?>,
-    /** Conversas do robô (para o cartão "Esperando o barbeiro" da tela Clientes). */
-    val conversations: () -> Flow<List<ConversationSessionEntity>> = { flowOf(emptyList()) },
-) {
-    companion object {
-        fun from(db: AppDatabase): OperationalDataFlows = OperationalDataFlows(
-            services = { db.dao().services() },
-            professionals = { db.dao().professionals() },
-            clients = { db.dao().clients() },
-            appointments = { db.dao().appointments() },
-            workingHours = { db.dao().workingHours() },
-            timeBlocks = { db.dao().timeBlocks() },
-            messagingBindings = { db.dao().messagingBindings() },
-            settings = { db.dao().settings() },
-            conversations = { db.dao().humanConversationsFlow() },
         )
     }
 }
@@ -1192,22 +1137,10 @@ internal fun OperationalApp(
     }
 }
 
-/** Avisa folhas e diálogos que uma notificação vai navegar (e fechá-los) assim que a gravação terminar. */
-internal val LocalPendingNotificationNavigation = compositionLocalOf { false }
-
 private data class LoadedBotSettings(
     val loaded: Boolean,
     val settings: BotSettingsEntity?,
 )
-
-internal fun isBackBlocked(busy: Boolean, destination: Destination): Boolean =
-    busy && (
-        destination == Destination.InstalacaoItem(InstallItem.COPIA) ||
-            destination is Destination.NovoAgendamento
-        )
-
-internal fun novoAgendamentoBackTarget(current: AppNavigationState): AppNavigationState? =
-    if (current.destination is Destination.NovoAgendamento) current.onBack() else null
 
 @Composable
 private fun DatabaseReadErrorScreen(onRetry: () -> Unit) {

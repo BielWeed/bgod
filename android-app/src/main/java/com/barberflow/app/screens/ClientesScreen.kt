@@ -148,6 +148,7 @@ import com.barberflow.app.ui.LocalFeedbackBottomReserve
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.rememberLugarDaLinha
 import com.barberflow.app.ui.updateScreenAfterSave
+import com.barberflow.app.ui.shell.LocalTelaLarga
 import com.barberflow.app.ui.shell.TabHeader
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
@@ -519,6 +520,7 @@ internal fun ClientesTela(
     val cardBackgroundColor = MaterialTheme.colorScheme.surface
     val cardBorderColor = MaterialTheme.colorScheme.outlineVariant
 
+    val telaLarga = LocalTelaLarga.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val rowWidth = (maxWidth - CLIENTS_LIST_HORIZONTAL_PADDING * 2 - 32.dp).coerceAtLeast(0.dp)
         // Cartão "Esperando o barbeiro": avatar 40 + vãos 24 + respiro do botão 48 ≈ 112dp fixos; o texto do botão
@@ -543,6 +545,17 @@ internal fun ClientesTela(
                         overline = modelo.cadastradosTexto,
                         title = "Clientes",
                         onOpenInstalacao = host::openInstalacao,
+                        acaoNaTelaLarga = {
+                            // A mesma condição do botão flutuante: na lista vazia os botões são os do meio da tela.
+                            if (modelo.vazio != VazioClientes.TODOS) {
+                                LabeledFab(
+                                    label = ClientesTextos.BOTAO_NOVO_CLIENTE,
+                                    icon = Icons.Filled.Add,
+                                    onClick = novoCliente,
+                                    enabled = !host.busy,
+                                )
+                            }
+                        },
                     )
                 }
             }
@@ -773,13 +786,15 @@ internal fun ClientesTela(
                     fotos = emptyList()
                 },
                 fab = {
-                    LabeledFab(
-                        label = ClientesTextos.BOTAO_NOVO_CLIENTE,
-                        icon = Icons.Filled.Add,
-                        onClick = novoCliente,
-                        modifier = Modifier.offset(x = 24.dp, y = 16.dp),
-                        enabled = !host.busy,
-                    )
+                    if (!telaLarga) {
+                        LabeledFab(
+                            label = ClientesTextos.BOTAO_NOVO_CLIENTE,
+                            icon = Icons.Filled.Add,
+                            onClick = novoCliente,
+                            modifier = Modifier.offset(x = 24.dp, y = 16.dp),
+                            enabled = !host.busy,
+                        )
+                    }
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)

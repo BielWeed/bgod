@@ -668,7 +668,7 @@ internal class OperationalEventDispatcher(
         internal const val MAX_RETRIES = 2
         internal const val MAX_SKEW_RETRIES = 2
         internal const val MAX_TRAY_RETRIES = 2
-        internal const val MAX_RETRY_DELAY_MS = 5_000L
+        internal const val MAX_RETRY_DELAY_MS = OPERATIONAL_MAX_RETRY_DELAY_MS
         private const val RETRY_WAKE_LOCK_BUFFER_MS = 5_000L
         private const val MAX_CARRIED_OWN_EVENTS = 25
         private const val MAX_RECEIPTS = 65_536
@@ -708,52 +708,6 @@ internal suspend fun measurePacingWaitMs(
         if (diff < 0L) Long.MAX_VALUE else diff
     }
     return raw.coerceIn(0L, ReplyPacing.MAX_DELAY_MS + 1_000L)
-}
-
-internal suspend fun deliverOperationalReply(
-    bindings: ConversationBindings,
-    settings: MessagingSettings,
-    expected: ConversationBinding?,
-    conversationId: String,
-    now: () -> Long,
-    extraPermitted: () -> Boolean,
-    effect: () -> SendResult,
-): SendResult {
-    if (expected == null) return SendResult.Unavailable("Conversa não vinculada")
-    var quotaOutcome = OperationalQuotaResult.ALLOWED
-    val delivery = bindings.deliverIfCurrent(
-        expected = expected,
-        permitted = {
-            val baseOk = settings.operationalEnabled && !settings.isPausedAsStored() && settings.listenerConnected && extraPermitted()
-            if (!baseOk) {
-                false
-            } else {
-                val outcome = settings.claimOperationalReplyOutcomeIfActive(conversationId, now(), expected.automationSince)
-                if (outcome == null) {
-                    false
-                } else {
-                    quotaOutcome = outcome
-                    quotaOutcome == OperationalQuotaResult.ALLOWED
-                }
-            }
-        },
-        effect = effect,
-    )
-    return when (quotaOutcome) {
-        OperationalQuotaResult.CONVERSATION_MINUTE_LIMIT -> {
-            bindings.pauseIfCurrent(expected, needsAttention = true, now = now())
-            SendResult.Unavailable(MessagingSettings.CONVERSATION_MINUTE_PAUSE_REASON)
-        }
-        OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT -> {
-            bindings.pauseIfCurrent(expected, needsAttention = true, now = now())
-            SendResult.Unavailable(MessagingSettings.CONVERSATION_HOURLY_PAUSE_REASON)
-        }
-        OperationalQuotaResult.GLOBAL_HOURLY_LIMIT ->
-            SendResult.Unavailable(MessagingSettings.HOURLY_LIMIT_DIAGNOSTIC)
-        OperationalQuotaResult.REJECTED ->
-            SendResult.Unavailable(MessagingSettings.RATE_LIMIT_UNAVAILABLE_REASON)
-        OperationalQuotaResult.ALLOWED -> delivery
-    }
 }
 
 /**

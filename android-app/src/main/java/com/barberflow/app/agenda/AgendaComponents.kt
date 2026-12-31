@@ -1,7 +1,5 @@
 package com.barberflow.app.agenda
 
-import android.content.res.Configuration
-import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
@@ -52,7 +50,6 @@ import androidx.compose.material3.TimePickerState
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -68,7 +65,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -84,7 +80,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.theme.BarberColors
 import java.time.Instant
@@ -530,8 +525,7 @@ internal fun AgendaDatePickerDialog(
     onSelect: (LocalDate) -> Unit,
     minDate: LocalDate? = null,
 ) {
-    val configuration = Configuration(LocalConfiguration.current).apply { setLocale(AGENDA_LOCALE) }
-    CompositionLocalProvider(LocalConfiguration provides configuration) {
+    EmPortuguesDoBrasil {
         // Guarda a data escolhida fora do state para preservá-la (ou avançá-la para hoje) se minDate virar na meia-noite.
         var currentDateIso by rememberSaveable { mutableStateOf<String?>(initialDate.toString()) }
         val seedDate = parseIsoDateOrNull(currentDateIso)?.let { picked ->
@@ -813,14 +807,7 @@ internal fun AgendaTimePickerDialog(
             onDismissRequest = onDismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
-            if (ladoALado) {
-                // A janela tem o tamanho do conteúdo: com isto o Android a põe inteira acima do teclado.
-                val janela = (LocalView.current.parent as? DialogWindowProvider)?.window
-                SideEffect {
-                    @Suppress("DEPRECATION")
-                    janela?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                }
-            }
+            if (ladoALado) SubirSeletorAcimaDoTeclado()
             Surface(
                 modifier = Modifier
                     .padding(horizontal = 16.dp, vertical = if (ladoALado) 4.dp else 16.dp)

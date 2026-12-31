@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.barberflow.app.ui.shell.LocalTelaLarga
 
 /** Botão "Novo agendamento" de Hoje e da Agenda. */
 @Composable
@@ -58,7 +59,8 @@ internal fun LabeledFab(
         border = if (enabled) null else BorderStroke(1.dp, colors.outlineVariant),
         shadowElevation = if (enabled) 6.dp else 0.dp,
         modifier = modifier
-            .padding(end = 24.dp, bottom = 16.dp)
+            // A folga do botão flutuante; no alto da tela larga quem dá a margem é o cabeçalho.
+            .then(if (LocalTelaLarga.current) Modifier else Modifier.padding(end = 24.dp, bottom = 16.dp))
             .defaultMinSize(minWidth = 56.dp, minHeight = 56.dp)
             .semantics { role = Role.Button },
     ) {

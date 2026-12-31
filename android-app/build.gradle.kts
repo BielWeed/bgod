@@ -240,6 +240,8 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     testOptions { unitTests.isIncludeAndroidResources = true }
+    // Contrato do motor compartilhado com o :computador: os mesmos cenários rodam aqui (Room do Android) e lá.
+    sourceSets.getByName("test").java.srcDir("../computador/src/contratoDeTeste/kotlin")
     // Na versão Play o RoboLigadoService sai do manifesto e nunca é iniciado (KEEP_ALIVE_FGS = false, só KeepAlive
     // o liga): o aviso de startForeground sem foregroundServiceType é sobre um serviço que não existe ali.
     if (playBuild) lint { disable += "ForegroundServiceType" }

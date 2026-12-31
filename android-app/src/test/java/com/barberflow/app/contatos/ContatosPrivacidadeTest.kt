@@ -90,9 +90,9 @@ class ContatosPrivacidadeTest {
         }
     }
 
-    @Test fun `ContactsContract is used only in ContatosLeitor`() {
+    @Test fun `ContactsContract is used only in ContatosLeitorAndroid`() {
         val quemUsa = fontes.filter { "ContactsContract" in it.readText() }.map { it.name }.sorted()
-        assertEquals(listOf("ContatosLeitor.kt"), quemUsa)
+        assertEquals(listOf("ContatosLeitorAndroid.kt"), quemUsa)
         // Falar com o provedor pelo endereço, sem o nome da classe, seria o mesmo acesso por outra porta.
         val porEndereco = fontes.filter { "com.android.contacts" in it.readText() || "content://contacts" in it.readText() }.map { it.name }
         assertEquals("nenhum arquivo chega aos contatos por endereço", emptyList<String>(), porEndereco)

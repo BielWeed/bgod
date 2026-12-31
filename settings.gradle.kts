@@ -8,3 +8,5 @@ dependencyResolutionManagement {
 rootProject.name = "BarberFlow"
 include(":android-app")
 include(":licensing-core", ":license-tool")
+include(":computador")
+include(":computador-telas")
