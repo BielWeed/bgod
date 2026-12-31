@@ -122,7 +122,6 @@ internal fun PessoasSemCadastroPagina(
     val cores = MaterialTheme.colorScheme
     // Quando alguém entra, sai ou volta, as linhas andam: um toque no mesmo instante não pode cair em outra pessoa. A trava é da
     // página, e não de cada linha, porque a linha que acaba de entrar também nasce debaixo do dedo.
-    val lugar = rememberLugarDaLinha(remember(linhas, erro != null) { linhas.map { it.chave }.hashCode() * 2 + if (erro != null) 1 else 0 })
     BackHandler { if (!ocupado) onVoltar() }
     Column(modifier.fillMaxSize()) {
         SubHeader(title = ClientesTextos.SEM_CADASTRO_TITULO, onBack = onVoltar, backEnabled = !ocupado)
@@ -151,6 +150,7 @@ internal fun PessoasSemCadastroPagina(
                 }
             }
             itemsIndexed(items = linhas, key = { _, linha -> linha.chave }) { index, linha ->
+                val lugar = rememberLugarDaLinha(index)
                 Box(
                     Modifier
                         .padding(horizontal = MARGEM)
