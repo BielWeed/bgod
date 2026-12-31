@@ -49,6 +49,9 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
     protected var pedidoComVoce by mutableStateOf(false)
     protected val pedidosAtendidos = AtomicInteger()
 
+    /** Cada aviso do celular tocado soma um: a tela fecha o que estiver aberto por cima da lista. */
+    protected var avisosTocados by mutableStateOf(0)
+
     /** A agenda do celular de mentira (T11 a T14). Nula: a tela usa a de verdade, que sem permissão nada lê. */
     internal var fonteDeContatos: ContatosFonte? = null
     internal var aoTentarDeNovo: () -> Unit = {}
@@ -70,6 +73,7 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
         descartaBlocos = false
         pedidoComVoce = false
         pedidosAtendidos.set(0)
+        avisosTocados = 0
         fonteDeContatos = null
         aoTentarDeNovo = {}
         antesDeLiberarHost = null
@@ -137,7 +141,7 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
             if (atuais != null && telaVisivel) {
                 ClientesTela(
                     db = db, data = atuais, host = hostTela(), robot = robo, esperarAviso = { relogioDaFaixa(it) },
-                    abrirComVoce = pedidoComVoce,
+                    abrirComVoce = pedidoComVoce, closeOverlaysSeq = avisosTocados,
                     onComVoceAtendido = { pedidosAtendidos.incrementAndGet(); pedidoComVoce = false },
                     fonteDeContatos = fonteDeContatos,
                     onTentarDeNovo = { aoTentarDeNovo() },

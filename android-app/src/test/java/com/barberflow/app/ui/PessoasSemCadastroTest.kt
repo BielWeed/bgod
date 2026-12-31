@@ -1,6 +1,7 @@
 package com.barberflow.app.ui
 
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.data.ConversationSessionEntity
@@ -13,6 +14,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * O cartão e a página "Pessoas sem cadastro" (30/12/2026): a lista de Clientes é só de clientes, ninguém some e bloquear usa o mesmo
@@ -105,6 +109,60 @@ class PessoasSemCadastroTest : ClientesTelaHarness() {
         clicar("Desfazer")
         esperar("desfez") { binding(ana.conversationId)?.blocked == false }
         esperar("a linha voltou") { nodeWithDescriptionOrNull("Bloquear Ana Paula") != null }
+    }
+
+    @Test
+    fun `leaving the tab while the block is being saved still tells how to unblock`() {
+        semear(listOf(andre), listOf(conversaAndre, ana))
+        abrirTela()
+        abrirSemCadastro()
+        val entrou = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        // Segura o banco: a gravação do bloqueio só termina depois de a tela sair.
+        val segura = thread { db.runInTransaction { entrou.countDown(); soltar.await(20, TimeUnit.SECONDS) } }
+        try {
+            assertTrue(entrou.await(10, TimeUnit.SECONDS))
+            bloquearNaPagina("Ana Paula")
+            assertTrue("ainda gravando", ocupado)
+            telaVisivel = false
+            settle()
+        } finally {
+            soltar.countDown()
+            segura.join(10_000)
+        }
+        esperar("bloqueou") { binding(ana.conversationId)?.blocked == true && !ocupado }
+        assertEquals(listOf(ClientesTextos.bloqueadoSemDesfazerAviso("Ana Paula")), mensagens.toList())
+    }
+
+    @Test
+    fun `a tap in the instant the lines move does not land on another person`() {
+        semear(listOf(andre), listOf(conversaAndre, joao))
+        abrirTela()
+        abrirSemCadastro()
+        // A Ana escreve agora e entra no lugar do João, que desce.
+        runBlocking { db.dao().saveMessagingBinding(ana) }
+        dados = lerDados()
+        settle()
+        val joaoAgora = nodeWithDescription("Bloquear João Entregas")
+        joaoAgora.config[SemanticsActions.OnClick].action!!.invoke()
+        settle()
+        naoMostra("Bloquear João Entregas?")
+        repeat(2) { settle() }
+        tocar(nodeWithDescription("Bloquear João Entregas"), "Bloquear João Entregas")
+        mostra("Bloquear João Entregas?")
+    }
+
+    @Test
+    fun `before the conversations are read the page does not say the robot answers everybody`() {
+        semear(listOf(andre), listOf(conversaAndre, ana))
+        abrirTela()
+        abrirSemCadastro()
+        dados = lerDados().copy(conversationsLoaded = false, conversations = emptyList())
+        settle()
+        mostra(ClientesTextos.SEM_CADASTRO_CONFERINDO)
+        dados = lerDados()
+        settle()
+        mostra(ClientesTextos.SEM_CADASTRO_RESPONDE)
     }
 
     @Test
@@ -217,10 +275,55 @@ class PessoasSemCadastroTest : ClientesTelaHarness() {
         semear(emptyList(), listOf(ana, joao))
         abrirTela()
         mostra("Pessoas sem cadastro", "2 escreveram no WhatsApp", "Nenhum cliente ainda", "Cadastrar à mão", "Buscar por nome ou telefone")
+        mostra(ClientesTextos.VAZIO_TODOS_TEXTO_COM_SEM_CADASTRO)
+        naoMostra(ClientesTextos.VAZIO_TODOS_TEXTO)
         assertTrue(topo("Pessoas sem cadastro") < topo("Nenhum cliente ainda"))
         buscar("Ana")
         mostra("1 resultado em Todos", "Pessoas sem cadastro", "Ana Paula")
         naoMostra("Nenhum cliente ainda", "João Entregas")
+    }
+
+    @Test
+    fun `touching a phone notice closes the question and the page`() {
+        semear(listOf(andre), listOf(conversaAndre, ana))
+        abrirTela()
+        abrirSemCadastro()
+        tocar(nodeWithDescription("Bloquear Ana Paula"), "Bloquear Ana Paula")
+        mostra("Bloquear Ana Paula?")
+        avisosTocados++
+        esperar("a pergunta e a página fecharam") { !texts().contains("Bloquear Ana Paula?") && texts().contains("André Souza") }
+        assertFalse(binding(ana.conversationId)!!.blocked)
+    }
+
+    @Test
+    fun `when the save fails nobody is blocked, the line stays and there is no undo`() {
+        semear(listOf(andre), listOf(conversaAndre, ana))
+        abrirTela()
+        abrirSemCadastro()
+        val sql = db.openHelper.writableDatabase
+        for (quando in listOf("INSERT", "UPDATE")) {
+            sql.execSQL("CREATE TRIGGER falha_$quando BEFORE $quando ON messaging_bindings BEGIN SELECT RAISE(ABORT, 'falha simulada'); END")
+        }
+        bloquearNaPagina("Ana Paula")
+        esperar("a falha foi contada a quem usa") { avisosDoTopo.isNotEmpty() && !ocupado }
+        assertFalse(binding(ana.conversationId)!!.blocked)
+        assertNotNull("a linha ficou", nodeWithDescriptionOrNull("Bloquear Ana Paula"))
+        naoMostra("Desfazer")
+    }
+
+    @Test
+    fun `rotating in com voce keeps the filter while the conversations are still being read`() {
+        val sessao = ConversationSessionEntity(ana.conversationId, "", "HUMAN", null, null, null, null, false, at("09:05"), "k")
+        semear(emptyList(), listOf(ana), sessoes = listOf(sessao))
+        abrirTela()
+        clicar("Com você")
+        mostra("Ana Paula")
+        dados = lerDados().copy(conversations = emptyList(), conversationsLoaded = false)
+        girar()
+        repeat(2) { settle() }
+        dados = lerDados()
+        settle()
+        assertTrue("continua em Com você", filtroSelecionado("Com você, 1") == true)
     }
 
     @Test
