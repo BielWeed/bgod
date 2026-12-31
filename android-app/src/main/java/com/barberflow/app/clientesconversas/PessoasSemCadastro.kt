@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import com.barberflow.app.screens.groupedClientsCardItem
 import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.larguraMaiorPalavraPx
+import com.barberflow.app.ui.rememberLugarDaLinha
 import com.barberflow.app.ui.shell.SubHeader
 
 // Pessoas sem cadastro (30/12/2026): quem escreveu no WhatsApp e não é cliente sai da lista de clientes e ganha um cartão, que abre
@@ -146,6 +147,8 @@ internal fun PessoasSemCadastroPagina(
                 }
             }
             itemsIndexed(items = linhas, key = { _, linha -> linha.chave }) { index, linha ->
+                // Quando alguém sai ou volta, as linhas andam: um toque no mesmo instante não pode cair em outra pessoa.
+                val lugar = rememberLugarDaLinha(index)
                 Box(
                     Modifier
                         .padding(horizontal = MARGEM)
@@ -157,7 +160,7 @@ internal fun PessoasSemCadastroPagina(
                             borderColor = cores.outlineVariant,
                         ),
                 ) {
-                    PessoaSemCadastroLinha(linha, ocupado, onAbrir = { onAbrir(linha) }, onBloquear = { onBloquear(linha) })
+                    PessoaSemCadastroLinha(linha, ocupado, onAbrir = { lugar.aoTocar { onAbrir(linha) } }, onBloquear = { lugar.aoTocar { onBloquear(linha) } })
                     if (index > 0) HorizontalDivider(Modifier.padding(start = 16.dp), thickness = 1.dp, color = cores.surfaceVariant)
                 }
             }

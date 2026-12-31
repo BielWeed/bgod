@@ -109,6 +109,7 @@ import com.barberflow.app.clientesconversas.FiltroClientes
 import com.barberflow.app.clientesconversas.FotoBloqueio
 import com.barberflow.app.clientesconversas.PessoasSemCadastroPagina
 import com.barberflow.app.clientesconversas.PodeRemover
+import com.barberflow.app.clientesconversas.RoboAgora
 import com.barberflow.app.clientesconversas.RoboGeralCard
 import com.barberflow.app.clientesconversas.VazioClientes
 import com.barberflow.app.clientesconversas.agora
@@ -154,6 +155,7 @@ import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.LocalFeedbackBottomReserve
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.rememberLugarDaLinha
+import com.barberflow.app.ui.rememberOverlayMounted
 import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.shell.TabHeader
 import com.barberflow.app.ui.theme.BarberColors
@@ -327,6 +329,8 @@ internal fun ClientesTela(
     // Muda a cada bloqueio: dois bloqueios com o MESMO texto ("Bruno Lima bloqueado.") são dois avisos, cada um com os seus 10 s.
     var avisoId by remember { mutableIntStateOf(0) }
     val executionState = LocalOperationalExecutionState.current
+    // Trocar de aba no meio da gravação desmonta esta tela sem cancelar a gravação: aí não há faixa para mostrar.
+    val telaMontada = rememberOverlayMounted()
     var desfazerRecusados by remember { mutableIntStateOf(0) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -566,7 +570,8 @@ internal fun ClientesTela(
         }
         if (paginaAberta) PessoasSemCadastroPagina(
             linhas = modelo.queEscreveram,
-            robo = roboAgora,
+            // Sem as conversas lidas ainda não se sabe quem pediu o barbeiro: a frase não pode dizer que o robô responde todas.
+            robo = if (roboAgora == RoboAgora.RESPONDE && !data.conversationsLoaded) RoboAgora.CONFERINDO else roboAgora,
             carregando = carregando,
             ocupado = host.busy,
             onVoltar = { semCadastroAberto = false },
@@ -893,8 +898,8 @@ internal fun ClientesTela(
                 host.execute {
                     val bloqueadas = finishDespiteRotation { acoes.bloquearComFotos(ids) }
                     if (bloqueadas.isEmpty()) throw FeedbackNotice(ClientesTextos.CONVERSA_NAO_ENCONTRADA)
-                    // Se a tela girou no meio, a faixa Desfazer não existe mais: o aviso do topo diz como desbloquear.
-                    val mostrouFaixa = updateScreenAfterSave { mostrarBloqueio(ClientesTextos.bloqueadoAviso(nome), bloqueadas) }
+                    // Se a tela girou ou saiu no meio, a faixa Desfazer não existe mais: o aviso do topo diz como desbloquear.
+                    val mostrouFaixa = updateScreenAfterSave(isActive = telaMontada) { mostrarBloqueio(ClientesTextos.bloqueadoAviso(nome), bloqueadas) }
                     if (mostrouFaixa) "" else ClientesTextos.bloqueadoSemDesfazerAviso(nome)
                 }
             },
