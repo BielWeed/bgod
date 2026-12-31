@@ -165,6 +165,7 @@ class ClientesScreenErroTest : ClientesTelaHarness() {
         settle()
         telaVisivel = true
         settle()
+        abrirSemCadastro()
         mostra(ClientesTextos.ERRO_TITULO, "+55 34 99877-1203", ClientesTextos.SEM_CADASTRO_NAO_CONFERIDO)
         assertTrue("o cartão vem antes de quem escreveu", topo(ClientesTextos.ERRO_TITULO) < topo("+55 34 99877-1203"))
         assertEquals("+55 34 99877-1203, Escreveu há 5 min", linhaNaTela("+55 34 99877-1203"))

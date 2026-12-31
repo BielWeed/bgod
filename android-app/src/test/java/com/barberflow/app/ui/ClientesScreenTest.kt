@@ -351,9 +351,9 @@ class ClientesScreenTest : ClientesTelaHarness() {
         clicar("+55 34 98811-0022")
         clicar("Desbloquear")
         esperar("desbloqueou") { binding(estranhoBloqueado.conversationId)?.blocked == false }
-        // Sem cadastrado nem bloqueado os filtros somem: a tela tem de voltar para Todos, com a pessoa à vista.
+        // Sem cadastrado nem bloqueado os filtros somem: a tela tem de voltar para Todos, com o cartão que leva à pessoa.
         esperar("a tela voltou para Todos") { texts().contains("Buscar por nome ou telefone") }
-        mostra("+55 34 98811-0022")
+        mostra("Pessoas sem cadastro", "1 escreveu no WhatsApp")
         naoMostra("Ninguém bloqueado", "Bloquear dos contatos")
         assertNull("os filtros sumiram porque não há o que filtrar", nodeWithDescriptionOrNull("Todos"))
     }
