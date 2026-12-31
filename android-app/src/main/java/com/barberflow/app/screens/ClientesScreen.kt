@@ -573,7 +573,8 @@ internal fun ClientesTela(
         if (paginaAberta) PessoasSemCadastroPagina(
             linhas = modelo.queEscreveram,
             // Sem as conversas lidas ainda não se sabe quem pediu o barbeiro: a frase não pode dizer que o robô responde todas.
-            robo = if (roboAgora == RoboAgora.RESPONDE && !data.conversationsLoaded) RoboAgora.CONFERINDO else roboAgora,
+            // Se a leitura falhou, cada pessoa já vem "não conferida" e a página usa a frase neutra.
+            robo = if (roboAgora == RoboAgora.RESPONDE && !conversasDecididas) RoboAgora.CONFERINDO else roboAgora,
             carregando = carregando,
             ocupado = host.busy,
             onVoltar = { semCadastroAberto = false },
