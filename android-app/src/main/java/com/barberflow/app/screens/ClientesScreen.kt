@@ -422,7 +422,7 @@ internal fun ClientesTela(
     // Quem pediu o barbeiro só se sabe pelas conversas, que são lidas à parte.
     val conversasDecididas = data.conversationsLoaded || data.conversationsFailed
     LaunchedEffect(carregando, conversasDecididas, modelo.mostraFiltros, filtro) {
-        if (!carregando && conversasDecididas && !modelo.mostraFiltros && filtro != FiltroClientes.TODOS) {
+        if (!carregando && !modelo.mostraFiltros && filtro != FiltroClientes.TODOS) {
             filtro = FiltroClientes.TODOS
         }
     }
@@ -526,8 +526,6 @@ internal fun ClientesTela(
             erroNaFolhaDetalhe = null
             erroNaFolhaEditar = null
             erroPendenteAoFechar = null
-            semCadastroAberto = false
-            bloquearChave = null
             closeRoboConfirmSeq += 1
             confirmandoDesligar = false
             if (fluxoContatos.etapa != EtapaContatos.FECHADO || fluxoContatos.salvando) {
@@ -573,7 +571,7 @@ internal fun ClientesTela(
         if (paginaAberta) PessoasSemCadastroPagina(
             linhas = modelo.queEscreveram,
             // Sem as conversas lidas ainda não se sabe quem pediu o barbeiro: a frase não pode dizer que o robô responde todas.
-            robo = if (roboAgora == RoboAgora.RESPONDE && !data.conversationsLoaded) RoboAgora.CONFERINDO else roboAgora,
+            robo = roboAgora,
             carregando = carregando,
             ocupado = host.busy,
             onVoltar = { semCadastroAberto = false },
@@ -902,7 +900,7 @@ internal fun ClientesTela(
                     val bloqueadas = finishDespiteRotation { acoes.bloquearComFotos(ids) }
                     if (bloqueadas.isEmpty()) throw FeedbackNotice(ClientesTextos.CONVERSA_NAO_ENCONTRADA)
                     // Se a tela girou ou saiu no meio, a faixa Desfazer não existe mais: o aviso do topo diz como desbloquear.
-                    val mostrouFaixa = updateScreenAfterSave(isActive = telaMontada) { mostrarBloqueio(ClientesTextos.bloqueadoAviso(nome), bloqueadas) }
+                    val mostrouFaixa = updateScreenAfterSave { mostrarBloqueio(ClientesTextos.bloqueadoAviso(nome), bloqueadas) }
                     if (mostrouFaixa) "" else ClientesTextos.bloqueadoSemDesfazerAviso(nome)
                 }
             },

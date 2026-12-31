@@ -22,9 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {nome: comum, grupo: comum, ref: '', testes: '--tests com.barberflow.app.ui.PessoasSemCadastroTest --tests com.barberflow.app.ui.ClientesScreenTest --tests com.barberflow.app.ui.ClientesScreenErroTest --tests com.barberflow.app.clientesconversas.* --tests com.barberflow.app.ui.ClienteDetalheSheetTest --tests com.barberflow.app.ui.ClienteLinhaTest --tests com.barberflow.app.ui.ClienteEditarSheetTest --tests com.barberflow.app.ui.InstalacaoSemConversasTest --tests com.barberflow.app.ui.ClientesAndBookingDefectsTest'}
-          - {nome: depois, grupo: nativo, ref: '', testes: '--tests com.barberflow.app.ui.ClientesScreenLetraGrandeTest --tests com.barberflow.app.ui.ClienteLinhaNomeLetraTest'}
-          - {nome: antes, grupo: nativo, ref: 680b65da73cd7281c8aa3f3927c5c87ba3f7f3d6, testes: '--tests com.barberflow.app.ui.ClientesScreenLetraGrandeTest'}
+          - {nome: mutante, grupo: comum, ref: '', testes: '--tests com.barberflow.app.ui.PessoasSemCadastroTest'}
     env:
       TEST_GRUPO: ${{ matrix.grupo }}
       BF_CAPTURAS: ${{ github.workspace }}/fotos

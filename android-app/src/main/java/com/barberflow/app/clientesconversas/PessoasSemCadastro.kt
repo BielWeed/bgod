@@ -160,7 +160,7 @@ internal fun PessoasSemCadastroPagina(
                             borderColor = cores.outlineVariant,
                         ),
                 ) {
-                    PessoaSemCadastroLinha(linha, ocupado, onAbrir = { lugar.aoTocar { onAbrir(linha) } }, onBloquear = { lugar.aoTocar { onBloquear(linha) } })
+                    PessoaSemCadastroLinha(linha, ocupado, onAbrir = { onAbrir(linha) }, onBloquear = { onBloquear(linha) })
                     if (index > 0) HorizontalDivider(Modifier.padding(start = 16.dp), thickness = 1.dp, color = cores.surfaceVariant)
                 }
             }
