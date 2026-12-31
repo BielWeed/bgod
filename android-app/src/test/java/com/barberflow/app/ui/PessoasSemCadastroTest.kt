@@ -135,7 +135,7 @@ class PessoasSemCadastroTest : ClientesTelaHarness() {
     }
 
     @Test
-    fun `a tap in the instant the lines move does not land on another person`() {
+    fun `a tap in the instant the lines move opens nothing, not even on the line that just came in`() {
         semear(listOf(andre), listOf(conversaAndre, joao))
         abrirTela()
         abrirSemCadastro()
@@ -143,10 +143,10 @@ class PessoasSemCadastroTest : ClientesTelaHarness() {
         runBlocking { db.dao().saveMessagingBinding(ana) }
         dados = lerDados()
         settle()
-        val joaoAgora = nodeWithDescription("Bloquear João Entregas")
-        joaoAgora.config[SemanticsActions.OnClick].action!!.invoke()
+        for (nome in listOf("Ana Paula", "João Entregas")) nodeWithDescription("Bloquear $nome").config[SemanticsActions.OnClick].action!!.invoke()
+        nodeWithDescription("Ana Paula, Escreveu há 5 min").config[SemanticsActions.OnClick].action!!.invoke()
         settle()
-        naoMostra("Bloquear João Entregas?")
+        naoMostra("Bloquear Ana Paula?", "Bloquear João Entregas?", "É um cliente que já tenho")
         repeat(2) { settle() }
         tocar(nodeWithDescription("Bloquear João Entregas"), "Bloquear João Entregas")
         mostra("Bloquear João Entregas?")
@@ -160,6 +160,11 @@ class PessoasSemCadastroTest : ClientesTelaHarness() {
         dados = lerDados().copy(conversationsLoaded = false, conversations = emptyList())
         settle()
         mostra(ClientesTextos.SEM_CADASTRO_CONFERINDO)
+        // A primeira leitura falhou: não há o que esperar, vale a frase neutra.
+        dados = lerDados().copy(conversationsLoaded = false, conversationsFailed = true, conversations = emptyList())
+        settle()
+        mostra(ClientesTextos.ERRO_TITULO, ClientesTextos.SEM_CADASTRO_NAO_CONFERIDO)
+        naoMostra(ClientesTextos.SEM_CADASTRO_CONFERINDO)
         dados = lerDados()
         settle()
         mostra(ClientesTextos.SEM_CADASTRO_RESPONDE)
