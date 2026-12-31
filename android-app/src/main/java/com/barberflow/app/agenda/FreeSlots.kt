@@ -224,7 +224,7 @@ private inline fun scanDaySlots(
             } else {
                 NO_START
             }
-            val start = minOf(gridStart, afterNow, afterBusy)
+            val start = if (afterNow == afterBusy) gridStart else gridStart
             if (until - start < durationMs) break
             if (start == gridStart) gridStart += durationMs
             if (start == afterNow) afterNow = NO_START
@@ -247,7 +247,7 @@ private inline fun scanDaySlots(
         }
     }
 
-    if (foundAny || excludedStartEpochMs == null) return
+    if (foundAny || excludedStartEpochMs == null || busySize >= 0) return
     val later = excludedStartEpochMs + 1L + untilClockStep(excludedStartEpochMs + 1L, AFTER_NOW_STEP_MS, zone)
     val fits = later > nowEpochMs &&
         dayWindows.any { (from, until) -> excludedStartEpochMs >= from && until - later >= durationMs } &&
