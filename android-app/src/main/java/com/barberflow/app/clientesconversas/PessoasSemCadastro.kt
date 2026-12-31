@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.barberflow.app.screens.groupedClientsCardItem
 import com.barberflow.app.ui.AoLadoOuEmbaixo
+import com.barberflow.app.ui.larguraMaiorPalavraPx
 import com.barberflow.app.ui.shell.SubHeader
 
 // Pessoas sem cadastro (30/12/2026): quem escreveu no WhatsApp e não é cliente sai da lista de clientes e ganha um cartão, que abre
@@ -45,6 +46,9 @@ import com.barberflow.app.ui.shell.SubHeader
 
 private val MARGEM = 24.dp
 private val CANTO = RoundedCornerShape(16.dp)
+
+/** Metade da altura, qualquer que seja: com letra grande o botão cresce e um canto fixo cortaria a borda. */
+private val PILULA = RoundedCornerShape(percent = 50)
 
 /** Menos que isto ao lado do botão e o nome viraria uma coluna fina: o Bloquear desce. */
 private val LARGURA_MINIMA_DO_NOME = 132.dp
@@ -165,7 +169,10 @@ internal fun PessoasSemCadastroPagina(
 @Composable
 private fun PessoaSemCadastroLinha(linha: ClienteLinhaModelo, ocupado: Boolean, onAbrir: () -> Unit, onBloquear: () -> Unit) {
     val cores = MaterialTheme.colorScheme
-    val minimo = with(LocalDensity.current) { LARGURA_MINIMA_DO_NOME.roundToPx() }
+    val estiloDoNome = MaterialTheme.typography.titleMedium.copy(lineHeight = 20.sp)
+    // O telefone identifica a pessoa: ele não pode partir no meio do número (as margens da coluna somam 24 dp).
+    val maiorPalavra = larguraMaiorPalavraPx(linha.nome, estiloDoNome)
+    val minimo = with(LocalDensity.current) { maxOf(LARGURA_MINIMA_DO_NOME.roundToPx(), maiorPalavra + 24.dp.roundToPx()) }
     AoLadoOuEmbaixo(
         principal = {
             val descricao = listOfNotNull(linha.nome, linha.segundaLinha, linha.terceiraLinha).joinToString(", ")
@@ -177,7 +184,7 @@ private fun PessoaSemCadastroLinha(linha: ClienteLinhaModelo, ocupado: Boolean, 
                     .padding(start = 16.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
             ) {
-                Text(text = linha.nome, style = MaterialTheme.typography.titleMedium.copy(lineHeight = 20.sp), color = cores.onSurface)
+                Text(text = linha.nome, style = estiloDoNome, color = cores.onSurface)
                 linha.segundaLinha?.let { Selo(it, linha.icone) }
                 linha.terceiraLinha?.let { Selo(it, null) }
             }
@@ -188,13 +195,13 @@ private fun PessoaSemCadastroLinha(linha: ClienteLinhaModelo, ocupado: Boolean, 
                 modifier = Modifier
                     .padding(end = 14.dp)
                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(PILULA)
                     .clickable(enabled = !ocupado, role = Role.Button, onClick = onBloquear)
                     .semantics { contentDescription = descricao },
                 contentAlignment = Alignment.Center,
             ) {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = PILULA,
                     color = cores.surface,
                     border = BorderStroke(1.dp, if (ocupado) cores.outlineVariant else cores.error),
                 ) {
