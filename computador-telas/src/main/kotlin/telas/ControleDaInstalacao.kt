@@ -1,14 +1,32 @@
-// Tudo o que a tela Instalação sabe e pede ao computador passa por aqui. Nesta etapa só há a implementação de exemplo: ela não
-// liga a ponte, não abre o WhatsApp e não muda nada no Windows.
+// Tudo o que a tela Instalação sabe e pede ao computador passa por aqui. Há duas implementações: a de exemplo, abaixo, que
+// não liga a ponte, não abre o WhatsApp e não muda nada no Windows; e a de verdade, em InstalacaoDeVerdade.kt.
 package telas
 
+import com.barberflow.app.messaging.ROBO_DESLIGADO_NA_FICHA
+import java.util.concurrent.atomic.AtomicBoolean
+import ligacao.MotivoDoProblema
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.flowOf
 
 internal enum class SituacaoDoWhatsApp { NAO_VERIFICADO, CONECTADO, NAO_CONECTADO }
 
-/** O computador parou de ver o WhatsApp. [desde] é a hora já escrita, como "09:12". */
-internal data class ProblemaDoRobo(val desde: String)
+/**
+ * O robô pedido não está respondendo. [desde] é a hora já escrita, como "09:12". [desistiu]: o computador parou de tentar
+ * sozinho. [detalhe]: a frase de por que não está ligado.
+ */
+internal data class ProblemaDoRobo(
+    val desde: String,
+    val motivo: MotivoDoProblema = MotivoDoProblema.SEM_VER_O_WHATSAPP,
+    val desistiu: Boolean = false,
+    val detalhe: String? = null,
+)
 
 /** O que a tela pode afirmar. Ela não diz "feito", "ligado" nem "conectado" sem que esteja aqui. */
 internal data class EstadoDaInstalacao(
@@ -18,7 +36,46 @@ internal data class EstadoDaInstalacao(
     val problema: ProblemaDoRobo? = null,
     /** Uma frase sobre o WhatsApp no lugar da frase padrão da situação. */
     val notaDoWhatsApp: String? = null,
+    /** A dona pediu o robô aqui e ele não está respondendo (ligando, ou com problema): dá para desligar. */
+    val tentando: Boolean = false,
+    /** Avisos do robô, do mais novo para o mais velho, já com a hora. */
+    val avisos: List<String> = emptyList(),
 )
+
+/**
+ * Os cliques da tela rodam aqui, e não no escopo dela: trocar de tela não corta a ação no meio nem perde a frase de erro, e
+ * o X da janela olha [ocupado] antes de fechar. Uma ação por vez: o segundo clique enquanto a primeira roda não repete o
+ * pedido. Vive enquanto o controle viver.
+ */
+internal class AcoesDaInstalacao {
+    private val escopo = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private val emCurso = AtomicBoolean()
+    private val frase = MutableStateFlow<String?>(null)
+
+    /** A frase da última ação que não fez o que o botão diz, até a dona dispensar ou pedir outra coisa. */
+    val aviso: StateFlow<String?> get() = frase
+    val ocupado: Boolean get() = emCurso.get()
+
+    fun fazer(acao: suspend () -> String?) {
+        if (!emCurso.compareAndSet(false, true)) return
+        frase.value = null
+        escopo.launch {
+            try {
+                frase.value = acao()
+            } catch (cancelada: CancellationException) {
+                throw cancelada
+            } catch (_: Exception) {
+                frase.value = NAO_DEU
+            } finally {
+                emCurso.set(false)
+            }
+        }
+    }
+
+    fun dispensar() {
+        frase.value = null
+    }
+}
 
 /**
  * O [estado] e as ações da Instalação. Cada ação devolve a frase a mostrar quando não fez o que o botão diz, ou nulo quando
@@ -26,6 +83,14 @@ internal data class EstadoDaInstalacao(
  */
 internal interface ControleDaInstalacao {
     val estado: Flow<EstadoDaInstalacao>
+
+    val acoes: AcoesDaInstalacao
+
+    /** O que precisa parar antes de a janela sair; nulo quando nada está rodando. Devolve falso se não acabou. */
+    fun encerramento(): (suspend () -> Boolean)? = null
+
+    /** A frase da ficha do cliente quando o robô está desligado. */
+    val textoDoRoboDesligado: String get() = ROBO_DESLIGADO_NA_FICHA
 
     suspend fun abrirWhatsApp(): String?
 
@@ -46,6 +111,8 @@ internal const val EXEMPLO_TENTAR_DE_NOVO = "Isto é um exemplo: não há ligaç
 internal const val EXEMPLO_NAO_DORMIR = "Isto é um exemplo: nada mudou no Windows e o computador ainda pode dormir."
 
 internal class InstalacaoDeExemplo : ControleDaInstalacao {
+    override val acoes = AcoesDaInstalacao()
+
     override val estado: Flow<EstadoDaInstalacao> = flowOf(
         EstadoDaInstalacao(
             whatsapp = SituacaoDoWhatsApp.NAO_VERIFICADO,

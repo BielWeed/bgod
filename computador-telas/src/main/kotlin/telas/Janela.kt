@@ -31,10 +31,20 @@ internal fun JanelaDoBarberFlow(
     focavel: Boolean = true,
     aoAbrir: (ComposeWindow) -> Unit = {},
     estadoDeGravacao: OperationalExecutionState = remember { OperationalExecutionState() },
+    /** Nulo é a de exemplo: só a entrada de verdade (principal/AbrirBarber.kt) traz o robô. */
+    instalacao: ControleDaInstalacao? = null,
 ) {
     val escopo = rememberCoroutineScope()
     val fecharAgora by rememberUpdatedState(aoFechar)
-    val fechamento = remember(estadoDeGravacao) { Fechamento(escopo, estadoDeGravacao.inFlight::get, { fecharAgora() }) }
+    val controle = instalacao ?: remember { InstalacaoDeExemplo() }
+    val fechamento = remember(estadoDeGravacao, controle) {
+        Fechamento(
+            escopo,
+            gravando = { estadoDeGravacao.inFlight.get() || controle.acoes.ocupado },
+            fechar = { fecharAgora() },
+            encerramento = controle::encerramento,
+        )
+    }
     Window(
         onCloseRequest = fechamento::pedir,
         state = estado,
@@ -44,6 +54,12 @@ internal fun JanelaDoBarberFlow(
         onKeyEvent = pilha::tecla,
     ) {
         aoAbrir(window)
-        AppNoComputador(db, context, pilha, minimizada = estado.isMinimized, estado = estadoDeGravacao)
+        AppNoComputador(
+            db, context, pilha,
+            minimizada = estado.isMinimized,
+            estado = estadoDeGravacao,
+            instalacao = controle,
+        )
+        AvisoDoFechamento(fechamento)
     }
 }

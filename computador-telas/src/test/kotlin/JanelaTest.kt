@@ -1,4 +1,5 @@
 import androidx.activity.compose.PilhaDeVoltar
+import kotlinx.coroutines.CompletableDeferred
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runDesktopComposeUiTest
@@ -163,6 +164,44 @@ class JanelaTest {
                 Thread.sleep(200)
                 assertEquals(1, fechou.get())
             } finally {
+                runBlocking { programa.cancelAndJoin() }
+            }
+        }
+    }
+
+    /** O pedido da Instalação (ligar, desligar) em curso também segura o X: a janela não o corta no meio. */
+    @Test
+    fun `o X da janela espera a acao da Instalacao em curso`() {
+        assumeFalse("sem tela neste computador", GraphicsEnvironment.isHeadless())
+        Bancada().use { bancada ->
+            val controle = ControleDeTeste(TUDO_POR_FAZER)
+            val solta = CompletableDeferred<Unit>()
+            val fechou = AtomicInteger()
+            var janela: ComposeWindow? = null
+            val programa = CoroutineScope(Dispatchers.Swing).launchApplication {
+                JanelaDoBarberFlow(
+                    bancada.db, bancada.context, bancada.pilha,
+                    estado = WindowState(size = DpSize(1280.dp, 800.dp)),
+                    titulo = "Barber Flow (teste)",
+                    aoFechar = { fechou.incrementAndGet() },
+                    focavel = false,
+                    aoAbrir = { janela = it },
+                    instalacao = controle,
+                )
+            }
+            try {
+                esperar("a janela abrir") { janela?.isShowing == true }
+                controle.acoes.fazer {
+                    solta.await()
+                    null
+                }
+                SwingUtilities.invokeAndWait { janela!!.dispatchEvent(WindowEvent(janela!!, WindowEvent.WINDOW_CLOSING)) }
+                Thread.sleep(500)
+                assertEquals(0, fechou.get(), "fechou com o pedido da Instalação no meio")
+                solta.complete(Unit)
+                esperar("a janela pedir para fechar") { fechou.get() == 1 }
+            } finally {
+                solta.complete(Unit)
                 runBlocking { programa.cancelAndJoin() }
             }
         }
