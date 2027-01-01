@@ -24,6 +24,8 @@ internal fun JanelaDoBarberFlow(
     db: AppDatabase,
     context: Context,
     pilha: PilhaDeVoltar,
+    // Sem valor de fábrica: quem abre a janela diz como se para o robô antes de uma restauração.
+    robo: ParaORobo,
     estado: WindowState,
     titulo: String,
     aoFechar: () -> Unit,
@@ -31,10 +33,15 @@ internal fun JanelaDoBarberFlow(
     focavel: Boolean = true,
     aoAbrir: (ComposeWindow) -> Unit = {},
     estadoDeGravacao: OperationalExecutionState = remember { OperationalExecutionState() },
+    // Nulo = a janela de escolher arquivo do Windows.
+    arquivos: EscolhaDeArquivo? = null,
 ) {
     val escopo = rememberCoroutineScope()
     val fecharAgora by rememberUpdatedState(aoFechar)
-    val fechamento = remember(estadoDeGravacao) { Fechamento(escopo, estadoDeGravacao.inFlight::get, { fecharAgora() }) }
+    val copia = remember(db, context) { CopiaDeSeguranca(db, context, robo) }
+    val fechamento = remember(estadoDeGravacao) {
+        Fechamento(escopo, estadoDeGravacao.inFlight::get, { fecharAgora() }, semPrazo = { copia.restaurando })
+    }
     Window(
         onCloseRequest = fechamento::pedir,
         state = estado,
@@ -44,6 +51,7 @@ internal fun JanelaDoBarberFlow(
         onKeyEvent = pilha::tecla,
     ) {
         aoAbrir(window)
-        AppNoComputador(db, context, pilha, minimizada = estado.isMinimized, estado = estadoDeGravacao)
+        val copias = remember(copia) { CopiasNaJanela(copia, arquivos ?: EscolhaNoWindows(window)) }
+        AppNoComputador(db, context, pilha, minimizada = estado.isMinimized, estado = estadoDeGravacao, copias = copias)
     }
 }
