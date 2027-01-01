@@ -3,6 +3,7 @@ package telas
 import android.content.Context
 import androidx.activity.compose.PilhaDeVoltar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -13,6 +14,8 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowState
 import com.barberflow.app.OperationalExecutionState
 import com.barberflow.app.data.AppDatabase
+import javax.swing.SwingUtilities
+import plataforma.ouvirPedidoDeFechar
 
 /**
  * A janela do programa, com as três ligações que só existem nela: o Esc vira o "voltar" das telas, minimizar para os relógios
@@ -35,6 +38,11 @@ internal fun JanelaDoBarberFlow(
     val escopo = rememberCoroutineScope()
     val fecharAgora by rememberUpdatedState(aoFechar)
     val fechamento = remember(estadoDeGravacao) { Fechamento(escopo, estadoDeGravacao.inFlight::get, { fecharAgora() }) }
+    // O instalador e o desinstalador pedem para fechar: o mesmo caminho do X.
+    DisposableEffect(fechamento) {
+        val pedido = ouvirPedidoDeFechar { SwingUtilities.invokeLater { fechamento.pedir() } }
+        onDispose { pedido.close() }
+    }
     Window(
         onCloseRequest = fechamento::pedir,
         state = estado,

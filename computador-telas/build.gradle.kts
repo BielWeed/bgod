@@ -109,11 +109,50 @@ dependencies {
     testImplementation(kotlin("test-junit"))
 }
 
+// A entrada do programa instalado: a única linha a trocar quando a de verdade existir. Enquanto for "prova." (banco de
+// exemplo, que se apaga ao fechar), instalador-windows/montar-instalador.ps1 se recusa a montar o instalador.
+val classeDeEntrada = "prova.AbrirProvaKt"
+
 compose.desktop {
     application {
-        mainClass = "prova.AbrirProvaKt"
+        mainClass = classeDeEntrada
+        // O programa de verdade, com o Java dentro (createDistributable). Quem faz o instalador é o Inno Setup.
+        nativeDistributions {
+            packageName = "Barber Flow"
+            packageVersion = "0.1.0"
+            vendor = "Barber Flow"
+            description = "Barber Flow"
+            // O Java vai reduzido, e módulo que falta só aparece na hora do uso. jdk.crypto.ec: a assinatura da ativação.
+            // jdk.localedata: sem ele os dias e os meses saem em inglês (Mon, January) no menu que o cliente recebe.
+            modules("jdk.crypto.ec", "jdk.localedata", "jdk.unsupported", "java.instrument")
+            appResourcesRootDir.set(layout.buildDirectory.dir("recursos"))
+            windows {
+                iconFile.set(rootProject.file("instalador-windows/barberflow.ico"))
+            }
+        }
     }
 }
+
+// A prova (banco de exemplo) só vai no jar quando é ela a entrada. Os testes usam a pasta de classes, não o jar.
+tasks.named<Jar>("jar") { if (!classeDeEntrada.startsWith("prova.")) exclude("prova/**") }
+
+// A ponte com o WhatsApp vai junto, montada com o compilador que já vem no Windows.
+val montarPonte by tasks.registering(Exec::class) {
+    val script = rootProject.file("ponte-windows/montar.ps1")
+    val ponte = rootProject.file("ponte-windows/saida/ponte.exe")
+    onlyIf { System.getProperty("os.name").startsWith("Windows") }
+    inputs.files(script, rootProject.file("ponte-windows/Ponte.cs"))
+    outputs.file(ponte)
+    commandLine("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script.path)
+    // O script não falha sozinho quando o compilador falha: nada de ponte velha no programa.
+    doFirst { ponte.delete() }
+    doLast { check(ponte.isFile) { "a ponte não foi montada" } }
+}
+val recursosDoPrograma by tasks.registering(Sync::class) {
+    from(montarPonte)
+    into(layout.buildDirectory.dir("recursos/windows"))
+}
+tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(recursosDoPrograma) }
 
 tasks.withType<Test>().configureEach {
     maxHeapSize = "768m"

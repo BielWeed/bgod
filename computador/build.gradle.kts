@@ -85,6 +85,10 @@ sourceSets {
     test { kotlin.srcDir("src/contratoDeTeste/kotlin") }
 }
 
+// O robô de linha de comando (ligacao/Principal.kt, o de --permitir-whatsapp-real) é ferramenta de quem desenvolve: não vai
+// no jar que entra no programa instalado. Rodar e testar continuam pela pasta de classes (build/classes/kotlin/main).
+tasks.named<Jar>("jar") { exclude("ligacao/PrincipalKt*.class") }
+
 ksp { arg("room.schemaLocation", layout.buildDirectory.dir("schemas").get().asFile.path) }
 
 val room = "2.7.2"
@@ -104,6 +108,8 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
+    // As ligações com o Windows de verdade gravam no registro do usuário: só na máquina descartável do CI.
+    if (!providers.gradleProperty("windowsDeVerdade").isPresent) exclude("**/WindowsDeVerdadeTest*")
     // O teste de paridade de esquema compara com o esquema exportado pelo app.
     systemProperty("barberflow.esquemaDoApp", rootProject.file("android-app/schemas").path)
     systemProperty("barberflow.esquemaDoComputador", layout.buildDirectory.dir("schemas").get().asFile.path)
