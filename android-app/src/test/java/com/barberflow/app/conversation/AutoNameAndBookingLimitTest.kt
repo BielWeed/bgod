@@ -428,6 +428,8 @@ class AutoNameAndBookingLimitTest {
             "cancelar",
             "marcar horario",
             "remarcar",
+            "mudar meu horário",
+            "trocar meu corte",
             "horário",
             "queria cortar",
             "gostaria de agendar",

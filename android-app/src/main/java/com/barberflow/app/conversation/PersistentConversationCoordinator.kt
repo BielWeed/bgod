@@ -47,7 +47,7 @@ data class ProcessResult(
 )
 
 private val REJECTED_NAME_PREFIXES = listOf(
-    "menu", "voltar", "sair", "cancelar", "agendar", "marcar", "remarcar", "reagendar", "horario",
+    "menu", "voltar", "sair", "cancelar", "agendar", "marcar", "remarcar", "reagendar", "mudar", "trocar", "alterar", "passar", "adiar", "horario",
     "atendente", "falar", "reiniciar", "agendamentos", "meus agendamentos", "consultar", "confirmar", "inicio",
     "quero", "queria", "gostaria", "preciso",
     "oi", "ola", "opa", "eai", "eae", "e ai",
@@ -552,8 +552,11 @@ class PersistentConversationCoordinator(
         }
         val action = when {
             restart -> null
-            timedOut -> if (normalizedInput in APPOINTMENTS_COMMANDS || asksToMoveOwnBooking(text, clientId, now)) {
+            timedOut -> if (normalizedInput in APPOINTMENTS_COMMANDS) {
                 appointmentsMenu(conversationId, clientId, now, menusOnly, zone = zone)
+            } else if (asksToMoveOwnBooking(text, clientId, now)) {
+                // Um número junto na rajada ainda não viu esta lista.
+                appointmentsMenu(conversationId, clientId, now, menusOnly, zone = zone).copy(menuRebuilt = true)
             } else {
                 null
             }
@@ -823,11 +826,11 @@ class PersistentConversationCoordinator(
                     (optionNumber == 1 || optionNumber == 2 || optionNumber == 3 || input == "agendar" ||
                         // "Opa" e, no balão seguinte, "quero cortar o cabelo": o pedido vale mais que a resposta do "opa" na fila.
                         menu.outboxId?.let { db.dao().outboxMessage(it)?.podeTerChegado } == true && (
-                            opensBookings(text) ||
+                            isAppointmentCommand(text) || asksToMove(text, clientId, now) ||
                                 !searchServices(text)?.ids.isNullOrEmpty() && !bookingLimitReached(clientId, now)
                             )
                         )
-                "SERVICES" -> opensBookings(text) ||
+                "SERVICES" -> isAppointmentCommand(text) || asksToMoveOwnBooking(text, clientId, now) ||
                     rebuiltMenuReachedClient(conversationId, menu) && (
                         searchServices(text)?.straight == true ||
                             (menu.hasMore && menu.isMoreChoice(text)) ||
@@ -839,7 +842,7 @@ class PersistentConversationCoordinator(
                 else -> false
             }
             Step.PROFESSIONAL -> menu?.kind == "PROFESSIONALS" && (
-                opensBookings(text) ||
+                isAppointmentCommand(text) || asksToMoveOwnBooking(text, clientId, now) ||
                     rebuiltMenuReachedClient(conversationId, menu) && (
                         searchProfessionals(text)?.straight == true ||
                             (menu.hasMore && menu.isMoreChoice(text)) ||
@@ -1460,13 +1463,17 @@ class PersistentConversationCoordinator(
         }
         if (attendantCommand(input) != null || input in setOf("menu", "reiniciar")) return null
         val snapshot = MenuSnapshot.read(db.menus().get(conversationId))
-        // Já na primeira mensagem, quem tem horário e pede para mudar vê a lista; sem horário, segue a saudação com o menu.
-        val asksFirst = current.step == Step.START && asksToMoveOwnBooking(text, clientId, now)
+        val searching = (current.step == Step.SERVICE && snapshot?.kind == "SERVICES") || (current.step == Step.PROFESSIONAL && snapshot?.kind == "PROFESSIONALS")
         // No menu principal e nas telas de busca, "cancelar" e "remarcar" abrem a lista de agendamentos; o resto é decidido lá, por número.
-        if (asksFirst ||
-            ((current.step == Step.SERVICE && snapshot?.kind in setOf("MAIN", "SERVICES")) || (current.step == Step.PROFESSIONAL && snapshot?.kind == "PROFESSIONALS")) &&
-            opensBookings(text)
-        ) {
+        // "Mudar meu horário" também vale na primeira mensagem e logo depois de marcar. Quem não tem horário segue de onde estava:
+        // só o menu principal responde que ainda não há o que mudar.
+        val opensList = when {
+            current.step == Step.SERVICE && snapshot?.kind == "MAIN" -> isAppointmentCommand(text) || asksToMove(text, clientId, now)
+            searching -> isAppointmentCommand(text) || asksToMoveOwnBooking(text, clientId, now)
+            current.step == Step.START || current.step == Step.COMPLETE -> asksToMoveOwnBooking(text, clientId, now)
+            else -> false
+        }
+        if (opensList) {
             // Sem horário marcado, fica no menu e conta como não entendida: "para remarcar ou cancelar, ligue" é resposta de robô.
             if (snapshot?.kind == "MAIN" && db.dao().upcoming(clientId, now).isEmpty()) {
                 return Transition(
@@ -2152,12 +2159,12 @@ class PersistentConversationCoordinator(
     private suspend fun searchServices(text: String): CatalogMatch? =
         searchCatalog(text, db.dao().activeServices().map { it.id to it.name }, SERVICE_EQUIVALENTS)
 
-    private suspend fun asksToMove(text: String): Boolean = asksToMoveBooking(text) { !searchServices(it)?.ids.isNullOrEmpty() }
-
-    private suspend fun opensBookings(text: String): Boolean = isAppointmentCommand(text) || asksToMove(text)
+    /** "Mudar meu corte" só fala de um horário para quem tem um; para os outros continua sendo busca de serviço. */
+    private suspend fun asksToMove(text: String, clientId: String, now: Long): Boolean =
+        asksToMoveBooking(text) { service -> if (db.dao().upcoming(clientId, now).isEmpty()) null else searchServices(service) }
 
     private suspend fun asksToMoveOwnBooking(text: String, clientId: String, now: Long): Boolean =
-        asksToMove(text) && db.dao().upcoming(clientId, now).isNotEmpty()
+        asksToMove(text, clientId, now) && db.dao().upcoming(clientId, now).isNotEmpty()
 
     private suspend fun searchProfessionals(text: String): CatalogMatch? =
         searchCatalog(text, professionalChoices(db.dao().activeProfessionals()).map { it.id to it.label }, nicknames = searchServices(text)?.ids.isNullOrEmpty())

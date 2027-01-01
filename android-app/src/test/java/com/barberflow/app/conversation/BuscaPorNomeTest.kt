@@ -218,8 +218,43 @@ class BuscaPorNomeTest {
     @Test fun `asking to change the time works as the first message and after a long silence`() = runBlocking {
         bookCut()
         assertOpensMyBookings("primeira", send("quero mudar o horário do meu corte"))
-        val later = PersistentConversationCoordinator(db).process("later", "chat", "client", "quero remarcar meu corte", now + 60 * 60_000L)
-        assertOpensMyBookings("depois do silêncio", later.reply)
+    }
+
+    private suspend fun inBurst(id: String, text: String, at: Long) =
+        PersistentConversationCoordinator(db).process(id, "chat", "client", text, at, preservePendingPrompt = true)
+
+    @Test fun `asking to change the time works after a long silence and a number in the same burst picks nothing`() = runBlocking {
+        send("oi")
+        bookCut()
+        val later = now + 60 * 60_000L
+        assertOpensMyBookings("depois do silêncio", inBurst("later-1", "quero mudar o horário do meu corte", later).reply)
+        inBurst("later-2", "1", later)
+        assertEquals("o 1 não viu a lista", "APPOINTMENTS", db.menus().get("chat")?.kind)
+    }
+
+    @Test fun `asking to change the time works right after booking`() = runBlocking {
+        toReview()
+        send("1")
+        assertEquals("COMPLETE", step())
+        val reply = send("quero mudar o horário da minha sobrancelha")
+        assertTrue(reply, reply.contains("1️⃣ Sobrancelha com Rafael"))
+        assertEquals("APPOINTMENTS", db.menus().get("chat")?.kind)
+        assertEquals(1, bookings().size)
+    }
+
+    @Test fun `without bookings the same words never leave the search or a booking in progress`() = runBlocking {
+        for (text in listOf("menu", "1")) send(text)
+        send("quero mudar o horário do meu corte")
+        assertEquals("SERVICES", db.menus().get("chat")?.kind)
+        for (text in listOf("menu", "1", "1")) send(text)
+        for (text in listOf("quero trocar meu corte", "quero mudar meu horário", "muda pra 2")) {
+            send(text)
+            assertEquals(text, "PROFESSIONAL", step())
+            assertEquals(text, "cut", session().service)
+        }
+        send("menu")
+        val reply = send("quero mudar meu cabelo")
+        assertFalse(reply, reply.contains("próximos horários"))
     }
 
     @Test fun `without bookings the first message still gets the greeting and the menu`() = runBlocking {
