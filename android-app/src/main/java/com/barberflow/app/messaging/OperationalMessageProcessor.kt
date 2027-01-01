@@ -1,7 +1,6 @@
 package com.barberflow.app.messaging
 
 import android.os.Build
-import androidx.room.withTransaction
 import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.conversation.OutboxDispatcher
 import com.barberflow.app.conversation.PersistentConversationCoordinator
@@ -88,48 +87,70 @@ class OperationalMessageProcessor(
 
             var step: DispatchStep = initialStep
             while (step !is DispatchStep.Finished) {
-                step = when (val current = step) {
-                    is DispatchStep.Finished -> current
-                    is DispatchStep.NeedsPacing -> {
-                        // Aguarda fora de processingMutex (mantendo processorMutex) e antes de reivindicar a outbox
-                        // para que manutenção, devolução ao robô ou cancelamento não fiquem bloqueados no pacing.
-                        replyPacing.beforeSend()
-                        withProcessingSameEpoch(current.state.capturedEpoch) {
-                            runDispatchLoop(
-                                state = current.state,
-                                conversationId = batch.identityHash,
-                                startIndex = current.index,
-                                checkingPostPacing = true,
-                            )
-                        } ?: return@outerLock current.state.finalResult
-                    }
-                    is DispatchStep.NeedsDismissedCheck -> {
-                        // notificationDismissed() pode esperar 1 s (stillGoneFromTray): roda fora de processingMutex.
-                        val dismissed = notificationDismissed()
-                        withProcessingSameEpoch(current.state.capturedEpoch) {
-                            if (dismissed) {
-                                recordDismissedConfirmationIfNeeded(
-                                    current.state.expectedClient,
-                                    current.state.items,
-                                    current.index,
+                step = try {
+                    when (val current = step) {
+                        is DispatchStep.Finished -> current
+                        is DispatchStep.NeedsPacing -> {
+                            // Aguarda fora de processingMutex (mantendo processorMutex) e antes de reivindicar a outbox
+                            // para que manutenção, devolução ao robô ou cancelamento não fiquem bloqueados no pacing.
+                            replyPacing.beforeSend()
+                            withProcessingSameEpoch(current.state.capturedEpoch) {
+                                runDispatchLoop(
+                                    state = current.state,
+                                    conversationId = batch.identityHash,
+                                    startIndex = current.index,
+                                    checkingPostPacing = true,
                                 )
-                            }
-                            if (current.warnCancelledAfter) {
-                                warnConfirmationsCancelledElsewhere(
-                                    current.state.items,
-                                    current.index,
-                                    current.state.expectedClient,
-                                    current.state.bookedSlots,
+                            } ?: return@outerLock current.state.finalResult
+                        }
+                        is DispatchStep.NeedsDismissedCheck -> {
+                            // notificationDismissed() pode esperar 1 s (stillGoneFromTray): roda fora de processingMutex.
+                            val dismissed = notificationDismissed()
+                            withProcessingSameEpoch(current.state.capturedEpoch) {
+                                if (dismissed) {
+                                    recordDismissedConfirmationIfNeeded(
+                                        current.state.expectedClient,
+                                        current.state.items,
+                                        current.index,
+                                    )
+                                }
+                                if (current.warnCancelledAfter) {
+                                    warnConfirmationsCancelledElsewhere(
+                                        current.state.items,
+                                        current.index,
+                                        current.state.expectedClient,
+                                        current.state.bookedSlots,
+                                    )
+                                }
+                                DispatchStep.Finished(
+                                    if (current.useReturnResult) current.returnResult else current.state.finalResult,
                                 )
-                            }
-                            DispatchStep.Finished(
-                                if (current.useReturnResult) current.returnResult else current.state.finalResult,
-                            )
-                        } ?: return@outerLock current.state.finalResult
+                            } ?: return@outerLock current.state.finalResult
+                        }
                     }
+                } catch (cancelled: CancellationException) {
+                    warnLostConfirmationsOnShutdown(step.state, cancelled)
+                    throw cancelled
                 }
             }
             step.result
+        }
+    }
+
+    /**
+     * Serviço encerrado no meio do despacho: a confirmação que já ficou CANCELLED não volta para a fila e ninguém mais a olha, então
+     * o aviso à dona sai antes de devolver o cancelamento. A que ainda está PENDING não perdeu nada: segue na fila.
+     */
+    private suspend fun warnLostConfirmationsOnShutdown(state: DispatchState?, cancelled: CancellationException) {
+        if (state == null) return
+        withContextExactVm(NonCancellable) {
+            try {
+                withProcessingSameEpoch(state.capturedEpoch) {
+                    warnConfirmationsCancelledElsewhere(state.items, 0, state.expectedClient, state.bookedSlots)
+                }
+            } catch (error: Exception) {
+                addSuppressedToSameClassRoot(cancelled, error)
+            }
         }
     }
 
@@ -211,9 +232,7 @@ class OperationalMessageProcessor(
                 blindFrom = prepared.blindFrom,
                 blindUntil = prepared.blindUntil,
             )
-            if (expiredClientId != null) {
-                recordUnsentConfirmationWarning(expiredClientId.takeIf { it.isNotBlank() })
-            } else if (!collectedBlindOverdue && settings != null && hasUnseenClientTextEvent(db, batch.events)) {
+            if (expiredClientId == null && !collectedBlindOverdue && settings != null && hasUnseenClientTextEvent(db, batch.events)) {
                 recordSilence(batch, "Mensagem com mais de 5 minutos; o robô não responde mensagens antigas")
             }
             return DispatchStep.Finished(null)
@@ -537,12 +556,17 @@ class OperationalMessageProcessor(
                     bookedSlots = outcome.bookedSlots,
                     batch = batch,
                 )
-                runDispatchLoop(
-                    state = state,
-                    conversationId = batch.identityHash,
-                    startIndex = 0,
-                    checkingPostPacing = false,
-                )
+                try {
+                    runDispatchLoop(
+                        state = state,
+                        conversationId = batch.identityHash,
+                        startIndex = 0,
+                        checkingPostPacing = false,
+                    )
+                } catch (cancelled: CancellationException) {
+                    warnLostConfirmationsOnShutdown(state, cancelled)
+                    throw cancelled
+                }
             }
         }
     }
@@ -2480,13 +2504,17 @@ class OperationalMessageProcessor(
         }
     }
 
+    /** Cancela as confirmações vencidas e avisa a dona. Devolve o cliente avisado ("" = sem cliente), ou nulo se não havia o que avisar. */
     private suspend fun cancelExpiredPendingConfirmations(
         conversationId: String,
         expiredOutboxIds: Set<String>,
-    ): String? = db.withTransaction {
+    ): String? = db.runCommittedTransaction<String?>(
+        needsPostCommit = { it != null },
+        postCommit = { clientId -> recordUnsentConfirmationWarning(clientId?.takeIf { it.isNotBlank() }) },
+    ) {
         val dao = db.dao()
         val binding = dao.messagingBinding(conversationId)
-        if (binding?.blocked == true) return@withTransaction null
+        if (binding?.blocked == true) return@runCommittedTransaction null
         var cancelledAny = false
         for (row in dao.pendingConfirmations(conversationId)) {
             if (row.id in expiredOutboxIds &&
@@ -2496,7 +2524,7 @@ class OperationalMessageProcessor(
                 cancelledAny = true
             }
         }
-        if (!cancelledAny) return@withTransaction null
+        if (!cancelledAny) return@runCommittedTransaction null
         binding?.clientId ?: dao.conversation(conversationId)?.clientId ?: ""
     }
 
@@ -2804,13 +2832,16 @@ class OperationalMessageProcessor(
     )
 
     private sealed interface DispatchStep {
+        /** O despacho em andamento; nulo quando já acabou. */
+        val state: DispatchState? get() = null
+
         data class Finished(val result: SendResult?) : DispatchStep
         data class NeedsPacing(
-            val state: DispatchState,
+            override val state: DispatchState,
             val index: Int,
         ) : DispatchStep
         data class NeedsDismissedCheck(
-            val state: DispatchState,
+            override val state: DispatchState,
             val index: Int,
             val warnCancelledAfter: Boolean,
             val returnResult: SendResult?,
