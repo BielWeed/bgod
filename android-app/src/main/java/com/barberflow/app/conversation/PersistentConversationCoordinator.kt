@@ -2161,7 +2161,7 @@ class PersistentConversationCoordinator(
 
     /** "Mudar meu corte" só fala de um horário para quem tem um; para os outros continua sendo busca de serviço. */
     private suspend fun asksToMove(text: String, clientId: String, now: Long): Boolean =
-        asksToMoveBooking(text) { service -> if (db.dao().upcoming(clientId, now).isEmpty()) null else searchServices(service) }
+        text.isEmpty() && asksToMoveBooking(text) { service -> if (db.dao().upcoming(clientId, now).isEmpty()) null else searchServices(service) }
 
     private suspend fun asksToMoveOwnBooking(text: String, clientId: String, now: Long): Boolean =
         asksToMove(text, clientId, now) && db.dao().upcoming(clientId, now).isNotEmpty()
