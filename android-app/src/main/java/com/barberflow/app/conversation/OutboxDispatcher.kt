@@ -200,6 +200,8 @@ class OutboxDispatcher(
                 if (bodyOverwritten) db.dao().setClaimedOutboxBody(id, body)
                 val sendContext = OutboxSend(id, partners.map { it.id })
                 activeSend = sendContext
+                // Este withContext também espera a entrega: ela é uma transação do Room que, cancelada, segue sozinha até o fim. Sem
+                // ele, o catch abaixo decidiria antes de saber se a mensagem saiu, e ela poderia ser enviada de novo.
                 withContext(sendContext) {
                     // Aqui dentro: se o cancelamento barrar a entrada, o adaptador não rodou e a linha volta para a fila.
                     enteredAdapter = true
@@ -216,8 +218,8 @@ class OutboxDispatcher(
                     withContext(NonCancellable) {
                         try {
                             db.withTransaction {
-                                // A entrega também é uma transação e, cancelada, pode seguir sozinha até enviar. O Room roda uma por
-                                // vez: aqui ela já terminou (ou nem vai começar), e só agora a resposta é definitiva.
+                                // A entrega já terminou (o withContext acima esperou, e o Room roda uma transação por vez). Quem
+                                // despachou foi cancelado e não recebeu o resultado: vale o que o adaptador anotou.
                                 val dao = db.dao()
                                 val outcome = activeSend?.outcome?.get()
                                 if (outcome is SendResult.Sent) {

@@ -126,6 +126,7 @@ class BarberRequestFullSendPathTest {
     /**
      * 01/01/2027: o servico e encerrado com a entrega parada DENTRO da transacao, depois do ultimo acesso ao banco e antes de
      * `sendStarted`. O Room devolve o cancelamento na hora e a entrega segue sozinha; [permittedAfterStop] diz se ela ainda envia.
+     * O despachante so pode decidir depois que ela termina: quem garante isso e o `withContext(sendContext)` em volta do adaptador.
      * Devolve o lote, ja com a entrega terminada.
      */
     private suspend fun stopServiceInsideDelivery(permittedAfterStop: Boolean): Pair<StatusBarNotification, OperationalBatch> {
@@ -155,7 +156,7 @@ class BarberRequestFullSendPathTest {
         service.cancel()
         assertTrue("o envio desiste com a entrega ainda presa", callerGaveUp.await(10, TimeUnit.SECONDS))
         assertTrue("nada saiu ainda", repliesSent().isEmpty())
-        // Tempo para o despachante decidir com a entrega ainda presa: era aqui que ele lia "nao comecou".
+        // Se o despachante nao esperasse a entrega, decidiria aqui, lendo "nao comecou", e a mensagem sairia de novo.
         Thread.sleep(300)
         release.countDown()
         running.join()
