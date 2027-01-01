@@ -24,6 +24,8 @@ kotlin {
 // compilação deste módulo: é o aviso de que a parte de tela precisa ficar num arquivo separado.
 val telasDoApp = listOf(
     "BackupValidation.kt",
+    "LocalDataTransfer.kt",
+    "RestoreCompletion.kt",
     "OnboardingProgress.kt",
     "OperationalDataFlows.kt",
     "OperationalExecutionStatePuro.kt",
@@ -104,6 +106,9 @@ dependencies {
     implementation("org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose:2.8.4")
     // Dispatchers.Main no computador (as telas usam Main.immediate).
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
+    // Cópia de segurança: a conexão própria para copiar o banco (o mesmo SQLite do :computador) e o JSON em fluxo.
+    implementation("androidx.sqlite:sqlite-bundled:2.5.1")
+    implementation("com.google.code.gson:gson:2.11.0")
     testImplementation(compose.desktop.uiTestJUnit4)
     testImplementation("junit:junit:4.13.2")
     testImplementation(kotlin("test-junit"))

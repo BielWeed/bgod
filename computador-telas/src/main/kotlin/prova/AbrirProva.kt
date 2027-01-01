@@ -28,6 +28,7 @@ import kotlin.system.exitProcess
 import kotlinx.coroutines.runBlocking
 import telas.ESPERA_MAXIMA_AO_FECHAR_MS
 import telas.JanelaDoBarberFlow
+import telas.ParaORobo
 import telas.fecharComLimite
 
 /** O quadrado verde com a tesoura, o mesmo do alto do menu. */
@@ -57,6 +58,8 @@ fun main() {
             val icone = remember(tesoura) { IconeDaJanela(tesoura) }
             JanelaDoBarberFlow(
                 db, context, pilha,
+                // A prova não liga o robô: não há o que parar.
+                robo = ParaORobo {},
                 estado = rememberWindowState(size = DpSize(1280.dp, 800.dp)),
                 titulo = "Barber Flow (banco de exemplo)",
                 aoFechar = ::exitApplication,

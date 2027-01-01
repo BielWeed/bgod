@@ -31,6 +31,7 @@ import org.junit.Test
 import org.junit.rules.Timeout
 import telas.AppNoComputador
 import telas.JanelaDoBarberFlow
+import telas.ParaORobo
 
 private fun componentes(raiz: Container): Sequence<Component> =
     raiz.components.asSequence().flatMap { sequenceOf(it) + if (it is Container) componentes(it) else emptySequence() }
@@ -65,6 +66,7 @@ class JanelaTest {
             val programa = CoroutineScope(Dispatchers.Swing).launchApplication {
                 JanelaDoBarberFlow(
                     bancada.db, bancada.context, bancada.pilha,
+                    robo = ParaORobo {},
                     estado = WindowState(size = DpSize(1280.dp, 800.dp)),
                     titulo = "Barber Flow (teste)",
                     aoFechar = ::exitApplication,
@@ -104,6 +106,7 @@ class JanelaTest {
             val programa = CoroutineScope(Dispatchers.Swing).launchApplication {
                 JanelaDoBarberFlow(
                     bancada.db, bancada.context, bancada.pilha,
+                    robo = ParaORobo {},
                     estado = estado,
                     titulo = "Barber Flow (teste)",
                     aoFechar = ::exitApplication,
@@ -139,6 +142,7 @@ class JanelaTest {
             val programa = CoroutineScope(Dispatchers.Swing).launchApplication {
                 JanelaDoBarberFlow(
                     bancada.db, bancada.context, bancada.pilha,
+                    robo = ParaORobo {},
                     estado = WindowState(size = DpSize(1280.dp, 800.dp)),
                     titulo = "Barber Flow (teste)",
                     aoFechar = { fechou.incrementAndGet() },
