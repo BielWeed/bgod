@@ -2152,7 +2152,7 @@ class PersistentConversationCoordinator(
     private suspend fun searchServices(text: String): CatalogMatch? =
         searchCatalog(text, db.dao().activeServices().map { it.id to it.name }, SERVICE_EQUIVALENTS)
 
-    private suspend fun asksToMove(text: String): Boolean = asksToMoveBooking(text) { !searchServices(it)?.ids.isNullOrEmpty() }
+    private suspend fun asksToMove(text: String): Boolean = text.isEmpty()
 
     private suspend fun opensBookings(text: String): Boolean = isAppointmentCommand(text) || asksToMove(text)
 
