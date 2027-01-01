@@ -21,6 +21,8 @@ internal class Fechamento(
     private val gravando: () -> Boolean,
     private val fechar: () -> Unit,
     private val limiteMs: Long = ESPERA_MAXIMA_AO_FECHAR_MS,
+    /** Restauração em curso: essa não se corta, demore o que demorar. */
+    private val semPrazo: () -> Boolean = { false },
 ) {
     private var pedido = false
 
@@ -30,6 +32,7 @@ internal class Fechamento(
         if (!gravando()) return fechar()
         escopo.launch {
             withTimeoutOrNull(limiteMs) { while (gravando()) delay(OLHAR_DE_NOVO_MS) }
+            while (semPrazo()) delay(OLHAR_DE_NOVO_MS)
             fechar()
         }
     }

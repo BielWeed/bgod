@@ -805,6 +805,8 @@ internal class Robo(
     private fun abandonado(lote: List<Aviso>) = lote.all { it.sumiu && !it.substituido }
 
     private suspend fun processar(sessao: Sessao, de: String, lote: List<Aviso>) {
+        // Bloqueada ou assumida pelo dono noutro aparelho (cópia do celular restaurada aqui): nem entra no motor.
+        if (seguradaPorOutroIdentificador(db, de, agora())) return
         val conversa = identidadeDoAviso(de)
         val linhas = db.dao().outboxForConversation(conversa, 100)
         val noResumo = db.dao().conversation(conversa)?.step == "REVIEW"
