@@ -105,6 +105,8 @@ dependencies {
     // Dispatchers.Main no computador (as telas usam Main.immediate).
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
     testImplementation(compose.desktop.uiTestJUnit4)
+    // Só nos testes: o gerador de códigos de verdade, para a tela de Ativação.
+    testImplementation(project(":license-tool"))
     testImplementation("junit:junit:4.13.2")
     testImplementation(kotlin("test-junit"))
 }
