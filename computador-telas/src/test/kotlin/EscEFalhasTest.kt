@@ -104,6 +104,23 @@ class EscEFalhasTest {
         assertEquals(0, runBlocking { bancada.db.dao().hasAnyBusinessData() })
     }
 
+    /** Na tela larga o "Novo cliente" vive no alto da lista; a página de quem não tem cadastro não tem botão, e o Esc volta dela. */
+    @Test
+    fun `quem nao tem cadastro fica na pagina propria, sem Novo cliente, e o Esc volta`() = naCasca { bancada ->
+        irPara("CLIENTES")
+        esperarTexto("André Souza")
+        esperarTexto(ClientesTextos.escreveramNoWhatsApp(3))
+        assertEquals(0, quantos("Paulo Henrique"), "quem não é cliente está fora da lista de clientes")
+        assertEquals(1, quantos(ClientesTextos.BOTAO_NOVO_CLIENTE))
+        onNodeWithText(ClientesTextos.SEM_CADASTRO_TITULO).performClick()
+        esperarTexto("Paulo Henrique")
+        assertEquals(0, quantos(ClientesTextos.BOTAO_NOVO_CLIENTE))
+        apertarEsc(bancada)
+        esperarTexto("André Souza")
+        assertEquals(0, quantos("Paulo Henrique"))
+        onNodeWithTag("menu-CLIENTES").assertIsSelected()
+    }
+
     @Test
     fun `Esc fecha o aviso dos contatos e continua em Clientes`() = naCasca { bancada ->
         irPara("CLIENTES")

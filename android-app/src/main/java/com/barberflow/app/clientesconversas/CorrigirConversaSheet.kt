@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.barberflow.app.barbearia.formatPhone
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.ui.shell.LocalTextoDoAparelho
 
 // =====================================================================================================================
 // O CONTEÚDO DE "CORRIGIR CONVERSA" (06b) E DA ESCOLHA DE CLIENTE
@@ -304,7 +305,7 @@ internal fun EscolherClienteConteudo(
 internal fun ErroDaFolha(erro: String?) {
     if (erro.isNullOrBlank()) return
     Text(
-        text = erro,
+        text = LocalTextoDoAparelho.current(erro),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.error,
         modifier = Modifier.padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Assertive },
