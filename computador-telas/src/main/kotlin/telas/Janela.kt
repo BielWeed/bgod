@@ -11,6 +11,7 @@ import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowState
+import ativacao.AtivacaoNoComputador
 import com.barberflow.app.OperationalExecutionState
 import com.barberflow.app.data.AppDatabase
 
@@ -31,6 +32,7 @@ internal fun JanelaDoBarberFlow(
     focavel: Boolean = true,
     aoAbrir: (ComposeWindow) -> Unit = {},
     estadoDeGravacao: OperationalExecutionState = remember { OperationalExecutionState() },
+    ativacao: AtivacaoNoComputador? = null,
 ) {
     val escopo = rememberCoroutineScope()
     val fecharAgora by rememberUpdatedState(aoFechar)
@@ -44,6 +46,6 @@ internal fun JanelaDoBarberFlow(
         onKeyEvent = pilha::tecla,
     ) {
         aoAbrir(window)
-        AppNoComputador(db, context, pilha, minimizada = estado.isMinimized, estado = estadoDeGravacao)
+        AppNoComputador(db, context, pilha, minimizada = estado.isMinimized, estado = estadoDeGravacao, ativacao = ativacao)
     }
 }

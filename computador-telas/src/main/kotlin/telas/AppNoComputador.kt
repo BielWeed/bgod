@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import ativacao.AtivacaoNoComputador
 import com.barberflow.app.CONVERSATIONS_RETRY_MIN_MS
 import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.LocalStoreZoneLoaded
@@ -71,6 +72,7 @@ import com.barberflow.app.ui.feedbackAutoDismissMs
 import com.barberflow.app.ui.operationalExecute
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
+import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.LocalDestinoDoLigar
 import com.barberflow.app.ui.shell.LocalTelaLarga
 import com.barberflow.app.ui.shell.LocalTextoDoAparelho
@@ -97,6 +99,8 @@ internal fun paraClique(texto: String): String =
 /** Um valor só, para o [LocalTextoDoAparelho] não parecer outro a cada desenho. */
 private val TEXTO_DO_COMPUTADOR: (String) -> String = ::paraClique
 
+private const val INTERVALO_DO_RELOGIO_MS = 60_000L
+
 /** Largura em que as telas, feitas para o celular, ainda leem bem; a sobra da janela vira margem. */
 private val LARGURA_DA_TELA = 760.dp
 
@@ -110,6 +114,8 @@ internal fun AppNoComputador(
     // Sem valor de fábrica: quem abre a janela entrega o MESMO estado que o X consulta, e o compilador cobra isso.
     estado: OperationalExecutionState,
     instalacao: ControleDaInstalacao = remember { InstalacaoDeExemplo() },
+    // Nulo: a janela abre sem a tela de Ativação (testes que não tratam dela).
+    ativacao: AtivacaoNoComputador? = null,
 ) {
     // O seletor de data usa o idioma do programa, e o programa inteiro é em português.
     remember { Locale.setDefault(AGENDA_LOCALE) }
@@ -118,10 +124,17 @@ internal fun AppNoComputador(
         LocalPilhaDeVoltar provides pilha,
         LocalTextoDoAparelho provides TEXTO_DO_COMPUTADOR,
     ) {
+        // Com a janela aberta o relógio vai sendo anotado, mesmo sem ninguém na tela de Ativação.
+        LaunchedEffect(ativacao) {
+            while (ativacao != null) {
+                ativacao.anotarRelogio()
+                withContext(Dispatchers.Main.immediate) { delay(INTERVALO_DO_RELOGIO_MS) }
+            }
+        }
         CicloDaJanela(minimizada) {
             BarberTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Casca(db, fluxos, estado, instalacao)
+                    Casca(db, fluxos, estado, instalacao, ativacao)
                 }
             }
         }
@@ -134,6 +147,7 @@ private fun Casca(
     fluxos: OperationalDataFlows,
     estado: OperationalExecutionState,
     instalacao: ControleDaInstalacao,
+    ativacao: AtivacaoNoComputador?,
 ) {
     var nav by rememberSaveable(stateSaver = AppNavigationState.Saver) { mutableStateOf(AppNavigationState()) }
     // O horário tocado na Hoje ou na Agenda: a folha de remarcar e cancelar fica por cima da tela.
@@ -247,7 +261,7 @@ private fun Casca(
     val abas = rememberSaveableStateHolder()
     val reservaDoPe = remember { mutableStateOf(0.dp) }
     Row(Modifier.fillMaxSize()) {
-        MenuLateral(nav, onIr = { if (!isBackBlocked(estado.busy, nav.destination)) ir(nav.navigate(it)) })
+        MenuLateral(nav, comAtivacao = ativacao != null, onIr = { if (!isBackBlocked(estado.busy, nav.destination)) ir(nav.navigate(it)) })
         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
             BoxWithConstraints(Modifier.widthIn(max = LARGURA_DA_TELA).fillMaxSize()) {
                 CompositionLocalProvider(
@@ -296,6 +310,8 @@ private fun Casca(
                                 }
                             },
                         )
+                        ativacao != null && (destino as? Destination.InstalacaoItem)?.item == InstallItem.ATIVACAO ->
+                            TelaAtivacao(ativacao, data.zone)
                         else -> TelaInstalacao(instalacao)
                     }
                     // Sem leitura, a folha mostraria horários velhos por cima do aviso de falha.
