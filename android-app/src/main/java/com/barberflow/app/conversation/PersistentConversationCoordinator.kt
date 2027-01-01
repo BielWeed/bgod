@@ -47,7 +47,7 @@ data class ProcessResult(
 )
 
 private val REJECTED_NAME_PREFIXES = listOf(
-    "menu", "voltar", "sair", "cancelar", "agendar", "marcar", "remarcar", "reagendar", "mudar", "trocar", "alterar", "passar", "adiar", "horario",
+    "menu", "voltar", "sair", "cancelar", "agendar", "marcar", "remarcar", "reagendar", "mudar", "muda", "trocar", "troca", "alterar", "passar", "adiar", "horario",
     "atendente", "falar", "reiniciar", "agendamentos", "meus agendamentos", "consultar", "confirmar", "inicio",
     "quero", "queria", "gostaria", "preciso",
     "oi", "ola", "opa", "eai", "eae", "e ai",
@@ -2161,7 +2161,10 @@ class PersistentConversationCoordinator(
 
     /** "Mudar meu corte" só fala de um horário para quem tem um; para os outros continua sendo busca de serviço. */
     private suspend fun asksToMove(text: String, clientId: String, now: Long): Boolean =
-        asksToMoveBooking(text) { service -> if (db.dao().upcoming(clientId, now).isEmpty()) null else searchServices(service) }
+        asksToMoveBooking(text) { service ->
+            val found = searchServices(service)
+            if (db.dao().upcoming(clientId, now).isEmpty()) found?.copy(ids = emptyList()) else found
+        }
 
     private suspend fun asksToMoveOwnBooking(text: String, clientId: String, now: Long): Boolean =
         asksToMove(text, clientId, now) && db.dao().upcoming(clientId, now).isNotEmpty()

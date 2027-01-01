@@ -220,15 +220,15 @@ class BuscaPorNomeTest {
         assertOpensMyBookings("primeira", send("quero mudar o horário do meu corte"))
     }
 
-    private suspend fun inBurst(id: String, text: String, at: Long) =
-        PersistentConversationCoordinator(db).process(id, "chat", "client", text, at, preservePendingPrompt = true)
-
     @Test fun `asking to change the time works after a long silence and a number in the same burst picks nothing`() = runBlocking {
         send("oi")
         bookCut()
         val later = now + 60 * 60_000L
-        assertOpensMyBookings("depois do silêncio", inBurst("later-1", "quero mudar o horário do meu corte", later).reply)
-        inBurst("later-2", "1", later)
+        // Uma instância só, como no lote de verdade: é ela que sabe quais respostas ainda não saíram.
+        val robot = PersistentConversationCoordinator(db)
+        suspend fun inBurst(id: String, text: String) = robot.process(id, "chat", "client", text, later, preservePendingPrompt = true)
+        assertOpensMyBookings("depois do silêncio", inBurst("later-1", "quero mudar o horário do meu corte").reply)
+        inBurst("later-2", "1")
         assertEquals("o 1 não viu a lista", "APPOINTMENTS", db.menus().get("chat")?.kind)
     }
 
@@ -253,8 +253,12 @@ class BuscaPorNomeTest {
             assertEquals(text, "cut", session().service)
         }
         send("menu")
-        val reply = send("quero mudar meu cabelo")
-        assertFalse(reply, reply.contains("próximos horários"))
+        db.dao().saveService(ServiceEntity("groom", "Dia do noivo", 60, 9000))
+        for (text in listOf("quero mudar meu cabelo", "quero mudar pro dia do noivo")) {
+            send("menu")
+            val reply = send(text)
+            assertFalse(reply, reply.contains("próximos horários"))
+        }
     }
 
     @Test fun `without bookings the first message still gets the greeting and the menu`() = runBlocking {

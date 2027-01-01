@@ -36,11 +36,11 @@ private val TO = setOf("para", "pra", "pro", "pras", "pros")
 private val INSTEAD_OF = setOf("por", "pelo", "pela")
 private val SMALL_WORDS = setOf("o", "a", "os", "as", "ao", "um", "uma", "de", "do", "da", "outro", "outra", "proximo", "proxima", "mais", "essa", "esse", "esta", "este")
 /** O que pode vir entre o verbo e a coisa: "muda pra mim por favor o meu corte". */
-private val BEFORE_SUBJECT = SMALL_WORDS + MINE + TO + setOf("mim", "por", "favor")
+private val BEFORE_SUBJECT = SMALL_WORDS + MINE + TO + setOf("mim", "por", "favor", "so", "somente", "apenas", "ai", "nosso", "nossa", "aquele", "aquela")
 private val SERVICE_ENDS = setOf("de", "do", "da", "com", "no", "na", "as")
 private val HOUR_UNITS = setOf("h", "hr", "hrs", "hora", "horas")
 private val CLAUSE_END = Regex("[;!?\\n]|[.,](?!\\d)|\\bmas\\b", RegexOption.IGNORE_CASE)
-/** "Não quero mais mudar": a recusa fica a até três palavras do verbo. Mais longe é outra coisa: "não vou poder ir amanhã, posso mudar?". */
+/** "Não quero mais mudar": a recusa fica a até três palavras antes do verbo, ou fecha a frase ("mudar não"). O resto é o motivo: "mudar porque não vou poder ir". */
 private const val REFUSAL_REACH = 3
 private val GIVING_UP_WORDS = listOf("cancel", "desmarc", "desmarq", "desist")
 private val GIVING_UP_PHRASES = listOf(
@@ -81,7 +81,7 @@ private suspend fun clauseAsksToMove(clause: String, search: suspend (String) ->
     val verb = words.indexOfFirst { it in MOVE_COMMANDS || it in CHANGE_VERBS || it in PASS_VERBS }
     if (verb < 0) return false
     val rest = words.drop(verb + 1)
-    if ((words.take(verb).takeLast(REFUSAL_REACH) + rest).any { it in REFUSALS }) return false
+    if (words.take(verb).takeLast(REFUSAL_REACH).any { it in REFUSALS } || rest.lastOrNull() in REFUSALS) return false
     if (words[verb] in MOVE_COMMANDS) return isAppointmentCommand(clause) || rest.any { it in MINE || it in BOOKING_WORDS }
     val turn = rest.indices.firstOrNull { i ->
         val next = rest.getOrNull(i + 1)

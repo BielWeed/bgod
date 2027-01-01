@@ -136,6 +136,8 @@ class CatalogSearchTest {
             "quero passar meu corte pra sexta", "passar o meu horário para 15:30", "passa minha barba pra semana que vem", "mudar meu corte com o rafael para sexta",
             "quero mudar para sexta", "adiar", "quero adiar meu corte", "preciso adiar o meu horário", "remarcar meu corte", "quero reagendar",
             "quero mudar o corte pra sexta", "mudar o corte de amanhã pra sábado", "mudar meu corte para 15/10", "mudar meu corte pras 16", "mudar os horários",
+            "quero mudar só o horário do meu corte", "muda aí meu horário", "quero mudar nosso horário", "preciso remarcar meu corte pq não vou poder ir",
+            "quero mudar meu horário porque não vou conseguir ir amanhã",
             "troque meu horário", "muda pra mim o horário", "quero mudar pro dia 20", "não vou conseguir ir amanhã, posso mudar meu horário?",
             "Bom dia, tudo bem? Queria remarcar meu horário de amanhã, surgiu um imprevisto", "quero remarcar meu corte de amanhã para sexta às 15:30",
         )) assertTrue(text, asksToMove(text))

@@ -430,6 +430,7 @@ class AutoNameAndBookingLimitTest {
             "remarcar",
             "mudar meu horário",
             "trocar meu corte",
+            "muda meu horário",
             "horário",
             "queria cortar",
             "gostaria de agendar",
