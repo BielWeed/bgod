@@ -3,6 +3,8 @@ package telas
 import android.content.Context
 import androidx.activity.compose.PilhaDeVoltar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -13,6 +15,10 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowState
 import com.barberflow.app.OperationalExecutionState
 import com.barberflow.app.data.AppDatabase
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+
+private const val OLHAR_A_PARADA_MS = 15_000L
 
 /**
  * A janela do programa, com as três ligações que só existem nela: o Esc vira o "voltar" das telas, minimizar para os relógios
@@ -31,10 +37,22 @@ internal fun JanelaDoBarberFlow(
     focavel: Boolean = true,
     aoAbrir: (ComposeWindow) -> Unit = {},
     estadoDeGravacao: OperationalExecutionState = remember { OperationalExecutionState() },
+    /** Nulo é a de exemplo: só a entrada de verdade (principal/AbrirBarber.kt) traz o robô. */
+    instalacao: ControleDaInstalacao? = null,
+    /** Nulo: o aviso do Windows e o piscar na barra de tarefas. */
+    chamarADona: ((String) -> Unit)? = null,
 ) {
     val escopo = rememberCoroutineScope()
     val fecharAgora by rememberUpdatedState(aoFechar)
-    val fechamento = remember(estadoDeGravacao) { Fechamento(escopo, estadoDeGravacao.inFlight::get, { fecharAgora() }) }
+    val controle = instalacao ?: remember { InstalacaoDeExemplo() }
+    val fechamento = remember(estadoDeGravacao, controle) {
+        Fechamento(
+            escopo,
+            gravando = { estadoDeGravacao.inFlight.get() || controle.acoes.ocupado },
+            fechar = { fecharAgora() },
+            encerramento = controle::encerramento,
+        )
+    }
     Window(
         onCloseRequest = fechamento::pedir,
         state = estado,
@@ -44,6 +62,27 @@ internal fun JanelaDoBarberFlow(
         onKeyEvent = pilha::tecla,
     ) {
         aoAbrir(window)
-        AppNoComputador(db, context, pilha, minimizada = estado.isMinimized, estado = estadoDeGravacao)
+        // Com a janela minimizada ninguém vê a tela: o robô que desiste ou se pausa chama a dona.
+        val doWindows = remember { ChamadoDoWindows(window) }
+        DisposableEffect(doWindows) { onDispose { doWindows.close() } }
+        val aChamada: (String) -> Unit = chamarADona ?: doWindows::chamar
+        val chamar by rememberUpdatedState(aChamada)
+        LaunchedEffect(controle) {
+            val parada = ChamadoDaParada()
+            // Olha de novo mesmo sem mudança: "sem ver o WhatsApp" só vira chamado depois de um tempo.
+            controle.estado.collectLatest { daInstalacao ->
+                while (true) {
+                    parada.ver(daInstalacao)?.let { chamar(it) }
+                    delay(OLHAR_A_PARADA_MS)
+                }
+            }
+        }
+        AppNoComputador(
+            db, context, pilha,
+            minimizada = estado.isMinimized,
+            estado = estadoDeGravacao,
+            instalacao = controle,
+        )
+        AvisoDoFechamento(fechamento)
     }
 }
