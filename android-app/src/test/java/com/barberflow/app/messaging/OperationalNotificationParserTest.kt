@@ -27,14 +27,12 @@ class OperationalPendingIntentShadow : ShadowPendingIntent() {
     @Implementation
     public override fun send(context: Context?, code: Int, intent: Intent?) {
         suppliedContext = checkNotNull(context)
-        beforeSend?.invoke()
         super.send(context, code, intent)
         afterSend?.invoke()
     }
 
-    /** Falhas do Android antes e depois de entregar. Quem usa limpa no fim do teste. */
+    /** Falha do Android depois de entregar. Quem usa limpa no fim do teste. */
     companion object {
-        @Volatile var beforeSend: (() -> Unit)? = null
         @Volatile var afterSend: (() -> Unit)? = null
     }
 }

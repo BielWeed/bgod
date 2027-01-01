@@ -17,7 +17,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
@@ -34,9 +33,6 @@ class OutboxSend(
 ) : AbstractCoroutineContextElement(OutboxSend) {
     /** Marcado imediatamente antes do efeito externo irreversível (`PendingIntent.send()`). */
     val sendStarted: AtomicBoolean = AtomicBoolean(false)
-
-    /** O que o efeito externo respondeu, gravado na hora: quem despachou pode já ter sido cancelado e não receber o resultado. */
-    val outcome: AtomicReference<SendResult?> = AtomicReference(null)
 
     /** Marcado quando a leitura da bandeja falhou (`Unreadable` / `SecurityException`) antes do envio. */
     val trayUnreadable: AtomicBoolean = AtomicBoolean(false)
@@ -200,8 +196,6 @@ class OutboxDispatcher(
                 if (bodyOverwritten) db.dao().setClaimedOutboxBody(id, body)
                 val sendContext = OutboxSend(id, partners.map { it.id })
                 activeSend = sendContext
-                // Este withContext também espera a entrega: ela é uma transação do Room que, cancelada, segue sozinha até o fim. Sem
-                // ele, o catch abaixo decidiria antes de saber se a mensagem saiu, e ela poderia ser enviada de novo.
                 withContext(sendContext) {
                     // Aqui dentro: se o cancelamento barrar a entrada, o adaptador não rodou e a linha volta para a fila.
                     enteredAdapter = true
@@ -209,28 +203,18 @@ class OutboxDispatcher(
                 }
             } catch (cancelled: CancellationException) {
                 cancelledAfterResult = cancelled
+                val sendStarted = activeSend?.sendStarted?.get() == true
                 val tracksSendStart = activeSend?.tracksSendStart?.get() == true
-                val settleInTransaction = !finishDecisionStarted &&
+                val safeToUnclaimBeforeSend = !finishDecisionStarted &&
                     !unclaimStarted &&
                     delivered == null &&
+                    !sendStarted &&
                     (!enteredAdapter || tracksSendStart)
-                if (settleInTransaction) {
+                if (safeToUnclaimBeforeSend) {
                     withContext(NonCancellable) {
                         try {
                             db.withTransaction {
-                                // A entrega já terminou (o withContext acima esperou, e o Room roda uma transação por vez). Quem
-                                // despachou foi cancelado e não recebeu o resultado: vale o que o adaptador anotou.
                                 val dao = db.dao()
-                                val outcome = activeSend?.outcome?.get()
-                                if (outcome is SendResult.Sent) {
-                                    dao.finishOutbox(id, "SENT")
-                                    for (partner in partners) dao.finishOutbox(partner.id, "SENT")
-                                    dao.recordOutboxSentAt(id, now())
-                                    return@withTransaction
-                                }
-                                // Começou e não se sabe se saiu: fica UNCERTAIN, porque devolver à fila poderia mandar de novo.
-                                // Unavailable é o Android recusando antes de entregar: nada saiu, pode voltar.
-                                if (activeSend?.sendStarted?.get() == true && outcome !is SendResult.Unavailable) return@withTransaction
                                 if (bodyOverwritten) dao.setClaimedOutboxBody(id, message.body)
                                 dao.unclaimOutbox(id)
                                 for (partner in partners) dao.unclaimOutbox(partner.id)

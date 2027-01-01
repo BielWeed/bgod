@@ -115,7 +115,6 @@ class BarberRequestFullSendPathTest {
     }
 
     @After fun teardown() {
-        OperationalPendingIntentShadow.beforeSend = null
         OperationalPendingIntentShadow.afterSend = null
         settings.setListenerConnected(false)
         db.close()
@@ -179,7 +178,7 @@ class BarberRequestFullSendPathTest {
             assertEquals("a entrega solta saiu", listOf(HumanWaiting.CONFIRMATION), repliesSent())
             processorFor(adapterFor(live, batch)).process(batch)
             assertEquals("o cliente recebe uma vez so", listOf(HumanWaiting.CONFIRMATION), repliesSent())
-            assertEquals("SENT", noticeState(batch))
+            assertEquals("nunca volta para a fila", "UNCERTAIN", noticeState(batch))
         }
     }
 
@@ -192,19 +191,6 @@ class BarberRequestFullSendPathTest {
             processorFor(adapterFor(live, batch)).process(batch)
             assertEquals("o cliente recebe uma vez so", listOf(HumanWaiting.CONFIRMATION), repliesSent())
             assertEquals("a dona confere", "UNCERTAIN", noticeState(batch))
-        }
-    }
-
-    @Test(timeout = 60_000)
-    fun `service stopped inside a delivery that Android refuses gives the reply back to the queue`() {
-        runBlocking {
-            OperationalPendingIntentShadow.beforeSend = { throw PendingIntent.CanceledException() }
-            val (live, batch) = stopServiceInsideDelivery(permittedAfterStop = true)
-            OperationalPendingIntentShadow.beforeSend = null
-            assertTrue(repliesSent().isEmpty())
-            assertEquals("PENDING", noticeState(batch))
-            assertEquals(SendResult.Sent, processorFor(adapterFor(live, batch)).process(batch))
-            assertEquals(listOf(HumanWaiting.CONFIRMATION), repliesSent())
         }
     }
 
