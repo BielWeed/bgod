@@ -1,4 +1,7 @@
 // A Instalação do computador: diz só o que a interface informa, e o que é de exemplo se apresenta como exemplo.
+import kotlin.test.assertTrue
+import telas.AcoesDaInstalacao
+import telas.DEIXE_ABERTA
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsSelected
@@ -47,6 +50,7 @@ internal val TUDO_POR_FAZER = EstadoDaInstalacao(SituacaoDoWhatsApp.NAO_CONECTAD
 /** Uma interface de mentira: o teste muda o estado e lê o que a tela pediu. */
 internal class ControleDeTeste(inicial: EstadoDaInstalacao) : ControleDaInstalacao {
     override val estado = MutableStateFlow(inicial)
+    override val acoes = AcoesDaInstalacao()
     val pedidos = CopyOnWriteArrayList<String>()
     var aoLigar: suspend () -> String? = { null }
 
@@ -159,6 +163,45 @@ class InstalacaoTest {
             ate("o botão de não dormir sair") { quantos(BOTAO_NAO_DORMIR) == 0 }
             assertEquals(2, quantos(SELO_FEITO))
             assertEquals(listOf("ligar", "desligar"), controle.pedidos.toList())
+        }
+    }
+
+    @Test
+    fun `com problema o passo do robo nao mostra visto nem Ligado, e o Desligar fica`() {
+        val controle = ControleDeTeste(TUDO_POR_FAZER.copy(problema = ProblemaDoRobo("09:12")))
+        comInstalacao(controle) {
+            esperarTexto(PROBLEMA_TITULO)
+            // O cartão do problema também numera os passos dele: conta os "2" antes de o robô constar como ligado.
+            val numeros = quantos("2")
+            controle.estado.value = controle.estado.value.copy(roboLigado = true)
+            ate("o Desligar aparecer") { onAllNodes(botao(BOTAO_DESLIGAR)).fetchSemanticsNodes().size == 1 }
+            assertEquals(0, quantos(PASSO_LIGADO))
+            assertEquals(0, quantos(SELO_LIGADO))
+            assertEquals(0, quantos(DEIXE_ABERTA))
+            assertEquals(1, quantos(PASSO_LIGAR))
+            // O número continua no lugar do visto.
+            assertEquals(numeros, quantos("2"))
+            assertEquals(0, onAllNodes(botao(BOTAO_LIGAR)).fetchSemanticsNodes().size)
+            tocar(botao(BOTAO_DESLIGAR))
+            ate("o pedido de desligar chegar") { controle.pedidos.contains("desligar") }
+        }
+    }
+
+    @Test
+    fun `trocar de tela nao corta o Ligar nem perde a frase do erro`() {
+        val controle = ControleDeTeste(TUDO_POR_FAZER)
+        val resposta = CompletableDeferred<String?>()
+        controle.aoLigar = { resposta.await() }
+        comInstalacao(controle) {
+            tocar(botao(BOTAO_LIGAR))
+            ate("o pedido de ligar chegar") { controle.pedidos.contains("ligar") }
+            irPara("CLIENTES")
+            ate("sair da Instalação") { quantos(NO_CELULAR) == 0 }
+            assertTrue(controle.acoes.ocupado, "sair da tela cortou o pedido")
+            resposta.complete("Frase de erro inventada.")
+            ate("o pedido acabar") { !controle.acoes.ocupado }
+            irPara("INSTALACAO")
+            esperarTexto("Frase de erro inventada.")
         }
     }
 
