@@ -55,7 +55,6 @@ import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.DEFAULT_STORE_ZONE
 import com.barberflow.app.distinctSafeDatabaseFlow
 import com.barberflow.app.isBackBlocked
-import com.barberflow.app.messaging.ROBO_DESLIGADO_NA_FICHA
 import com.barberflow.app.novoAgendamentoBackTarget
 import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.AgendaScreen
@@ -255,7 +254,7 @@ private fun Casca(
                     LocalTelaLarga provides true,
                     LocalDestinoDoLigar provides Destination.Instalacao,
                     LocalOperationalExecutionState provides estado,
-                    LocalTextoDoRoboDesligado provides ROBO_DESLIGADO_NA_FICHA,
+                    LocalTextoDoRoboDesligado provides instalacao.textoDoRoboDesligado,
                     LocalStoreZoneLoaded provides (ajustesLidos != null),
                     LocalFeedbackBottomReserve provides reservaDoPe,
                 ) {
