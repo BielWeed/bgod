@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import ativacao.AtivacaoNoComputador
 import com.barberflow.app.data.AppDatabase
 import java.io.File
 import java.nio.file.Files
@@ -28,6 +29,7 @@ import kotlin.system.exitProcess
 import kotlinx.coroutines.runBlocking
 import telas.ESPERA_MAXIMA_AO_FECHAR_MS
 import telas.JanelaDoBarberFlow
+import telas.ParaORobo
 import telas.fecharComLimite
 
 /** O quadrado verde com a tesoura, o mesmo do alto do menu. */
@@ -52,15 +54,20 @@ fun main() {
     try {
         runBlocking { semearBancoDeExemplo(db, ZonedDateTime.now()) }
         val pilha = PilhaDeVoltar()
+        // O código do computador é o de verdade; o que for ativado aqui fica na pasta temporária e some ao fechar.
+        val ativacao = AtivacaoNoComputador(File(pasta, "ativacao"))
         application(exitProcessOnExit = false) {
             val tesoura = rememberVectorPainter(Icons.Outlined.ContentCut)
             val icone = remember(tesoura) { IconeDaJanela(tesoura) }
             JanelaDoBarberFlow(
                 db, context, pilha,
+                // A prova não liga o robô: não há o que parar.
+                robo = ParaORobo {},
                 estado = rememberWindowState(size = DpSize(1280.dp, 800.dp)),
                 titulo = "Barber Flow (banco de exemplo)",
                 aoFechar = ::exitApplication,
                 icone = icone,
+                ativacao = ativacao,
             )
         }
     } finally {

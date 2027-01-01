@@ -1,4 +1,6 @@
 import androidx.activity.compose.PilhaDeVoltar
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runDesktopComposeUiTest
@@ -25,12 +27,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.swing.Swing
+import ligacao.MotivoDoProblema
 import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
 import telas.AppNoComputador
 import telas.JanelaDoBarberFlow
+import telas.O_ROBO_PAROU
+import telas.ProblemaDoRobo
+import telas.ParaORobo
 
 private fun componentes(raiz: Container): Sequence<Component> =
     raiz.components.asSequence().flatMap { sequenceOf(it) + if (it is Container) componentes(it) else emptySequence() }
@@ -65,6 +71,7 @@ class JanelaTest {
             val programa = CoroutineScope(Dispatchers.Swing).launchApplication {
                 JanelaDoBarberFlow(
                     bancada.db, bancada.context, bancada.pilha,
+                    robo = ParaORobo {},
                     estado = WindowState(size = DpSize(1280.dp, 800.dp)),
                     titulo = "Barber Flow (teste)",
                     aoFechar = ::exitApplication,
@@ -104,6 +111,7 @@ class JanelaTest {
             val programa = CoroutineScope(Dispatchers.Swing).launchApplication {
                 JanelaDoBarberFlow(
                     bancada.db, bancada.context, bancada.pilha,
+                    robo = ParaORobo {},
                     estado = estado,
                     titulo = "Barber Flow (teste)",
                     aoFechar = ::exitApplication,
@@ -139,6 +147,7 @@ class JanelaTest {
             val programa = CoroutineScope(Dispatchers.Swing).launchApplication {
                 JanelaDoBarberFlow(
                     bancada.db, bancada.context, bancada.pilha,
+                    robo = ParaORobo {},
                     estado = WindowState(size = DpSize(1280.dp, 800.dp)),
                     titulo = "Barber Flow (teste)",
                     aoFechar = { fechou.incrementAndGet() },
@@ -162,6 +171,82 @@ class JanelaTest {
                 clicarNoX()
                 Thread.sleep(200)
                 assertEquals(1, fechou.get())
+            } finally {
+                runBlocking { programa.cancelAndJoin() }
+            }
+        }
+    }
+
+    /** O pedido da Instalação (ligar, desligar) em curso também segura o X: a janela não o corta no meio. */
+    @Test
+    fun `o X da janela espera a acao da Instalacao em curso`() {
+        assumeFalse("sem tela neste computador", GraphicsEnvironment.isHeadless())
+        Bancada().use { bancada ->
+            val controle = ControleDeTeste(TUDO_POR_FAZER)
+            val solta = CompletableDeferred<Unit>()
+            val fechou = AtomicInteger()
+            var janela: ComposeWindow? = null
+            val programa = CoroutineScope(Dispatchers.Swing).launchApplication {
+                JanelaDoBarberFlow(
+                    bancada.db, bancada.context, bancada.pilha,
+                    robo = ParaORobo {},
+                    estado = WindowState(size = DpSize(1280.dp, 800.dp)),
+                    titulo = "Barber Flow (teste)",
+                    aoFechar = { fechou.incrementAndGet() },
+                    focavel = false,
+                    aoAbrir = { janela = it },
+                    instalacao = controle,
+                )
+            }
+            try {
+                esperar("a janela abrir") { janela?.isShowing == true }
+                controle.acoes.fazer {
+                    solta.await()
+                    null
+                }
+                SwingUtilities.invokeAndWait { janela!!.dispatchEvent(WindowEvent(janela!!, WindowEvent.WINDOW_CLOSING)) }
+                Thread.sleep(500)
+                assertEquals(0, fechou.get(), "fechou com o pedido da Instalação no meio")
+                solta.complete(Unit)
+                esperar("a janela pedir para fechar") { fechou.get() == 1 }
+            } finally {
+                solta.complete(Unit)
+                runBlocking { programa.cancelAndJoin() }
+            }
+        }
+    }
+
+    @Test
+    fun `minimizada, o robo que se pausa chama a dona uma vez`() {
+        assumeFalse("sem tela neste computador", GraphicsEnvironment.isHeadless())
+        Bancada().use { bancada ->
+            val controle = ControleDeTeste(TUDO_POR_FAZER)
+            val chamadas = CopyOnWriteArrayList<String>()
+            var janela: ComposeWindow? = null
+            val estado = WindowState(size = DpSize(1280.dp, 800.dp))
+            val programa = CoroutineScope(Dispatchers.Swing).launchApplication {
+                JanelaDoBarberFlow(
+                    bancada.db, bancada.context, bancada.pilha,
+                    robo = ParaORobo {},
+                    estado = estado,
+                    titulo = "Barber Flow (teste)",
+                    aoFechar = {},
+                    focavel = false,
+                    aoAbrir = { janela = it },
+                    instalacao = controle,
+                    chamarADona = { chamadas.add(it) },
+                )
+            }
+            try {
+                esperar("a janela abrir") { janela?.isShowing == true }
+                SwingUtilities.invokeAndWait { estado.isMinimized = true }
+                Thread.sleep(1_000)
+                val pausado = ProblemaDoRobo("09:12", MotivoDoProblema.PAUSOU_SOZINHO)
+                controle.estado.value = TUDO_POR_FAZER.copy(problema = pausado)
+                esperar("o chamado") { chamadas.size == 1 }
+                controle.estado.value = TUDO_POR_FAZER.copy(problema = pausado.copy(desistiu = true))
+                Thread.sleep(500)
+                assertEquals(listOf(O_ROBO_PAROU), chamadas.toList())
             } finally {
                 runBlocking { programa.cancelAndJoin() }
             }
