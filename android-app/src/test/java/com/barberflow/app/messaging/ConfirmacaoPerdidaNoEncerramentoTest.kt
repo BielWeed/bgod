@@ -52,8 +52,8 @@ class ConfirmacaoPerdidaNoEncerramentoTest : BarberWaitingTestBase() {
         db.runCommittedTransaction<Unit>({ false }, {}) { }
     }
 
-    private suspend fun assertOwnerWarnedOnce() {
-        assertEquals("CANCELLED", db.dao().outboxMessage(reply)?.state)
+    private suspend fun assertOwnerWarnedOnce(state: String = "CANCELLED") {
+        assertEquals(state, db.dao().outboxMessage(reply)?.state)
         assertEquals("o horario segue na agenda", 1, db.dao().appointments().first().count { it.status == "CONFIRMED" })
         assertTrue(fake.sent.isEmpty())
         assertEquals("a dona precisa saber, uma vez so", 1, settings.dismissedConfirmationWarnings.size)
@@ -66,7 +66,8 @@ class ConfirmacaoPerdidaNoEncerramentoTest : BarberWaitingTestBase() {
         var valid = true
         proc(pacing = ReplyPacing { valid = false }, snapshotCurrent = { valid }).process(batch(choice))
         assertEquals("PENDING", db.dao().outboxMessage(reply)?.state)
-        t += 6 * 60_000L
+        // A mensagem ja vista so vence depois de 30 minutos (a nova, depois de 5).
+        t += 31 * 60_000L
         onRowCancelled = {
             service.cancel()
             // Segura a transacao: o cancelamento chega ao processador antes do COMMIT.
@@ -95,6 +96,20 @@ class ConfirmacaoPerdidaNoEncerramentoTest : BarberWaitingTestBase() {
         }
         processInService(proc(pacing = pacing), event("c1", "1", t))
         assertOwnerWarnedOnce()
+        assertTrue(settings.isConfirmationWarningRecorded(reply))
+    }
+
+    @Test(timeout = 30_000)
+    fun `servico encerrado enquanto o envio da confirmacao falha ainda avisa a dona`() = runBlocking {
+        goToReview()
+        val failing = object : MessagingAdapter {
+            override suspend fun send(conversationId: String, body: String): SendResult {
+                service.cancel()
+                return SendResult.Failed("sem envio")
+            }
+        }
+        processInService(proc(adapter = failing), event("c1", "1", t))
+        assertOwnerWarnedOnce(state = "FAILED")
         assertTrue(settings.isConfirmationWarningRecorded(reply))
     }
 

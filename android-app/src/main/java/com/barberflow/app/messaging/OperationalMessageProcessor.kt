@@ -138,8 +138,8 @@ class OperationalMessageProcessor(
     }
 
     /**
-     * Serviço encerrado no meio do despacho: a confirmação que já ficou CANCELLED não volta para a fila e ninguém mais a olha, então
-     * o aviso à dona sai antes de devolver o cancelamento. A que ainda está PENDING não perdeu nada: segue na fila.
+     * Serviço encerrado no meio do despacho: a confirmação que já ficou CANCELLED ou FAILED não volta para a fila e ninguém mais a
+     * olha, então o aviso à dona sai antes de devolver o cancelamento. A que ainda está PENDING não perdeu nada: segue na fila.
      */
     private suspend fun warnLostConfirmationsOnShutdown(state: DispatchState?, cancelled: CancellationException) {
         if (state == null) return
@@ -147,6 +147,12 @@ class OperationalMessageProcessor(
             try {
                 withProcessingSameEpoch(state.capturedEpoch) {
                     warnConfirmationsCancelledElsewhere(state.items, 0, state.expectedClient, state.bookedSlots)
+                    val confirmationIds = state.items.filter { it.isConfirmation }.flatMap { it.confirmationIds.ifEmpty { listOf(it.outboxId) } }
+                    val failed = db.dao().outboxMessagesByIds(confirmationIds)
+                        .filter { it.state == "FAILED" }
+                        .map { it.id }
+                        .filter { settings?.isConfirmationWarningRecorded(it) != true }
+                    if (failed.isNotEmpty()) recordUnsentConfirmationWarning(state.expectedClient, failed)
                 }
             } catch (error: Exception) {
                 addSuppressedToSameClassRoot(cancelled, error)
