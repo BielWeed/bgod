@@ -556,7 +556,7 @@ class PersistentConversationCoordinator(
                 appointmentsMenu(conversationId, clientId, now, menusOnly, zone = zone)
             } else if (asksToMoveOwnBooking(text, clientId, now)) {
                 // Um número junto na rajada ainda não viu esta lista.
-                appointmentsMenu(conversationId, clientId, now, menusOnly, zone = zone).copy(menuRebuilt = true)
+                appointmentsMenu(conversationId, clientId, now, menusOnly, zone = zone)
             } else {
                 null
             }
