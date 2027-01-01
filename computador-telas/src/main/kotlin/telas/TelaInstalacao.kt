@@ -83,7 +83,7 @@ internal const val SELO_NAO_VERIFICADO = "Não verificado"
 internal const val NAO_DEU = "Não deu para fazer isso agora. Nada mudou."
 
 @Composable
-internal fun TelaInstalacao(controle: ControleDaInstalacao) {
+internal fun TelaInstalacao(controle: ControleDaInstalacao, noFim: @Composable () -> Unit = {}) {
     val estado by remember(controle) { controle.estado }.collectAsState(null)
     val escopo = rememberCoroutineScope()
     var aviso by remember { mutableStateOf<String?>(null) }
@@ -142,6 +142,7 @@ internal fun TelaInstalacao(controle: ControleDaInstalacao) {
                 )
                 PassoDeNaoDormir(atual.semDormir, daVez == 3) { fazer(controle::naoDeixarDormir) }
             }
+            noFim()
         }
         aviso?.let {
             FeedbackBanner(
