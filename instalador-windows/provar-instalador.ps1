@@ -1,0 +1,288 @@
+# Prova em maquina limpa: instala, abre sem Java, atualiza com o programa aberto, recusa versao velha, desinstala e
+# reinstala conferindo que os dados ficaram. INSTALA E DESINSTALA de verdade: so roda na maquina descartavel do CI.
+param(
+    [Parameter(Mandatory)][string]$Instalador,
+    [Parameter(Mandatory)][string]$InstaladorAntigo
+)
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Esta prova instala e desinstala programa: so roda no CI.' }
+
+$programa = "$env:LOCALAPPDATA\Programs\Barber Flow"
+$exe = "$programa\Barber Flow.exe"
+$ponteInstalada = "$programa\app\resources\ponte.exe"
+$dados = "$env:LOCALAPPDATA\BarberFlow"
+$ativacao = "$env:LOCALAPPDATA\BarberFlow-Ativacao"
+$chave = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{2674E5FF-DFA1-494E-890A-69A286C4BA44}_is1'
+$inicio = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$atalhos = "$([Environment]::GetFolderPath('Programs'))\Barber Flow.lnk", "$([Environment]::GetFolderPath('Desktop'))\Barber Flow.lnk"
+
+# Todas as janelas de um processo, inclusive as "so de mensagens", que nao aparecem na tela.
+Add-Type @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class Janelas {
+  delegate bool Cada(IntPtr h, IntPtr p);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Cada c, IntPtr p);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr pai, IntPtr depois, string classe, string nome);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint processo);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  public static string[] De(uint processo) {
+    var achadas = new List<string>();
+    Action<IntPtr, string> anotar = (h, tipo) => {
+      uint dono; GetWindowThreadProcessId(h, out dono);
+      if (dono != processo) return;
+      var classe = new StringBuilder(200); GetClassName(h, classe, 200);
+      var titulo = new StringBuilder(200); GetWindowText(h, titulo, 200);
+      achadas.Add(tipo + "classe=" + classe + " titulo='" + titulo + "' visivel=" + IsWindowVisible(h));
+    };
+    EnumWindows((h, p) => { anotar(h, ""); return true; }, IntPtr.Zero);
+    var mensagens = new IntPtr(-3);
+    for (var h = FindWindowEx(mensagens, IntPtr.Zero, null, null); h != IntPtr.Zero; h = FindWindowEx(mensagens, h, null, null))
+      anotar(h, "SO-MENSAGENS ");
+    return achadas.ToArray();
+  }
+}
+'@
+
+function Conferir($certo, $oQue) { if (-not $certo) { throw "FALHOU: $oQue" }; Write-Output "ok: $oQue" }
+function Rodar($arquivo, $extra) {
+    $registro = "$env:RUNNER_TEMP\instalador-$(Get-Date -Format HHmmssfff).log"
+    $argumentos = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$registro`"") + $extra
+    (Start-Process -FilePath $arquivo -ArgumentList $argumentos -PassThru -Wait).ExitCode
+}
+function Vivos { @(Get-Process -Name 'Barber Flow' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) }
+# O banco de exemplo vive numa pasta propria, apagada quando o programa sai pelo caminho normal de fechar.
+function Exemplos { @(Get-ChildItem $env:TEMP -Directory -Filter 'barberflow-exemplo-*' | ForEach-Object { $_.FullName }) }
+function Retrato($quando) {
+    Write-Output "--- processos e janelas: $quando ---"
+    foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='Barber Flow.exe' OR Name='ponte.exe'")) {
+        Write-Output "pid=$($p.ProcessId) pai=$($p.ParentProcessId) $($p.Name)"
+        [Janelas]::De([uint32]$p.ProcessId) | ForEach-Object { Write-Output "    $_" }
+    }
+}
+function AbrirPrograma($jaAbertos) {
+    $n = [guid]::NewGuid().ToString('N').Substring(0, 6)
+    Start-Process -FilePath $exe -RedirectStandardOutput "$env:RUNNER_TEMP\instalador-programa-$n.log" -RedirectStandardError "$env:RUNNER_TEMP\instalador-programa-$n-erro.log"
+    foreach ($i in 1..90) {
+        $janela = Get-Process -Name 'Barber Flow' -ErrorAction SilentlyContinue |
+            Where-Object { $jaAbertos -notcontains $_.Id -and $_.MainWindowTitle -like 'Barber Flow*' } | Select-Object -First 1
+        if ($janela) { return $janela }
+        Start-Sleep 1
+    }
+    Retrato 'a janela nao abriu' | Write-Host
+    Get-Content "$env:RUNNER_TEMP\instalador-programa-*.log" -ErrorAction SilentlyContinue | Write-Host
+    throw 'FALHOU: a janela abriu'
+}
+function Desinstalar($extra = @()) {
+    Conferir ((Rodar "$programa\unins000.exe" $extra) -eq 0) 'desinstalador terminou'
+    # O desinstalador se copia para outra pasta e pode terminar depois: espera o programa E o registro sumirem.
+    foreach ($i in 1..60) { if (-not (Test-Path -LiteralPath $exe) -and -not (Versao)) { break }; Start-Sleep 1 }
+    Conferir (-not (Test-Path -LiteralPath $exe)) 'o programa saiu'
+}
+function DoInicio { (Get-ItemProperty -Path $inicio -ErrorAction SilentlyContinue).BarberFlow }
+function Versao { (Get-ItemProperty -LiteralPath "HKCU:\$chave" -ErrorAction SilentlyContinue).DisplayVersion }
+function DadosIntactos {
+    Conferir ((Get-Content -LiteralPath "$dados\sentinela.txt") -eq 'agenda') 'os dados continuam'
+    Conferir ((Get-Content -LiteralPath "$ativacao\sentinela.txt") -eq 'ativacao') 'a ativacao continua'
+}
+
+Conferir (-not (Test-Path -LiteralPath $programa)) 'maquina limpa'
+
+# 1. Instalar sem administrador
+Conferir ((Rodar $Instalador @()) -eq 0) 'instalou'
+Conferir (Test-Path -LiteralPath $exe) 'programa na pasta do usuario'
+Conferir (Test-Path -LiteralPath $ponteInstalada) 'a ponte veio junto'
+foreach ($atalho in $atalhos) { Conferir (Test-Path -LiteralPath $atalho) "atalho $atalho" }
+Conferir (Versao) 'aparece em Aplicativos instalados, so deste usuario'
+Conferir (-not (Test-Path -LiteralPath "HKLM:\$chave")) 'nada instalado para a maquina toda'
+Conferir (-not (DoInicio)) 'abrir junto com o Windows vem desligado'
+$versao = Versao
+New-Item -ItemType Directory -Force $dados, $ativacao | Out-Null
+Set-Content -LiteralPath "$dados\sentinela.txt" 'agenda'
+Set-Content -LiteralPath "$ativacao\sentinela.txt" 'ativacao'
+
+# 2. Abrir sem Java no computador
+$jcmd = "$env:JAVA_HOME\bin\jcmd.exe"   # so para perguntar ao programa aberto o que ele enxerga; ele nao usa este Java
+Remove-Item Env:JAVA_HOME, Env:JDK_HOME, Env:JAVA_TOOL_OPTIONS -ErrorAction SilentlyContinue
+$env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'java|jdk|jre|hostedtoolcache' }) -join ';'
+Conferir (-not (Get-Command java -ErrorAction SilentlyContinue)) 'nenhum Java no caminho'
+$env:SKIKO_RENDER_API = 'SOFTWARE'   # a maquina do CI nao tem placa de video
+$janela = AbrirPrograma @()
+Conferir $janela 'a janela abriu'
+$java = $janela.Modules | Where-Object { $_.ModuleName -eq 'jvm.dll' }
+Conferir ($java.FileName -like "$programa\runtime\*") "usando o Java de dentro ($($java.FileName))"
+Start-Sleep 10
+Conferir (-not $janela.HasExited) 'continua aberto depois de 10 segundos'
+# O que "abrir junto com o Windows" e a ponte usam para se achar, visto de dentro do programa instalado.
+$propriedades = @(& $jcmd $janela.Id VM.system_properties)
+if ($LASTEXITCODE -ne 0) { Write-Output "::warning::jcmd nao respondeu; as propriedades do programa NAO foram provadas" }
+else {
+    Conferir ($propriedades -match '^jpackage\.app-path=.*Programs.*Barber Flow\.exe$') 'o programa sabe o caminho do proprio .exe'
+    Conferir ($propriedades -match '^compose\.application\.resources\.dir=.*Programs.*resources$') 'o programa sabe onde esta a ponte'
+}
+
+# O Java DO PACOTE escreve dia, mes e dinheiro em portugues? O pacote nao leva java.exe: numa copia do Java instalado vai
+# o do mesmo JDK, que usa as bibliotecas e os dados de idioma da copia.
+$jdk = Split-Path (Split-Path $jcmd)
+$doPacote = "$env:RUNNER_TEMP\java-do-pacote"
+Copy-Item -LiteralPath "$programa\runtime" -Destination $doPacote -Recurse
+Copy-Item -LiteralPath "$jdk\bin\java.exe" -Destination "$doPacote\bin\java.exe"
+& "$jdk\bin\javac.exe" -d "$doPacote\conferir" "$PSScriptRoot\ConferirDatas.java"
+Conferir ($LASTEXITCODE -eq 0) 'conferencia de idioma compilada'
+& "$doPacote\bin\java.exe" -cp "$doPacote\conferir" ConferirDatas
+Conferir ($LASTEXITCODE -eq 0) 'o Java do pacote escreve em portugues'
+
+$licencas = Get-Content -LiteralPath "$programa\LICENCAS.txt" -Raw -Encoding UTF8
+Conferir ($licencas.Contains('Copyright (c) 2011 Google Inc.') -and $licencas.Contains('END OF TERMS AND CONDITIONS')) 'as licencas foram junto'
+$fonte = [regex]::Match($licencas, 'https://github\.com/adoptium/\S+-sources_\S+\.tar\.gz').Value
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$existe = $false
+foreach ($i in 1..3) {
+    try { $existe = (Invoke-WebRequest -Method Head -Uri $fonte -UseBasicParsing).StatusCode -eq 200 } catch { Write-Output "$_" }
+    if ($existe) { break }
+    Start-Sleep 5
+}
+Conferir $existe "o codigo-fonte do Java usado existe no endereco declarado ($fonte)"
+
+# 3. Diagnostico, numa segunda janela so dele (nao reprova): o que um taskkill SEM /F faz no programa instalado.
+try {
+    $antes = Vivos
+    $pastasAntes = Exemplos
+    $null = AbrirPrograma $antes
+    Start-Sleep 5
+    $segunda = @(Vivos | Where-Object { $antes -notcontains $_ })
+    $pai = @(Get-CimInstance Win32_Process -Filter "Name='Barber Flow.exe'" |
+        Where-Object { $segunda -contains $_.ProcessId -and $segunda -notcontains $_.ParentProcessId })[0]
+    Retrato "antes do taskkill (a segunda janela e a dos processos $segunda)"
+    cmd /c "taskkill /PID $($pai.ProcessId) 2>&1"
+    Start-Sleep 5
+    Retrato "depois do taskkill sem /F no lancador $($pai.ProcessId)"
+    $restam = @(Vivos | Where-Object { $segunda -contains $_ })
+    $sobrou = @(Exemplos | Where-Object { $pastasAntes -notcontains $_ })
+    Write-Output "DIAGNOSTICO: dos processos $segunda restam: $restam; pastas de exemplo deixadas para tras: $($sobrou.Count)"
+    $restam | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
+    Start-Sleep 2
+    $sobrou | ForEach-Object { Remove-Item -Recurse -Force -LiteralPath $_ -ErrorAction SilentlyContinue }
+}
+catch { Write-Output "::warning::o diagnostico do taskkill falhou: $_" }
+Conferir (-not $janela.HasExited) 'a primeira janela continua aberta'
+
+# 4. Atualizar com o programa aberto e uma ponte viva
+# Informativo (Windows Server nao prova nada sobre o 10 nem o 11): o que a ponte de verdade responde instalada.
+$pedido = New-Object Diagnostics.ProcessStartInfo($ponteInstalada, 'NomeDeMentira')
+$pedido.UseShellExecute = $false
+$pedido.RedirectStandardInput = $true
+$pedido.RedirectStandardOutput = $true
+$deVerdade = [Diagnostics.Process]::Start($pedido)
+$linha = $deVerdade.StandardOutput.ReadLineAsync()
+if ($linha.Wait(20000)) { Write-Output "ponte instalada respondeu: $($linha.Result)" }
+$deVerdade.StandardInput.Close()
+if (-not $deVerdade.WaitForExit(10000)) { $deVerdade.Kill(); $null = $deVerdade.WaitForExit(5000) }
+# Nesta maquina a ponte de verdade sai sozinha (sem permissao). Para provar que uma ponte viva e encerrada, um programa
+# que nao sai, com o mesmo nome e no mesmo lugar; a atualizacao tem de encerra-lo e por a ponte de verdade de volta.
+$original = (Get-FileHash -LiteralPath $ponteInstalada).Hash
+$oficina = "$env:RUNNER_TEMP\ponte-de-mentira"
+New-Item -ItemType Directory -Force $oficina | Out-Null
+Set-Content -LiteralPath "$oficina\falsa.cs" 'class Falsa { static void Main() { System.Threading.Thread.Sleep(600000); } }'
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$oficina\ponte.exe" "$oficina\falsa.cs"
+Conferir ($LASTEXITCODE -eq 0) 'ponte de mentira montada'
+Copy-Item -LiteralPath "$oficina\ponte.exe" -Destination $ponteInstalada -Force
+$falsa = Start-Process -FilePath $ponteInstalada -PassThru -WindowStyle Hidden
+$null = $falsa.Handle
+Start-Sleep 2
+Conferir (-not $falsa.HasExited) 'ponte de mentira viva dentro da pasta do programa'
+$abertas = Exemplos
+Conferir ($abertas.Count -gt 0) 'o banco de exemplo do programa aberto esta la'
+Retrato 'antes do pedido de fechar'
+$hora = Get-Date
+$codigo = Rodar $Instalador @()
+Write-Output "a atualizacao levou $([int]((Get-Date) - $hora).TotalSeconds) s"
+Retrato 'depois do pedido de fechar'
+Conferir ($codigo -eq 0) 'instalou por cima com o programa aberto'
+Conferir ((Vivos).Count -eq 0) 'o programa foi fechado antes'
+Conferir (@(Exemplos | Where-Object { $abertas -contains $_ }).Count -eq 0) 'saiu pelo caminho normal de fechar (apagou o exemplo)'
+Conferir ($falsa.WaitForExit(5000)) 'a ponte viva foi encerrada'
+Conferir ((Get-FileHash -LiteralPath $ponteInstalada).Hash -eq $original) 'a ponte de verdade voltou'
+DadosIntactos
+
+# 5. Versao velha por cima e recusada
+Conferir ((Rodar $InstaladorAntigo @()) -ne 0) 'versao antiga recusada'
+Conferir ((Versao) -eq $versao) 'a versao instalada nao mudou'
+Conferir (Test-Path -LiteralPath $exe) 'o programa continua la'
+
+# Nada disto pode apagar o que esta instalado: a marca dentro de app\ sumiria junto com as bibliotecas.
+$marca = "$programa\app\marca-da-prova.txt"
+Set-Content -LiteralPath $marca 'x'
+# Programa em uso que a consulta ao Windows nao ve (e o que acontece quando ela falha): vale o arquivo preso.
+$seguro = [IO.File]::Open($exe, 'Open', 'Read', 'Read')
+try {
+    Conferir ((Rodar $Instalador @()) -ne 0) 'com o arquivo do programa em uso o instalador nao continua'
+    Conferir (Test-Path -LiteralPath $marca) 'e nao apagou nada'
+}
+finally { $seguro.Close() }
+Conferir ((Rodar $Instalador @('/ENSAIOESPACOMB=999999999')) -ne 0) 'sem espaco livre, recusa'
+Conferir (Test-Path -LiteralPath $marca) 'antes de apagar qualquer coisa'
+# Instalacao interrompida depois de apagadas as bibliotecas: rodar de novo conserta.
+Remove-Item -Recurse -Force -LiteralPath "$programa\app"
+Conferir ((Rodar $Instalador @()) -eq 0) 'instalou de novo sobre a instalacao pela metade'
+
+# 6. Desinstalar com o programa aberto (e prova de que o consertado acima abre): fecha do mesmo jeito e, sem ninguem responder, nao apaga dados
+$null = AbrirPrograma @()
+Start-Sleep 5
+$abertas = Exemplos
+Desinstalar
+Conferir ((Vivos).Count -eq 0) 'desinstalar fechou o programa aberto'
+Conferir (@(Exemplos | Where-Object { $abertas -contains $_ }).Count -eq 0) 'tambem pelo caminho normal de fechar'
+foreach ($atalho in $atalhos) { Conferir (-not (Test-Path -LiteralPath $atalho)) "atalho removido $atalho" }
+Conferir (-not (Versao)) 'saiu de Aplicativos instalados'
+DadosIntactos
+
+# 7. Abrir junto com o Windows: liga na instalacao, atualizar respeita a escolha, desinstalar tira
+Conferir ((Rodar $Instalador @('/TASKS="atalho,abrircomowindows"')) -eq 0) 'reinstalou'
+DadosIntactos
+Conferir ((DoInicio) -eq "`"$exe`"") 'ligado quando a pessoa marca'
+Remove-ItemProperty -Path $inicio -Name BarberFlow
+Conferir ((Rodar $Instalador @('/TASKS="atalho,abrircomowindows"')) -eq 0) 'atualizou'
+Conferir (-not (DoInicio)) 'atualizar nao religa o que a pessoa desligou'
+Set-ItemProperty -Path $inicio -Name BarberFlow -Value "`"$exe`""
+Desinstalar
+Conferir (-not (DoInicio)) 'desinstalar tira do inicio do Windows'
+DadosIntactos
+
+# 8. Desinstalar respondendo "Sim" (parametro que so o instalador de ensaio tem): some tudo menos as copias de seguranca.
+$banco = "$dados\dados\barber-flow.db"
+$copia = "$dados\dados\copias\automatica-2026-01-01.json"
+$fora = "$env:RUNNER_TEMP\fora-dos-dados"
+New-Item -ItemType Directory -Force "$dados\dados\copias", "$dados\dados\ajustes", $fora | Out-Null
+Set-Content -LiteralPath $copia 'copia'
+Set-Content -LiteralPath $banco 'banco'
+Set-Content -LiteralPath "$dados\dados\ajustes\robo.json" 'x'
+Set-Content -LiteralPath "$fora\nao-e-dado.txt" 'fora'
+$null = New-Item -ItemType Junction -Path "$dados\dados\atalho" -Target $fora
+Set-Content -LiteralPath "$dados\dados\preso.txt" 'x'
+Conferir ((Rodar $Instalador @()) -eq 0) 'instalou para a prova do Sim'
+$preso = [IO.File]::Open("$dados\dados\preso.txt", 'Open', 'Read', 'None')
+try {
+    Desinstalar @('/ENSAIOAPAGARDADOS')
+    foreach ($i in 1..60) { if (-not (Test-Path -LiteralPath $banco)) { break }; Start-Sleep 1 }
+    Start-Sleep 3
+    Conferir ((Get-Content -LiteralPath $copia) -eq 'copia') 'a copia de seguranca fica'
+    Conferir (-not (Test-Path -LiteralPath $banco)) 'o banco saiu'
+    Conferir (-not (Test-Path -LiteralPath "$dados\dados\ajustes")) 'os ajustes sairam'
+    Conferir (-not (Test-Path -LiteralPath "$dados\sentinela.txt")) 'o resto dos dados saiu'
+    Conferir (-not (Test-Path -LiteralPath "$dados\dados\atalho")) 'o atalho de pasta saiu'
+    Conferir (Test-Path -LiteralPath "$fora\nao-e-dado.txt") 'sem apagar o que estava do outro lado dele'
+    Conferir (Test-Path -LiteralPath "$dados\dados\preso.txt") 'o arquivo em uso ficou'
+    Conferir (Select-String -Path "$env:RUNNER_TEMP\instalador-*.log" -Pattern 'para apagar tudo' -Quiet) 'e o desinstalador avisou'
+    Conferir ((Get-Content -LiteralPath "$ativacao\sentinela.txt") -eq 'ativacao') 'a ativacao continua'
+}
+finally { $preso.Close() }
+# Sem copia nenhuma, a pasta dos dados sai inteira.
+Remove-Item -Recurse -Force -LiteralPath "$dados\dados\copias"
+Conferir ((Rodar $Instalador @()) -eq 0) 'instalou de novo'
+Desinstalar @('/ENSAIOAPAGARDADOS')
+foreach ($i in 1..60) { if (-not (Test-Path -LiteralPath $dados)) { break }; Start-Sleep 1 }
+Conferir (-not (Test-Path -LiteralPath $dados)) 'sem copias, nao sobra pasta de dados'
+Conferir ((Get-Content -LiteralPath "$ativacao\sentinela.txt") -eq 'ativacao') 'a ativacao continua'
+Write-Output 'PROVA COMPLETA.'
