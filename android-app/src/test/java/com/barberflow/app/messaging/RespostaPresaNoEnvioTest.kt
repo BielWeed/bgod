@@ -1,11 +1,14 @@
 package com.barberflow.app.messaging
 
 import com.barberflow.app.conversation.OutboxDispatcher
+import com.barberflow.app.conversation.OutboxSend
 import com.barberflow.app.data.OutboxEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -48,6 +51,27 @@ class RespostaPresaNoEnvioTest : BarberWaitingTestBase() {
         assertTrue(sent().isEmpty())
     }
 
+    /** Encerra o serviço com a mensagem já entregue ao WhatsApp; depois o robô volta e tenta de novo. */
+    private suspend fun assertSentOnceWhenStoppedAfterSend(state: String, afterSend: suspend () -> SendResult) {
+        askStaysQueued()
+        val service = CoroutineScope(Job() + Dispatchers.IO)
+        val adapter = object : MessagingAdapter {
+            override suspend fun send(conversationId: String, body: String): SendResult {
+                val active = currentCoroutineContext()[OutboxSend]!!
+                active.tracksSendStart.set(true)
+                active.sendStarted.set(true)
+                fake.sent += conversationId to body
+                service.cancel()
+                return afterSend()
+            }
+        }
+        service.launch { OutboxDispatcher(db, adapter, pauseGate = { false }, now = { t }).dispatch(askId) }.join()
+        assertEquals(state, db.dao().outboxMessage(askId)?.state)
+        dispatcher().dispatch(askId)
+        proc().process(batch(event("ask", "atendente", t)))
+        assertEquals("o cliente recebe uma vez só", listOf(confirmation), sent())
+    }
+
     private suspend fun assertQueuedAgain(id: String) {
         val row = db.dao().outboxMessage(id)
         assertEquals("$id volta para a fila", "PENDING", row?.state)
@@ -64,6 +88,16 @@ class RespostaPresaNoEnvioTest : BarberWaitingTestBase() {
             assertEquals(listOf(confirmation), sent())
             assertEquals("SENT", db.dao().outboxMessage(askId)?.state)
         }
+    }
+
+    @Test(timeout = 30_000)
+    fun `servico encerrado depois de entregar nao envia de novo`() {
+        runBlocking { assertSentOnceWhenStoppedAfterSend("SENT") { SendResult.Sent } }
+    }
+
+    @Test(timeout = 30_000)
+    fun `servico encerrado sem saber se entregou nao envia de novo`() {
+        runBlocking { assertSentOnceWhenStoppedAfterSend("UNCERTAIN") { awaitCancellation() } }
     }
 
     @Test(timeout = 30_000)
