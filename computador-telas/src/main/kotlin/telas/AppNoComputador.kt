@@ -110,6 +110,8 @@ internal fun AppNoComputador(
     // Sem valor de fábrica: quem abre a janela entrega o MESMO estado que o X consulta, e o compilador cobra isso.
     estado: OperationalExecutionState,
     instalacao: ControleDaInstalacao = remember { InstalacaoDeExemplo() },
+    // Nulo = sem o cartão de cópia e sem a cópia automática (os testes das outras telas).
+    copias: CopiasNaJanela? = null,
 ) {
     // O seletor de data usa o idioma do programa, e o programa inteiro é em português.
     remember { Locale.setDefault(AGENDA_LOCALE) }
@@ -121,7 +123,7 @@ internal fun AppNoComputador(
         CicloDaJanela(minimizada) {
             BarberTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Casca(db, fluxos, estado, instalacao)
+                    Casca(db, fluxos, estado, instalacao, copias)
                 }
             }
         }
@@ -134,6 +136,7 @@ private fun Casca(
     fluxos: OperationalDataFlows,
     estado: OperationalExecutionState,
     instalacao: ControleDaInstalacao,
+    copias: CopiasNaJanela?,
 ) {
     var nav by rememberSaveable(stateSaver = AppNavigationState.Saver) { mutableStateOf(AppNavigationState()) }
     // O horário tocado na Hoje ou na Agenda: a folha de remarcar e cancelar fica por cima da tela.
@@ -246,6 +249,16 @@ private fun Casca(
 
     val abas = rememberSaveableStateHolder()
     val reservaDoPe = remember { mutableStateOf(0.dp) }
+    if (copias != null) {
+        CopiaAutomatica(copias)
+        // Dados restaurados: relê tudo e esquece o que cada aba guardava sobre os dados antigos.
+        LaunchedEffect(copias.restauracoes) {
+            if (copias.restauracoes == 0) return@LaunchedEffect
+            horarioAberto = null
+            MainTab.entries.forEach { abas.removeState(it.name) }
+            tentativa++
+        }
+    }
     Row(Modifier.fillMaxSize()) {
         MenuLateral(nav, onIr = { if (!isBackBlocked(estado.busy, nav.destination)) ir(nav.navigate(it)) })
         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
@@ -296,7 +309,9 @@ private fun Casca(
                                 }
                             },
                         )
-                        else -> TelaInstalacao(instalacao)
+                        else -> TelaInstalacao(instalacao) {
+                            if (copias != null) CartaoDaCopia(copias, estado.busy, execute)
+                        }
                     }
                     // Sem leitura, a folha mostraria horários velhos por cima do aviso de falha.
                     if (!falhou) horarioAberto?.let { id ->
