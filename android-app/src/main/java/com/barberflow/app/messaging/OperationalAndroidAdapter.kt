@@ -112,7 +112,7 @@ class OperationalAndroidAdapter(
         if (!authorized()) return SendResult.Unavailable("Automação pausada")
         val result = deliver {
             outboxSend?.sendStarted?.set(true)
-            NotificationParser.reply(applicationContext, action.first, action.second, body)
+            NotificationParser.reply(applicationContext, action.first, action.second, body).also { outboxSend?.outcome?.set(it) }
         }
         // Diário: atraso entre a mensagem mais nova do cliente e a entrega da resposta. Medir nunca muda o resultado.
         val newest = customerEvents.maxOf { it.timestamp }

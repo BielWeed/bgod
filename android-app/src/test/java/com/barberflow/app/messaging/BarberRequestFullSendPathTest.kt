@@ -115,6 +115,8 @@ class BarberRequestFullSendPathTest {
     }
 
     @After fun teardown() {
+        OperationalPendingIntentShadow.beforeSend = null
+        OperationalPendingIntentShadow.afterSend = null
         settings.setListenerConnected(false)
         db.close()
         context.deleteDatabase("barber-full-send-path-test.db")
@@ -176,7 +178,32 @@ class BarberRequestFullSendPathTest {
             assertEquals("a entrega solta saiu", listOf(HumanWaiting.CONFIRMATION), repliesSent())
             processorFor(adapterFor(live, batch)).process(batch)
             assertEquals("o cliente recebe uma vez so", listOf(HumanWaiting.CONFIRMATION), repliesSent())
-            assertEquals("UNCERTAIN", noticeState(batch))
+            assertEquals("SENT", noticeState(batch))
+        }
+    }
+
+    @Test(timeout = 60_000)
+    fun `service stopped inside a delivery that fails after going out never sends the reply twice`() {
+        runBlocking {
+            OperationalPendingIntentShadow.afterSend = { throw IllegalStateException("depois de entregar") }
+            val (live, batch) = stopServiceInsideDelivery(permittedAfterStop = true)
+            OperationalPendingIntentShadow.afterSend = null
+            processorFor(adapterFor(live, batch)).process(batch)
+            assertEquals("o cliente recebe uma vez so", listOf(HumanWaiting.CONFIRMATION), repliesSent())
+            assertEquals("a dona confere", "UNCERTAIN", noticeState(batch))
+        }
+    }
+
+    @Test(timeout = 60_000)
+    fun `service stopped inside a delivery that Android refuses gives the reply back to the queue`() {
+        runBlocking {
+            OperationalPendingIntentShadow.beforeSend = { throw PendingIntent.CanceledException() }
+            val (live, batch) = stopServiceInsideDelivery(permittedAfterStop = true)
+            OperationalPendingIntentShadow.beforeSend = null
+            assertTrue(repliesSent().isEmpty())
+            assertEquals("PENDING", noticeState(batch))
+            assertEquals(SendResult.Sent, processorFor(adapterFor(live, batch)).process(batch))
+            assertEquals(listOf(HumanWaiting.CONFIRMATION), repliesSent())
         }
     }
 
