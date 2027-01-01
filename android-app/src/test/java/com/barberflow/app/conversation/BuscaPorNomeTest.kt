@@ -189,6 +189,57 @@ class BuscaPorNomeTest {
         }
     }
 
+    private suspend fun bookCut() {
+        val start = now + 24 * 60 * 60_000L
+        db.dao().insertAppointment(AppointmentEntity("mine", "client", "leo", "cut", start, start + 30 * 60_000L, "CONFIRMED"))
+    }
+
+    private suspend fun assertOpensMyBookings(text: String, reply: String?) {
+        assertTrue("$text: $reply", reply.orEmpty().contains("1️⃣ Corte com Leo Martins"))
+        assertEquals(text, "APPOINTMENTS", db.menus().get("chat")?.kind)
+        assertEquals("nada muda só por pedir", listOf("mine"), bookings().filter { it.status == "CONFIRMED" }.map { it.id })
+    }
+
+    @Test fun `asking to change the time of my cut opens my bookings and never books another`() = runBlocking {
+        bookCut()
+        val asks = listOf("quero mudar o horário do meu corte", "trocar meu corte pra sexta", "quero mudar meu horário", "passar meu corte pra amanhã", "quero adiar meu corte")
+        for (path in listOf(listOf("menu"), listOf("menu", "1"), listOf("menu", "1", "1"))) for (ask in asks) {
+            for (text in path) send(text)
+            assertOpensMyBookings("$path $ask", send(ask))
+        }
+        send("1")
+        assertEquals("ACTION", db.menus().get("chat")?.kind)
+        send("1")
+        assertEquals("DATE", step())
+        assertEquals("mine", session().targetAppointmentId)
+        assertEquals(1, bookings().size)
+    }
+
+    @Test fun `asking to change the time works as the first message and after a long silence`() = runBlocking {
+        bookCut()
+        assertOpensMyBookings("primeira", send("quero mudar o horário do meu corte"))
+        val later = PersistentConversationCoordinator(db).process("later", "chat", "client", "quero remarcar meu corte", now + 60 * 60_000L)
+        assertOpensMyBookings("depois do silêncio", later.reply)
+    }
+
+    @Test fun `without bookings the first message still gets the greeting and the menu`() = runBlocking {
+        val menu = send("oi")
+        send("menu")
+        db.dao().deleteConversation("chat")
+        assertEquals(menu, send("quero mudar o horário do meu corte"))
+        assertEquals("MAIN", db.menus().get("chat")?.kind)
+        assertTrue(send("quero mudar o horário do meu corte").contains("Você ainda não tem próximos horários marcados."))
+        assertEquals("MAIN", db.menus().get("chat")?.kind)
+    }
+
+    @Test fun `changing the cut for a beard keeps searching services`() = runBlocking {
+        bookCut()
+        send("oi")
+        val reply = send("quero trocar o corte por barba")
+        assertTrue(reply, reply.contains("Corte + Barba"))
+        assertEquals("SERVICES", db.menus().get("chat")?.kind)
+    }
+
     @Test fun `a clear yes confirms the new booking`() = runBlocking {
         for (word in listOf("ok", "👍")) {
             toReview()

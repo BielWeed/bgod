@@ -552,7 +552,7 @@ class PersistentConversationCoordinator(
         }
         val action = when {
             restart -> null
-            timedOut -> if (normalizedInput in APPOINTMENTS_COMMANDS) {
+            timedOut -> if (normalizedInput in APPOINTMENTS_COMMANDS || asksToMoveOwnBooking(text, clientId, now)) {
                 appointmentsMenu(conversationId, clientId, now, menusOnly, zone = zone)
             } else {
                 null
@@ -823,11 +823,11 @@ class PersistentConversationCoordinator(
                     (optionNumber == 1 || optionNumber == 2 || optionNumber == 3 || input == "agendar" ||
                         // "Opa" e, no balão seguinte, "quero cortar o cabelo": o pedido vale mais que a resposta do "opa" na fila.
                         menu.outboxId?.let { db.dao().outboxMessage(it)?.podeTerChegado } == true && (
-                            isAppointmentCommand(text) ||
+                            opensBookings(text) ||
                                 !searchServices(text)?.ids.isNullOrEmpty() && !bookingLimitReached(clientId, now)
                             )
                         )
-                "SERVICES" -> isAppointmentCommand(text) ||
+                "SERVICES" -> opensBookings(text) ||
                     rebuiltMenuReachedClient(conversationId, menu) && (
                         searchServices(text)?.straight == true ||
                             (menu.hasMore && menu.isMoreChoice(text)) ||
@@ -839,7 +839,7 @@ class PersistentConversationCoordinator(
                 else -> false
             }
             Step.PROFESSIONAL -> menu?.kind == "PROFESSIONALS" && (
-                isAppointmentCommand(text) ||
+                opensBookings(text) ||
                     rebuiltMenuReachedClient(conversationId, menu) && (
                         searchProfessionals(text)?.straight == true ||
                             (menu.hasMore && menu.isMoreChoice(text)) ||
@@ -1460,9 +1460,12 @@ class PersistentConversationCoordinator(
         }
         if (attendantCommand(input) != null || input in setOf("menu", "reiniciar")) return null
         val snapshot = MenuSnapshot.read(db.menus().get(conversationId))
+        // Já na primeira mensagem, quem tem horário e pede para mudar vê a lista; sem horário, segue a saudação com o menu.
+        val asksFirst = current.step == Step.START && asksToMoveOwnBooking(text, clientId, now)
         // No menu principal e nas telas de busca, "cancelar" e "remarcar" abrem a lista de agendamentos; o resto é decidido lá, por número.
-        if (isAppointmentCommand(text) &&
-            ((current.step == Step.SERVICE && snapshot?.kind in setOf("MAIN", "SERVICES")) || (current.step == Step.PROFESSIONAL && snapshot?.kind == "PROFESSIONALS"))
+        if (asksFirst ||
+            ((current.step == Step.SERVICE && snapshot?.kind in setOf("MAIN", "SERVICES")) || (current.step == Step.PROFESSIONAL && snapshot?.kind == "PROFESSIONALS")) &&
+            opensBookings(text)
         ) {
             // Sem horário marcado, fica no menu e conta como não entendida: "para remarcar ou cancelar, ligue" é resposta de robô.
             if (snapshot?.kind == "MAIN" && db.dao().upcoming(clientId, now).isEmpty()) {
@@ -2148,6 +2151,13 @@ class PersistentConversationCoordinator(
 
     private suspend fun searchServices(text: String): CatalogMatch? =
         searchCatalog(text, db.dao().activeServices().map { it.id to it.name }, SERVICE_EQUIVALENTS)
+
+    private suspend fun asksToMove(text: String): Boolean = asksToMoveBooking(text) { !searchServices(it)?.ids.isNullOrEmpty() }
+
+    private suspend fun opensBookings(text: String): Boolean = isAppointmentCommand(text) || asksToMove(text)
+
+    private suspend fun asksToMoveOwnBooking(text: String, clientId: String, now: Long): Boolean =
+        asksToMove(text) && db.dao().upcoming(clientId, now).isNotEmpty()
 
     private suspend fun searchProfessionals(text: String): CatalogMatch? =
         searchCatalog(text, professionalChoices(db.dao().activeProfessionals()).map { it.id to it.label }, nicknames = searchServices(text)?.ids.isNullOrEmpty())

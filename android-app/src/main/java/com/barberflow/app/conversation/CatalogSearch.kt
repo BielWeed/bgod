@@ -21,7 +21,21 @@ private val SUPPORT_WORDS = ASKING_WORDS + setOf(
     "meu", "minha", "horario", "agendamento", "por favor", "favor", "pfv", "servico", "barbeiro", "barbeira", "profissional",
 )
 internal val SERVICE_EQUIVALENTS = listOf(setOf("corte", "cabelo", "cortar"), setOf("degrade", "fade"))
-private val APPOINTMENT_COMMANDS = setOf("cancelar", "cancela", "desmarcar", "desmarca", "remarcar", "remarca", "reagendar", "reagenda")
+private val MOVE_COMMANDS = setOf("remarcar", "remarca", "reagendar", "reagenda", "adiar", "adia")
+private val APPOINTMENT_COMMANDS = setOf("cancelar", "cancela", "desmarcar", "desmarca") + MOVE_COMMANDS
+
+/** Sozinhos não dizem nada ("trocar o corte por barba", "mudar meu nome"): ver [asksToMoveBooking]. */
+private val CHANGE_VERBS = setOf("mudar", "muda", "trocar", "troca", "alterar", "altera")
+private val PASS_VERBS = setOf("passar", "passa")
+private val MINE = setOf("meu", "minha")
+private val BOOKING_WORDS = setOf("horario", "hora", "agendamento", "marcacao", "reserva", "data", "dia")
+private val WHEN_WORDS = BOOKING_WORDS + setOf(
+    "hoje", "amanha", "depois", "segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo", "manha", "tarde", "noite", "cedo", "semana", "mes",
+)
+private val TO = setOf("para", "pra", "pro", "pras", "pros")
+private val INSTEAD_OF = setOf("por", "pelo", "pela")
+private val SMALL_WORDS = setOf("o", "a", "os", "as", "ao", "um", "uma", "de", "do", "da", "outro", "outra", "proximo", "proxima", "mais", "essa", "esse", "esta", "este")
+private val SERVICE_ENDS = setOf("de", "do", "da", "com", "no", "na", "as")
 private val GIVING_UP_WORDS = listOf("cancel", "desmarc", "desmarq", "desist")
 private val GIVING_UP_PHRASES = listOf(
     "deixa pra la", "deixa para la", "deixa quieto", "esquece", "nao vou", "nao quero", "nao posso", "nao consigo", "nao da", "nao vai dar",
@@ -46,6 +60,35 @@ internal fun isAppointmentCommand(text: String): Boolean {
     if (writtenWords(text).any { it in REFUSALS }) return false
     val words = recognizedQuery(text, SUPPORT_WORDS).split(' ')
     return words.size <= MAX_SEARCH_WORDS && words.any { it in APPOINTMENT_COMMANDS }
+}
+
+/**
+ * "Quero mudar o horário do meu corte", "trocar meu corte pra sexta", "adiar": o cliente quer mexer num horário que já tem. Como
+ * em [isAppointmentCommand], só abre a lista de agendamentos. [isService] diz se o que vem depois de "meu" é um serviço da casa.
+ * "Trocar meu corte por barba" e "mudar meu corte pra barba" não são isso: ele quer outro serviço.
+ */
+internal suspend fun asksToMoveBooking(text: String, isService: suspend (String) -> Boolean): Boolean {
+    val words = writtenWords(text)
+    if (words.any { it in REFUSALS }) return false
+    if (words.any { it in MOVE_COMMANDS }) return isAppointmentCommand(text)
+    val verb = words.indexOfFirst { it in CHANGE_VERBS || it in PASS_VERBS }
+    if (verb < 0) return false
+    val rest = words.drop(verb + 1)
+    val turn = rest.indices.firstOrNull { i ->
+        val next = rest.getOrNull(i + 1)
+        rest[i] in TO && next != "mim" || rest[i] in INSTEAD_OF && next != "favor"
+    } ?: rest.size
+    val subject = rest.take(turn)
+    val toAnotherTime = rest.getOrNull(turn) in TO &&
+        rest.drop(turn + 1).firstOrNull { it !in SMALL_WORDS }?.let { it in WHEN_WORDS || it[0].isDigit() } == true
+    val mine = subject.indexOfFirst { it in MINE }
+    // "Me passa o horário" pergunta; só "passar o meu ... para sexta" muda.
+    if (words[verb] in PASS_VERBS && (mine < 0 || !toAnotherTime)) return false
+    if (subject.any { it in BOOKING_WORDS }) return true
+    if (subject.isEmpty()) return toAnotherTime
+    if (mine < 0 || turn < rest.size && !toAnotherTime) return false
+    val service = subject.drop(mine + 1).takeWhile { it !in SERVICE_ENDS }.joinToString(" ")
+    return service.isNotEmpty() && isService(service)
 }
 
 /** Parece que o cliente quer desistir: "cancelar", "deixa pra lá", "não vou mais poder ir", "não". Só serve para explicar, nunca decide nada. */
