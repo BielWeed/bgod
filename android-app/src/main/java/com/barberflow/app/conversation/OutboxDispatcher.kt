@@ -205,6 +205,7 @@ class OutboxDispatcher(
                 cancelledAfterResult = cancelled
                 val sendStarted = activeSend?.sendStarted?.get() == true
                 val tracksSendStart = activeSend?.tracksSendStart?.get() == true
+                // Leitura cedo: só serve para desistir logo. Quem decide é a releitura dentro da transação, abaixo.
                 val safeToUnclaimBeforeSend = !finishDecisionStarted &&
                     !unclaimStarted &&
                     delivered == null &&
@@ -214,6 +215,10 @@ class OutboxDispatcher(
                     withContext(NonCancellable) {
                         try {
                             db.withTransaction {
+                                // A entrega também é uma transação e, cancelada, pode seguir sozinha até enviar. O Room roda uma por
+                                // vez: aqui ela já terminou (ou nem vai começar), e só agora a resposta é definitiva. Se enviou, a
+                                // linha fica UNCERTAIN: devolver à fila mandaria a mensagem de novo.
+                                if (activeSend?.sendStarted?.get() == true) return@withTransaction
                                 val dao = db.dao()
                                 if (bodyOverwritten) dao.setClaimedOutboxBody(id, message.body)
                                 dao.unclaimOutbox(id)

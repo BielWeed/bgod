@@ -13,6 +13,7 @@ import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.OutboxEntity
+import com.barberflow.app.data.podeTerChegado
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -149,7 +150,7 @@ class OperationalMessageProcessor(
                     warnConfirmationsCancelledElsewhere(state.items, 0, state.expectedClient, state.bookedSlots)
                     val confirmationIds = state.items.filter { it.isConfirmation }.flatMap { it.confirmationIds.ifEmpty { listOf(it.outboxId) } }
                     val failed = db.dao().outboxMessagesByIds(confirmationIds)
-                        .filter { it.state == "FAILED" }
+                        .filter { it.state == "FAILED" && !it.podeTerChegado }
                         .map { it.id }
                         .filter { settings?.isConfirmationWarningRecorded(it) != true }
                     if (failed.isNotEmpty()) recordUnsentConfirmationWarning(state.expectedClient, failed)
