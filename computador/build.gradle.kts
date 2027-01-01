@@ -104,6 +104,8 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
+    // As ligações com o Windows de verdade gravam no registro do usuário: só na máquina descartável do CI.
+    if (!providers.gradleProperty("windowsDeVerdade").isPresent) exclude("**/WindowsDeVerdadeTest*")
     // O teste de paridade de esquema compara com o esquema exportado pelo app.
     systemProperty("barberflow.esquemaDoApp", rootProject.file("android-app/schemas").path)
     systemProperty("barberflow.esquemaDoComputador", layout.buildDirectory.dir("schemas").get().asFile.path)
