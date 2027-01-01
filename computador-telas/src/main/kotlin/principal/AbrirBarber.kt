@@ -1,0 +1,212 @@
+// A entrada de verdade: abre o banco do usuário, que fica, e entrega o robô à janela. A prova (prova/AbrirProva.kt) continua
+// à parte, com banco de exemplo em pasta temporária. O robô nasce desligado.
+package principal
+
+import android.content.Context
+import androidx.activity.compose.PilhaDeVoltar
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.messaging.MessagingSettings
+import com.barberflow.app.messaging.usarRobo
+import java.io.File
+import javax.swing.JOptionPane
+import kotlin.system.exitProcess
+import kotlinx.coroutines.runBlocking
+import ligacao.Ativacao
+import ligacao.Energia
+import ligacao.EnergiaDoWindows
+import ligacao.Licenca
+import ligacao.MotorDoRobo
+import ligacao.TravaDaPasta
+import ligacao.TravaDoComputador
+import telas.ESPERA_MAXIMA_AO_FECHAR_MS
+import telas.InstalacaoDeVerdade
+import telas.JanelaDoBarberFlow
+import telas.TALVEZ_NAO_SALVOU
+import telas.WhatsAppDoWindows
+import telas.fecharComLimite
+
+private const val APP_VIGIADO = "WhatsApp"
+private const val PERMITIR_WHATSAPP = "--permitir-whatsapp-real"
+private const val CONTATO_DE_TESTE = "--contato-de-teste"
+
+internal const val BARBER_JA_ABERTO = "O Barber já está aberto neste computador, ou ainda está fechando. Procure na barra de tarefas."
+internal const val BARBER_NAO_ABRIU = "Não deu para abrir os dados do Barber neste computador."
+internal const val AINDA_NAO_LIBERADO =
+    "Este programa ainda não está liberado para o WhatsApp de verdade. O robô continua desligado."
+
+/**
+ * O encaixe da ativação. Quem juntar com a frente dela liga aqui o `AtivacaoNoComputador.doUsuario`: `podeLigar` é o
+ * `podeLigarORobo()` (com `DATA_SUSPEITA` e `SEM_LEITURA` como recusa que se tenta de novo sozinho) e `podeResponderAgora`
+ * é o de mesmo nome. Até lá a resposta é não, e o robô não liga por esta entrada.
+ */
+@Suppress("UNUSED_PARAMETER")
+internal fun ativacaoDoRobo(context: Context): Ativacao = Ativacao({ Licenca(false) }, { false })
+
+internal data class OpcoesDoBarber(
+    val pasta: File,
+    /** A `ponte.exe`; nulo quando o programa não a achou. */
+    val ponte: File?,
+    val whatsappPermitido: Boolean = false,
+    val contatoDeTeste: String? = null,
+) {
+    /**
+     * A mesma trava do robô de linha de comando: no WhatsApp de verdade, só com a opção própria E um único contato de teste.
+     * Sem os dois, o robô não liga.
+     */
+    val recusa: String? get() = if (whatsappPermitido && !contatoDeTeste.isNullOrBlank()) null else AINDA_NAO_LIBERADO
+
+    val comandoDaPonte: List<String>?
+        get() = ponte?.let { listOf(it.path, APP_VIGIADO) + contatoDeTeste?.let { c -> listOf("--so", c) }.orEmpty() }
+}
+
+/**
+ * Os dados ficam em `%LOCALAPPDATA%\BarberFlow\dados`: fora da pasta do programa (desinstalar não os leva) e sem seguir o
+ * usuário pela rede. A `ponte.exe` vem de `-Dbarberflow.ponte` ou dos recursos do instalador. Nulo: argumento que não existe.
+ */
+internal fun opcoesDoBarber(
+    args: Array<String>,
+    propriedade: (String) -> String? = System::getProperty,
+    ambiente: (String) -> String? = System::getenv,
+): OpcoesDoBarber? {
+    var permitido = false
+    var contato: String? = null
+    var i = 0
+    while (i < args.size) {
+        when (args[i]) {
+            PERMITIR_WHATSAPP -> permitido = true
+            CONTATO_DE_TESTE -> contato = args.getOrNull(++i)?.takeIf { it.isNotBlank() } ?: return null
+            else -> return null
+        }
+        i++
+    }
+    val local = ambiente("LOCALAPPDATA")?.takeIf { it.isNotBlank() }
+        ?: File(propriedade("user.home").orEmpty(), "AppData/Local").path
+    val ponte = propriedade("barberflow.ponte")?.let(::File)
+        ?: propriedade("compose.application.resources.dir")?.let { File(it, "ponte.exe") }
+    return OpcoesDoBarber(File(local, "BarberFlow/dados"), ponte?.takeIf { it.isFile }, permitido, contato)
+}
+
+/**
+ * Trava a pasta, abre banco e ajustes, cria o robô (desligado, ou religado se a dona deixou assim) e mostra a [janela].
+ * Quando ela volta: encerra o robô e a ponte, e só então fecha o banco. Se algo não acabou, avisa que a última alteração
+ * pode não ter sido salva. Devolve o código de saída.
+ */
+internal fun abrirBarber(
+    opcoes: OpcoesDoBarber,
+    avisar: (String) -> Unit,
+    ativacao: (Context) -> Ativacao = ::ativacaoDoRobo,
+    energia: Energia = EnergiaDoWindows(),
+    pegarTrava: () -> AutoCloseable? = TravaDoComputador::pegar,
+    /** Roda o fechamento com prazo; falso: não deu. */
+    fecharOBanco: (() -> Unit) -> Boolean = { fecharComLimite(ESPERA_MAXIMA_AO_FECHAR_MS, it) },
+    janela: (AppDatabase, Context, MotorDoRobo) -> Unit,
+): Int {
+    val pasta = try {
+        TravaDaPasta.pegar(opcoes.pasta)
+    } catch (_: Exception) {
+        avisar(BARBER_NAO_ABRIU)
+        return 1
+    }
+    if (pasta == null) {
+        avisar(BARBER_JA_ABERTO)
+        return 2
+    }
+    return pasta.use {
+        val dados = abrirDados(opcoes.pasta)
+        if (dados == null) {
+            avisar(BARBER_NAO_ABRIU)
+            return@use 1
+        }
+        val (context, db) = dados
+        var parou = true
+        var fechou = true
+        try {
+            val daAtivacao = ativacao(context)
+            val motor = MotorDoRobo(
+                db, context, opcoes.comandoDaPonte, daAtivacao,
+                energia = energia,
+                recusa = opcoes.recusa,
+                somente = opcoes.contatoDeTeste,
+                pegarTrava = pegarTrava,
+                medir = { File(opcoes.pasta, "provas.txt").appendText("$it\n") },
+            )
+            usarRobo(context, motor).use {
+                try {
+                    runBlocking {
+                        // A ativação só responde "pode agora" depois de conferida uma vez, mesmo com o robô desligado.
+                        runCatching { daAtivacao.podeLigar() }
+                        motor.religarSeEscolhido()
+                    }
+                    janela(db, context, motor)
+                } finally {
+                    parou = runBlocking { motor.encerrar() }
+                }
+            }
+        } finally {
+            // Robô que não acabou pode estar gravando: o banco não se fecha por baixo dele (ele aguenta o programa sair).
+            // Gravação da tela que ficou presa não pode deixar o programa rodando sem janela.
+            if (parou) {
+                fechou = fecharOBanco {
+                    try {
+                        db.close()
+                    } finally {
+                        context.close()
+                    }
+                }
+            }
+        }
+        if (parou && fechou) {
+            0
+        } else {
+            avisar(TALVEZ_NAO_SALVOU)
+            1
+        }
+    }
+}
+
+/** Os ajustes e o banco abertos de verdade (o Room só abre o arquivo na primeira consulta); nulo quando não deu. */
+private fun abrirDados(pasta: File): Pair<Context, AppDatabase>? {
+    var context: Context? = null
+    var db: AppDatabase? = null
+    return try {
+        val ajustes = Context(pasta).also { context = it }
+        val banco = AppDatabase.open(File(pasta, "barber-flow.db")).also { db = it }
+        MessagingSettings(ajustes)
+        runBlocking { banco.dao().inboundEventCount("") }
+        ajustes to banco
+    } catch (_: Exception) {
+        runCatching { db?.close() }
+        runCatching { context?.close() }
+        null
+    }
+}
+
+private fun janelaDoBarber(db: AppDatabase, context: Context, motor: MotorDoRobo) {
+    val instalacao = InstalacaoDeVerdade(motor, WhatsAppDoWindows())
+    val pilha = PilhaDeVoltar()
+    application(exitProcessOnExit = false) {
+        JanelaDoBarberFlow(
+            db, context, pilha,
+            estado = rememberWindowState(size = DpSize(1280.dp, 800.dp)),
+            titulo = "Barber Flow",
+            aoFechar = ::exitApplication,
+            instalacao = instalacao,
+        )
+    }
+}
+
+private fun mostrar(frase: String) = JOptionPane.showMessageDialog(null, frase, "Barber Flow", JOptionPane.INFORMATION_MESSAGE)
+
+fun main(args: Array<String>) {
+    val opcoes = opcoesDoBarber(args)
+    if (opcoes == null) {
+        mostrar(BARBER_NAO_ABRIU)
+        exitProcess(64)
+    }
+    // Sai à força: uma linha de execução presa não pode deixar o programa sem janela e com a pasta travada.
+    exitProcess(abrirBarber(opcoes, ::mostrar, janela = ::janelaDoBarber))
+}

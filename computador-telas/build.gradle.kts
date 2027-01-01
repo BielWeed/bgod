@@ -119,6 +119,8 @@ tasks.withType<Test>().configureEach {
     maxHeapSize = "768m"
     // Teste de tela que trava não pode segurar a máquina: a suíte daqui leva segundos.
     timeout.set(Duration.ofMinutes(8))
+    // A prova da transação interrompida roda outro programa java.
+    doFirst { systemProperty("barberflow.classpath", classpath.asPath) }
     // Onde os testes de captura gravam as imagens (só quando pedido com -Pcapturas=<pasta>).
     providers.gradleProperty("capturas").orNull?.let { systemProperty("barberflow.capturas", it) }
     testLogging {
