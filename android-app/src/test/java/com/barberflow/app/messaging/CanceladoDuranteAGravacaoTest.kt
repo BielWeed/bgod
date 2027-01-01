@@ -71,16 +71,21 @@ class CanceladoDuranteAGravacaoTest : BarberWaitingTestBase() {
         assertNull(runBlocking { db.dao().client("desfeito") })
     }
 
+    /** Com a conferência adiada, a chave estrangeira só falha no COMMIT, depois de o bloco terminar bem. */
+    private suspend fun orphan() {
+        db.openHelper.writableDatabase.execSQL("PRAGMA defer_foreign_keys = ON")
+        db.dao().insertReminder(ReminderEntity("orfao", "nao-existe", 1, "PENDING", "chave"))
+    }
+
+    // Um teste por COMMIT que falha: depois dele a conexão fica com a transação aberta e o próximo BEGIN é recusado.
     @Test(timeout = 30_000)
-    fun `commit que falha nao roda o pos-commit nem com cancelamento`() {
-        suspend fun orphan() {
-            // Com a conferência adiada, a chave estrangeira só falha no COMMIT, depois de o bloco terminar bem.
-            db.openHelper.writableDatabase.execSQL("PRAGMA defer_foreign_keys = ON")
-            db.dao().insertReminder(ReminderEntity("orfao", "nao-existe", 1, "PENDING", "chave"))
-        }
+    fun `commit que falha sem cancelamento chega ao chamador e nao roda o pos-commit`() {
         attempt { orphan() }
-        assertEquals("o COMMIT precisa mesmo falhar", listOf("fim do bloco", "SQLiteConstraintException"), events.toList())
-        events.clear()
+        assertEquals(listOf("fim do bloco", "SQLiteConstraintException"), events.toList())
+    }
+
+    @Test(timeout = 30_000)
+    fun `commit que falha com cancelamento nao roda o pos-commit`() {
         attempt { service ->
             orphan()
             service.cancelAndHold()
@@ -97,14 +102,15 @@ class CanceladoDuranteAGravacaoTest : BarberWaitingTestBase() {
             val service = CoroutineScope(Job() + Dispatchers.IO)
             var held = false
             val processor = proc(snapshotCurrent = {
-                if (!held && db.inTransaction()) {
+                // Só depois de gravado o pedido: antes disso a transação interna do coordenador vê o cancelamento e desfaz tudo.
+                if (!held && db.inTransaction() && db.dao().conversation(chat)?.step == "HUMAN") {
                     held = true
                     service.cancelAndHold()
                 }
                 true
             })
             service.launch { processor.process(batch(event("pedido", "atendente", t))) }.join()
-            assertTrue("o cancelamento precisa cair dentro da transação", held)
+            assertTrue("o cancelamento precisa cair dentro da transação, depois do pedido", held)
             // Espera a transação solta (sem o conserto ela termina depois): esta entra na fila do banco atrás dela.
             db.runCommittedTransaction<Unit>({ false }, {}) { }
             assertEquals("o pedido foi gravado", "HUMAN", db.dao().conversation(chat)?.step)

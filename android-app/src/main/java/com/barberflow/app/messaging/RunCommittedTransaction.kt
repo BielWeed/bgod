@@ -46,7 +46,8 @@ internal suspend fun <T> withContextExactVm(
  * [NonCancellable] (preservando timeouts de I/O).
  *
  * O `withTransaction` do Room 2.6.1 devolve o cancelamento na hora, mas a transação segue no fio dela: lá dentro as leituras
- * e gravações não olham o cancelamento, então ela costuma gravar depois que o chamador já foi embora. Por isso o
+ * e gravações não olham o cancelamento (só um `withTransaction` interno olha, e aí desfaz tudo), então ela pode gravar
+ * depois que o chamador já foi embora. Por isso o
  * [coroutineScope]: ele só termina quando a transação (filha dele) acabou, e só aí se decide se houve gravação.
  *
  * Como `ready = true` só roda na última linha síncrona de `block` (sem ponto de suspensão antes de
