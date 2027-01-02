@@ -99,6 +99,22 @@ class DesistirNoResumoTest {
 
     @Test fun `booking the owner already cancelled - thanks on the cancel summary`() = runBlocking { assertSaysItChanged("valeu") { openCancelSummary() } }
 
+    private suspend fun assertMovedByTheOwner(open: suspend () -> Unit) {
+        open()
+        db.openHelper.writableDatabase.execSQL("UPDATE appointments SET startsAtEpochMs=startsAtEpochMs+3600000, endsAtEpochMs=endsAtEpochMs+3600000")
+        val moved = booking()
+        val reply = send("surgiu um imprevisto")
+        assertTrue(reply, reply.contains("Esse agendamento mudou ou não está disponível.\n\n1️⃣ *Agendar horário*"))
+        for (text in listOf("azul", "verde")) assertTrue("$text conta contra robô", result(text).unrecognizedInput)
+        val list = send("2")
+        assertTrue(list, list.contains("Seus próximos horários"))
+        assertEquals("nada mudou", moved, booking())
+    }
+
+    @Test fun `booking the owner moved - new time summary goes to the menu and keeps counting`() = runBlocking { assertMovedByTheOwner { openRescheduleSummary() } }
+
+    @Test fun `booking the owner moved - cancel summary goes to the menu and keeps counting`() = runBlocking { assertMovedByTheOwner { openCancelSummary() } }
+
     /** Segue ao pé da letra o caminho que a resposta ensina: 0, 2, o horário, Cancelar, Confirmar. */
     @Test fun `the path in the reply really cancels the original time`() = runBlocking {
         openRescheduleSummary()
