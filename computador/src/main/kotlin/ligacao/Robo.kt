@@ -83,7 +83,17 @@ internal data class Tempos(
     val juntoDaRespostaMs: Long = 5_000,
     /** Por quanto tempo outro sumiço sem aparecer da mesma pessoa não gera aviso, se ela não aparecer na tela antes. */
     val sumidaAvisadaValeMs: Long = 30 * 60_000L,
+    /**
+     * De quanto em quanto se pergunta à ponte se ela ainda lê pedidos; zero não pergunta (o programa de linha de comando).
+     * Ver [LigacaoComAPonte].
+     */
+    val batimentoMs: Long = 0,
+    /** Perguntas seguidas sem nenhuma linha de volta até a ponte ser dada por travada. */
+    val batimentosPerdidos: Int = 4,
 )
+
+/** O que o robô conta de si a quem mostra o estado na tela. [MENSAGEM]: chegou um aviso do WhatsApp agora. */
+internal enum class SinalDaPonte { PRONTA, CAIU, SEM_PERMISSAO, MENSAGEM }
 
 /**
  * Os dois relógios da marca de "já avisada". O de parede pode ser acertado a qualquer hora; o corrido só anda. A marca só
@@ -246,6 +256,13 @@ internal class Robo(
      */
     private val medir: (String) -> Unit = {},
     private val relogios: Relogios = Relogios(),
+    /** Chamado na fila do robô: não pode demorar nem lançar. */
+    private val sinal: (SinalDaPonte) -> Unit = {},
+    /**
+     * A ativação, conferida antes de cada lote ir ao motor e antes de cada pedido de resposta, com o robô já ligado. Falso:
+     * nada entra na agenda e nada sai. Chamada com frequência e de linhas diferentes: tem de ser rápida e não lançar.
+     */
+    private val permitido: () -> Boolean = { true },
 ) {
     /** Tudo o que mexe no estado desta classe roda numa fila só. */
     private val fila = Dispatchers.Default.limitedParallelism(1)
@@ -253,6 +270,12 @@ internal class Robo(
     /** Uma pessoa por vez no motor, na ordem em que os avisos apareceram. */
     private val vez = Mutex()
     private val inicio = System.currentTimeMillis()
+
+    /** Ver [pararDeAtender]. */
+    @Volatile private var parando = false
+
+    /** O pedido que está na ponte passou do tempo de espera de quem está parando: pede-se para não apertar. */
+    @Volatile private var desistindo = false
     private val respondidoEm = HashMap<String, Long>()
 
     /** Por conversa, o "1" ou "sim" que mexeu na agenda; e as chaves que já não devem aviso de "lida depois". Só na memória. */
@@ -307,6 +330,20 @@ internal class Robo(
 
     private fun agora() = System.currentTimeMillis()
 
+    /**
+     * Antes de cancelar o robô: nenhum lote novo vai ao motor, e só volta quando o que está com ele termina (a gravação e o
+     * pedido na ponte). Cancelar no meio desfaria a gravação. Sem volta: depois disto este robô não atende mais.
+     *
+     * Passados [cancelarDepoisMs] com o pedido ainda na ponte, manda `cancelar`: antes do aperto nada sai (e o dono é
+     * avisado); depois do aperto a ponte dá a prova em poucos segundos.
+     */
+    suspend fun pararDeAtender(cancelarDepoisMs: Long) {
+        parando = true
+        if (withTimeoutOrNull(cancelarDepoisMs) { vez.withLock {} } != null) return
+        desistindo = true
+        vez.withLock {}
+    }
+
     /** Roda até ser cancelado ou até não dar mais para continuar. */
     suspend fun rodar(): FimDoRobo = withContext(fila) {
         var quedas = 0
@@ -316,6 +353,8 @@ internal class Robo(
             recolherPendentes()
             val ponte = umaPonte()
             if (ponte.semPermissao) return@withContext parar(FimDoRobo.SEM_PERMISSAO)
+            // Recusa de partida (nome do aplicativo sem o contato de teste): tentar de novo daria a mesma resposta.
+            if (ponte.recusada) return@withContext parar(FimDoRobo.PONTE_RECUSOU)
             if (ponte.prontaPorMs >= tempos.estavelMs) quedas = 0
             if (quedas >= tempos.reiniciosMs.size) return@withContext parar(FimDoRobo.PONTE_CAIU)
             delay(tempos.reiniciosMs[quedas++])
@@ -381,7 +420,7 @@ internal class Robo(
         return motivo
     }
 
-    private class FimDaPonte(val semPermissao: Boolean, val prontaPorMs: Long)
+    private class FimDaPonte(val semPermissao: Boolean, val prontaPorMs: Long, val recusada: Boolean = false)
 
     /** Uma execução da ponte, do começo ao fim. Os `id` dela só valem aqui. */
     private inner class Sessao(val ligacao: LigacaoComAPonte, val escopo: CoroutineScope) {
@@ -410,6 +449,7 @@ internal class Robo(
             aJuntarSumidas?.cancel()
             // Antes de soltar quem espera: com o ouvinte desligado o motor não queima mensagem nenhuma.
             ajustes.setListenerConnected(false)
+            sinal(SinalDaPonte.CAIU)
             avisosAbertos.values.forEach {
                 it.prazo?.cancel()
                 it.espera?.cancel()
@@ -427,7 +467,7 @@ internal class Robo(
 
     private suspend fun umaPonte(): FimDaPonte {
         val ligacao = try {
-            LigacaoComAPonte(comando)
+            LigacaoComAPonte(comando, tempos.batimentoMs, tempos.batimentosPerdidos)
         } catch (erro: IOException) {
             registrar(erro)
             return FimDaPonte(semPermissao = false, prontaPorMs = 0)
@@ -449,6 +489,7 @@ internal class Robo(
         return FimDaPonte(
             semPermissao = sessao?.semPermissao == true || codigo == CODIGO_SEM_PERMISSAO,
             prontaPorMs = if (desde == null) 0 else TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - desde),
+            recusada = desde == null && codigo == CODIGO_RECUSA,
         )
     }
 
@@ -457,11 +498,15 @@ internal class Robo(
             DaPonte.Pronto -> {
                 sessao.prontaDesde = System.nanoTime()
                 ajustes.setListenerConnected(true)
+                sinal(SinalDaPonte.PRONTA)
                 // A ponte já releu a lista inteira: o que não voltou foi lido ou apagado sem o robô saber o que era.
                 juntarPerdidas(sessao)
                 juntarSumidas(sessao)
             }
-            DaPonte.SemPermissao -> sessao.semPermissao = true
+            DaPonte.SemPermissao -> {
+                sessao.semPermissao = true
+                sinal(SinalDaPonte.SEM_PERMISSAO)
+            }
             is DaPonte.Mensagem -> chegou(sessao, acontecimento)
             is DaPonte.Apareceu -> sessao.avisosAbertos[acontecimento.id]?.let {
                 if (it.apareceuEm == 0) {
@@ -485,6 +530,7 @@ internal class Robo(
             sessao.ligacao.ignorar(m.id)
             return
         }
+        if (!m.antiga) sinal(SinalDaPonte.MENSAGEM)
         val aviso = Aviso(m.id, m.win, m.quando, m.de, m.texto)
         sessao.avisosAbertos[m.id] = aviso
         perdidas.remove(aviso.chave)
@@ -748,11 +794,20 @@ internal class Robo(
 
     /** Junta o que já chegou desta pessoa e entrega ao motor. Falso quando não há aviso dela na tela. */
     private suspend fun atenderLote(sessao: Sessao, de: String): Boolean {
-        if (!sessao.viva) return false
+        if (!sessao.viva || parando) return false
         // O trocado entra pelo texto; o que sumiu sem aviso mais novo fica fora, esperando.
         val lote = sessao.avisosAbertos.values.filter { it.de == de && (!it.sumiu || it.substituido) }
             .sortedWith(compareBy<Aviso> { it.quando }.thenBy { it.win })
         if (lote.none { it.apareceuEm != 0 && !it.sumiu }) return false
+        // Sem ativação o motor nem vê a mensagem (não marca horário); o dono precisa saber que ela ficou sem resposta.
+        if (!permitido()) {
+            lote.forEach {
+                largouSemLer(it)
+                fechar(sessao, it)
+            }
+            avisar(AvisoDoDono.SemResposta(MotivoSemResposta.PERDIDA, lote.size))
+            return true
+        }
         lote.forEach {
             it.emLote = true
             it.prazo?.cancel()
@@ -805,6 +860,8 @@ internal class Robo(
     private fun abandonado(lote: List<Aviso>) = lote.all { it.sumiu && !it.substituido }
 
     private suspend fun processar(sessao: Sessao, de: String, lote: List<Aviso>) {
+        // Bloqueada ou assumida pelo dono noutro aparelho (cópia do celular restaurada aqui): nem entra no motor.
+        if (seguradaPorOutroIdentificador(db, de, agora())) return
         val conversa = identidadeDoAviso(de)
         val linhas = db.dao().outboxForConversation(conversa, 100)
         val noResumo = db.dao().conversation(conversa)?.step == "REVIEW"
@@ -838,7 +895,7 @@ internal class Robo(
         val motor = OperationalMessageProcessor(
             db = db,
             adapter = envio,
-            enabled = { !ajustes.paused && ajustes.operationalEnabled && ajustes.listenerConnected },
+            enabled = { !ajustes.paused && ajustes.operationalEnabled && ajustes.listenerConnected && permitido() },
             onDispatch = { vinculo = it },
             settings = ajustes,
             snapshotCurrent = { !abandonado(lote) },
@@ -848,7 +905,10 @@ internal class Robo(
             enabledInTransaction = { !ajustes.isPausedAsStored() && ajustes.operationalEnabled && ajustes.listenerConnected },
         )
         val entrada = OperationalBatch(conversa, OperationalIdentitySource.SHORTCUT, safeTake(de, 160), eventos)
-        val pausadaAntes = db.dao().messagingBinding(conversa)?.paused == true
+        val antesDoMotor = db.dao().messagingBinding(conversa)
+        val pausadaAntes = antesDoMotor?.paused == true
+        // Quem ainda não tem cadastro pode ganhar um agora (ver [provarNascimento]).
+        val jaExistiam = if (antesDoMotor?.clientId != null) null else db.clientesDao().allClients().mapTo(HashSet()) { it.id }
         emAndamento.guardar(marcas)
         try {
             var resultado = motor.process(entrada)
@@ -866,6 +926,7 @@ internal class Robo(
             avisarSePausou()
             // Confirmação que o motor gravou e não chegou a entregar (o aviso sumiu, o robô foi desligado) não tem mais por onde sair.
             recolher(conversa)
+            jaExistiam?.let { provarNascimento(db, conversa, it, agora()) }
         }
         // Só chega aqui se o programa não está fechando: fechado no meio, a marca fica para a próxima abertura.
         // A falha vai ao disco antes de a marca cair: nunca há um instante sem nenhuma das duas.
@@ -949,7 +1010,7 @@ internal class Robo(
                 expected = esperado,
                 conversationId = conversationId,
                 now = ::agora,
-                extraPermitted = { sessao.viva && !alvo.sumiu && !alvo.fechado },
+                extraPermitted = { sessao.viva && !alvo.sumiu && !alvo.fechado && permitido() },
             ) {
                 linha?.sendStarted?.set(true)
                 pedido = sessao.pedir(alvo, body)
@@ -976,8 +1037,11 @@ internal class Robo(
                     SendResult.Sent
                 }
                 "nao_enviado", "erro" -> {
-                    // "cancelado" foi o dono parando o robô: ele já está cuidando.
-                    if (!confirmacao && resultado?.motivo != "cancelado") falha = MotivoSemResposta.NAO_ENTREGUE
+                    // "cancelado" foi o dono parando o robô: ele já está cuidando. Fechando o programa ou com a ativação vencida
+                    // no meio, não: ele é avisado.
+                    if (!confirmacao && (resultado?.motivo != "cancelado" || desistindo || !permitido())) {
+                        falha = MotivoSemResposta.NAO_ENTREGUE
+                    }
                     SendResult.Unavailable(
                         if (resultado?.motivo in AVISO_VENCIDO) NOTIFICACAO_INDISPONIVEL else "O Windows não deixou responder o aviso",
                     )
@@ -1025,7 +1089,7 @@ internal class Robo(
                 expected = esperado,
                 permitted = {
                     ajustes.operationalEnabled && !ajustes.isPausedAsStored() && ajustes.listenerConnected &&
-                        sessao.viva && !novo.sumiu && !novo.fechado
+                        sessao.viva && !novo.sumiu && !novo.fechado && permitido()
                 },
                 effect = {
                     pedido = sessao.pedir(novo, texto)
@@ -1062,7 +1126,7 @@ internal class Robo(
             var chegou: DaPonte.Resultado? = null
             while (chegou == null) {
                 chegou = withTimeoutOrNull(tempos.conferirMs) { espera.await() }
-                if (chegou == null && !cancelado && sessao.viva && !aindaPodeSair()) {
+                if (chegou == null && !cancelado && sessao.viva && (desistindo || !permitido() || !aindaPodeSair())) {
                     cancelado = true
                     sessao.ligacao.cancelar(alvo.id)
                 }
@@ -1167,6 +1231,7 @@ internal class Robo(
 
     private companion object {
         const val CODIGO_SEM_PERMISSAO = 3
+        const val CODIGO_RECUSA = 2
         const val TENTATIVAS_DE_RELOGIO = 2
     }
 }
