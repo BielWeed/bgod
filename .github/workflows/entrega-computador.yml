@@ -1,0 +1,96 @@
+name: Instalador para o dono testar
+
+# So nos ramos computador-entrega-* (o de testes, instalador.yml, e computador-testes*: um nao dispara o outro).
+# Monta o instalador de VERDADE (entrada AbrirBarber, sem -Ensaio) e guarda UM artefato por um dia, para baixar e apagar.
+# Nao cria release (permissao so de leitura), nao usa segredo nenhum e nao assina. O repositorio e publico: enquanto o
+# artefato existir, quem tiver conta no GitHub consegue baixar.
+# A versao e a packageVersion; ULTIMA-ENTREGA.txt so muda (com commit) na entrega a cliente, e o que a montagem grava
+# nele aqui fica so na maquina do CI.
+on:
+  push:
+    branches: ['computador-entrega-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: entrega-computador-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  instalador:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Recusas da montagem do instalador (imagens de mentira)
+        shell: powershell
+        run: .\instalador-windows\testar-montagem.ps1
+      - name: Imagem do programa, com o Java e a ponte dentro
+        run: .\gradlew.bat --console=plain :computador-telas:createDistributable
+      - name: A trava do WhatsApp esta fechada na imagem
+        shell: powershell
+        run: |
+          $imagem = 'computador-telas\build\compose\binaries\main\app\Barber Flow'
+          if (Select-String -LiteralPath "$imagem\app\Barber Flow.cfg" -Pattern 'permitir-whatsapp|contato-de-teste' -Quiet) {
+            throw 'o programa abriria com a opcao que libera o WhatsApp de verdade'
+          }
+          # A mesma conferencia da prova: nome inventado com "whatsapp", recusado antes de qualquer leitura de aviso.
+          $pedido = New-Object Diagnostics.ProcessStartInfo((Resolve-Path -LiteralPath "$imagem\app\resources\ponte.exe").Path, 'ensaio-whatsapp-inexistente')
+          $pedido.UseShellExecute = $false
+          $pedido.RedirectStandardInput = $true
+          $pedido.RedirectStandardOutput = $true
+          $travada = [Diagnostics.Process]::Start($pedido)
+          $null = $travada.Handle
+          if (-not $travada.WaitForExit(10000)) { $travada.Kill(); throw 'a ponte sem --so nao recusou o aplicativo com whatsapp no nome' }
+          $recusa = $travada.StandardOutput.ReadToEnd()
+          if ($travada.ExitCode -ne 2 -or $recusa -notlike '*--so*') { throw "a ponte sem --so nao recusou (codigo $($travada.ExitCode): $recusa)" }
+          Write-Output 'ok: sem opcao que libere o WhatsApp, e a ponte recusa sem --so'
+      - name: Instalador de verdade (confere entrada, Java, jars e licencas)
+        shell: powershell
+        run: .\instalador-windows\montar-instalador.ps1
+      - name: Separar o instalador, a soma e a origem
+        shell: powershell
+        run: |
+          $feito = @(Get-ChildItem instalador-windows\saida\BarberFlow-*-instalador.exe)
+          if ($feito.Count -ne 1) { throw "esperava um instalador, achei $($feito.Count)" }
+          $nome = $feito[0].Name
+          $versao = $nome -replace '^BarberFlow-(.+)-instalador\.exe$', '$1'
+          $soma = (Get-FileHash -LiteralPath $feito[0].FullName -Algorithm SHA256).Hash.ToLower()
+          $pasta = 'instalador-windows\saida\entrega'
+          New-Item -ItemType Directory -Force $pasta | Out-Null
+          Copy-Item -LiteralPath $feito[0].FullName -Destination $pasta
+          # LF e sem BOM: com o fim de linha do Windows o `sha256sum -c` procura um arquivo com CR no nome e falha.
+          # Caminho completo: o .NET nao segue a pasta atual do PowerShell.
+          $daSoma = Join-Path (Resolve-Path -LiteralPath $pasta).Path "$nome.sha256"
+          [IO.File]::WriteAllText($daSoma, "$soma  $nome`n", (New-Object Text.UTF8Encoding $false))
+          $bytes = [IO.File]::ReadAllBytes($daSoma)
+          if ($bytes -contains 13 -or $bytes[0] -eq 0xEF) { throw 'o .sha256 saiu com CR ou BOM' }
+          Push-Location -LiteralPath $pasta
+          try {
+            & "$env:ProgramFiles\Git\usr\bin\sha256sum.exe" -c "$nome.sha256"
+            if ($LASTEXITCODE -ne 0) { throw 'o sha256sum -c recusou o .sha256' }
+          } finally { Pop-Location }
+          Set-Content -LiteralPath "$pasta\origem.txt" -Encoding ASCII -Value @(
+            'Barber Flow para Windows - instalador de TESTE (nao e entrega a cliente; o robo nao liga nesta versao).'
+            "Versao: $versao"
+            "Commit: $env:GITHUB_SHA"
+            "Ramo: $env:GITHUB_REF_NAME"
+            "Arquivo: $nome"
+            "SHA-256: $soma"
+            "Execucao: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          )
+          Get-Content -LiteralPath "$pasta\origem.txt"
+      - name: Guardar o instalador (um dia)
+        uses: actions/upload-artifact@v4
+        with:
+          name: barber-flow-instalador-de-teste
+          path: instalador-windows/saida/entrega/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
