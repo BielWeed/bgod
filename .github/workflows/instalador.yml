@@ -1,0 +1,58 @@
+name: Instalador do computador
+
+# So nos ramos de teste da versao do computador. Nao publica nada: sem release, permissao so de leitura, e o instalador
+# (sempre de ENSAIO) nao fica para baixar: so os registros, um dia.
+on:
+  push:
+    branches: ['computador-testes*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: instalador-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  instalador:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Recusas da montagem do instalador (imagens de mentira)
+        shell: powershell
+        run: .\instalador-windows\testar-montagem.ps1
+      # A suite inteira do motor: os testes que so rodam no Windows (avisos cifrados, arquivo preso, um robo por
+      # computador, nao dormir) sao pulados no Linux. Nenhum usa a ponte de verdade nem o WhatsApp: os que usariam se
+      # pulam sozinhos sem BARBER_PONTE_REAL.
+      - name: Testes do motor no Windows, com as ligacoes de verdade (registro numa chave do teste, consulta de pacote)
+        run: .\gradlew.bat --console=plain :computador:test -PwindowsDeVerdade
+      - name: Imagem do programa, com o Java e a ponte dentro
+        run: .\gradlew.bat --console=plain :computador-telas:createDistributable
+      - name: Instaladores de ensaio (o atual e um "antigo" de mentira)
+        shell: powershell
+        run: |
+          .\instalador-windows\montar-instalador.ps1 -Ensaio
+          .\instalador-windows\montar-instalador.ps1 -Ensaio -Versao 0.0.1
+      - name: Instalar, abrir sem Java, atualizar e desinstalar nesta maquina limpa
+        shell: powershell
+        run: |
+          $antigo = (Resolve-Path 'instalador-windows\saida\ENSAIO-NAO-ENTREGAR-0.0.1.exe').Path
+          $novo = @(Get-ChildItem instalador-windows\saida\*.exe | Where-Object { $_.FullName -ne $antigo })
+          if ($novo.Count -ne 1) { throw "esperava um instalador novo, achei $($novo.Count)" }
+          .\instalador-windows\provar-instalador.ps1 -Instalador $novo[0].FullName -InstaladorAntigo $antigo
+      - name: Guardar os registros (um dia)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registros-da-instalacao
+          retention-days: 1
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/instalador-*.log
+            computador/build/test-results/**

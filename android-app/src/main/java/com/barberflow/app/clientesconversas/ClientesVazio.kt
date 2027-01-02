@@ -42,6 +42,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.barberflow.app.ui.shell.LocalTelaLarga
+import com.barberflow.app.ui.shell.LocalTextoDoAparelho
 import com.barberflow.app.ui.theme.BarberColors
 
 /**
@@ -51,13 +53,17 @@ import com.barberflow.app.ui.theme.BarberColors
  * Textos em [ClientesTextos]; os ícones só enfeitam (o texto já diz tudo), por isso não têm descrição.
  */
 
-/** 01e: nenhum cliente ainda. Dois caminhos: trazer dos contatos (principal) ou cadastrar à mão. */
+/**
+ * 01e: nenhum cliente ainda. Dois caminhos: trazer dos contatos (principal) ou cadastrar à mão. No computador ([LocalTelaLarga])
+ * não há contatos para trazer: fica só o cadastro à mão.
+ */
 @Composable
 internal fun ClientesVazioTodos(
     onTrazerDosContatos: () -> Unit,
     onCadastrarAMao: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    texto: String = ClientesTextos.VAZIO_TODOS_TEXTO,
 ) {
     val cores = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth().padding(top = 36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -68,21 +74,31 @@ internal fun ClientesVazioTodos(
             Icon(Icons.Outlined.Contacts, contentDescription = null, tint = cores.onPrimaryContainer, modifier = Modifier.size(32.dp))
         }
         Titulo(ClientesTextos.VAZIO_TODOS_TITULO, tamanho = 20.sp, modifier = Modifier.padding(top = 20.dp))
-        Texto(ClientesTextos.VAZIO_TODOS_TEXTO, tamanho = 15.sp, linha = 22.sp, modifier = Modifier.padding(top = 10.dp, start = 16.dp, end = 16.dp))
-        BotaoPrincipal(
-            texto = ClientesTextos.LINK_TRAZER_DOS_CONTATOS,
-            icone = Icons.Outlined.Contacts,
-            onClick = onTrazerDosContatos,
-            modifier = Modifier.padding(top = 32.dp),
-            habilitado = enabled,
-        )
-        BotaoContorno(
-            texto = ClientesTextos.BOTAO_CADASTRAR_A_MAO,
-            icone = Icons.Outlined.Add,
-            onClick = onCadastrarAMao,
-            modifier = Modifier.padding(top = 12.dp),
-            habilitado = enabled,
-        )
+        Texto(LocalTextoDoAparelho.current(texto), tamanho = 15.sp, linha = 22.sp, modifier = Modifier.padding(top = 10.dp, start = 16.dp, end = 16.dp))
+        if (LocalTelaLarga.current) {
+            BotaoPrincipal(
+                texto = ClientesTextos.BOTAO_CADASTRAR_A_MAO,
+                icone = Icons.Outlined.Add,
+                onClick = onCadastrarAMao,
+                modifier = Modifier.padding(top = 32.dp),
+                habilitado = enabled,
+            )
+        } else {
+            BotaoPrincipal(
+                texto = ClientesTextos.LINK_TRAZER_DOS_CONTATOS,
+                icone = Icons.Outlined.Contacts,
+                onClick = onTrazerDosContatos,
+                modifier = Modifier.padding(top = 32.dp),
+                habilitado = enabled,
+            )
+            BotaoContorno(
+                texto = ClientesTextos.BOTAO_CADASTRAR_A_MAO,
+                icone = Icons.Outlined.Add,
+                onClick = onCadastrarAMao,
+                modifier = Modifier.padding(top = 12.dp),
+                habilitado = enabled,
+            )
+        }
     }
 }
 
@@ -117,15 +133,17 @@ internal fun ClientesVazioBloqueados(
     Column(modifier.fillMaxWidth().padding(top = 34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(Icons.Outlined.Block, contentDescription = null, tint = cores.outline, modifier = Modifier.size(48.dp))
         Titulo(ClientesTextos.VAZIO_BLOQUEADOS_TITULO, tamanho = 18.sp, modifier = Modifier.padding(top = 20.dp))
-        Texto(ClientesTextos.VAZIO_BLOQUEADOS_TEXTO, tamanho = 14.sp, linha = 20.sp, modifier = Modifier.padding(top = 10.dp, start = 24.dp, end = 24.dp))
-        BotaoContorno(
-            texto = ClientesTextos.LINK_BLOQUEAR_DOS_CONTATOS,
-            icone = Icons.Outlined.Contacts,
-            onClick = onBloquearDosContatos,
-            modifier = Modifier.padding(top = 32.dp),
-            larguraTotal = false,
-            habilitado = enabled,
-        )
+        Texto(LocalTextoDoAparelho.current(ClientesTextos.VAZIO_BLOQUEADOS_TEXTO), tamanho = 14.sp, linha = 20.sp, modifier = Modifier.padding(top = 10.dp, start = 24.dp, end = 24.dp))
+        if (!LocalTelaLarga.current) {
+            BotaoContorno(
+                texto = ClientesTextos.LINK_BLOQUEAR_DOS_CONTATOS,
+                icone = Icons.Outlined.Contacts,
+                onClick = onBloquearDosContatos,
+                modifier = Modifier.padding(top = 32.dp),
+                larguraTotal = false,
+                habilitado = enabled,
+            )
+        }
     }
 }
 

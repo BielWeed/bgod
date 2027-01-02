@@ -186,7 +186,7 @@ private fun Data(linha: ClienteLinhaModelo, texto: String, modifier: Modifier = 
 
 /** Segunda linha: o selo de estado (ícone com significado fixo + texto) ou, sem ícone, só o texto em cinza. */
 @Composable
-private fun Selo(texto: String, icone: ConversaIcone?) {
+internal fun Selo(texto: String, icone: ConversaIcone?) {
     val cores = MaterialTheme.colorScheme
     val (corIcone, corTexto, peso) = when (icone) {
         ConversaIcone.MAO, ConversaIcone.INTERROGACAO, ConversaIcone.BALOES, ConversaIcone.ALERTA ->

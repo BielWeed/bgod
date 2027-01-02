@@ -9,6 +9,6 @@ internal fun deviceSdkInt(): Int = Int.MAX_VALUE
 
 internal var robotSdkIntProvider: () -> Int = { deviceSdkInt() }
 
-/** O computador ainda não restaura nem apaga dados, então não há corte. */
+/** No celular, o corte guardado pela última restauração. Aqui não há: o aviso do Windows só traz mensagem que chegou. */
 @Suppress("UNUSED_PARAMETER")
 internal fun deviceOwnSpeechCutoff(db: AppDatabase, at: Long): Long = 0L
