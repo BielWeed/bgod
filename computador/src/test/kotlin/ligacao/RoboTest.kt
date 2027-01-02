@@ -67,8 +67,8 @@ class RoboTest {
         ajustes.operationalEnabled = true
         ajustes.paused = false
         db = AppDatabase.open(File(dados, "barber-flow.db"))
+        lojaDeManha()
         runBlocking {
-            db.dao().saveSettings(BotSettingsEntity(paused = true, timezone = "America/Sao_Paulo"))
             db.dao().saveService(ServiceEntity("corte", "Corte", 30, 3500))
             db.dao().saveProfessional(ProfessionalEntity("joao", "João"))
             for (dia in 1..7) db.dao().saveWorkingHours(WorkingHoursEntity("dia$dia", "joao", dia, 0, 24 * 60 - 1))
@@ -184,11 +184,12 @@ class RoboTest {
         assertTrue("faltou \"$pedaco\" em: $resposta", resposta != null && resposta.contains(pedaco, ignoreCase = true))
 
     /** O fuso em que a loja dos testes está; [horaDe] lê no mesmo. */
-    private var fusoDaLoja = "America/Sao_Paulo"
+    private lateinit var fusoDaLoja: String
 
     /**
-     * Para os testes que escolhem o segundo horário de "Hoje": no fim do dia sobrava um só, e eles falhavam. Põe a loja num
-     * fuso em que agora são 09:00.
+     * Põe a loja num fuso em que agora são 09:00, em todos os testes. O motor usa a hora real: com a loja num fuso fixo, o
+     * primeiro horário oferecido podia passar no meio do teste (o "sim" levava "Esse horário já passou"), e no fim do dia
+     * sobrava um horário só.
      */
     private fun lojaDeManha() {
         val agora = java.time.LocalTime.now(java.time.ZoneOffset.UTC)
@@ -327,7 +328,6 @@ class RoboTest {
     }
 
     @Test fun `toque dobrado em dois nao volta do resumo`() {
-        lojaDeManha()
         val ponte = ligar(comFolga)
         ponte.ateOsHorarios(ANA)
         val resumo = ponte.escreve(ANA, "2")
@@ -722,6 +722,11 @@ class RoboTest {
     private fun Ponte.someEAvisa(de: String, quantosAvisos: Int, quando: String) {
         somePeloCaminho(de)
         ate("o aviso $quando") { sumiramSemAparecer() == List(quantosAvisos) { 1 } }
+        // O aviso sai antes de a marca "já avisada" ser gravada, e a marca leva a hora do relógio do teste: quem o mexer
+        // agora grava a marca com a hora nova. Sair da lista de quem falta avisar é o passo seguinte ao da marca.
+        ate("gravar a marca do aviso $quando") {
+            contexto.getSharedPreferences("ligacao", 0).getString("sumidas_a_avisar", "").isNullOrEmpty()
+        }
     }
 
     private fun Ponte.someCalado(de: String, quantosAvisos: Int, quando: String) {
@@ -1278,7 +1283,6 @@ class RoboTest {
 
     /** Duas pessoas, mensagens intercaladas do "oi" à confirmação, escolhendo horários diferentes. */
     private fun duasConversasAoMesmoTempo(um: String, dois: String) {
-        lojaDeManha()
         val ponte = ligar()
         fun passo(t1: String, t2: String, esperado: String): Pair<String, String> {
             val (r1, r2) = ponte.juntos(um to t1, dois to t2)

@@ -98,6 +98,7 @@ import com.barberflow.app.ui.rememberOverlayMounted
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.updateScreenAfterSave
+import com.barberflow.app.ui.shell.LocalTelaLarga
 import com.barberflow.app.ui.shell.LocalTextoDoAparelho
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
@@ -266,7 +267,7 @@ internal fun montarDetalhe(
         podeEditar = cliente != null,
         status = status(estado, naoECliente, primeiroNome, zone, robo, bloqueadasReais = bloqueadas.count { !isContactPreBlock(it) }),
         devolverConversaId = devolver,
-        bloquearConversaIds = ativas.map { it.conversationId },
+        bloquearConversaIds = conversasParaBloquear(linha, bindings),
         desbloquearConversaIds = bloqueadas.map { it.conversationId },
         desbloquearPedeConfirmacao = bloqueadas.any { !isContactPreBlock(it) } && ativas.any { !isContactPreBlock(it) },
         bloquearAntes = bloquearAntes,
@@ -274,6 +275,12 @@ internal fun montarDetalhe(
         dicaSemConversa = if (cliente != null && semConversa && origem !is OrigemCliente.Contatos) ClientesTextos.DICA_SEM_CONVERSA else null,
         whatsapp = whatsapp,
     )
+}
+
+/** As conversas que Bloquear atinge: as ATIVAS desta pessoa. É a mesma conta na ficha e na página Pessoas sem cadastro. */
+internal fun conversasParaBloquear(linha: ClienteLinhaModelo, bindings: List<MessagingBindingEntity>): List<String> {
+    val porId = bindings.associateBy { it.conversationId }
+    return linha.conversationIds.filter { porId[it]?.blocked == false }
 }
 
 /** Outra pessoa (cliente trazido dos contatos ou conversa) já tem esse nome no WhatsApp, ou o app não sabe o nome: não dá para bloquear por nome. */
@@ -306,7 +313,7 @@ private fun subtitulos(
             ?: return listOf(ClientesTextos.ORIGEM_CONTATOS)
         // Em Com você o desenho diz a hora ("às 08:40"); fora dele, quanto tempo faz ("há 5 min").
         val quando = if (estado.estaComVoce) "às ${horaCurta(real.lastSeenAt, zone)}" else quandoEscreveu(real.lastSeenAt, now, zone)
-        return listOf(ClientesTextos.escreveuNaoECliente(quando))
+        return listOf(ClientesTextos.semCadastro(ClientesTextos.escreveu(quando)))
     }
     val origem = when (decodeOrigem(cliente.source)) {
         OrigemCliente.Manual -> ClientesTextos.ORIGEM_MANUAL
@@ -853,8 +860,10 @@ private fun DetalheConteudo(
                 habilitado = !ocupado && !antes.repetido,
             ) { if (!antes.repetido) onBloquearAntes(antes.clientId, antes.nomeNoWhatsApp) }
             if (antes.repetido) {
+                // Nome que dá para comparar e mesmo assim repetido = há outro igual; senão o app é que não sabe o nome.
+                val varios = LocalTelaLarga.current && isMatchableLabel(antes.nomeNoWhatsApp)
                 Text(
-                    text = ClientesTextos.DICA_NOME_REPETIDO,
+                    text = if (varios) ClientesTextos.DICA_VARIOS_COM_ESTE_NOME else LocalTextoDoAparelho.current(ClientesTextos.DICA_NOME_REPETIDO),
                     style = MaterialTheme.typography.bodySmall,
                     color = cores.onSurfaceVariant,
                 )
@@ -902,7 +911,7 @@ private fun DetalheConteudo(
             LinhaNome(ClientesTextos.NOME_NO_APP, bloco.nomeNoApp)
             bloco.nomeNoWhatsApp?.let { LinhaNome(ClientesTextos.NOME_NO_WHATSAPP, it) }
             Text(
-                text = bloco.dica,
+                text = LocalTextoDoAparelho.current(bloco.dica),
                 style = MaterialTheme.typography.bodySmall,
                 color = cores.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
