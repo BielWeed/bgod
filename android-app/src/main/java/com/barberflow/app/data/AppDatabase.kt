@@ -196,6 +196,9 @@ data class ConversationSessionEntity(
     @ColumnInfo(defaultValue = "'BOOK'") val mode: String = "BOOK", val targetAppointmentId: String? = null
 )
 
+/** Conversa do celular que o computador desligou para ligar a de lá ao mesmo cliente. Só o computador grava; a limpeza não apaga. */
+internal const val TROCADA_EVENT_PREFIX = "trocada:"
+
 @Dao interface BarberDao {
     @Query("SELECT * FROM reminders ORDER BY dueAtEpochMs,id") fun reminders(): Flow<List<ReminderEntity>>
     @Query("SELECT * FROM reminders ORDER BY CASE WHEN status='PENDING' THEN 0 ELSE 1 END,CASE WHEN status='PENDING' THEN dueAtEpochMs ELSE 0 END ASC,CASE WHEN status='PENDING' THEN 0 ELSE dueAtEpochMs END DESC,id LIMIT 101")
