@@ -24,6 +24,8 @@ kotlin {
 // compilação deste módulo: é o aviso de que a parte de tela precisa ficar num arquivo separado.
 val telasDoApp = listOf(
     "BackupValidation.kt",
+    "LocalDataTransfer.kt",
+    "RestoreCompletion.kt",
     "OnboardingProgress.kt",
     "OperationalDataFlows.kt",
     "OperationalExecutionStatePuro.kt",
@@ -47,6 +49,7 @@ val telasDoApp = listOf(
     "clientesconversas/ClientesVazio.kt",
     "clientesconversas/ConfirmacaoPilula.kt",
     "clientesconversas/CorrigirConversaSheet.kt",
+    "clientesconversas/PessoasSemCadastro.kt",
     "clientesconversas/RoboGeralCard.kt",
     "conversas/WaitingForBarber.kt",
     "data/BusinessZone.kt",
@@ -104,21 +107,67 @@ dependencies {
     implementation("org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose:2.8.4")
     // Dispatchers.Main no computador (as telas usam Main.immediate).
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
+    // Cópia de segurança: a conexão própria para copiar o banco (o mesmo SQLite do :computador) e o JSON em fluxo.
+    implementation("androidx.sqlite:sqlite-bundled:2.5.1")
+    implementation("com.google.code.gson:gson:2.11.0")
     testImplementation(compose.desktop.uiTestJUnit4)
+    // Só nos testes: o gerador de códigos de verdade, para a tela de Ativação.
+    testImplementation(project(":license-tool"))
     testImplementation("junit:junit:4.13.2")
     testImplementation(kotlin("test-junit"))
 }
 
+// A entrada do programa instalado. instalador-windows/montar-instalador.ps1 recusa montar o instalador de cliente com outra:
+// a "prova." abre um banco de exemplo que se apaga ao fechar.
+val classeDeEntrada = "principal.AbrirBarberKt"
+
 compose.desktop {
     application {
-        mainClass = "prova.AbrirProvaKt"
+        mainClass = classeDeEntrada
+        // O programa de verdade, com o Java dentro (createDistributable). Quem faz o instalador é o Inno Setup.
+        nativeDistributions {
+            packageName = "Barber Flow"
+            packageVersion = "0.1.1"
+            vendor = "Barber Flow"
+            description = "Barber Flow"
+            // O Java vai reduzido, e módulo que falta só aparece na hora do uso. jdk.crypto.ec: a assinatura da ativação.
+            // jdk.localedata: sem ele os dias e os meses saem em inglês (Mon, January) no menu que o cliente recebe.
+            modules("jdk.crypto.ec", "jdk.localedata", "jdk.unsupported", "java.instrument")
+            appResourcesRootDir.set(layout.buildDirectory.dir("recursos"))
+            windows {
+                iconFile.set(rootProject.file("instalador-windows/barberflow.ico"))
+            }
+        }
     }
 }
+
+// A prova (banco de exemplo) só vai no jar quando é ela a entrada. Os testes usam a pasta de classes, não o jar.
+tasks.named<Jar>("jar") { if (!classeDeEntrada.startsWith("prova.")) exclude("prova/**") }
+
+// A ponte com o WhatsApp vai junto, montada com o compilador que já vem no Windows.
+val montarPonte by tasks.registering(Exec::class) {
+    val script = rootProject.file("ponte-windows/montar.ps1")
+    val ponte = rootProject.file("ponte-windows/saida/ponte.exe")
+    onlyIf { System.getProperty("os.name").startsWith("Windows") }
+    inputs.files(script, rootProject.file("ponte-windows/Ponte.cs"))
+    outputs.file(ponte)
+    commandLine("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script.path)
+    // O script não falha sozinho quando o compilador falha: nada de ponte velha no programa.
+    doFirst { ponte.delete() }
+    doLast { check(ponte.isFile) { "a ponte não foi montada" } }
+}
+val recursosDoPrograma by tasks.registering(Sync::class) {
+    from(montarPonte)
+    into(layout.buildDirectory.dir("recursos/windows"))
+}
+tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(recursosDoPrograma) }
 
 tasks.withType<Test>().configureEach {
     maxHeapSize = "768m"
     // Teste de tela que trava não pode segurar a máquina: a suíte daqui leva segundos.
     timeout.set(Duration.ofMinutes(8))
+    // A prova da transação interrompida roda outro programa java.
+    doFirst { systemProperty("barberflow.classpath", classpath.asPath) }
     // Onde os testes de captura gravam as imagens (só quando pedido com -Pcapturas=<pasta>).
     providers.gradleProperty("capturas").orNull?.let { systemProperty("barberflow.capturas", it) }
     testLogging {
