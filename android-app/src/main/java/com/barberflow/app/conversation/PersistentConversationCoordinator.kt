@@ -58,6 +58,8 @@ private val REJECTED_NAME_PREFIXES = listOf(
     "por favor", "tanto faz", "outro dia", "semana que vem", "boa semana", "bom trabalho",
     "qualquer", "quais",
     "sim", "nao", "ok",
+    // "Oi, meu amor" fala com a barbearia. "Linda" e "Flor" sozinhos são nomes.
+    "minha linda", "meu lindo", "minha querida", "meu querido", "minha flor", "meu amor", "meu bem", "meu anjo", "minha amiga", "meu amigo",
 )
 
 /** Voto de festa na resposta à pergunta do nome ("Feliz ano novo!"). "Feliz" ou "Natal" sozinhos podem ser sobrenome. */

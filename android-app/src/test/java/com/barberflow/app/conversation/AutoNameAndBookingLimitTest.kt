@@ -41,6 +41,14 @@ class AutoNameAndBookingLimitTest {
     }
     @After fun teardown() { db.close() }
 
+    @Test fun `parseClientName rejects an affectionate way of calling the shop`() {
+        for (text in listOf(
+            "oi minha linda", "Oi, meu amor", "minha querida", "olá minha flor", "bom dia meu bem", "oi minha linda tudo bem", "meu anjo", "oi minha amiga", "meu querido", "oi meu amigo",
+        )) assertNull("não é nome: '$text'", parseClientName(text))
+        for (name in listOf("Linda", "Flor", "Linda Maria", "Flor Amorim", "Angela")) assertEquals(name, parseClientName(name))
+        assertEquals("Linda", parseClientName("oi, meu nome é Linda"))
+    }
+
     @Test fun `parseClientName trims collapses spaces capitalizes words and rejects invalid inputs`() {
         assertEquals("João Pedro", parseClientName("  joão   pedro  "))
         assertEquals("Ana Clara", parseClientName("ANA CLARA"))
