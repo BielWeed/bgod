@@ -120,6 +120,12 @@ class DevolverComBancoOcupadoTest : BarberWaitingTestBase() {
         first.get(15, TimeUnit.SECONDS)
         second.get(5, TimeUnit.SECONDS)
         assertEquals("o banco ainda estava preso", 1L, release.count)
+        // Os dois trabalhos acabam antes de o banco do teste fechar.
+        release.countDown()
+        val idle = CountDownLatch(1)
+        ReturnToRobotReceiver.background(Runnable { idle.countDown() })
+        assertTrue(idle.await(15, TimeUnit.SECONDS))
+        assertNull("o primeiro toque devolveu", posted())
     }
 
     @Test(timeout = 60_000)
