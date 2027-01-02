@@ -1,4 +1,8 @@
 // A Instalação do computador: diz só o que a interface informa, e o que é de exemplo se apresenta como exemplo.
+import kotlin.test.assertTrue
+import ligacao.MotivoDoProblema
+import telas.AcoesDaInstalacao
+import telas.DEIXE_ABERTA
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsSelected
@@ -24,6 +28,7 @@ import telas.BOTAO_NAO_DORMIR
 import telas.BOTAO_TENTAR_DE_NOVO
 import telas.ControleDaInstalacao
 import telas.DESLIGUE_ANTES
+import telas.ESPERE_UM_INSTANTE
 import telas.EXEMPLO_ABRIR_WHATSAPP
 import telas.EXEMPLO_LIGAR
 import telas.EXEMPLO_NAO_DORMIR
@@ -35,18 +40,22 @@ import telas.NO_CELULAR
 import telas.PASSO_LIGADO
 import telas.PASSO_LIGAR
 import telas.PASSO_WHATSAPP_CONECTADO
+import telas.PROBLEMA_LIMITE
+import telas.PROBLEMA_NAO_LIGADO
 import telas.PROBLEMA_TITULO
 import telas.ProblemaDoRobo
 import telas.SELO_FEITO
 import telas.SELO_LIGADO
 import telas.SELO_NAO_VERIFICADO
 import telas.SituacaoDoWhatsApp
+import telas.VOLTA_SOZINHO
 
 internal val TUDO_POR_FAZER = EstadoDaInstalacao(SituacaoDoWhatsApp.NAO_CONECTADO, roboLigado = false, semDormir = false)
 
 /** Uma interface de mentira: o teste muda o estado e lê o que a tela pediu. */
 internal class ControleDeTeste(inicial: EstadoDaInstalacao) : ControleDaInstalacao {
     override val estado = MutableStateFlow(inicial)
+    override val acoes = AcoesDaInstalacao()
     val pedidos = CopyOnWriteArrayList<String>()
     var aoLigar: suspend () -> String? = { null }
 
@@ -160,6 +169,92 @@ class InstalacaoTest {
             assertEquals(2, quantos(SELO_FEITO))
             assertEquals(listOf("ligar", "desligar"), controle.pedidos.toList())
         }
+    }
+
+    @Test
+    fun `com problema o passo do robo nao mostra visto nem Ligado, e o Desligar fica`() {
+        val controle = ControleDeTeste(TUDO_POR_FAZER.copy(problema = ProblemaDoRobo("09:12")))
+        comInstalacao(controle) {
+            esperarTexto(PROBLEMA_TITULO)
+            // O cartão do problema também numera os passos dele: conta os "2" antes de o robô constar como ligado.
+            val numeros = quantos("2")
+            controle.estado.value = controle.estado.value.copy(roboLigado = true)
+            ate("o Desligar aparecer") { onAllNodes(botao(BOTAO_DESLIGAR)).fetchSemanticsNodes().size == 1 }
+            assertEquals(0, quantos(PASSO_LIGADO))
+            assertEquals(0, quantos(SELO_LIGADO))
+            assertEquals(0, quantos(DEIXE_ABERTA))
+            assertEquals(1, quantos(PASSO_LIGAR))
+            // O número continua no lugar do visto.
+            assertEquals(numeros, quantos("2"))
+            assertEquals(0, onAllNodes(botao(BOTAO_LIGAR)).fetchSemanticsNodes().size)
+            tocar(botao(BOTAO_DESLIGAR))
+            ate("o pedido de desligar chegar") { controle.pedidos.contains("desligar") }
+        }
+    }
+
+    @Test
+    fun `trocar de tela nao corta o Ligar nem perde a frase do erro`() {
+        val controle = ControleDeTeste(TUDO_POR_FAZER)
+        val resposta = CompletableDeferred<String?>()
+        controle.aoLigar = { resposta.await() }
+        comInstalacao(controle) {
+            tocar(botao(BOTAO_LIGAR))
+            ate("o pedido de ligar chegar") { controle.pedidos.contains("ligar") }
+            irPara("CLIENTES")
+            ate("sair da Instalação") { quantos(NO_CELULAR) == 0 }
+            assertTrue(controle.acoes.ocupado, "sair da tela cortou o pedido")
+            resposta.complete("Frase de erro inventada.")
+            ate("o pedido acabar") { !controle.acoes.ocupado }
+            irPara("INSTALACAO")
+            esperarTexto("Frase de erro inventada.")
+        }
+    }
+
+    @Test
+    fun `clique durante outro pedido manda esperar, e o Desligar nunca se perde`() {
+        val controle = ControleDeTeste(TUDO_POR_FAZER)
+        val resposta = CompletableDeferred<String?>()
+        controle.aoLigar = { resposta.await() }
+        comInstalacao(controle) {
+            tocar(botao(BOTAO_LIGAR))
+            ate("o pedido de ligar chegar") { controle.pedidos.contains("ligar") }
+            tocar(botao(BOTAO_NAO_DORMIR))
+            esperarTexto(ESPERE_UM_INSTANTE)
+            assertEquals(listOf("ligar"), controle.pedidos.toList())
+            // A faixa cobre o pé da tela: fecha antes do próximo botão.
+            onNodeWithText(ESPERE_UM_INSTANTE).performClick()
+            ate("a faixa fechar") { quantos(ESPERE_UM_INSTANTE) == 0 }
+            controle.estado.value = TUDO_POR_FAZER.copy(tentando = true)
+            tocar(botao(BOTAO_DESLIGAR))
+            ate("o pedido de desligar chegar") { controle.pedidos.contains("desligar") }
+            assertTrue(controle.acoes.ocupado)
+            resposta.complete(null)
+            ate("os pedidos acabarem") { !controle.acoes.ocupado }
+        }
+    }
+
+    @Test
+    fun `quando o computador volta sozinho o cartao diz, e o Desligar que ele cita esta ali`() {
+        // O título confere que o cartão já é o do estado novo antes de procurar a frase.
+        val queVoltam = listOf(
+            PROBLEMA_NAO_LIGADO to
+                ProblemaDoRobo("09:12", MotivoDoProblema.NAO_LIGADO, detalhe = "Confira a data.", voltaSozinho = true),
+            PROBLEMA_TITULO to ProblemaDoRobo("09:12", MotivoDoProblema.SEM_VER_O_WHATSAPP),
+            PROBLEMA_LIMITE to ProblemaDoRobo("09:12", MotivoDoProblema.LIMITE_DA_HORA),
+        )
+        val controle = ControleDeTeste(TUDO_POR_FAZER)
+        comInstalacao(controle) {
+            queVoltam.forEachIndexed { i, (titulo, problema) ->
+                controle.estado.value = TUDO_POR_FAZER.copy(problema = problema, tentando = true)
+                esperarTexto(titulo)
+                assertEquals(1, quantos(VOLTA_SOZINHO), titulo)
+                tocar(botao(BOTAO_DESLIGAR))
+                ate("o pedido de desligar") { controle.pedidos.count { it == "desligar" } == i + 1 }
+            }
+            controle.estado.value = TUDO_POR_FAZER.copy(problema = queVoltam[1].second.copy(desistiu = true), tentando = true)
+            ate("quem desistiu não promete voltar") { quantos(VOLTA_SOZINHO) == 0 }
+        }
+        assertTrue("“$BOTAO_DESLIGAR”" in VOLTA_SOZINHO)
     }
 
     @Test

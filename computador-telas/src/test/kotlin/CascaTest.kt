@@ -10,12 +10,20 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.barberflow.app.clientesconversas.ClientesTextos
-import com.barberflow.app.contatos.SEM_CONTATOS_TITULO
+import com.barberflow.app.contatos.OrigemCliente
+import com.barberflow.app.contatos.encodeOrigem
+import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.messaging.ROBO_NAO_LIGA_AQUI
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import telas.BLOQUEADOS_VAZIO_NO_COMPUTADOR
+import telas.NOME_REPETIDO_NO_COMPUTADOR
+import telas.RECONHECE_NO_COMPUTADOR
+import telas.VAZIO_COM_SEM_CADASTRO_NO_COMPUTADOR
+import telas.VAZIO_NO_COMPUTADOR
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
@@ -98,16 +106,77 @@ class CascaTest {
     }
 
     @Test
-    fun `trazer dos contatos diz a verdade e nao grava nada`() = naCasca { bancada ->
-        fun clientes() = runBlocking { bancada.db.dao().clients().first().size }
-        val antes = clientes()
+    fun `o computador nao oferece trazer nem bloquear dos contatos`() = naCasca {
         irPara("CLIENTES")
-        esperarTexto(ClientesTextos.LINK_TRAZER_DOS_CONTATOS)
-        onNodeWithText(ClientesTextos.LINK_TRAZER_DOS_CONTATOS).performClick()
-        esperarTexto(SEM_CONTATOS_TITULO)
-        onNodeWithText("Entendi").performClick()
-        ate("aviso fechou") { quantos(SEM_CONTATOS_TITULO) == 0 }
-        assertEquals(antes, clientes())
+        esperarTexto("André Souza")
+        assertEquals(0, quantos(ClientesTextos.LINK_TRAZER_DOS_CONTATOS))
+        onNodeWithContentDescription(ClientesTextos.FILTRO_BLOQUEADOS, substring = true).performClick()
+        esperarTexto(ClientesTextos.BLOQUEADOS_LEGENDA)
+        esperarTexto("Rodrigo Alves")
+        assertEquals(0, quantos(ClientesTextos.LINK_BLOQUEAR_DOS_CONTATOS))
+    }
+
+    @Test
+    fun `sem ninguem bloqueado o computador tambem nao oferece os contatos`() = naCasca(comExemplo = false) { bancada ->
+        runBlocking { bancada.db.dao().saveClient(ClientEntity("c1", "Pessoa Inventada", "", null)) }
+        irPara("CLIENTES")
+        esperarTexto("Pessoa Inventada")
+        onNodeWithContentDescription(ClientesTextos.FILTRO_BLOQUEADOS, substring = true).performClick()
+        esperarTexto(ClientesTextos.VAZIO_BLOQUEADOS_TITULO)
+        esperarTexto(BLOQUEADOS_VAZIO_NO_COMPUTADOR)
+        assertEquals(0, quantos(ClientesTextos.LINK_BLOQUEAR_DOS_CONTATOS))
+    }
+
+    @Test
+    fun `a ficha de quem veio dos contatos nao promete reler a agenda`() = naCasca {
+        irPara("CLIENTES")
+        esperarTexto("André Souza")
+        onNodeWithText("André Souza").performClick()
+        esperarTexto(RECONHECE_NO_COMPUTADOR)
+        esperarTexto(NOME_REPETIDO_NO_COMPUTADOR)
+        assertEquals(0, quantos(ClientesTextos.DICA_VARIOS_COM_ESTE_NOME))
+        assertEquals(0, quantos(ClientesTextos.RECONHECE_PELO_NOME))
+        assertEquals(0, quantos(ClientesTextos.DICA_NOME_REPETIDO))
+    }
+
+    /** No computador a conversa é achada só pelo nome: com homônimo, esperar a mensagem e bloquear pegaria os dois. */
+    @Test
+    fun `com homonimo a ficha avisa que bloquear pegaria todas`() = naCasca(comExemplo = false) { bancada ->
+        val origem = encodeOrigem(OrigemCliente.Contatos("Nome Igual"))
+        runBlocking {
+            bancada.db.dao().saveClient(ClientEntity("c1", "Pessoa Um", "", origem))
+            bancada.db.dao().saveClient(ClientEntity("c2", "Pessoa Dois", "", origem))
+        }
+        irPara("CLIENTES")
+        esperarTexto("Pessoa Um")
+        onNodeWithText("Pessoa Um").performClick()
+        esperarTexto(ClientesTextos.DICA_VARIOS_COM_ESTE_NOME)
+        assertEquals(0, quantos(NOME_REPETIDO_NO_COMPUTADOR))
+    }
+
+    @Test
+    fun `lista vazia no computador aponta a copia do celular e o cadastro a mao`() = naCasca(comExemplo = false) {
+        irPara("CLIENTES")
+        esperarTexto(VAZIO_NO_COMPUTADOR)
+        esperarTexto(ClientesTextos.BOTAO_CADASTRAR_A_MAO)
+        assertEquals(0, quantos(ClientesTextos.VAZIO_TODOS_TEXTO))
+        assertEquals(0, quantos(ClientesTextos.LINK_TRAZER_DOS_CONTATOS))
+    }
+
+    @Test
+    fun `lista vazia com gente sem cadastro tambem nao fala em contatos`() = naCasca(comExemplo = false) { bancada ->
+        runBlocking {
+            bancada.db.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    conversationId = idDaConversa("Pessoa Inventada"), displayLabel = "Pessoa Inventada", clientId = null,
+                    paused = false, lastSeenAt = AGORA_DOS_DESENHOS.toInstant().toEpochMilli(),
+                ),
+            )
+        }
+        irPara("CLIENTES")
+        esperarTexto(VAZIO_COM_SEM_CADASTRO_NO_COMPUTADOR)
+        assertEquals(0, quantos(ClientesTextos.VAZIO_TODOS_TEXTO_COM_SEM_CADASTRO))
+        assertEquals(0, quantos(ClientesTextos.LINK_TRAZER_DOS_CONTATOS))
     }
 
     @Test

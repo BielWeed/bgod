@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,11 +40,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
+import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
 
-/** O menu à esquerda dos desenhos: as quatro abas do celular e, embaixo, a Instalação. */
+/** O menu à esquerda dos desenhos: as quatro abas do celular e, embaixo, a Ativação e a Instalação. */
 @Composable
-internal fun MenuLateral(nav: AppNavigationState, onIr: (Destination) -> Unit) {
+internal fun MenuLateral(nav: AppNavigationState, comAtivacao: Boolean, onIr: (Destination) -> Unit) {
     val cores = MaterialTheme.colorScheme
     val destino = nav.destination
     val aba = when (destino) {
@@ -67,7 +69,15 @@ internal fun MenuLateral(nav: AppNavigationState, onIr: (Destination) -> Unit) {
                 Spacer(Modifier.weight(1f))
                 HorizontalDivider(Modifier.fillMaxWidth().padding(horizontal = 8.dp), color = cores.outlineVariant)
                 Spacer(Modifier.height(8.dp))
-                ItemDoMenu("INSTALACAO", "Instalação", Icons.Outlined.Settings, aba == null) { onIr(Destination.Instalacao) }
+                val naAtivacao = comAtivacao && (destino as? Destination.InstalacaoItem)?.item == InstallItem.ATIVACAO
+                if (comAtivacao) {
+                    ItemDoMenu("ATIVACAO", "Ativação", Icons.Outlined.VpnKey, naAtivacao) {
+                        onIr(Destination.InstalacaoItem(InstallItem.ATIVACAO))
+                    }
+                }
+                ItemDoMenu("INSTALACAO", "Instalação", Icons.Outlined.Settings, aba == null && !naAtivacao) {
+                    onIr(Destination.Instalacao)
+                }
             }
             VerticalDivider(color = cores.outlineVariant)
         }

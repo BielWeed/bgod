@@ -73,6 +73,8 @@ class LocalDataTransfer(
         // 2100-01-01T00:00:00Z: hora além disso é absurda e faria `ultima + 1` estourar em gravarEscolhaDoDono.
         private const val MAX_OWNER_MARK_AT_MS = 4_102_444_800_000L
         private val WA_CONVERSATION_ID = Regex("wa:[0-9a-f]{64}")
+        /** Conversa do celular, cliente e nome no WhatsApp (os dois em hexadecimal). */
+        private val TROCADA_MARK = Regex("trocada:wa:[0-9a-f]{64}:(?:[0-9a-f]{2})+:(?:[0-9a-f]{2})*")
         private val VALID_APPOINTMENT_STATUSES = setOf("CONFIRMED", "CANCELLED")
         private val EXPORT_TABLES = listOf(
             "services", "professionals", "clients", "working_hours", "time_blocks", "appointments",
@@ -105,6 +107,7 @@ class LocalDataTransfer(
             OUTRA_EVENT_PREFIX,
             SEPARADA_EVENT_PREFIX,
             DEVOLVIDA_EVENT_PREFIX,
+            TROCADA_EVENT_PREFIX,
         ).map { prefix ->
             require(prefix.endsWith(':'))
             prefix to (prefix.dropLast(1) + ';')
@@ -173,7 +176,7 @@ class LocalDataTransfer(
         internal val permitirEncaixe: Boolean?,
     )
 
-    private enum class OwnerMarkKind { SOLTA, MARCADO, VARIOS, JUNTO, OUTRA, SEPARADA, DEVOLVIDA }
+    private enum class OwnerMarkKind { SOLTA, MARCADO, VARIOS, JUNTO, OUTRA, SEPARADA, DEVOLVIDA, TROCADA }
 
     private data class RawOwnerMark(
         val key: String,
@@ -1294,7 +1297,7 @@ class LocalDataTransfer(
         for (mark in ownerMarks) {
             when (mark.kind) {
                 // Hora original mantida sem limitar ao relógio local: o que vale é a ordem entre solta: e marcado:.
-                OwnerMarkKind.SOLTA, OwnerMarkKind.SEPARADA ->
+                OwnerMarkKind.SOLTA, OwnerMarkKind.SEPARADA, OwnerMarkKind.TROCADA ->
                     ownerMarkEvents.add(InboundEventEntity(mark.key, mark.at))
                 OwnerMarkKind.MARCADO, OwnerMarkKind.VARIOS, OwnerMarkKind.JUNTO, OwnerMarkKind.OUTRA ->
                     if (mark.targetId in restoredPreBlockIds) {
@@ -1921,6 +1924,8 @@ class LocalDataTransfer(
             key.startsWith(JUNTO_EVENT_PREFIX) -> pairId(JUNTO_EVENT_PREFIX, OwnerMarkKind.JUNTO)
             key.startsWith(OUTRA_EVENT_PREFIX) -> pairId(OUTRA_EVENT_PREFIX, OwnerMarkKind.OUTRA)
             key.startsWith(SEPARADA_EVENT_PREFIX) -> singleId(SEPARADA_EVENT_PREFIX, OwnerMarkKind.SEPARADA)
+            key.startsWith(TROCADA_EVENT_PREFIX) ->
+                if (TROCADA_MARK.matches(key)) RawOwnerMark(key, OwnerMarkKind.TROCADA, key, at) else null
             key.startsWith(DEVOLVIDA_EVENT_PREFIX) -> {
                 val rest = key.removePrefix(DEVOLVIDA_EVENT_PREFIX)
                 val sep = rest.lastIndexOf(':')
