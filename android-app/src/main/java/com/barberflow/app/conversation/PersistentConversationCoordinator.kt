@@ -554,7 +554,7 @@ class PersistentConversationCoordinator(
             restart -> null
             timedOut -> if (normalizedInput in APPOINTMENTS_COMMANDS) {
                 appointmentsMenu(conversationId, clientId, now, menusOnly, zone = zone)
-            } else if (asksToMoveOwnBooking(text, clientId, now)) {
+            } else if (asksAboutOwnBooking(text, clientId, now)) {
                 // Um número junto na rajada ainda não viu esta lista.
                 appointmentsMenu(conversationId, clientId, now, menusOnly, zone = zone).copy(menuRebuilt = true)
             } else {
@@ -1465,12 +1465,12 @@ class PersistentConversationCoordinator(
         val snapshot = MenuSnapshot.read(db.menus().get(conversationId))
         val searching = (current.step == Step.SERVICE && snapshot?.kind == "SERVICES") || (current.step == Step.PROFESSIONAL && snapshot?.kind == "PROFESSIONALS")
         // No menu principal e nas telas de busca, "cancelar" e "remarcar" abrem a lista de agendamentos; o resto é decidido lá, por número.
-        // "Mudar meu horário" também vale na primeira mensagem e logo depois de marcar. Quem não tem horário segue de onde estava:
+        // "Mudar meu horário" e "quero cancelar" também valem na primeira mensagem e logo depois de marcar. Quem não tem horário segue de onde estava:
         // só o menu principal responde que ainda não há o que mudar.
         val opensList = when {
             current.step == Step.SERVICE && snapshot?.kind == "MAIN" -> isAppointmentCommand(text) || asksToMove(text, clientId, now)
             searching -> isAppointmentCommand(text) || asksToMoveOwnBooking(text, clientId, now)
-            current.step == Step.START || current.step == Step.COMPLETE -> asksToMoveOwnBooking(text, clientId, now)
+            current.step == Step.START || current.step == Step.COMPLETE -> asksAboutOwnBooking(text, clientId, now)
             else -> false
         }
         if (opensList) {
@@ -2170,6 +2170,10 @@ class PersistentConversationCoordinator(
 
     private suspend fun asksToMoveOwnBooking(text: String, clientId: String, now: Long): Boolean =
         asksToMove(text, clientId, now) && db.dao().upcoming(clientId, now).isNotEmpty()
+
+    /** "Quero cancelar", "mudar meu horário", de quem tem horário marcado. Só abre a lista. */
+    private suspend fun asksAboutOwnBooking(text: String, clientId: String, now: Long): Boolean =
+        (isAppointmentCommand(text) || asksToMove(text, clientId, now)) && db.dao().upcoming(clientId, now).isNotEmpty()
 
     private suspend fun searchProfessionals(text: String): CatalogMatch? =
         searchCatalog(text, professionalChoices(db.dao().activeProfessionals()).map { it.id to it.label }, nicknames = searchServices(text)?.ids.isNullOrEmpty())
