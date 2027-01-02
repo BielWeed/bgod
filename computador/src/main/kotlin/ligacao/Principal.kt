@@ -114,6 +114,10 @@ private fun rodar(diretorio: File, comando: List<String>, ligar: Boolean, soment
                 )
                 SAIDA_SEM_PERMISSAO
             }
+            FimDoRobo.PONTE_RECUSOU -> {
+                println("A ligação com o Windows recusou este aplicativo. O robô não ligou.")
+                SAIDA_USO
+            }
             FimDoRobo.PONTE_CAIU -> {
                 println("A ligação com o Windows caiu várias vezes seguidas. Reinicie o computador e abra o Barber de novo.")
                 SAIDA_PONTE_CAIU

@@ -65,3 +65,6 @@ node_modules/
 
 # adb-copiloto: screenshots e dumps do celular (podem conter conteudo pessoal)
 .adb/
+
+# Instalador montado localmente
+instalador-windows/saida/
