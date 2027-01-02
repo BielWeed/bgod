@@ -1,0 +1,3 @@
+# Ultima versao ENTREGUE a um cliente. A montagem recusa entregar esta ou uma mais velha, e grava aqui a que montar.
+# Depois de montar uma entrega, faca commit deste arquivo. 0.0.0 = nada entregue ainda.
+0.0.0
