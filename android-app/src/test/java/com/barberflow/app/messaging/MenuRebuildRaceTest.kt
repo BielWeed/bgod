@@ -347,6 +347,16 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         assertEquals(1, db.dao().appointments().first().size)
     }
 
+    @Test fun `a yes dropped with thanks behind it still books when the notification comes back`() = runBlocking {
+        untilReview("thx")
+        t = clock + 8 * 60_000L
+        val one = event("thx-one", "1", t - 1_000L)
+        val thanks = event("thx-end", "obrigado", t)
+        proc().recordOwnerSpeechOfStaleBatch(batch(one, thanks))
+        proc().process(batch(one, thanks))
+        assertEquals(1, db.dao().appointments().first().size)
+    }
+
     /** O 1 volta com o resumo inteiro (dia e hora na tela) e o proximo 1 marca. */
     private suspend fun assertOneShowsSummaryAgainAndNextOneBooks(tag: String) {
         assertEquals("REVIEW", db.dao().conversation(chat)?.step)

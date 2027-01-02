@@ -7,6 +7,7 @@ import com.barberflow.app.conversation.PersistentConversationCoordinator
 import com.barberflow.app.conversation.isClearYes
 import com.barberflow.app.conversation.menuOptionNumber
 import com.barberflow.app.conversation.normalizeUnicodeSpaces
+import com.barberflow.app.conversation.smallTalkReply
 import com.barberflow.app.conversas.safeConversationName
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.AppointmentEntity
@@ -2331,7 +2332,7 @@ class OperationalMessageProcessor(
     /**
      * O cliente escreveu algo que não vai ter resposta ([dropped]: atrasado, ou a notificação sumiu antes de o robô ler). O "ok" ou o 1
      * seguinte não pode marcar o que já estava na tela: o resumo volta e a próxima confirmação vale. Não contam: o que o robô já viu, o
-     * próprio sim ou 1 (ele pode voltar na releitura da bandeja) e a figurinha mandada depois dele.
+     * próprio sim ou 1 (ele pode voltar na releitura da bandeja) e a figurinha ou o "obrigado" mandado depois dele.
      */
     private suspend fun forgetSentBeforeUnanswered(conversationId: String, dropped: List<OperationalEvent>, currentTime: Long) {
         val spoken = dropped.filter { clientSpoke(it) && it.timestamp in 1..currentTime }.sortedBy { it.timestamp }
@@ -2339,7 +2340,9 @@ class OperationalMessageProcessor(
         val seen = loadInboundReceivedAtByKeys(db, spoken.map { it.eventKey })
         val unseen = spoken.filter { it.eventKey !in seen }
         val yes = unseen.indexOfLast { confirms(it) }
-        val last = unseen.filterIndexed { i, event -> !confirms(event) && (i < yes || yes < 0 || !event.media) }.lastOrNull() ?: return
+        val last = unseen.filterIndexed { i, event ->
+            !confirms(event) && (i < yes || yes < 0 || !event.media && smallTalkReply(event.body) == null)
+        }.lastOrNull() ?: return
         db.dao().forgetOutboxSentBefore(conversationId, last.timestamp)
     }
 
