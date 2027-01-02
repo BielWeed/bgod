@@ -1,5 +1,6 @@
 package com.barberflow.app.conversation
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -121,5 +122,36 @@ class CatalogSearchTest {
     @Test fun `cancel and reschedule words come before the search`() {
         for (text in listOf("cancelar", "Cancelar", "quero remarcar", "reagendar meu horário", "desmarcar", "cancela", "remarca pra mim", "quero cancelar meu corte", "remarcar com o rafael")) assertTrue(text, isAppointmentCommand(text))
         for (text in listOf("corte", "não quero cancelar corte", "não cancela", "")) assertFalse(text, isAppointmentCommand(text))
+    }
+
+    private fun asksToMove(text: String) = runBlocking {
+        asksToMoveBooking(text) { services(it, "Corte", "Barba", "Sobrancelha", "Dia do noivo") }
+    }
+
+    @Test fun `the usual ways to ask for another time are understood`() {
+        for (text in listOf(
+            "quero mudar o horário do meu corte", "Quero mudar meu horário", "mudar o horário", "muda meu horário por favor", "posso trocar de horário?",
+            "quero trocar meu corte", "trocar meu corte pra sexta", "trocar o meu corte de amanhã para sábado", "queria mudar minha barba para as 16h",
+            "mudar meu corte pra outro dia", "trocar meu cabelo pra mais tarde", "trocar meu horário por outro", "mudar a data do corte", "alterar meu agendamento",
+            "quero passar meu corte pra sexta", "passar o meu horário para 15:30", "passa minha barba pra semana que vem", "mudar meu corte com o rafael para sexta",
+            "quero mudar para sexta", "adiar", "quero adiar meu corte", "preciso adiar o meu horário", "remarcar meu corte", "quero reagendar",
+            "quero mudar o corte pra sexta", "mudar o corte de amanhã pra sábado", "mudar meu corte para 15/10", "mudar meu corte pras 16", "mudar os horários",
+            "quero mudar só o horário do meu corte", "muda aí meu horário", "quero mudar nosso horário", "preciso remarcar meu corte pq não vou poder ir",
+            "quero mudar meu horário porque não vou conseguir ir amanhã",
+            "troque meu horário", "muda pra mim o horário", "quero mudar pro dia 20", "não vou conseguir ir amanhã, posso mudar meu horário?",
+            "Bom dia, tudo bem? Queria remarcar meu horário de amanhã, surgiu um imprevisto", "quero remarcar meu corte de amanhã para sexta às 15:30",
+        )) assertTrue(text, asksToMove(text))
+    }
+
+    @Test fun `another service or another subject is not another time`() {
+        for (text in listOf(
+            "quero trocar o corte por barba", "trocar meu corte por barba", "mudar meu corte pra barba", "quero mudar o corte", "mudar meu corte pra um mais curto",
+            "mudar meu nome", "trocar meu barbeiro", "trocar de barbeiro", "mudar para outro barbeiro", "quero uma troca",
+            "me passa o horário", "me passa os horários pra sexta", "quero passar minha barba", "vou passar aí pra fazer meu corte sexta",
+            "muda pra 2", "troca para o 3", "quero mudar pro dia do noivo", "o valor do corte muda dependendo do dia?", "mudar a cor do meu cabelo",
+            "muda o horário de funcionamento no natal?", "quero trocar de barbeiro hoje, que hora ele tem?", "me passa o valor do meu corte pra sexta",
+            "não quero mais mudar meu horário", "não quero remarcar meu corte", "mudar meu horário não",
+            "não quero mudar meu horário", "nunca muda o horário", "quero cancelar meu corte", "corte", "oi", "",
+        )) assertFalse(text, asksToMove(text))
     }
 }

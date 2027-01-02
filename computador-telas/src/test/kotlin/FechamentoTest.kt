@@ -1,4 +1,10 @@
 // Fechar a janela no meio de uma gravação: ela termina antes de o banco fechar, e nada fica preso para sempre.
+import java.util.concurrent.atomic.AtomicBoolean
+import telas.AvisoDoFechamento
+import telas.FECHAR_ASSIM_MESMO
+import telas.SALVANDO_ANTES_DE_FECHAR
+import telas.SituacaoDoFechamento
+import telas.TALVEZ_NAO_SALVOU
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -96,13 +102,71 @@ class FechamentoTest {
         }
     }
 
+    private fun esperar(oque: String, condicao: () -> Boolean) {
+        val limite = System.nanoTime() + 10_000_000_000L
+        while (!condicao()) {
+            if (System.nanoTime() > limite) throw AssertionError("não aconteceu em 10 s: $oque")
+            Thread.sleep(10)
+        }
+    }
+
     @Test
-    fun `gravacao que nunca termina nao segura a janela para sempre`() {
+    fun `gravacao que nunca termina nao fecha calada - avisa, e o X seguinte fecha`() {
         val escopo = CoroutineScope(Dispatchers.Default)
-        val fechou = CountDownLatch(1)
-        Fechamento(escopo, { true }, { fechou.countDown() }, limiteMs = 200).pedir()
-        assertEquals(1L, fechou.count, "fechou antes do limite")
-        assertTrue(fechou.await(5, TimeUnit.SECONDS))
+        val fechou = AtomicInteger()
+        val fechamento = Fechamento(escopo, { true }, { fechou.incrementAndGet() }, limiteMs = 300)
+        fechamento.pedir()
+        assertEquals(SituacaoDoFechamento.SALVANDO, fechamento.situacao)
+        fechamento.pedir()
+        assertEquals(0, fechou.get(), "o segundo clique durante a espera não fecha")
+        esperar("o aviso de que talvez não salvou") { fechamento.situacao == SituacaoDoFechamento.TALVEZ_NAO_SALVOU }
+        Thread.sleep(200)
+        assertEquals(0, fechou.get(), "fechou calado")
+        fechamento.pedir()
+        assertEquals(1, fechou.get())
+        fechamento.pedir()
+        assertEquals(1, fechou.get())
+        escopo.cancel()
+    }
+
+    @Test
+    fun `com o robo a encerrar o X espera ele parar, e se ele nao parar avisa`() {
+        val escopo = CoroutineScope(Dispatchers.Default)
+        val parou = CompletableDeferred<Boolean>()
+        val fechou = AtomicInteger()
+        val fechamento = Fechamento(escopo, { false }, { fechou.incrementAndGet() }, encerramento = { { parou.await() } })
+        fechamento.pedir()
+        assertEquals(SituacaoDoFechamento.SALVANDO, fechamento.situacao)
+        Thread.sleep(200)
+        assertEquals(0, fechou.get(), "fechou com o robô ainda rodando")
+        parou.complete(true)
+        esperar("fechar") { fechou.get() == 1 }
+        for (encerrar in listOf<suspend () -> Boolean>({ false }, { error("falhou") })) {
+            val outro = Fechamento(escopo, { false }, { fechou.incrementAndGet() }, encerramento = { encerrar })
+            outro.pedir()
+            esperar("o aviso") { outro.situacao == SituacaoDoFechamento.TALVEZ_NAO_SALVOU }
+        }
+        assertEquals(1, fechou.get())
+        escopo.cancel()
+    }
+
+    @Test
+    fun `a janela diz que esta salvando e, no limite, que talvez nao salvou`() {
+        val escopo = CoroutineScope(Dispatchers.Default)
+        val fechou = AtomicInteger()
+        val preso = AtomicBoolean(true)
+        val fechamento = Fechamento(escopo, preso::get, { fechou.incrementAndGet() }, limiteMs = 3_000)
+        runDesktopComposeUiTest(width = 1280, height = 768) {
+            setContent { AvisoDoFechamento(fechamento) }
+            assertEquals(0, quantos(SALVANDO_ANTES_DE_FECHAR))
+            fechamento.pedir()
+            esperarTexto(SALVANDO_ANTES_DE_FECHAR)
+            assertEquals(0, quantos(FECHAR_ASSIM_MESMO))
+            esperarTexto(TALVEZ_NAO_SALVOU)
+            assertEquals(0, fechou.get())
+            tocarTexto(FECHAR_ASSIM_MESMO)
+            ate("fechar") { fechou.get() == 1 }
+        }
         escopo.cancel()
     }
 
@@ -112,6 +176,8 @@ class FechamentoTest {
         val nunca = CountDownLatch(1)
         assertFalse(fecharComLimite(200) { nunca.await() })
         nunca.countDown()
+        // Fechar que quebra também não conta como fechado.
+        assertFalse(fecharComLimite(5_000) { error("disco") })
     }
 
     /** O X olha o estado que a janela entrega às telas: se as gravações usassem outro, ele nunca as veria. */

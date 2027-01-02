@@ -47,7 +47,7 @@ data class ProcessResult(
 )
 
 private val REJECTED_NAME_PREFIXES = listOf(
-    "menu", "voltar", "sair", "cancelar", "agendar", "marcar", "remarcar", "reagendar", "horario",
+    "menu", "voltar", "sair", "cancelar", "agendar", "marcar", "remarcar", "reagendar", "mudar", "muda", "trocar", "troca", "alterar", "passar", "adiar", "horario",
     "atendente", "falar", "reiniciar", "agendamentos", "meus agendamentos", "consultar", "confirmar", "inicio",
     "quero", "queria", "gostaria", "preciso",
     "oi", "ola", "opa", "eai", "eae", "e ai",
@@ -554,6 +554,9 @@ class PersistentConversationCoordinator(
             restart -> null
             timedOut -> if (normalizedInput in APPOINTMENTS_COMMANDS) {
                 appointmentsMenu(conversationId, clientId, now, menusOnly, zone = zone)
+            } else if (asksToMoveOwnBooking(text, clientId, now)) {
+                // Um número junto na rajada ainda não viu esta lista.
+                appointmentsMenu(conversationId, clientId, now, menusOnly, zone = zone).copy(menuRebuilt = true)
             } else {
                 null
             }
@@ -823,11 +826,11 @@ class PersistentConversationCoordinator(
                     (optionNumber == 1 || optionNumber == 2 || optionNumber == 3 || input == "agendar" ||
                         // "Opa" e, no balão seguinte, "quero cortar o cabelo": o pedido vale mais que a resposta do "opa" na fila.
                         menu.outboxId?.let { db.dao().outboxMessage(it)?.podeTerChegado } == true && (
-                            isAppointmentCommand(text) ||
+                            isAppointmentCommand(text) || asksToMove(text, clientId, now) ||
                                 !searchServices(text)?.ids.isNullOrEmpty() && !bookingLimitReached(clientId, now)
                             )
                         )
-                "SERVICES" -> isAppointmentCommand(text) ||
+                "SERVICES" -> isAppointmentCommand(text) || asksToMoveOwnBooking(text, clientId, now) ||
                     rebuiltMenuReachedClient(conversationId, menu) && (
                         searchServices(text)?.straight == true ||
                             (menu.hasMore && menu.isMoreChoice(text)) ||
@@ -839,7 +842,7 @@ class PersistentConversationCoordinator(
                 else -> false
             }
             Step.PROFESSIONAL -> menu?.kind == "PROFESSIONALS" && (
-                isAppointmentCommand(text) ||
+                isAppointmentCommand(text) || asksToMoveOwnBooking(text, clientId, now) ||
                     rebuiltMenuReachedClient(conversationId, menu) && (
                         searchProfessionals(text)?.straight == true ||
                             (menu.hasMore && menu.isMoreChoice(text)) ||
@@ -1394,10 +1397,15 @@ class PersistentConversationCoordinator(
                             else ->
                                 reviewFor(engine, current.copy(step = Step.TIME, time = null), time, menusOnly)
                                     .takeIf { it.session.step == Step.REVIEW }
+                                    ?.let { if (givesUp(text)) it.copy(reply = joinBlocks(nothingDoneYet(current, clientId, now), it.reply)) else it }
                                     ?: timeMenu(conversationId, now, current.copy(step = Step.TIME, time = null), menusOnly = menusOnly, page = menu?.page ?: 0, withEmojis = withEmojis, zone = zone)
                                         .let { it.copy(menuRebuilt = it.menuRebuilt || it.session.step == Step.TIME) }
                         }
                     }
+                }
+                // Quem quer desistir não pode ver só "1 Confirmar": o 1 marca ou muda o horário. Conta como não entendida.
+                if (menusOnly && current.mode != ConversationMode.CANCEL && givesUp(text)) {
+                    return Transition(current, explainedChoices(current, clientId, now, reviewCta), unrecognizedInput = true)
                 }
                 val reviewTransition = when {
                     menusOnly && (optionNumber == 1 || confirmsBooking(current, clearYes)) -> engine.handle(current, "confirmar")
@@ -1414,7 +1422,9 @@ class PersistentConversationCoordinator(
                     else -> engine.handle(current, text)
                 }
                 if (menusOnly && reviewTransition.unrecognizedInput) {
-                    engine.invalid(reviewTransition.session, reviewCta)
+                    // Cumprimento e "tudo certo" só repetem as opções.
+                    val onlyChoices = current.mode == ConversationMode.CANCEL || smallTalkReply(text) != null
+                    engine.invalid(reviewTransition.session, if (onlyChoices) reviewCta else explainedChoices(current, clientId, now, reviewCta))
                 } else {
                     reviewTransition
                 }
@@ -1453,10 +1463,17 @@ class PersistentConversationCoordinator(
         }
         if (attendantCommand(input) != null || input in setOf("menu", "reiniciar")) return null
         val snapshot = MenuSnapshot.read(db.menus().get(conversationId))
+        val searching = (current.step == Step.SERVICE && snapshot?.kind == "SERVICES") || (current.step == Step.PROFESSIONAL && snapshot?.kind == "PROFESSIONALS")
         // No menu principal e nas telas de busca, "cancelar" e "remarcar" abrem a lista de agendamentos; o resto é decidido lá, por número.
-        if (isAppointmentCommand(text) &&
-            ((current.step == Step.SERVICE && snapshot?.kind in setOf("MAIN", "SERVICES")) || (current.step == Step.PROFESSIONAL && snapshot?.kind == "PROFESSIONALS"))
-        ) {
+        // "Mudar meu horário" também vale na primeira mensagem e logo depois de marcar. Quem não tem horário segue de onde estava:
+        // só o menu principal responde que ainda não há o que mudar.
+        val opensList = when {
+            current.step == Step.SERVICE && snapshot?.kind == "MAIN" -> isAppointmentCommand(text) || asksToMove(text, clientId, now)
+            searching -> isAppointmentCommand(text) || asksToMoveOwnBooking(text, clientId, now)
+            current.step == Step.START || current.step == Step.COMPLETE -> asksToMoveOwnBooking(text, clientId, now)
+            else -> false
+        }
+        if (opensList) {
             // Sem horário marcado, fica no menu e conta como não entendida: "para remarcar ou cancelar, ligue" é resposta de robô.
             if (snapshot?.kind == "MAIN" && db.dao().upcoming(clientId, now).isEmpty()) {
                 return Transition(
@@ -1959,7 +1976,9 @@ class PersistentConversationCoordinator(
                 val (preferred, others) = professionals.partition {
                     snapshot.offers(it.id, date, time, durationMs, now, resolvedZone)
                 }
-                preferred + others
+                // Início solto (fim de uma marcação, próxima meia hora) só fica com quem não o tem na grade se ninguém tiver.
+                val (onGrid, loose) = preferred.partition { snapshot.isGridStart(it.id, date, time, durationMs, resolvedZone) }
+                onGrid + loose + others
             } else {
                 professionals
             }
@@ -2141,6 +2160,16 @@ class PersistentConversationCoordinator(
 
     private suspend fun searchServices(text: String): CatalogMatch? =
         searchCatalog(text, db.dao().activeServices().map { it.id to it.name }, SERVICE_EQUIVALENTS)
+
+    /** "Mudar meu corte" só fala de um horário para quem tem um; para os outros continua sendo busca de serviço. */
+    private suspend fun asksToMove(text: String, clientId: String, now: Long): Boolean =
+        asksToMoveBooking(text) { service ->
+            val found = searchServices(service)
+            if (db.dao().upcoming(clientId, now).isEmpty()) found?.copy(ids = emptyList()) else found
+        }
+
+    private suspend fun asksToMoveOwnBooking(text: String, clientId: String, now: Long): Boolean =
+        asksToMove(text, clientId, now) && db.dao().upcoming(clientId, now).isNotEmpty()
 
     private suspend fun searchProfessionals(text: String): CatalogMatch? =
         searchCatalog(text, professionalChoices(db.dao().activeProfessionals()).map { it.id to it.label }, nicknames = searchServices(text)?.ids.isNullOrEmpty())
@@ -2488,6 +2517,9 @@ class PersistentConversationCoordinator(
             if (durationMs <= 0L) return false
             return time in slotIndex.freeSlots(date, durationMs, now, zone, professionalId, excludedStartEpochMs)
         }
+
+        fun isGridStart(professionalId: String, date: LocalDate, time: LocalTime, durationMs: Long, zone: ZoneId): Boolean =
+            index?.isGridStart(date, time, durationMs, zone, professionalId) == true
     }
 
     private suspend fun slotSnapshot(
@@ -2585,6 +2617,28 @@ class PersistentConversationCoordinator(
         }
         return if (occupiedByBooking) SlotAvailability.OCCUPIED else SlotAvailability.UNAVAILABLE
     }
+    /** No resumo de um horário novo ou de uma remarcação: nada foi feito ainda, e como sair. Os números são os do menu principal ([MenuCopy.MAIN_LINES]). */
+    private suspend fun nothingDoneYet(current: Session, clientId: String, now: Long): String =
+        if (current.mode == ConversationMode.RESCHEDULE) {
+            joinBlocks(
+                "*Ainda não mudei o horário.*",
+                "Para deixar como estava, responda *0*.\nPara cancelar o agendamento, responda *0* e, no menu principal, *2*.",
+            )
+        } else {
+            val booked = db.dao().upcoming(clientId, now).isNotEmpty()
+            joinBlocks(
+                "*Ainda não marquei este horário.*",
+                "Para desistir, responda *0*." +
+                    if (booked) "\nPara cancelar um horário que já estava marcado, responda *0* e, no menu principal, *2*." else "",
+            )
+        }
+
+    /** O que ainda não foi feito, como sair e o que o 1 faz, antes das opções do resumo. */
+    private suspend fun explainedChoices(current: Session, clientId: String, now: Long, reviewCta: String): String = joinBlocks(
+        nothingDoneYet(current, clientId, now),
+        (if (current.mode == ConversationMode.RESCHEDULE) "Para ficar com o novo horário:" else "Para marcar este horário:") + "\n$reviewCta",
+    )
+
     private suspend fun reviewFor(engine: ConversationEngine, current: Session, time: String, menusOnly: Boolean): Transition =
         engine.handle(current, time).let { result ->
             if (result.session.step != Step.REVIEW) result
