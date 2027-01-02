@@ -428,7 +428,9 @@ internal fun ClientesTela(
     }
     val buscando = query.isNotBlank()
     val paginaAberta = semCadastroAberto && filtro == FiltroClientes.TODOS && !buscando
-    val linhaParaBloquear = bloquearChave?.takeIf { paginaAberta }?.let { chave -> modelo.queEscreveram.firstOrNull { it.chave == chave } }
+    // Conversas e clientes são lidos à parte: sem os clientes, um cliente de verdade pareceria sem cadastro por um instante.
+    val pessoasSemCadastro = if (carregando) emptyList() else modelo.queEscreveram
+    val linhaParaBloquear = bloquearChave?.takeIf { paginaAberta }?.let { chave -> pessoasSemCadastro.firstOrNull { it.chave == chave } }
     LaunchedEffect(carregando, bloquearChave, linhaParaBloquear == null) {
         // Virou cliente ou foi bloqueada por outro caminho com a pergunta aberta: a pergunta sai junto com a linha.
         if (!carregando && bloquearChave != null && linhaParaBloquear == null) bloquearChave = null
@@ -571,7 +573,7 @@ internal fun ClientesTela(
             }
         }
         if (paginaAberta) PessoasSemCadastroPagina(
-            linhas = modelo.queEscreveram,
+            linhas = pessoasSemCadastro,
             // Sem as conversas lidas ainda não se sabe quem pediu o barbeiro: a frase não pode dizer que o robô responde todas.
             // Se a leitura falhou, cada pessoa já vem "não conferida" e a página usa a frase neutra.
             robo = if (roboAgora == RoboAgora.RESPONDE && !conversasDecididas) RoboAgora.CONFERINDO else roboAgora,
@@ -677,11 +679,11 @@ internal fun ClientesTela(
                 }
             }
             // Com a leitura falhada o cartão do erro continua no alto, antes deste.
-            val cartaoSemCadastro = filtro == FiltroClientes.TODOS && !buscando && modelo.queEscreveram.isNotEmpty()
+            val cartaoSemCadastro = filtro == FiltroClientes.TODOS && !buscando && pessoasSemCadastro.isNotEmpty()
             fun LazyListScope.semCadastro() {
                 if (cartaoSemCadastro) item(key = "sem-cadastro") {
                     CartaoPessoasSemCadastro(
-                        quantas = modelo.queEscreveram.size,
+                        quantas = pessoasSemCadastro.size,
                         onClick = { if (!host.busy) semCadastroAberto = true },
                         modifier = lateral.padding(top = 12.dp),
                     )
@@ -759,7 +761,7 @@ internal fun ClientesTela(
                 }
                 cartaoDePessoas(modelo.linhas)
                 // Buscando, quem não tem cadastro aparece aqui sob o próprio título (o contador "N resultados" inclui os dois).
-                if (buscando && modelo.queEscreveram.isNotEmpty()) {
+                if (buscando && pessoasSemCadastro.isNotEmpty()) {
                     item(key = "titulo-sem-cadastro") {
                         Text(
                             text = ClientesTextos.SEM_CADASTRO_TITULO,
@@ -768,7 +770,7 @@ internal fun ClientesTela(
                             modifier = lateral.padding(top = 20.dp).semantics { heading() },
                         )
                     }
-                    cartaoDePessoas(modelo.queEscreveram)
+                    cartaoDePessoas(pessoasSemCadastro)
                 }
                 if (filtro == FiltroClientes.BLOQUEADOS) {
                     item(key = "bloquear-dos-contatos") {

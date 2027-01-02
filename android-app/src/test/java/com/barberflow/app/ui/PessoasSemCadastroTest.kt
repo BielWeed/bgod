@@ -249,6 +249,51 @@ class PessoasSemCadastroTest : ClientesTelaHarness() {
     }
 
     @Test
+    fun `a real client never shows on the page while the clients are still being read`() {
+        semear(listOf(andre), listOf(conversaAndre, ana))
+        abrirTela()
+        abrirSemCadastro()
+        // Ao girar, as conversas podem chegar antes dos clientes: a do André fica sem dono por um instante.
+        dados = lerDados().copy(clients = emptyList(), clientsLoaded = false)
+        girar()
+        assertNull(nodeWithDescriptionOrNull("Bloquear André Souza"))
+        naoMostra("André Souza", "Ninguém sem cadastro")
+        dados = lerDados()
+        repeat(2) { settle() }
+        assertNull(nodeWithDescriptionOrNull("Bloquear André Souza"))
+        assertNotNull(nodeWithDescriptionOrNull("Bloquear Ana Paula"))
+    }
+
+    @Test
+    fun `the block question waits for the clients to be read`() {
+        semear(listOf(andre), listOf(conversaAndre, ana))
+        abrirTela()
+        abrirSemCadastro()
+        tocar(nodeWithDescription("Bloquear Ana Paula"), "Bloquear Ana Paula")
+        mostra("Bloquear Ana Paula?")
+        dados = lerDados().copy(clients = emptyList(), clientsLoaded = false)
+        girar()
+        naoMostra("Bloquear Ana Paula?")
+        dados = lerDados()
+        repeat(2) { settle() }
+        mostra("Bloquear Ana Paula?")
+        assertFalse(binding(ana.conversationId)!!.blocked)
+    }
+
+    @Test
+    fun `the card does not count a real client while the clients are still being read`() {
+        semear(listOf(andre), listOf(conversaAndre, ana))
+        abrirTela()
+        mostra("1 escreveu no WhatsApp")
+        dados = lerDados().copy(clients = emptyList(), clientsLoaded = false)
+        girar()
+        naoMostra("2 escreveram no WhatsApp")
+        dados = lerDados()
+        repeat(2) { settle() }
+        mostra("1 escreveu no WhatsApp", "André Souza")
+    }
+
+    @Test
     fun `the person who becomes a client with the question open takes the question away`() {
         semear(listOf(andre), listOf(conversaAndre, ana))
         abrirTela()
