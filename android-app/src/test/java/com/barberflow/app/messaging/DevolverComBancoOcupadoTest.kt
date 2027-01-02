@@ -31,6 +31,9 @@ class DevolverComBancoOcupadoTest : BarberWaitingTestBase() {
     private val release = CountDownLatch(1)
     private val depth = ThreadLocal.withInitial { 0 }
 
+    /** Este fio está na gravação que devolve a conversa: o Room também abre transações próprias, em outro fio, depois de cada gravação. */
+    private val returning = ThreadLocal.withInitial { false }
+
     /** Qual comando do banco fica preso: recebe o texto e quantas transações estão abertas naquele fio. */
     @Volatile private var holdAt: ((String, Int) -> Boolean)? = null
 
@@ -39,6 +42,8 @@ class DevolverComBancoOcupadoTest : BarberWaitingTestBase() {
             RoomDatabase.QueryCallback { sql, _ ->
                 if (sql.startsWith("BEGIN")) depth.set(depth.get()!! + 1)
                 if (sql == "END TRANSACTION") depth.set(depth.get()!! - 1)
+                if (sql.startsWith(DELETE_SESSION)) returning.set(true)
+                if (depth.get() == 0) returning.set(false)
                 if (holdAt?.invoke(sql, depth.get()!!) == true) {
                     holdAt = null
                     held.countDown()
@@ -69,7 +74,7 @@ class DevolverComBancoOcupadoTest : BarberWaitingTestBase() {
         return ReflectionHelpers.callInstanceMethod(Shadow.extract(pending), "getFuture")
     }
 
-    /** Toca no botão com 1,5 s de prazo, prende o banco em [at] e só solta depois que o prazo acabou e o Android foi avisado. */
+    /** Toca no botão com 1,5 s para gravar (o Android é respondido aos 8 s), prende o banco em [at] e só solta depois que o prazo acabou e o Android foi avisado. */
     private fun tapWhileTheDatabaseIsHeld(at: (String, Int) -> Boolean) {
         runBlocking {
             clientSays("ask", "atendente", 0)
@@ -98,7 +103,7 @@ class DevolverComBancoOcupadoTest : BarberWaitingTestBase() {
 
     @Test(timeout = 60_000)
     fun `devolvida depois do prazo tira o aviso, conta a confirmacao perdida e nao registra que nada foi feito`() {
-        tapWhileTheDatabaseIsHeld { sql, open -> sql == "TRANSACTION SUCCESSFUL" && open == 1 }
+        tapWhileTheDatabaseIsHeld { sql, open -> sql == "TRANSACTION SUCCESSFUL" && open == 1 && returning.get()!! }
         runBlocking {
             assertNull("a conversa foi devolvida", db.dao().conversation(chat))
             assertEquals("CANCELLED", db.dao().outboxMessage("reply:c1")?.state)
@@ -113,7 +118,7 @@ class DevolverComBancoOcupadoTest : BarberWaitingTestBase() {
         runBlocking { clientSays("ask", "atendente", 0) }
         ReturnToRobotReceiver.databaseProvider = { db }
         // O trabalho de verdade tem um fio só: o segundo toque nem começa enquanto o primeiro espera o banco.
-        holdAt = { sql, open -> sql == "TRANSACTION SUCCESSFUL" && open == 1 }
+        holdAt = { sql, open -> sql == "TRANSACTION SUCCESSFUL" && open == 1 && returning.get()!! }
         val first = tap()
         assertTrue(held.await(10, TimeUnit.SECONDS))
         val second = tap()
@@ -130,7 +135,7 @@ class DevolverComBancoOcupadoTest : BarberWaitingTestBase() {
 
     @Test(timeout = 60_000)
     fun `prazo que acaba antes de gravar deixa tudo como estava`() {
-        tapWhileTheDatabaseIsHeld { sql, _ -> sql.startsWith("DELETE FROM conversation_sessions WHERE conversationId") }
+        tapWhileTheDatabaseIsHeld { sql, _ -> sql.startsWith(DELETE_SESSION) }
         runBlocking {
             assertEquals("HUMAN", db.dao().conversation(chat)?.step)
             assertEquals("PENDING", db.dao().outboxMessage("reply:c1")?.state)
@@ -138,5 +143,9 @@ class DevolverComBancoOcupadoTest : BarberWaitingTestBase() {
         assertNotNull("quem espera continua avisado", posted())
         assertFalse(settings.isConfirmationWarningRecorded("reply:c1"))
         assertTrue(logged(nothingDone))
+    }
+
+    private companion object {
+        const val DELETE_SESSION = "DELETE FROM conversation_sessions WHERE conversationId"
     }
 }
