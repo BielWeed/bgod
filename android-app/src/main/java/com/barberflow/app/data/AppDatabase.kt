@@ -196,6 +196,12 @@ data class ConversationSessionEntity(
     @ColumnInfo(defaultValue = "'BOOK'") val mode: String = "BOOK", val targetAppointmentId: String? = null
 )
 
+/** Conversa do celular que o computador desligou para ligar a de lá ao mesmo cliente. Só o computador grava; a limpeza não apaga. */
+internal const val TROCADA_EVENT_PREFIX = "trocada:"
+
+/** De que conversa do computador o robô criou um cadastro. Só o computador grava; a limpeza não apaga. */
+internal const val NASCIDA_EVENT_PREFIX = "nascida:"
+
 @Dao interface BarberDao {
     @Query("SELECT * FROM reminders ORDER BY dueAtEpochMs,id") fun reminders(): Flow<List<ReminderEntity>>
     @Query("SELECT * FROM reminders ORDER BY CASE WHEN status='PENDING' THEN 0 ELSE 1 END,CASE WHEN status='PENDING' THEN dueAtEpochMs ELSE 0 END ASC,CASE WHEN status='PENDING' THEN 0 ELSE dueAtEpochMs END DESC,id LIMIT 101")
@@ -260,7 +266,7 @@ data class ConversationSessionEntity(
     @Query("DELETE FROM inbound_events WHERE eventKey=:eventKey") suspend fun deleteInboundEvent(eventKey: String)
     /** As chaves de [de] (inclusive) até [ate] (exclusive), pelo índice da chave. */
     @Query("SELECT eventKey FROM inbound_events WHERE eventKey>=:de AND eventKey<:ate") suspend fun chavesDeEventos(de: String, ate: String): List<String>
-    /** Remove eventos antigos de dedup preservando as 7 marcas permanentes do dono e o sentinela de recuperação. */
+    /** Remove eventos antigos de dedup preservando as marcas permanentes do dono e o sentinela de recuperação. */
     @Query(
         "DELETE FROM inbound_events WHERE receivedAt < :before " +
             "AND NOT (eventKey >= 'devolvida:' AND eventKey < 'devolvida;') " +
@@ -270,6 +276,8 @@ data class ConversationSessionEntity(
             "AND NOT (eventKey >= 'marcado:' AND eventKey < 'marcado;') " +
             "AND NOT (eventKey >= 'junto:' AND eventKey < 'junto;') " +
             "AND NOT (eventKey >= 'outra:' AND eventKey < 'outra;') " +
+            "AND NOT (eventKey >= 'trocada:' AND eventKey < 'trocada;') " +
+            "AND NOT (eventKey >= 'nascida:' AND eventKey < 'nascida;') " +
             "AND NOT (eventKey >= 'dano_recuperado:' AND eventKey < 'dano_recuperado;')",
     )
     suspend fun pruneOldInboundEvents(before: Long): Int
