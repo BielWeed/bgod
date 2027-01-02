@@ -236,6 +236,21 @@ class BuscaPorNomeTest {
         assertOpensMyBookings("primeira", send("quero cancelar meu horário"))
     }
 
+    @Test fun `saying why he cannot come opens my bookings to cancel and still needs every confirmation`() = runBlocking {
+        bookCut()
+        val ask = "não vou poder ir, quero cancelar"
+        assertOpensMyBookings("primeira", send(ask))
+        for (path in listOf(listOf("menu"), listOf("menu", "1"), listOf("menu", "1", "1"))) {
+            for (text in path) send(text)
+            assertOpensMyBookings("$path", send(ask))
+        }
+        assertEquals("CONFIRMED", db.dao().appointment("mine")?.status)
+        for ((text, status) in listOf("1" to "CONFIRMED", "2" to "CONFIRMED", "1" to "CANCELLED")) {
+            send(text)
+            assertEquals(text, status, db.dao().appointment("mine")?.status)
+        }
+    }
+
     @Test fun `asking to cancel opens my bookings after a long silence and cancels nothing`() = runBlocking {
         send("oi")
         bookCut()

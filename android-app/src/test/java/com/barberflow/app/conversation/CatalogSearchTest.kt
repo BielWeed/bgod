@@ -124,6 +124,19 @@ class CatalogSearchTest {
         for (text in listOf("corte", "não quero cancelar corte", "não cancela", "")) assertFalse(text, isAppointmentCommand(text))
     }
 
+    @Test fun `the reason for not coming is not a refusal to cancel`() {
+        for (text in listOf(
+            "não vou poder ir, quero cancelar", "não vou poder ir quero cancelar", "Não vou conseguir ir amanhã, pode cancelar?", "nao vou poder ir, cancela pra mim",
+            "quero cancelar porque não vou poder ir", "não posso ir hoje. Preciso desmarcar", "não vai dar pra eu ir, queria cancelar meu corte", "cancelar, não vou poder ir",
+            "oi, tudo bem? Não vou mais poder ir amanhã às 15h, quero cancelar meu horário",
+        )) assertTrue(text, isAppointmentCommand(text))
+        for (text in listOf(
+            "não vou poder ir, mas não cancela", "não vou poder ir, não quero cancelar", "não quero cancelar, vou ir", "não vou cancelar, vou ir", "não vou cancelar vou ir",
+            "não vou cancelar eu vou ir", "não vou poder cancelar", "não pode cancelar", "não, cancelar não", "quero cancelar não", "não sei se vou poder ir, quero cancelar",
+            "não precisa cancelar", "não vou poder ir", "nunca cancela", "nem precisa cancelar, vou ir", "não vou poder ir se cancelar o ônibus",
+        )) assertFalse(text, isAppointmentCommand(text))
+    }
+
     private fun asksToMove(text: String) = runBlocking {
         asksToMoveBooking(text) { services(it, "Corte", "Barba", "Sobrancelha", "Dia do noivo") }
     }
