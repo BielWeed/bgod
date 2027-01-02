@@ -1405,6 +1405,14 @@ class PersistentConversationCoordinator(
                         }
                     }
                 }
+                // O dono pode ter cancelado ou mudado pelo aplicativo depois do resumo: aí não há o que confirmar.
+                if (menusOnly && current.mode != ConversationMode.BOOK && optionNumber != 1 && optionNumber != 2) {
+                    val booking = current.targetAppointmentId?.let { db.dao().appointment(it) }
+                    val shown = menu?.target
+                    if (booking == null || shown == null || !validBooking(booking, clientId, now) || !bookingMatchesChoice(booking, shown)) {
+                        return staleAppointment(conversationId, menusOnly).copy(unrecognizedInput = true)
+                    }
+                }
                 // Quem quer desistir não pode ver só "1 Confirmar": o 1 marca ou muda o horário. Conta como não entendida.
                 if (menusOnly && current.mode != ConversationMode.CANCEL && givesUp(text)) {
                     return Transition(current, explainedChoices(current, clientId, now, reviewCta), unrecognizedInput = true)

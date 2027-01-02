@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.BookingStore
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ProfessionalEntity
@@ -72,6 +73,31 @@ class DesistirNoResumoTest {
             assertEquals(text, before, booking())
         }
     }
+
+    private suspend fun openCancelSummary() {
+        for (text in listOf("oi", "1", "1", "1", "2", "1", "1", "menu", "2", "1")) send(text)
+        assertTrue(send("2").contains("1️⃣ *Confirmar cancelamento*"))
+        assertEquals("REVIEW", session().step)
+    }
+
+    private suspend fun assertSaysItChanged(text: String, open: suspend () -> Unit) {
+        open()
+        assertTrue(BookingStore(db).cancel(booking().id))
+        val result = result(text)
+        val reply = requireNotNull(result.reply)
+        assertTrue("$text: $reply", reply.contains("Esse agendamento mudou ou não está disponível."))
+        assertFalse("$text: $reply", reply.contains("onfirmar"))
+        assertTrue("$text conta contra robô", result.unrecognizedInput)
+        assertEquals("CANCELLED", booking().status)
+    }
+
+    @Test fun `booking the owner already cancelled - giving up on the new time`() = runBlocking { assertSaysItChanged("cancelar") { openRescheduleSummary() } }
+
+    @Test fun `booking the owner already cancelled - any text on the new time`() = runBlocking { assertSaysItChanged("surgiu um imprevisto") { openRescheduleSummary() } }
+
+    @Test fun `booking the owner already cancelled - asking to cancel`() = runBlocking { assertSaysItChanged("cancelar") { openCancelSummary() } }
+
+    @Test fun `booking the owner already cancelled - thanks on the cancel summary`() = runBlocking { assertSaysItChanged("valeu") { openCancelSummary() } }
 
     /** Segue ao pé da letra o caminho que a resposta ensina: 0, 2, o horário, Cancelar, Confirmar. */
     @Test fun `the path in the reply really cancels the original time`() = runBlocking {
