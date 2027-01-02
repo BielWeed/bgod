@@ -8,6 +8,8 @@ import androidx.sqlite.execSQL
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BookingStore
 import com.barberflow.app.data.BotSettingsEntity
+import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
@@ -67,8 +69,8 @@ class RoboTest {
         ajustes.operationalEnabled = true
         ajustes.paused = false
         db = AppDatabase.open(File(dados, "barber-flow.db"))
+        lojaDeManha()
         runBlocking {
-            db.dao().saveSettings(BotSettingsEntity(paused = true, timezone = "America/Sao_Paulo"))
             db.dao().saveService(ServiceEntity("corte", "Corte", 30, 3500))
             db.dao().saveProfessional(ProfessionalEntity("joao", "João"))
             for (dia in 1..7) db.dao().saveWorkingHours(WorkingHoursEntity("dia$dia", "joao", dia, 0, 24 * 60 - 1))
@@ -184,11 +186,12 @@ class RoboTest {
         assertTrue("faltou \"$pedaco\" em: $resposta", resposta != null && resposta.contains(pedaco, ignoreCase = true))
 
     /** O fuso em que a loja dos testes está; [horaDe] lê no mesmo. */
-    private var fusoDaLoja = "America/Sao_Paulo"
+    private lateinit var fusoDaLoja: String
 
     /**
-     * Para os testes que escolhem o segundo horário de "Hoje": no fim do dia sobrava um só, e eles falhavam. Põe a loja num
-     * fuso em que agora são 09:00.
+     * Põe a loja num fuso em que agora são 09:00, em todos os testes. O motor usa a hora real: com a loja num fuso fixo, o
+     * primeiro horário oferecido podia passar no meio do teste (o "sim" levava "Esse horário já passou"), e no fim do dia
+     * sobrava um horário só.
      */
     private fun lojaDeManha() {
         val agora = java.time.LocalTime.now(java.time.ZoneOffset.UTC)
@@ -224,6 +227,47 @@ class RoboTest {
     private fun semResposta(motivo: MotivoSemResposta) = avisos.count { it == AvisoDoDono.SemResposta(motivo) }
 
     // ---------- conversa ----------
+
+    @Test fun `contato novo com o nome de um cliente cadastrado pede conferencia e nada e ligado`() {
+        runBlocking { db.dao().saveClient(ClientEntity("antiga", "Maria  Silvá", "34999990000")) }
+        val ponte = ligar()
+        val quem = "maria silva"
+        fun pedemConferencia() = runBlocking {
+            contatosComNomeDeCliente(db.clientesDao().allClients(), db.clientesDao().allMessagingBindings())
+        }
+        contem(ponte.diz(quem, "oi"), "nome")
+        assertEquals(listOf(identidadeDoAviso(quem)), pedemConferencia())
+        contem(ponte.diz(quem, "Maria Silva"), "Agendar")
+        assertEquals("o aviso continua depois do nome", listOf(identidadeDoAviso(quem)), pedemConferencia())
+        val ligada = runBlocking { db.clientesDao().allMessagingBindings() }.single()
+        assertTrue("o robô não liga sozinho", ligada.clientId != "antiga")
+    }
+
+    @Test fun `depois de o dono ligar ao cliente que veio do celular o robo segue respondendo`() {
+        val doCelular = "wa:" + "a".repeat(64)
+        runBlocking {
+            db.dao().saveClient(ClientEntity("antiga", "Maria Silva", "34999990000"))
+            db.dao().saveMessagingBinding(MessagingBindingEntity(doCelular, "Maria Silva", "antiga", paused = false, lastSeenAt = 1_000))
+        }
+        val ponte = ligar()
+        val quem = "maria silva"
+        ponte.ateOResumo(quem)
+        contem(ponte.diz(quem, "1"), "confirmad")
+        val provas = runBlocking { db.dao().chavesDeEventos("nascida:", "nascida;") }
+        assertEquals("o robô anota de que conversa o cadastro nasceu", 1, provas.size)
+        val ligacao = LigarCliente(db, contexto)
+        val preparo = runBlocking { ligacao.preparar(identidadeDoAviso(quem), "antiga") }
+        assertTrue("$preparo", preparo is Preparo.Pronto)
+        assertNull(runBlocking { ligacao.ligar(preparo as Preparo.Pronto) })
+
+        contem(ponte.diz(quem, "oi"), "Agendar")
+
+        val conversa = runBlocking { db.clientesDao().allMessagingBindings() }.single()
+        assertEquals("antiga", conversa.clientId)
+        assertFalse("parou por duas conversas", conversa.paused)
+        assertEquals("antiga", horarios().single().clientId)
+        assertEquals("o cadastro que o robô criou sai", listOf("antiga"), runBlocking { db.clientesDao().allClients() }.map { it.id })
+    }
 
     @Test fun `conversa inteira do oi ao horario marcado`() {
         val ponte = ligar()
@@ -327,7 +371,6 @@ class RoboTest {
     }
 
     @Test fun `toque dobrado em dois nao volta do resumo`() {
-        lojaDeManha()
         val ponte = ligar(comFolga)
         ponte.ateOsHorarios(ANA)
         val resumo = ponte.escreve(ANA, "2")
@@ -722,6 +765,11 @@ class RoboTest {
     private fun Ponte.someEAvisa(de: String, quantosAvisos: Int, quando: String) {
         somePeloCaminho(de)
         ate("o aviso $quando") { sumiramSemAparecer() == List(quantosAvisos) { 1 } }
+        // O aviso sai antes de a marca "já avisada" ser gravada, e a marca leva a hora do relógio do teste: quem o mexer
+        // agora grava a marca com a hora nova. Sair da lista de quem falta avisar é o passo seguinte ao da marca.
+        ate("gravar a marca do aviso $quando") {
+            contexto.getSharedPreferences("ligacao", 0).getString("sumidas_a_avisar", "").isNullOrEmpty()
+        }
     }
 
     private fun Ponte.someCalado(de: String, quantosAvisos: Int, quando: String) {
@@ -1278,7 +1326,6 @@ class RoboTest {
 
     /** Duas pessoas, mensagens intercaladas do "oi" à confirmação, escolhendo horários diferentes. */
     private fun duasConversasAoMesmoTempo(um: String, dois: String) {
-        lojaDeManha()
         val ponte = ligar()
         fun passo(t1: String, t2: String, esperado: String): Pair<String, String> {
             val (r1, r2) = ponte.juntos(um to t1, dois to t2)
@@ -1793,8 +1840,10 @@ class RoboTest {
         Thread.sleep(300)
         nova.ignorado(nova.escreve(ANA, "oi", aparece = false, antiga = true, win = aviso.win, quando = aviso.quando))
         nova.conexao.manda("t" to "pronto", "app" to "Teste")
+        // O aviso sai depois da junção das velhas: espera por ele, e só então confere que não veio outro.
+        ate("avisar o dono") { avisos.isNotEmpty() }
         Thread.sleep(500)
-        assertEquals(1, semResposta(MotivoSemResposta.PERDIDA))
+        assertEquals(listOf<AvisoDoDono>(AvisoDoDono.SemResposta(MotivoSemResposta.PERDIDA)), avisos.toList())
     }
 
     @Test fun `mensagem aberta na queda e relida a tempo e respondida sem aviso`() {
