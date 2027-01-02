@@ -35,15 +35,17 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,7 +53,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -59,8 +63,7 @@ import androidx.compose.ui.unit.dp
 import com.barberflow.app.ui.FeedbackBanner
 import com.barberflow.app.ui.FeedbackKind
 import com.barberflow.app.ui.theme.BarberColors
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
+import plataforma.AoLigar
 
 internal const val INSTALACAO_TITULO = "Ligar o robô neste computador"
 internal const val PASSO_WHATSAPP = "WhatsApp do Windows"
@@ -71,6 +74,9 @@ internal const val PASSO_DORMIR = "Manter o computador ligado"
 internal const val NESTE_COMPUTADOR = "Neste computador"
 internal const val NO_CELULAR = "No celular"
 internal const val AVISO_DOS_DOIS = "O robô já está ligado no celular? Desligue lá primeiro."
+internal const val BOTAO_INSTALAR_WHATSAPP = "Instalar o WhatsApp"
+internal const val ABRIR_COM_O_WINDOWS = "Abrir o Barber junto com o Windows"
+internal const val CHAVE_ABRIR_COM_O_WINDOWS = "abrir-com-o-windows"
 internal const val BOTAO_LIGAR = "Ligar o robô neste computador"
 internal const val BOTAO_DESLIGAR = "Desligar o robô deste computador"
 internal const val BOTAO_NAO_DORMIR = "Não deixar este computador dormir"
@@ -81,30 +87,47 @@ internal const val SELO_LIGADO = "Ligado"
 internal const val SELO_NAO_CONECTADO = "Não conectado"
 internal const val SELO_NAO_VERIFICADO = "Não verificado"
 internal const val NAO_DEU = "Não deu para fazer isso agora. Nada mudou."
+internal const val LIGANDO = "Ligando o robô. Ele ainda não está respondendo."
+internal const val DEIXE_ABERTA = "Deixe esta janela aberta. Pode minimizar. Se fechar, o robô para."
+internal const val ACORDADO = "Ele não vai dormir sozinho enquanto o robô estiver ligado. Não feche a tampa."
+internal const val AVISOS_DO_ROBO = "O robô avisou"
+private const val AVISOS_A_MOSTRA = 5
+internal const val JA_CONFERI = "Já conferi"
+
+internal const val CAMPO_DO_CONTATO = "Nome exato do contato de teste"
+internal const val AJUDA_DO_CONTATO = "Escreva igual aparece no aviso do WhatsApp. O robô não responde mais ninguém."
+internal const val FAIXA_SEM_CONTATO = "VERSÃO DE TESTE. O robô só responde a um contato: escreva o nome dele em Instalação."
+internal const val AVISOS_LIGADOS_TITULO = "Deixe os avisos ligados. Sem o aviso na tela, o robô não vê a mensagem."
+
+/** O que o dono precisa deixar ligado no Windows e no WhatsApp; nada disto o programa consegue conferir daqui. */
+internal val AVISOS_LIGADOS_PASSOS = listOf(
+    "Windows, Configurações, Sistema, Notificações: avisos do WhatsApp ligados, com banner, e “Não incomodar” desligado.",
+    "Windows, Configurações, Privacidade e segurança, Notificações: acesso às notificações permitido.",
+    "WhatsApp do computador: avisos de mensagem ligados, mostrando o texto da mensagem.",
+    "Tela destravada, e a conversa de quem vai escrever fechada.",
+)
+
+internal fun faixaComContato(contato: String) = "VERSÃO DE TESTE. O robô só responde a “$contato”."
+
+internal fun respondendoSo(contato: String) = "Só para “$contato”. Para trocar o contato, desligue primeiro."
+
+/** A faixa que fica no alto da janela na versão de teste; nula nas outras. */
+internal fun faixaDeTeste(soUmContato: Boolean, contato: String?): String? =
+    if (!soUmContato) null else contato?.let(::faixaComContato) ?: FAIXA_SEM_CONTATO
+
+/** Sem nome de ninguém, como os outros avisos. */
+internal fun fraseDoMesmoNome(quantos: Int): String = if (quantos == 1) {
+    "Um contato novo tem o mesmo nome de um cliente já cadastrado. Confira em Clientes."
+} else {
+    "$quantos contatos novos têm o mesmo nome de clientes já cadastrados. Confira em Clientes."
+}
 
 @Composable
-internal fun TelaInstalacao(controle: ControleDaInstalacao) {
+internal fun TelaInstalacao(controle: ControleDaInstalacao, noFim: @Composable () -> Unit = {}) {
     val estado by remember(controle) { controle.estado }.collectAsState(null)
-    val escopo = rememberCoroutineScope()
-    var aviso by remember { mutableStateOf<String?>(null) }
-    var ocupado by remember { mutableStateOf(false) }
-    // Uma ação por vez: o segundo clique enquanto a primeira roda não repete o pedido.
-    fun fazer(acao: suspend () -> String?) {
-        if (ocupado) return
-        ocupado = true
-        aviso = null
-        escopo.launch {
-            try {
-                aviso = acao()
-            } catch (cancelada: CancellationException) {
-                throw cancelada
-            } catch (_: Exception) {
-                aviso = NAO_DEU
-            } finally {
-                ocupado = false
-            }
-        }
-    }
+    // O clique roda no controle: sair desta tela não o corta, e a frase de erro espera a volta.
+    val aviso by controle.acoes.aviso.collectAsState()
+    fun fazer(acao: suspend () -> String?) = controle.acoes.fazer(acao)
 
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -126,28 +149,42 @@ internal fun TelaInstalacao(controle: ControleDaInstalacao) {
                 // Com o problema à vista, o passo não pode continuar dizendo que está conectado.
                 val whatsapp = if (atual.problema != null) SituacaoDoWhatsApp.NAO_CONECTADO else atual.whatsapp
                 val daVez = when {
-                    whatsapp != SituacaoDoWhatsApp.CONECTADO -> 1
+                    // Sem como conferir o WhatsApp, o robô respondendo não deixa o passo 1 como pendente.
+                    whatsapp != SituacaoDoWhatsApp.CONECTADO &&
+                        !(whatsapp == SituacaoDoWhatsApp.NAO_VERIFICADO && atual.roboLigado) -> 1
                     !atual.roboLigado -> 2
                     !atual.semDormir -> 3
                     else -> 0
                 }
                 // Com o cartão do problema à vista, o botão de abrir o WhatsApp é o dele.
                 val abrirNoPasso: (() -> Unit)? = if (atual.problema == null) ({ fazer(controle::abrirWhatsApp) }) else null
-                PassoDoWhatsApp(whatsapp, atual.notaDoWhatsApp, daVez == 1, abrirNoPasso)
+                val instalar: (() -> Unit)? = if (atual.semWhatsApp) ({ fazer(controle::instalarWhatsApp) }) else null
+                PassoDoWhatsApp(whatsapp, atual.notaDoWhatsApp, daVez == 1, abrirNoPasso, instalar)
                 PassoDoRobo(
                     ligado = atual.roboLigado,
+                    tentando = atual.tentando,
+                    comProblema = atual.problema != null,
                     daVez = daVez == 2,
-                    ligar = { fazer(controle::ligar) },
-                    desligar = { fazer(controle::desligar) },
+                    soUmContato = atual.soUmContato,
+                    contato = atual.contato,
+                    ligar = { nome -> fazer { if (atual.soUmContato) controle.ligarSo(nome) else controle.ligar() } },
+                    desligar = { controle.acoes.fazerSempre(controle::desligar) },
                 )
                 PassoDeNaoDormir(atual.semDormir, daVez == 3) { fazer(controle::naoDeixarDormir) }
+                atual.comOWindows?.let { CartaoDoInicio(it) { ligar -> fazer { controle.abrirComOWindows(ligar) } } }
+                if (atual.avisos.isNotEmpty() || atual.mesmoNome.isNotEmpty()) {
+                    AvisosDoRobo(atual.avisos.take(AVISOS_A_MOSTRA), atual.mesmoNome.size) {
+                        fazer { controle.conferirMesmoNome(atual.mesmoNome) }
+                    }
+                }
             }
+            noFim()
         }
         aviso?.let {
             FeedbackBanner(
                 message = it,
                 kind = FeedbackKind.WARNING,
-                onDismiss = { aviso = null },
+                onDismiss = controle.acoes::dispensar,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
             )
         }
@@ -173,7 +210,13 @@ private fun Cabecalho() {
 }
 
 @Composable
-private fun PassoDoWhatsApp(situacao: SituacaoDoWhatsApp, nota: String?, daVez: Boolean, abrir: (() -> Unit)?) {
+private fun PassoDoWhatsApp(
+    situacao: SituacaoDoWhatsApp,
+    nota: String?,
+    daVez: Boolean,
+    abrir: (() -> Unit)?,
+    instalar: (() -> Unit)?,
+) {
     val conectado = situacao == SituacaoDoWhatsApp.CONECTADO
     val (selo, frase) = when (situacao) {
         SituacaoDoWhatsApp.CONECTADO -> SELO_FEITO to "As conversas da barbearia aparecem no WhatsApp deste computador."
@@ -189,20 +232,39 @@ private fun PassoDoWhatsApp(situacao: SituacaoDoWhatsApp, nota: String?, daVez: 
         feito = conectado,
         selo = selo,
     ) {
-        if (!conectado && abrir != null) BotaoDeContorno(BOTAO_ABRIR_WHATSAPP, abrir)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(AVISOS_LIGADOS_TITULO, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold))
+            AVISOS_LIGADOS_PASSOS.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        }
+        if (!conectado) {
+            if (abrir != null) BotaoDeContorno(BOTAO_ABRIR_WHATSAPP, abrir)
+            if (instalar != null) BotaoDeContorno(BOTAO_INSTALAR_WHATSAPP, instalar)
+        }
     }
 }
 
 @Composable
-private fun PassoDoRobo(ligado: Boolean, daVez: Boolean, ligar: () -> Unit, desligar: () -> Unit) {
+private fun PassoDoRobo(
+    ligado: Boolean,
+    tentando: Boolean,
+    comProblema: Boolean,
+    daVez: Boolean,
+    soUmContato: Boolean,
+    contato: String?,
+    ligar: (String) -> Unit,
+    desligar: () -> Unit,
+) {
     var noComputador by rememberSaveable { mutableStateOf(true) }
+    var nome by rememberSaveable { mutableStateOf(contato.orEmpty()) }
+    // Com problema à vista o passo não afirma que está ligado; o Desligar continua.
+    val respondendo = ligado && !comProblema
     CartaoDoPasso(
         numero = 2,
-        titulo = if (ligado) PASSO_LIGADO else PASSO_LIGAR,
+        titulo = if (respondendo) PASSO_LIGADO else PASSO_LIGAR,
         frase = "Onde o robô vai responder os clientes? Escolha um aparelho só.",
         daVez = daVez,
-        feito = ligado,
-        selo = if (ligado) SELO_LIGADO else null,
+        feito = respondendo,
+        selo = if (respondendo) SELO_LIGADO else null,
     ) {
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Aparelho(Icons.Outlined.Laptop, NESTE_COMPUTADOR, "O celular não responde", noComputador, Modifier.weight(1f)) {
@@ -214,14 +276,35 @@ private fun PassoDoRobo(ligado: Boolean, daVez: Boolean, ligar: () -> Unit, desl
         }
         AvisoDosDois()
         when {
-            ligado -> {
+            // Ligando ou com problema também dá para desligar: senão ele volta a responder junto com o celular.
+            ligado || tentando -> {
+                if (soUmContato && contato != null) Text(respondendoSo(contato), style = MaterialTheme.typography.bodyLarge)
+                if (respondendo) Text(DEIXE_ABERTA, style = MaterialTheme.typography.bodyLarge)
+                if (!ligado && !comProblema) Text(LIGANDO, style = MaterialTheme.typography.bodyLarge)
                 if (!noComputador) Text(DESLIGUE_ANTES, style = MaterialTheme.typography.bodyLarge)
                 OutlinedButton(onClick = desligar, modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
                     Text(BOTAO_DESLIGAR, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
-            noComputador -> Button(onClick = ligar, modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
-                Text(BOTAO_LIGAR, style = MaterialTheme.typography.titleMedium)
+            noComputador -> {
+                if (soUmContato) {
+                    OutlinedTextField(
+                        value = nome,
+                        onValueChange = { nome = it },
+                        label = { Text(CAMPO_DO_CONTATO) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(AJUDA_DO_CONTATO, style = MaterialTheme.typography.bodyMedium)
+                }
+                Button(
+                    onClick = { ligar(nome) },
+                    // Sem o nome não há a quem responder.
+                    enabled = !soUmContato || nome.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                ) {
+                    Text(BOTAO_LIGAR, style = MaterialTheme.typography.titleMedium)
+                }
             }
             else -> Text(FICA_NO_CELULAR, style = MaterialTheme.typography.bodyLarge)
         }
@@ -233,12 +316,61 @@ private fun PassoDeNaoDormir(semDormir: Boolean, daVez: Boolean, pedir: () -> Un
     CartaoDoPasso(
         numero = 3,
         titulo = PASSO_DORMIR,
-        frase = "Se ele for desligado ou dormir, o robô não responde ninguém.",
+        frase = if (semDormir) ACORDADO else "Se ele for desligado ou dormir, o robô não responde ninguém.",
         daVez = daVez,
         feito = semDormir,
         selo = if (semDormir) SELO_FEITO else null,
     ) {
         if (!semDormir) BotaoDeContorno(BOTAO_NAO_DORMIR, pedir)
+    }
+}
+
+/** Vem desligado; a chave mostra o que o Windows diz que está valendo, não o último clique. */
+@Composable
+private fun CartaoDoInicio(estado: AoLigar, mudar: (Boolean) -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(Modifier.padding(22.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(ABRIR_COM_O_WINDOWS, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                if (estado == AoLigar.DESLIGADO_PELO_WINDOWS) {
+                    Text(DESLIGADO_NO_GERENCIADOR, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            Switch(
+                checked = estado == AoLigar.LIGADO,
+                onCheckedChange = mudar,
+                modifier = Modifier.testTag(CHAVE_ABRIR_COM_O_WINDOWS).semantics { contentDescription = ABRIR_COM_O_WINDOWS },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AvisosDoRobo(avisos: List<String>, mesmoNome: Int, jaConferi: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                AVISOS_DO_ROBO,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                modifier = Modifier.semantics { heading() },
+            )
+            // Fica em cima e fora do limite dos outros: vale até o dono resolver ou dizer que já conferiu.
+            if (mesmoNome > 0) {
+                Text(fraseDoMesmoNome(mesmoNome), style = MaterialTheme.typography.bodyMedium)
+                TextButton(onClick = jaConferi) { Text(JA_CONFERI) }
+            }
+            avisos.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        }
     }
 }
 

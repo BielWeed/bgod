@@ -6,7 +6,8 @@
 //
 // Uma linha de JSON por vez. Entrada padrao = pedidos do robo; saida padrao = acontecimentos.
 // Uso: ponte.exe "<nome do aplicativo>" [--so "<contato de teste>"]. Um aplicativo so, sem padrao (senao "erro" e codigo 2).
-//   Com --so, aviso de outro titulo nao existe para a ponte. Aplicativo com "whatsapp" no nome so roda com --so.
+//   Com --so, aviso de outro titulo nao existe para a ponte. Aplicativo com "whatsapp" no nome so roda com --so, menos na
+//   ponte montada para venda (montar.ps1 -Forma venda), que atende todos. A trava e de compilacao: nada em execucao a abre.
 //   sai   {"t":"pronto","app":"WhatsApp"}   {"t":"sem_permissao"} (e encerra com codigo 3; conferida tambem a cada 5 s,
 //                                           porque sem ela o Windows devolve a lista vazia, sem erro)
 //   sai   {"t":"msg","id":1,"win":812,"quando":1798600000000,"de":"Ana","texto":"oi","antiga":false}
@@ -42,6 +43,13 @@ using System.Windows;
 using System.Windows.Automation;
 using Windows.UI.Notifications;
 using Windows.UI.Notifications.Management;
+
+// Marca que o montar-instalador.ps1 confere dentro do ponte.exe: so a de venda atende o WhatsApp sem --so.
+#if VENDA
+[assembly: System.Reflection.AssemblyDescription("barberflow-ponte:venda")]
+#else
+[assembly: System.Reflection.AssemblyDescription("barberflow-ponte:travada")]
+#endif
 
 static class Ponte
 {
@@ -290,7 +298,11 @@ static class Ponte
     {
         return todas.Any(x => x != m && x.De == m.De && !(x.Win > 0 && m.Win > 0 && x.Win < m.Win && x.Quando <= m.Quando));
     }
+#if VENDA
+    static bool FaltaContato(string aplicativo, string contato) { return false; }
+#else
     static bool FaltaContato(string aplicativo, string contato) { return contato == null && aplicativo.IndexOf("whatsapp", StringComparison.OrdinalIgnoreCase) >= 0; }
+#endif
     static void SegueProvas()
     {
         long agora = relogio.ElapsedMilliseconds;
@@ -350,6 +362,8 @@ static class Ponte
                 try
                 {
                     if (Texto(n, "SenderName") != app) continue;
+                    // Com --so, o aviso de outra pessoa para no titulo: o texto dela nem e lido.
+                    if (somente != null && Texto(n, "Title") != somente) continue;
                     lista.Add(new NaTela { No = n, Rid = string.Join(".", n.GetRuntimeId()), De = Texto(n, "Title"), Texto = Texto(n, "MessageText"), Onde = n.Current.BoundingRectangle });
                 }
                 catch (Exception) { limpa = false; }
