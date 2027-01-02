@@ -47,7 +47,9 @@ A ligação está em `computador/src/main/kotlin/ligacao`. Para rodar: `ligacao.
   não serve para responder; sem nenhum em 6 s, o dono assumiu a conversa (e um "1" depois não confirma o resumo de antes,
   se o que sumiu era outra coisa). Mensagem não lida que some até 5 s de uma resposta nossa vira aviso ao dono.
 - `nao_enviado` porque o aviso foi trocado: uma tentativa no mais novo. Depois de `incerto`, nunca.
-- No WhatsApp o programa exige `--permitir-whatsapp-real` e `--contato-de-teste "<nome exato>"`; o resto é ignorado.
+- No WhatsApp o robô de linha de comando exige `--permitir-whatsapp-real` e `--contato-de-teste "<nome exato>"`; o resto é ignorado.
+- No programa de janela quem decide é a montagem (`-PformaBarber`): sem nada, o robô não liga; `teste`, um contato só,
+  escrito na tela; `venda`, todos, com a ponte montada por `montar.ps1 -Forma venda`.
 - Texto que começa com `autor` + U+200E + dois pontos é grupo: ignorado.
 
 ## Mais novo, mensagem largada e tempo da prova
@@ -80,3 +82,10 @@ cliente, então só o ensaio no celular decide.
 WhatsApp de verdade (várias mensagens da mesma pessoa, grupo, foto, áudio, ligação); tela bloqueada; conversa aberta;
 opção do Windows que tira avisos da Central; dois contatos com o mesmo nome; dono respondendo junto; celular e PC ligados
 juntos; Não perturbe; identidade própria no lugar da do PowerShell (`QUEM_AVISA`).
+
+## Windows 10
+
+No aviso da tela o título se chama `Title` no 11 e `TitleText` no 10 (medição de terceiro, build 19045); a ponte lê os dois.
+Os nomes do campo e do botão de responder (`Edit`, `BuddyButton`) nunca foram medidos num 10. `--testar-avisos` só prova a
+LEITURA: no 10, só uma conversa de teste prova a resposta. `instalador-windows/provar-windows10.ps1` (GitHub, ramo
+`computador-testes-windows10*`) mostra os nomes que o Windows Server 2022, parente do 10, usa.

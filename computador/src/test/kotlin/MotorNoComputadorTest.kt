@@ -2,10 +2,10 @@ package com.barberflow.app.contrato
 
 import androidx.room.useReaderConnection
 import androidx.room.useWriterConnection
-import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import com.barberflow.app.data.AppDatabase
 import java.io.File
+import ligacao.segundaConexao
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -93,7 +93,7 @@ class MotorNoComputadorTest {
         db = AppDatabase.open(arquivo)
         assertTrue(runCatching { db.dao().service("corte") }.isFailure)
         db.close()
-        BundledSQLiteDriver().open(arquivo.absolutePath).use { conexao ->
+        segundaConexao(arquivo) { conexao ->
             conexao.prepare("SELECT COUNT(*) FROM services").use { it.step(); assertEquals(1L, it.getLong(0)) }
             conexao.execSQL("PRAGMA user_version = 17")
         }
