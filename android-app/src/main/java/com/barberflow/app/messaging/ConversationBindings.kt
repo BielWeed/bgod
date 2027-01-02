@@ -414,11 +414,18 @@ class ConversationBindings(
         requireWaitingForBarber: Boolean = false,
         now: Long = System.currentTimeMillis(),
     ): ReturnToRobotResult = DataMaintenanceLock.withOwnerActionIfIdle {
-        val (result, cancelled) = db.withTransaction {
+        // O botão da notificação tem prazo: se ele acabar com a devolução já gravada, o aviso ainda sai e a confirmação perdida é contada.
+        db.runCommittedTransaction<Pair<ReturnToRobotResult, CancelledConfirmations>>(
+            needsPostCommit = { (result, _) -> result == ReturnToRobotResult.RETURNED },
+            postCommit = { (_, cancelled) ->
+                onLeftWaiting(id)
+                notifyCancelledConfirmations(cancelled.clientId, cancelled.confirmations)
+            },
+        ) {
             val current = get(id)
             if (requireWaitingForBarber) {
                 val waiting = current != null && !current.blocked && db.dao().conversation(id)?.step == "HUMAN"
-                if (!waiting) return@withTransaction ReturnToRobotResult.NOT_WAITING to CancelledConfirmations()
+                if (!waiting) return@runCommittedTransaction ReturnToRobotResult.NOT_WAITING to CancelledConfirmations()
             }
             val clientId = current?.clientId
             when {
@@ -433,12 +440,7 @@ class ConversationBindings(
                     }
                 }
             }
-        }
-        if (result == ReturnToRobotResult.RETURNED) {
-            onLeftWaiting(id)
-            notifyCancelledConfirmations(cancelled.clientId, cancelled.confirmations)
-        }
-        result
+        }.first
     } ?: ReturnToRobotResult.MAINTENANCE
 
     /**

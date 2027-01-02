@@ -18,6 +18,8 @@ import com.barberflow.app.conversation.extractFirstName
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.ui.shell.MainTab
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.Executors
@@ -234,22 +236,37 @@ class ReturnToRobotReceiver : BroadcastReceiver() {
             pending = goAsync()
             val goAsyncStartedElapsed = elapsedClock()
             val pendingResult = pending
+            fun finish() {
+                if (finished.compareAndSet(false, true)) pendingResult?.finish()
+            }
             background(
                 Runnable {
+                    val returned = AtomicBoolean(false)
                     try {
                         val waitedMs = (elapsedClock() - goAsyncStartedElapsed).coerceAtLeast(0L)
                         val remainingTimeoutMs = TIMEOUT_MS - waitedMs
                         if (remainingTimeoutMs <= 0L) {
                             Log.w(TAG, "devolução ao robô demorou demais; nada foi feito")
                         } else {
-                            runBlocking { withTimeout(remainingTimeoutMs) { handle(app, conversationId) } }
+                            runBlocking {
+                                // Uma gravação já começada é esperada até o fim, mas o Android só espera o prazo.
+                                val deadline = launch {
+                                    delay(remainingTimeoutMs)
+                                    finish()
+                                }
+                                try {
+                                    withTimeout(remainingTimeoutMs) { handle(app, conversationId) { returned.set(true) } }
+                                } finally {
+                                    deadline.cancel()
+                                }
+                            }
                         }
                     } catch (cancelled: CancellationException) {
-                        Log.w(TAG, "devolução ao robô demorou demais; nada foi feito")
+                        Log.w(TAG, if (returned.get()) "devolução ao robô demorou, mas foi feita" else "devolução ao robô demorou demais; nada foi feito")
                     } catch (error: Exception) {
                         Log.w(TAG, "devolução ao robô não concluída: ${error.javaClass.simpleName}")
                     } finally {
-                        if (finished.compareAndSet(false, true)) pendingResult?.finish()
+                        finish()
                     }
                 },
             )
@@ -261,13 +278,16 @@ class ReturnToRobotReceiver : BroadcastReceiver() {
         }
     }
 
-    private suspend fun handle(context: Context, conversationId: String) {
+    private suspend fun handle(context: Context, conversationId: String, onReturned: () -> Unit) {
         val db = databaseProvider(context)
         val alerts = BarberRequestAlerts(context)
         val settings = MessagingSettings(context)
         val bindings = ConversationBindings(
             db,
-            onLeftWaiting = { alerts.ownerReturned(it) },
+            onLeftWaiting = {
+                onReturned()
+                alerts.ownerReturned(it)
+            },
             onLabelBlockedConfirmations = { clientId, confirmations ->
                 recordUnsentConfirmationWarning(db, settings, clientId, confirmations)
             },
