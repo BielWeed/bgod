@@ -3,20 +3,24 @@ package ligacao
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.room.withTransaction
-import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BookingStore
 import com.barberflow.app.data.BotSettingsEntity
+import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
 import com.barberflow.app.data.WorkingHoursEntity
 import com.barberflow.app.messaging.ConversationBindings
 import com.barberflow.app.messaging.MessagingSettings
+import com.sun.jna.platform.win32.Kernel32
+import com.sun.jna.platform.win32.WinError
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
@@ -67,8 +71,8 @@ class RoboTest {
         ajustes.operationalEnabled = true
         ajustes.paused = false
         db = AppDatabase.open(File(dados, "barber-flow.db"))
+        lojaDeManha()
         runBlocking {
-            db.dao().saveSettings(BotSettingsEntity(paused = true, timezone = "America/Sao_Paulo"))
             db.dao().saveService(ServiceEntity("corte", "Corte", 30, 3500))
             db.dao().saveProfessional(ProfessionalEntity("joao", "João"))
             for (dia in 1..7) db.dao().saveWorkingHours(WorkingHoursEntity("dia$dia", "joao", dia, 0, 24 * 60 - 1))
@@ -94,10 +98,14 @@ class RoboTest {
         somente: String? = null,
         memoria: SharedPreferences = contexto.getSharedPreferences("ligacao", 0),
         relogios: Relogios = Relogios(),
+        permitido: () -> Boolean = { true },
+        aoAvisar: (AvisoDoDono) -> Unit = { avisos.add(it) },
     ): Ponte {
         robo = escopo.async {
-            Robo(db, ajustes, memoria, servidor.comando() + "Teste", { avisos.add(it) }, tempos, somente, { medidas.add(it) }, relogios)
-                .rodar()
+            Robo(
+                db, ajustes, memoria, servidor.comando() + "Teste", { aoAvisar(it) }, tempos, somente, { medidas.add(it) }, relogios,
+                permitido = permitido,
+            ).rodar()
         }
         return aceitar()
     }
@@ -184,11 +192,12 @@ class RoboTest {
         assertTrue("faltou \"$pedaco\" em: $resposta", resposta != null && resposta.contains(pedaco, ignoreCase = true))
 
     /** O fuso em que a loja dos testes está; [horaDe] lê no mesmo. */
-    private var fusoDaLoja = "America/Sao_Paulo"
+    private lateinit var fusoDaLoja: String
 
     /**
-     * Para os testes que escolhem o segundo horário de "Hoje": no fim do dia sobrava um só, e eles falhavam. Põe a loja num
-     * fuso em que agora são 09:00.
+     * Põe a loja num fuso em que agora são 09:00, em todos os testes. O motor usa a hora real: com a loja num fuso fixo, o
+     * primeiro horário oferecido podia passar no meio do teste (o "sim" levava "Esse horário já passou"), e no fim do dia
+     * sobrava um horário só.
      */
     private fun lojaDeManha() {
         val agora = java.time.LocalTime.now(java.time.ZoneOffset.UTC)
@@ -224,6 +233,96 @@ class RoboTest {
     private fun semResposta(motivo: MotivoSemResposta) = avisos.count { it == AvisoDoDono.SemResposta(motivo) }
 
     // ---------- conversa ----------
+
+    @Test fun `contato novo com o nome de um cliente cadastrado pede conferencia e nada e ligado`() {
+        runBlocking { db.dao().saveClient(ClientEntity("antiga", "Maria  Silvá", "34999990000")) }
+        val ponte = ligar()
+        val quem = "maria silva"
+        fun pedemConferencia() = runBlocking {
+            contatosComNomeDeCliente(db.clientesDao().allClients(), db.clientesDao().allMessagingBindings())
+        }
+        contem(ponte.diz(quem, "oi"), "nome")
+        assertEquals(listOf(identidadeDoAviso(quem)), pedemConferencia())
+        contem(ponte.diz(quem, "Maria Silva"), "Agendar")
+        assertEquals("o aviso continua depois do nome", listOf(identidadeDoAviso(quem)), pedemConferencia())
+        val ligada = runBlocking { db.clientesDao().allMessagingBindings() }.single()
+        assertTrue("o robô não liga sozinho", ligada.clientId != "antiga")
+    }
+
+    @Test fun `depois de o dono ligar ao cliente que veio do celular o robo segue respondendo`() {
+        val doCelular = "wa:" + "a".repeat(64)
+        runBlocking {
+            db.dao().saveClient(ClientEntity("antiga", "Maria Silva", "34999990000"))
+            db.dao().saveMessagingBinding(MessagingBindingEntity(doCelular, "Maria Silva", "antiga", paused = false, lastSeenAt = 1_000))
+        }
+        val ponte = ligar()
+        val quem = "maria silva"
+        ponte.ateOResumo(quem)
+        contem(ponte.diz(quem, "1"), "confirmad")
+        val provas = runBlocking { db.dao().chavesDeEventos("nascida:", "nascida;") }
+        assertEquals("o robô anota de que conversa o cadastro nasceu", 1, provas.size)
+        val ligacao = LigarCliente(db, contexto)
+        val preparo = runBlocking { ligacao.preparar(identidadeDoAviso(quem), "antiga") }
+        assertTrue("$preparo", preparo is Preparo.Pronto)
+        assertNull(runBlocking { ligacao.ligar(preparo as Preparo.Pronto) })
+
+        contem(ponte.diz(quem, "oi"), "Agendar")
+
+        val conversa = runBlocking { db.clientesDao().allMessagingBindings() }.single()
+        assertEquals("antiga", conversa.clientId)
+        assertFalse("parou por duas conversas", conversa.paused)
+        assertEquals("antiga", horarios().single().clientId)
+        assertEquals("o cadastro que o robô criou sai", listOf("antiga"), runBlocking { db.clientesDao().allClients() }.map { it.id })
+    }
+
+    /** Duas conversas bloqueadas com o mesmo nome: a que veio do celular e a daqui. */
+    private fun duasBloqueadas(nome: String, doCelular: String) = runBlocking {
+        for (id in listOf(doCelular, identidadeDoAviso(nome))) {
+            db.dao().saveMessagingBinding(MessagingBindingEntity(id, nome, null, paused = true, lastSeenAt = 1_000, blocked = true))
+        }
+    }
+
+    private fun soltaSo(daqui: Boolean) {
+        val nome = "Maria Silva"
+        val doCelular = "wa:" + "a".repeat(64)
+        duasBloqueadas(nome, doCelular)
+        runBlocking { assertTrue(ConversationBindings(db).unblock(if (daqui) identidadeDoAviso(nome) else doCelular)) }
+        val ponte = ligar()
+        ponte.ignorado(ponte.escreve(nome, "oi"))
+        ate("avisar o dono") { semResposta(MotivoSemResposta.OUTRA_BLOQUEADA) == 1 }
+        ponte.ignorado(ponte.escreve(nome, "tem horário?"))
+        Thread.sleep(400)
+        assertEquals("um aviso só por desbloqueio", 1, semResposta(MotivoSemResposta.OUTRA_BLOQUEADA))
+    }
+
+    @Test fun `solta so a conversa daqui e a do celular segue bloqueada avisa o dono`() = soltaSo(daqui = true)
+
+    @Test fun `solta so a do celular e a daqui segue bloqueada avisa o dono`() = soltaSo(daqui = false)
+
+    @Test fun `as duas seguem bloqueadas e o robo cala sem aviso`() {
+        duasBloqueadas("Maria Silva", "wa:" + "a".repeat(64))
+        val ponte = ligar()
+        ponte.ignorado(ponte.escreve("Maria Silva", "oi"))
+        Thread.sleep(600)
+        assertEquals(0, semResposta(MotivoSemResposta.OUTRA_BLOQUEADA))
+    }
+
+    @Test fun `bloqueio feito depois do desbloqueio cala o robo sem pedir para desfazer`() {
+        val nome = "João Silva"
+        val doCelular = "wa:" + "a".repeat(64)
+        val daqui = identidadeDoAviso(nome)
+        runBlocking {
+            db.dao().saveMessagingBinding(MessagingBindingEntity(doCelular, nome, null, paused = true, lastSeenAt = 1_000, blocked = true))
+            val bindings = ConversationBindings(db)
+            assertTrue(bindings.unblock(doCelular))
+            db.dao().saveMessagingBinding(MessagingBindingEntity(daqui, nome, null, paused = false, lastSeenAt = 1_000))
+            assertTrue(bindings.block(daqui))
+        }
+        val ponte = ligar()
+        // O robô avisa antes de mandar ignorar: chegado o "ignorar", o aviso, se houvesse, já estaria na lista.
+        ponte.ignorado(ponte.escreve(nome, "oi"))
+        assertEquals(0, semResposta(MotivoSemResposta.OUTRA_BLOQUEADA))
+    }
 
     @Test fun `conversa inteira do oi ao horario marcado`() {
         val ponte = ligar()
@@ -327,7 +426,6 @@ class RoboTest {
     }
 
     @Test fun `toque dobrado em dois nao volta do resumo`() {
-        lojaDeManha()
         val ponte = ligar(comFolga)
         ponte.ateOsHorarios(ANA)
         val resumo = ponte.escreve(ANA, "2")
@@ -722,6 +820,11 @@ class RoboTest {
     private fun Ponte.someEAvisa(de: String, quantosAvisos: Int, quando: String) {
         somePeloCaminho(de)
         ate("o aviso $quando") { sumiramSemAparecer() == List(quantosAvisos) { 1 } }
+        // O aviso sai antes de a marca "já avisada" ser gravada, e a marca leva a hora do relógio do teste: quem o mexer
+        // agora grava a marca com a hora nova. Sair da lista de quem falta avisar é o passo seguinte ao da marca.
+        ate("gravar a marca do aviso $quando") {
+            contexto.getSharedPreferences("ligacao", 0).getString("sumidas_a_avisar", "").isNullOrEmpty()
+        }
     }
 
     private fun Ponte.someCalado(de: String, quantosAvisos: Int, quando: String) {
@@ -1077,6 +1180,43 @@ class RoboTest {
         perguntaDeNovo(nova.diz(ANA, "1"))
     }
 
+    /** Escreve as mensagens, a ponte cai antes de o motor pegar e a nova relê todas a tempo. Volta o lado novo e o último relido. */
+    private fun caiEReleTudo(ponte: Ponte, vararg textos: String): Pair<Ponte, Mandado> {
+        Thread.sleep(50)
+        val perdidas = textos.map { it to ponte.escreve(ANA, it, aparece = false).also { Thread.sleep(5) } }
+        Thread.sleep(100)
+        ponte.conexao.sair(1)
+        val nova = Ponte(servidor.aceitar())
+        val relidas = perdidas.map { (texto, m) -> nova.escreve(ANA, texto, antiga = true, win = m.win, quando = m.quando) }
+        nova.conexao.manda("t" to "pronto", "app" to "Teste")
+        return nova to relidas.last()
+    }
+
+    @Test fun `obrigado depois do um, perdidos na queda e relidos, nao desfaz o um`() {
+        val ponte = ligar()
+        ponte.ateOResumo(ANA)
+        val (nova, obrigado) = caiEReleTudo(ponte, "1", "obrigado")
+        contem(nova.resposta(obrigado), "confirmad")
+        nova.enviado(obrigado.id)
+        ate("gravar o envio") { confirmacao().state == "SENT" }
+        assertEquals(1, horarios().size)
+    }
+
+    @Test fun `obrigado antes do um, perdidos na queda e relidos, pergunta de novo`() {
+        val ponte = ligar()
+        ponte.ateOResumo(ANA)
+        val (nova, um) = caiEReleTudo(ponte, "obrigado", "1")
+        perguntaDeNovo(nova.resposta(um))
+    }
+
+    @Test fun `pedido depois do um, perdidos na queda e relidos, nao marca`() {
+        val ponte = ligar()
+        ponte.ateOResumo(ANA)
+        val (nova, pedido) = caiEReleTudo(ponte, "1", MUDAR)
+        nova.conexao.espera(pedido.id, "resp", "ignorar")
+        assertTrue("marcou o horário antigo", horarios().isEmpty())
+    }
+
     @Test fun `perdida com o programa morto nao deixa o um marcar`() {
         ligar().ateOResumo(ANA)
         runBlocking { robo!!.cancelAndJoin() }
@@ -1109,7 +1249,7 @@ class RoboTest {
     @Test fun `descartada por erro no motor nao deixa o um marcar`() {
         val ponte = ligar()
         ponte.ateOResumo(ANA)
-        fun sql(comando: String) = BundledSQLiteDriver().open(File(dados, "barber-flow.db").path).use { it.execSQL(comando) }
+        fun sql(comando: String) = segundaConexao(File(dados, "barber-flow.db")) { it.execSQL(comando) }
         sql("CREATE TRIGGER quebra BEFORE INSERT ON inbound_events BEGIN SELECT RAISE(ABORT, 'de teste'); END")
         ponte.ignorado(ponte.escreve(ANA, MUDAR))
         ate("avisar o dono") { semResposta(MotivoSemResposta.ERRO_NO_ROBO) == 1 }
@@ -1278,7 +1418,6 @@ class RoboTest {
 
     /** Duas pessoas, mensagens intercaladas do "oi" à confirmação, escolhendo horários diferentes. */
     private fun duasConversasAoMesmoTempo(um: String, dois: String) {
-        lojaDeManha()
         val ponte = ligar()
         fun passo(t1: String, t2: String, esperado: String): Pair<String, String> {
             val (r1, r2) = ponte.juntos(um to t1, dois to t2)
@@ -1462,7 +1601,7 @@ class RoboTest {
     @Test fun `erro inesperado no motor avisa o dono na hora`() {
         val ponte = ligar()
         ponte.diz(ANA, "oi")
-        BundledSQLiteDriver().open(File(dados, "barber-flow.db").path).use {
+        segundaConexao(File(dados, "barber-flow.db")) {
             it.execSQL("CREATE TRIGGER quebra BEFORE INSERT ON inbound_events BEGIN SELECT RAISE(ABORT, 'de teste'); END")
         }
         ponte.ignorado(ponte.escreve(ANA, "Maria Silva"))
@@ -1793,8 +1932,10 @@ class RoboTest {
         Thread.sleep(300)
         nova.ignorado(nova.escreve(ANA, "oi", aparece = false, antiga = true, win = aviso.win, quando = aviso.quando))
         nova.conexao.manda("t" to "pronto", "app" to "Teste")
+        // O aviso sai depois da junção das velhas: espera por ele, e só então confere que não veio outro.
+        ate("avisar o dono") { avisos.isNotEmpty() }
         Thread.sleep(500)
-        assertEquals(1, semResposta(MotivoSemResposta.PERDIDA))
+        assertEquals(listOf<AvisoDoDono>(AvisoDoDono.SemResposta(MotivoSemResposta.PERDIDA)), avisos.toList())
     }
 
     @Test fun `mensagem aberta na queda e relida a tempo e respondida sem aviso`() {
@@ -2153,6 +2294,155 @@ class RoboTest {
         } finally {
             ligacao.fechar()
         }
+    }
+
+    // ---------- travas que nenhum outro teste segura ----------
+
+    @Test fun `ativacao que vence antes da segunda tentativa nao manda no aviso novo`() {
+        val venceu = AtomicBoolean()
+        val ponte = ligar(permitido = { !venceu.get() })
+        val antigo = ponte.escreve(ANA, "oi")
+        ponte.resposta(antigo)
+        val novo = ponte.escreve(ANA, "alo", aparece = false)
+        venceu.set(true)
+        ponte.naoEnviado(antigo.id, "o aviso saiu da lista antes da resposta")
+        ponte.apareceu(novo.id)
+        ponte.ignorado(novo)
+    }
+
+    @Test fun `a segunda tentativa nunca vai para o aviso de outra pessoa`() {
+        val ponte = ligar()
+        val daAna = ponte.escreve(ANA, "oi")
+        ponte.resposta(daAna)
+        val daBia = ponte.escreve(BIA, "oi", aparece = false)
+        ponte.naoEnviado(daAna.id, "o aviso saiu da lista antes da resposta")
+        assertNull("a resposta da Ana foi no aviso da Bia", ponte.nada(daBia))
+        ate("avisar o dono") { semResposta(MotivoSemResposta.NAO_ENTREGUE) == 1 }
+    }
+
+    @Test fun `robo cancelado com o pedido na ponte deixa a resposta como incerta, nunca na fila`() {
+        val ponte = ligar()
+        ponte.resposta(ponte.escreve(ANA, "oi"))
+        runBlocking { robo!!.cancelAndJoin() }
+        assertEquals("voltar para a fila mandaria a mesma resposta de novo", "UNCERTAIN", fila().single().state)
+    }
+
+    @Test fun `confirmacao nao entregue cujo aviso nao gravou e avisada de novo`() {
+        val recusou = AtomicBoolean()
+        val ponte = ligar(aoAvisar = {
+            if (it is AvisoDoDono.ConfirmacaoNaoEntregue && recusou.compareAndSet(false, true)) error("disco cheio")
+            avisos.add(it)
+        })
+        ponte.naoEnviado(ponte.confirmaSemResultado(ANA).id)
+        ate("tentar avisar") { recusou.get() }
+        ponte.conexao.sair(1)
+        aceitar()
+        ate("avisar na tentativa seguinte") { naoEntregues().size == 1 }
+    }
+
+    @Test fun `sem o numero do Windows nao ha certeza de qual veio antes`() {
+        val semNumero = Aviso(1, 0, 1_000, ANA, "sim")
+        val um = Aviso(2, 500, 2_000, ANA, "1")
+        assertTrue(podeSerMaisNovo(semNumero, um))
+        assertTrue(podeSerMaisNovo(um, semNumero))
+        assertFalse("com os dois números a ordem é certa", podeSerMaisNovo(Aviso(3, 400, 1_000, ANA, "sim"), um))
+    }
+
+    @Test fun `sim sem o numero do Windows junto do um no resumo nao marca`() {
+        val ponte = ligar()
+        ponte.ateOResumo(ANA)
+        Thread.sleep(50)
+        val t = System.currentTimeMillis()
+        ponte.conexao.manda("t" to "msg", "id" to 999, "quando" to t - 20, "de" to ANA, "texto" to "sim", "antiga" to false)
+        val um = ponte.escreve(ANA, "1", quando = t)
+        perguntaDeNovo(ponte.resposta(um))
+    }
+
+    /** O nome é o que os outros programas (o `ligar.ps1` dos kits) procuram antes de abrir. */
+    @Test fun `a trava do robo vale no computador inteiro, com o nome combinado`() {
+        sohNoWindows()
+        val nossa = TravaDoComputador.pegar()!!
+        try {
+            val outra = Kernel32.INSTANCE.CreateMutex(null, false, "Global\\BarberFlowRoboDoComputador")
+            val erro = Kernel32.INSTANCE.GetLastError()
+            if (outra != null) Kernel32.INSTANCE.CloseHandle(outra)
+            assertEquals(WinError.ERROR_ALREADY_EXISTS, erro)
+        } finally {
+            nossa.close()
+        }
+    }
+
+    // ---------- riscos achados na leitura de 02/01/2027 ----------
+
+    @Test fun `numero descartado no mesmo lote do um nao deixa marcar`() {
+        val ponte = ligar()
+        ponte.ateOsHorarios(ANA)
+        val escolha = ponte.escreve(ANA, "1")
+        ponte.resposta(escolha)
+        // "Corrigir" escrito antes de o resumo sair: o robô não usa, mas o cliente pediu para mudar.
+        ponte.escreve(ANA, "2", aparece = false)
+        Thread.sleep(50)
+        ponte.enviado(escolha.id)
+        gravado()
+        Thread.sleep(50)
+        perguntaDeNovo(ponte.diz(ANA, "1"))
+    }
+
+    /**
+     * Ativação que vence logo depois de o motor perguntar por ela pela primeira vez, no lote que chegar depois de
+     * [armada]: a conferência de antes do motor passou, e todas as seguintes dizem não.
+     */
+    private class VenceNoMotor {
+        val armada = AtomicBoolean()
+        private val loteNovo = AtomicBoolean()
+        private val venceu = AtomicBoolean()
+
+        fun vale(): Boolean {
+            if (armada.get()) {
+                val noMotor = Thread.currentThread().stackTrace.any { "OperationalMessageProcessor" in it.className }
+                if (!noMotor) {
+                    loteNovo.set(true)
+                } else if (loteNovo.get() && armada.compareAndSet(true, false)) {
+                    venceu.set(true)
+                    return true
+                }
+            }
+            return !venceu.get()
+        }
+    }
+
+    @Test fun `ativacao que vence com o lote no motor nao marca o horario`() {
+        val ativacao = VenceNoMotor()
+        val ponte = ligar(permitido = ativacao::vale)
+        ponte.ateOResumo(ANA)
+        ativacao.armada.set(true)
+        ponte.ignorado(ponte.escreve(ANA, "1"))
+        assertTrue("marcou horário sem ativação", horarios().isEmpty())
+        ate("avisar o dono") { semResposta(MotivoSemResposta.NAO_ENTREGUE) == 1 }
+        assertTrue(naoEntregues().isEmpty())
+    }
+
+    @Test fun `ativacao que vence com o lote no motor avisa o dono da mensagem comum`() {
+        val ativacao = VenceNoMotor()
+        val ponte = ligar(permitido = ativacao::vale)
+        ativacao.armada.set(true)
+        ponte.ignorado(ponte.escreve(ANA, "oi"))
+        ate("avisar o dono") { semResposta(MotivoSemResposta.NAO_ENTREGUE) == 1 }
+    }
+
+    @Test fun `aviso de resposta que o disco recusou e tentado de novo sem reabrir o programa`() {
+        val recusou = AtomicBoolean()
+        val ponte = ligar(aoAvisar = {
+            if (recusou.compareAndSet(false, true)) error("disco cheio")
+            avisos.add(it)
+        })
+        val aviso = ponte.escreve(ANA, "oi")
+        ponte.resposta(aviso)
+        ponte.naoEnviado(aviso.id, "o aviso nao ficou pronto")
+        ate("tentar avisar") { recusou.get() }
+        ponte.conexao.sair(1)
+        aceitar()
+        ate("avisar na tentativa seguinte") { semResposta(MotivoSemResposta.NAO_ENTREGUE) == 1 }
     }
 
     private companion object {

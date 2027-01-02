@@ -1,11 +1,9 @@
-// "Trazer dos contatos" e "Bloquear dos contatos" leem a agenda do celular. O computador não tem essa agenda: o mesmo toque
-// abre um aviso que diz isso, e nada é lido nem gravado.
+// "Trazer dos contatos" e "Bloquear dos contatos" leem a agenda do celular. O computador não tem essa agenda e a tela
+// Clientes não mostra esses botões aqui. O que segue existe só para a tela, que é a mesma do celular, compilar: nada é
+// mostrado, lido nem gravado.
 package com.barberflow.app.contatos
 
 import android.content.Context
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,10 +13,6 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.data.OutboxEntity
-
-internal const val SEM_CONTATOS_TITULO = "Este computador não tem os contatos do celular"
-internal const val SEM_CONTATOS_TRAZER = "Para incluir alguém, use Novo cliente."
-internal const val SEM_CONTATOS_BLOQUEAR = "Para bloquear alguém, abra a pessoa na lista e toque em Bloquear."
 
 internal enum class EtapaContatos { FECHADO, PERMISSAO, LISTA, RESULTADO }
 
@@ -62,7 +56,7 @@ internal class AndroidContatosFonte(@Suppress("UNUSED_PARAMETER") resolver: Any)
 @Composable
 internal fun SincronizarNomesAoEntrar(db: AppDatabase, fonte: ContatosFonte?, fluxo: ContatosFluxo) = Unit
 
-/** A importação nunca é criada aqui: [ContatosFluxoTela] só mostra o aviso. Se alguém a pedir, é defeito e tem de aparecer. */
+/** A importação nunca é criada aqui. Se alguém a pedir, é defeito e tem de aparecer. */
 internal class ContatosImportacao(
     @Suppress("UNUSED_PARAMETER") db: AppDatabase,
     @Suppress("UNUSED_PARAMETER") fonte: ContatosFonte,
@@ -92,12 +86,4 @@ internal fun ContatosFluxoTela(
     conversas: List<MessagingBindingEntity>,
     criarImportacao: () -> ContatosImportacao,
     bancoCarregado: Boolean = true,
-) {
-    if (fluxo.etapa == EtapaContatos.FECHADO) return
-    AlertDialog(
-        onDismissRequest = { fluxo.fechar() },
-        title = { Text(SEM_CONTATOS_TITULO) },
-        text = { Text(if (fluxo.caminho == ContatosCaminho.TRAZER) SEM_CONTATOS_TRAZER else SEM_CONTATOS_BLOQUEAR) },
-        confirmButton = { TextButton(onClick = { fluxo.fechar() }) { Text("Entendi") } },
-    )
-}
+) = Unit
