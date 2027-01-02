@@ -2341,7 +2341,10 @@ class ClientesAndBookingDefectsTest : ShellHarness() {
                 )
             }
             val activity = launchClientesFlow(dbLocal, flows)
-            activity.flowShows(estranho, "Otávio Lima")
+            activity.flowShows("Pessoas sem cadastro", "Otávio Lima")
+            activity.flowClick("Pessoas sem cadastro")
+            repeat(2) { flowSettle() }
+            activity.flowShows(estranho)
             activity.flowClick(estranho)
             activity.flowShows("É um cliente que já tenho")
             activity.flowClick("É um cliente que já tenho")
@@ -2363,8 +2366,13 @@ class ClientesAndBookingDefectsTest : ShellHarness() {
             repeat(3) { Thread.sleep(25); flowSettle() }
             // Só agora a tela nova lê as conversas, e quem a folha mostrava já não existe: o estado guardado dela sobra.
             portao.complete(Unit)
-            rotated.flowShows("Otávio Lima", "Cliente da conversa atualizado.")
+            rotated.flowShows("Cliente da conversa atualizado.")
             awaitFlowCondition("a folha de quem sumiu não pode ficar aberta") { flowRoots(rotated).size == 1 }
+            // A página Pessoas sem cadastro continua aberta depois do giro, agora sem ninguém; voltar leva à lista de clientes.
+            rotated.flowShows("Ninguém sem cadastro")
+            rotated.onBackPressedDispatcher.onBackPressed()
+            repeat(3) { flowSettle() }
+            rotated.flowShows("Otávio Lima")
 
             // Outra pessoa, de propósito: a conversa ligada não é dela, e o estado herdado concluiria "já saiu daqui".
             rotated.flowClick("Renata Moura")
