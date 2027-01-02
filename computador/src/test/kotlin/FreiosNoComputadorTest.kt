@@ -2,10 +2,13 @@ package com.barberflow.app.contrato
 
 import android.content.Context
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.messaging.CofreDoWindows
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.OperationalQuotaResult
 import com.barberflow.app.messaging.SecretBox
 import com.barberflow.app.messaging.SendResult
+import com.sun.jna.platform.win32.Crypt32Util
+import com.sun.jna.platform.win32.WinCrypt
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
@@ -228,6 +231,24 @@ class FreiosNoComputadorTest {
         assertTrue(ajustes.dismissedConfirmationWarnings.single().message.contains("Joaquina Prado"))
         assertTrue(ajustes.isConfirmationWarningRecorded("saida-1"))
         assertFalse(ajustes.recordUnsentConfirmationWarningIfNew("Joaquina Prado", listOf("saida-1")))
+    }
+
+    /**
+     * O bloco da DPAPI diz, nos bytes 24 a 39, qual chave mestra o abre: a da conta ou a do computador. As duas cifragens
+     * de controle provam que estes bytes separam uma coisa da outra.
+     */
+    @Test fun `o cofre e da conta do Windows, nao do computador inteiro`() {
+        sohNoWindows()
+        fun chaveMestra(bloco: ByteArray) = bloco.copyOfRange(24, 40).toList()
+        fun controle(extra: Int) = chaveMestra(
+            Crypt32Util.cryptProtectData(byteArrayOf(1, 2, 3), null, WinCrypt.CRYPTPROTECT_UI_FORBIDDEN or extra, "", null),
+        )
+        val daConta = controle(0)
+        val doComputador = controle(WinCrypt.CRYPTPROTECT_LOCAL_MACHINE)
+        assertFalse("o controle não distingue nada", daConta == doComputador)
+        val cifrado = CofreDoWindows("teste").encrypt("aviso")!!
+        val bloco = java.util.Base64.getDecoder().decode(cifrado.removePrefix("enc1:"))
+        assertEquals(daConta, chaveMestra(bloco))
     }
 
     @Test fun `aviso adulterado no disco nao e lido`() {

@@ -1,0 +1,31 @@
+name: Permissao de ler avisos num computador novo
+
+# So nos ramos computador-testes-permissao*. Monta a ponte, confere o estado de fabrica e o teste com aviso proprio, e
+# muda a permissao SO nestas maquinas descartaveis. Nao usa segredo nenhum e nao guarda artefato de programa.
+on:
+  push:
+    branches: ['computador-testes-permissao*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: permissao-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  permissao:
+    strategy:
+      fail-fast: false
+      matrix:
+        maquina: [windows-11-arm, windows-2025, windows-2022]
+    runs-on: ${{ matrix.maquina }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Montar a ponte
+        shell: powershell
+        run: .\ponte-windows\montar.ps1
+      - name: Permissao, aviso proprio e gravacao em disco
+        shell: powershell
+        run: .\ponte-windows\provar-permissao.ps1
