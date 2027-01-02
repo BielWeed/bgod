@@ -1,4 +1,9 @@
 // No computador quem as telas mandam "tocar" é mandado "clicar". O lado do celular está em TelaLargaTest.
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import com.barberflow.app.clientesconversas.ErroDaFolha
+import com.barberflow.app.ui.shell.LocalTextoDoAparelho
 import androidx.compose.ui.test.ExperimentalTestApi
 import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.messaging.CLIENT_LINKED_ELSEWHERE_MESSAGE
@@ -34,6 +39,17 @@ class TextoDoAparelhoTest {
         assertEquals("Um retoque em tudo", paraClique("Um retoque em tudo"))
         assertEquals("Ana Toque: clique em Novo", paraClique("Ana Toque: toque em Novo"))
         assertEquals("", paraClique(""))
+    }
+
+    /** O erro no pé das folhas também passa pela troca; no celular o texto do aparelho é o mesmo de sempre. */
+    @Test
+    fun `o erro da folha manda clicar no computador e continua tocar no celular`() = runDesktopComposeUiTest {
+        setContent {
+            ErroDaFolha("Não salvou. Toque em Salvar de novo.")
+            CompositionLocalProvider(LocalTextoDoAparelho provides ::paraClique) { ErroDaFolha("Outro erro: toque em Voltar.") }
+        }
+        onNodeWithText("Não salvou. Toque em Salvar de novo.").assertExists()
+        onNodeWithText("Outro erro: clique em Voltar.").assertExists()
     }
 
     @Test
