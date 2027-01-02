@@ -48,6 +48,11 @@ private val GIVING_UP_PHRASES = listOf(
     "nao poderei", "nao irei", "nao preciso",
 )
 private val REFUSALS = setOf("nao", "nem", "nunca", "menos", "exceto")
+/** "Não vou poder ir, preciso remarcar": este "não" é o motivo, desde que ele também peça a mudança com todas as letras. */
+private val CANNOT_COME = setOf("vou", "vai", "posso", "poderei", "consigo", "conseguirei", "da", "deu")
+private val ASKING_FOR_IT = setOf("preciso", "precisava", "quero", "queria", "gostaria", "vou", "posso")
+private val MOVE_ORDERS = setOf("remarca", "remarque", "reagenda", "reagende", "adia", "adie")
+private val DOUBTS = setOf("se", "que")
 internal val REFUSAL_SIGNS = listOf("👎", "❌", "🚫", "🙅")
 private const val EITHER = "ou"
 private val WITH = Regex("\\s+com\\s+", RegexOption.IGNORE_CASE)
@@ -82,7 +87,9 @@ private suspend fun clauseAsksToMove(clause: String, search: suspend (String) ->
     if (verb < 0) return false
     val rest = words.drop(verb + 1)
     if (words.take(verb).takeLast(REFUSAL_REACH).any { it in REFUSALS } || rest.lastOrNull() in REFUSALS) return false
-    if (words[verb] in MOVE_COMMANDS) return isAppointmentCommand(clause) || rest.any { it in MINE || it in BOOKING_WORDS }
+    if (words[verb] in MOVE_COMMANDS) {
+        return isAppointmentCommand(clause) || rest.any { it in MINE || it in BOOKING_WORDS } || refusalIsTheReason(words, verb)
+    }
     val turn = rest.indices.firstOrNull { i ->
         val next = rest.getOrNull(i + 1)
         rest[i] in TO && next != "mim" || rest[i] in INSTEAD_OF && next != "favor"
@@ -98,6 +105,13 @@ private suspend fun clauseAsksToMove(clause: String, search: suspend (String) ->
     if (subject[head] in BOOKING_WORDS) return "funcionamento" !in subject
     if (!toAnotherTime && (turn < rest.size || subject.take(head).none { it in MINE })) return false
     return !search(subject.drop(head).takeWhile { it !in SERVICE_ENDS }.joinToString(" "))?.ids.isNullOrEmpty()
+}
+
+/** "Não sei se quero remarcar" e "não vou mais querer remarcar" não pedem nada. */
+private fun refusalIsTheReason(words: List<String>, verb: Int): Boolean {
+    val before = words.take(verb).dropLastWhile { it == "de" }
+    val asks = words[verb] in MOVE_ORDERS || before.isEmpty() || before.last() in ASKING_FOR_IT && before.getOrNull(before.size - 2) !in DOUBTS
+    return asks && words.indices.all { words[it] !in REFUSALS || words[it] == "nao" && words.getOrNull(it + 1) in CANNOT_COME }
 }
 
 /** [words] começa em "para": o destino é um dia ou uma hora? Número sozinho não é: na tela, "muda pra 2" é a opção 2. */
