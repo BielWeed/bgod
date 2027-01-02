@@ -262,6 +262,91 @@ class MenuRebuildRaceTest : BarberWaitingTestBase() {
         assertOkRefusedAndNextOkBooks("off")
     }
 
+    private fun sticker(id: String, at: Long) = OperationalEvent(id, "Figurinha", at, own = false, media = true)
+
+    /** O aparelho ficou sem internet: o pedido de 7 minutos atras chega junto com a confirmacao. */
+    private suspend fun lateChangeWith(tag: String, yes: String) {
+        untilReview(tag)
+        t = clock + 15 * 60_000L
+        proc().process(batch(event("$tag-ask", "só muda o horário pra 16h", t - 7 * 60_000L), event("$tag-yes", yes, t - 1_000L)))
+    }
+
+    @Test fun `ok that arrives with an older request to change never books`() = runBlocking {
+        lateChangeWith("late", "ok")
+        assertOkRefusedAndNextOkBooks("late")
+    }
+
+    @Test fun `1 that arrives with an older request to change shows the summary again`() = runBlocking {
+        lateChangeWith("late1", "1")
+        assertOneShowsSummaryAgainAndNextOneBooks("late1")
+    }
+
+    @Test fun `ok after a request whose notification was dismissed never books`() = runBlocking {
+        untilReview("gone")
+        t = clock + 8 * 60_000L
+        proc(snapshotCurrent = { false }).process(batch(event("gone-ask", "só muda o horário pra 16h", t)))
+        clientSays("gone-ok", "ok", 9)
+        assertOkRefusedAndNextOkBooks("gone")
+    }
+
+    @Test fun `1 after a request whose notification was dismissed shows the summary again`() = runBlocking {
+        untilReview("gone1")
+        t = clock + 8 * 60_000L
+        proc(snapshotCurrent = { false }).process(batch(event("gone1-ask", "só muda o horário pra 16h", t)))
+        clientSays("gone1-one", "1", 9)
+        assertOneShowsSummaryAgainAndNextOneBooks("gone1")
+    }
+
+    @Test fun `1 after a request dismissed while it was being recorded shows the summary again`() = runBlocking {
+        untilReview("mid1")
+        t = clock + 8 * 60_000L
+        // A primeira conferencia passa; a de dentro da gravacao ja nao acha a notificacao.
+        var checks = 0
+        proc(snapshotCurrent = { checks++ == 0 }).process(batch(event("mid1-ask", "só muda o horário pra 16h", t)))
+        assertTrue("sumiu depois da primeira conferencia", checks > 1)
+        assertNull(db.dao().outboxMessage("reply:mid1-ask"))
+        clientSays("mid1-one", "1", 9)
+        assertOneShowsSummaryAgainAndNextOneBooks("mid1")
+    }
+
+    @Test fun `1 after a request the service dropped from the queue shows the summary again`() = runBlocking {
+        untilReview("drop1")
+        t = clock + 8 * 60_000L
+        proc().recordOwnerSpeechOfStaleBatch(batch(event("drop1-ask", "só muda o horário pra 16h", t)))
+        clientSays("drop1-one", "1", 9)
+        assertOneShowsSummaryAgainAndNextOneBooks("drop1")
+    }
+
+    @Test fun `1 after a yes and a change dropped together shows the summary again`() = runBlocking {
+        untilReview("yesask")
+        t = clock + 8 * 60_000L
+        proc().recordOwnerSpeechOfStaleBatch(batch(event("yesask-ok", "ok", t - 2_000L), event("yesask-ask", "não, só muda pra 16h", t - 1_000L)))
+        clientSays("yesask-one", "1", 9)
+        assertOneShowsSummaryAgainAndNextOneBooks("yesask")
+    }
+
+    private suspend fun yesWithAnsweredHistory(tag: String, yes: String) {
+        untilReview(tag)
+        t = clock + 15 * 60_000L
+        proc().process(batch(event("${tag}4", "1", clock + 4 * 60_000L), event("${tag}5", "1", clock + 5 * 60_000L), event("$tag-yes", yes, t)))
+        assertEquals("COMPLETE", db.dao().conversation(chat)?.step)
+        assertEquals(1, db.dao().appointments().first().size)
+    }
+
+    @Test fun `ok still books with answered old messages in the notification`() = runBlocking { yesWithAnsweredHistory("hist", "ok") }
+
+    @Test fun `1 still books with answered old messages in the notification`() = runBlocking { yesWithAnsweredHistory("hist1", "1") }
+
+    @Test fun `a yes dropped with a sticker behind it still books when the notification comes back`() = runBlocking {
+        untilReview("back")
+        t = clock + 8 * 60_000L
+        val one = event("back-one", "1", t - 1_000L)
+        proc().recordOwnerSpeechOfStaleBatch(batch(one, sticker("back-media", t)))
+        proc().process(batch(one, sticker("back-media", t)))
+        assertEquals("COMPLETE", db.dao().conversation(chat)?.step)
+        assertEquals(1, db.dao().appointments().first().size)
+    }
+
     /** O 1 volta com o resumo inteiro (dia e hora na tela) e o proximo 1 marca. */
     private suspend fun assertOneShowsSummaryAgainAndNextOneBooks(tag: String) {
         assertEquals("REVIEW", db.dao().conversation(chat)?.step)
