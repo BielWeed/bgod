@@ -54,6 +54,21 @@ class DevolverComBancoOcupadoTest : BarberWaitingTestBase() {
         ReturnToRobotReceiver.resetForTest()
     }
 
+    /** Um toque entregue como o Android entrega; o que volta termina quando o aplicativo responde a ele. */
+    private fun tap(): Future<*> {
+        val pending = ReflectionHelpers.callStaticMethod<BroadcastReceiver.PendingResult>(
+            ShadowBroadcastPendingResult::class.java, "create",
+            ClassParameter.from(Int::class.javaPrimitiveType, 0), ClassParameter.from(String::class.java, null),
+            ClassParameter.from(Bundle::class.java, null), ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+        val receiver = ReturnToRobotReceiver()
+        ReflectionHelpers.callInstanceMethod<Any?>(
+            receiver, "setPendingResult", ClassParameter.from(BroadcastReceiver.PendingResult::class.java, pending),
+        )
+        receiver.onReceive(context, ReturnToRobotReceiver.intentFor(context, chat))
+        return ReflectionHelpers.callInstanceMethod(Shadow.extract(pending), "getFuture")
+    }
+
     /** Toca no botão com 1,5 s de prazo, prende o banco em [at] e só solta depois que o prazo acabou e o Android foi avisado. */
     private fun tapWhileTheDatabaseIsHeld(at: (String, Int) -> Boolean) {
         runBlocking {
@@ -66,20 +81,11 @@ class DevolverComBancoOcupadoTest : BarberWaitingTestBase() {
         ReturnToRobotReceiver.databaseProvider = { db }
         lateinit var work: Thread
         ReturnToRobotReceiver.background = { task -> work = Thread(task).apply { start() } }
-        val pending = ReflectionHelpers.callStaticMethod<BroadcastReceiver.PendingResult>(
-            ShadowBroadcastPendingResult::class.java, "create",
-            ClassParameter.from(Int::class.javaPrimitiveType, 0), ClassParameter.from(String::class.java, null),
-            ClassParameter.from(Bundle::class.java, null), ClassParameter.from(Boolean::class.javaPrimitiveType, false),
-        )
-        val receiver = ReturnToRobotReceiver()
-        ReflectionHelpers.callInstanceMethod<Any?>(
-            receiver, "setPendingResult", ClassParameter.from(BroadcastReceiver.PendingResult::class.java, pending),
-        )
         holdAt = at
-        receiver.onReceive(context, ReturnToRobotReceiver.intentFor(context, chat))
+        val answered = tap()
         assertTrue("o banco precisa prender a gravação", held.await(10, TimeUnit.SECONDS))
         // O Android encerra o aplicativo que não responde: o prazo vale mesmo com o banco ainda preso.
-        ReflectionHelpers.callInstanceMethod<Future<*>>(Shadow.extract(pending), "getFuture").get(10, TimeUnit.SECONDS)
+        answered.get(15, TimeUnit.SECONDS)
         Thread.sleep(300)
         release.countDown()
         work.join(10_000)
@@ -100,6 +106,20 @@ class DevolverComBancoOcupadoTest : BarberWaitingTestBase() {
         assertNull("o aviso de quem espera precisa sair", posted())
         assertTrue("o dono precisa saber da confirmação perdida", settings.isConfirmationWarningRecorded("reply:c1"))
         assertFalse("o registro não pode dizer que nada foi feito", logged(nothingDone))
+    }
+
+    @Test(timeout = 60_000)
+    fun `segundo toque na fila atras de um banco preso tambem responde ao Android no prazo`() {
+        runBlocking { clientSays("ask", "atendente", 0) }
+        ReturnToRobotReceiver.databaseProvider = { db }
+        // O trabalho de verdade tem um fio só: o segundo toque nem começa enquanto o primeiro espera o banco.
+        holdAt = { sql, open -> sql == "TRANSACTION SUCCESSFUL" && open == 1 }
+        val first = tap()
+        assertTrue(held.await(10, TimeUnit.SECONDS))
+        val second = tap()
+        first.get(15, TimeUnit.SECONDS)
+        second.get(5, TimeUnit.SECONDS)
+        assertEquals("o banco ainda estava preso", 1L, release.count)
     }
 
     @Test(timeout = 60_000)
