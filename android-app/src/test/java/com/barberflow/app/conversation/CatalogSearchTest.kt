@@ -143,6 +143,12 @@ class CatalogSearchTest {
         )) assertTrue(text, asksToMove(text))
     }
 
+    @Test fun `a two letter word is not the beginning of a barber name`() {
+        for (text in listOf("tá", "ta", "tá?", "tá bom", "Tá!")) {
+            assertTrue(text, people(text, "Tatiana", "Leo").let { it == null || it.ids.isEmpty() })
+        }
+    }
+
     @Test fun `the reason for not coming is not a refusal to reschedule`() {
         for (text in listOf(
             "não vou poder ir preciso remarcar", "nao vou conseguir ir amanhã quero remarcar", "preciso remarcar porque não vou poder ir", "não posso ir hoje gostaria de reagendar",
