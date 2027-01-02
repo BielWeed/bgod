@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -266,7 +267,7 @@ internal fun montarDetalhe(
         podeEditar = cliente != null,
         status = status(estado, naoECliente, primeiroNome, zone, robo, bloqueadasReais = bloqueadas.count { !isContactPreBlock(it) }),
         devolverConversaId = devolver,
-        bloquearConversaIds = ativas.map { it.conversationId },
+        bloquearConversaIds = conversasParaBloquear(linha, bindings),
         desbloquearConversaIds = bloqueadas.map { it.conversationId },
         desbloquearPedeConfirmacao = bloqueadas.any { !isContactPreBlock(it) } && ativas.any { !isContactPreBlock(it) },
         bloquearAntes = bloquearAntes,
@@ -274,6 +275,12 @@ internal fun montarDetalhe(
         dicaSemConversa = if (cliente != null && semConversa && origem !is OrigemCliente.Contatos) ClientesTextos.DICA_SEM_CONVERSA else null,
         whatsapp = whatsapp,
     )
+}
+
+/** As conversas que Bloquear atinge: as ATIVAS desta pessoa. É a mesma conta na ficha e na página Pessoas sem cadastro. */
+internal fun conversasParaBloquear(linha: ClienteLinhaModelo, bindings: List<MessagingBindingEntity>): List<String> {
+    val porId = bindings.associateBy { it.conversationId }
+    return linha.conversationIds.filter { porId[it]?.blocked == false }
 }
 
 /** Outra pessoa (cliente trazido dos contatos ou conversa) já tem esse nome no WhatsApp, ou o app não sabe o nome: não dá para bloquear por nome. */
@@ -306,7 +313,7 @@ private fun subtitulos(
             ?: return listOf(ClientesTextos.ORIGEM_CONTATOS)
         // Em Com você o desenho diz a hora ("às 08:40"); fora dele, quanto tempo faz ("há 5 min").
         val quando = if (estado.estaComVoce) "às ${horaCurta(real.lastSeenAt, zone)}" else quandoEscreveu(real.lastSeenAt, now, zone)
-        return listOf(ClientesTextos.escreveuNaoECliente(quando))
+        return listOf(ClientesTextos.semCadastro(ClientesTextos.escreveu(quando)))
     }
     val origem = when (decodeOrigem(cliente.source)) {
         OrigemCliente.Manual -> ClientesTextos.ORIGEM_MANUAL
@@ -433,6 +440,8 @@ internal fun ClienteDetalheSheet(
     var corrigindo by rememberSaveable { mutableStateOf<String?>(null) }
     var escolhendo by rememberSaveable { mutableStateOf<String?>(null) }
     var escolhido by rememberSaveable { mutableStateOf<String?>(null) }
+    val ligacaoComConfirmacao = LocalLigacaoComConfirmacao.current
+    var pedidoDeLigacao by remember { mutableStateOf<PedidoDeLigacao?>(null) }
     var pedindoBloquear by rememberSaveable(saver = BooleanStateSaver) { mutableStateOf(false) }
     var pedindoDesbloquear by rememberSaveable(saver = BooleanStateSaver) { mutableStateOf(false) }
     var separando by rememberSaveable { mutableStateOf<String?>(null) }
@@ -669,6 +678,16 @@ internal fun ClienteDetalheSheet(
                     onConfirmar = confirmar@{
                         val clienteId = escolhido ?: return@confirmar
                         rodar("religar", listOf(id)) {
+                            val pedido = ligacaoComConfirmacao?.invoke(id, clienteId)
+                            if (pedido != null) {
+                                // Nada foi feito ainda: quem grava é o sim da pergunta.
+                                updateScreenAfterSave(isActive = isOverlayActive) {
+                                    acaoEmCurso = null
+                                    acaoAlvos = null
+                                    pedidoDeLigacao = pedido
+                                }
+                                return@rodar ""
+                            }
                             val (religou, outroCliente) = finishDespiteRotation {
                                 val ok = acoes.religarELimpar(id, clienteId, clientesNowEpochMs())
                                 val elsewhere = if (ok) false else bindings.clientLinkedElsewhere(id, clienteId)
@@ -692,6 +711,31 @@ internal fun ClienteDetalheSheet(
                 )
             }
         }
+    }
+
+    pedidoDeLigacao?.let { pedido ->
+        ConfirmacaoPilula(
+            titulo = pedido.titulo,
+            mensagem = pedido.aviso,
+            confirmar = pedido.confirmar,
+            destrutiva = false,
+            ocupado = host.busy,
+            onConfirmar = {
+                pedidoDeLigacao = null
+                rodar("religar", listOf(pedido.conversa)) {
+                    val motivo = finishDespiteRotation { pedido.ligar() }
+                    if (motivo != null) throw FeedbackNotice(motivo)
+                    updateScreenAfterSave(isActive = isOverlayActive) {
+                        acaoEmCurso = null
+                        acaoAlvos = null
+                        atualizarErro(null)
+                        onFechar()
+                    }
+                    ClientesTextos.CLIENTE_ATUALIZADO
+                }
+            },
+            onCancelar = { pedidoDeLigacao = null },
+        )
     }
 
     if (pedindoBloquear) {
@@ -902,7 +946,7 @@ private fun DetalheConteudo(
             LinhaNome(ClientesTextos.NOME_NO_APP, bloco.nomeNoApp)
             bloco.nomeNoWhatsApp?.let { LinhaNome(ClientesTextos.NOME_NO_WHATSAPP, it) }
             Text(
-                text = bloco.dica,
+                text = LocalTextoDoAparelho.current(bloco.dica),
                 style = MaterialTheme.typography.bodySmall,
                 color = cores.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
@@ -939,6 +983,21 @@ private fun LinhaNome(rotulo: String, valor: String) {
         )
     }
 }
+
+/** A pergunta antes de ligar uma conversa a um cliente. [ligar] devolve nulo quando ligou, ou por que não ligou. */
+internal class PedidoDeLigacao(
+    val conversa: String,
+    val titulo: String,
+    val aviso: String,
+    val confirmar: String,
+    val ligar: suspend () -> String?,
+)
+
+/** Devolve a pergunta a fazer; nulo segue o caminho de sempre; lança [FeedbackNotice] quando não pode ligar. */
+internal typealias LigacaoComConfirmacao = suspend (conversa: String, cliente: String) -> PedidoDeLigacao?
+
+/** Só o computador fornece. O valor de fábrica, nulo, é o do celular: confirmar a escolha já liga, como sempre. */
+internal val LocalLigacaoComConfirmacao = staticCompositionLocalOf<LigacaoComConfirmacao?> { null }
 
 /** O que a ficha diz com o robô desligado. O valor de fábrica é o do celular, onde ele se liga no topo de Clientes. */
 internal val LocalTextoDoRoboDesligado = staticCompositionLocalOf { ClientesTextos.STATUS_DESLIGADO_TEXTO }

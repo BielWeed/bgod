@@ -1,0 +1,158 @@
+name: Instalador do computador
+
+# So nos ramos de teste da versao do computador. Nao publica nada: sem release, permissao so de leitura, e o instalador
+# (sempre de ENSAIO) nao fica para baixar: so os registros, um dia.
+on:
+  push:
+    branches: ['computador-testes*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: instalador-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  instalador:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Recusas da montagem do instalador (imagens de mentira)
+        shell: powershell
+        run: .\instalador-windows\testar-montagem.ps1
+      # A suite inteira do motor: os testes que so rodam no Windows (avisos cifrados, arquivo preso, um robo por
+      # computador, nao dormir) sao pulados no Linux. Nenhum usa a ponte de verdade nem o WhatsApp: os que usariam se
+      # pulam sozinhos sem BARBER_PONTE_REAL.
+      - name: Testes do motor no Windows, com as ligacoes de verdade (registro numa chave do teste, consulta de pacote)
+        run: .\gradlew.bat --console=plain :computador:test -PwindowsDeVerdade
+      - name: Imagem do programa, com o Java e a ponte dentro
+        run: .\gradlew.bat --console=plain :computador-telas:createDistributable
+      - name: Instaladores de ensaio (o atual e um "antigo" de mentira)
+        shell: powershell
+        run: |
+          .\instalador-windows\montar-instalador.ps1 -Ensaio
+          .\instalador-windows\montar-instalador.ps1 -Ensaio -Versao 0.0.1
+      - name: Instalar, abrir sem Java, atualizar e desinstalar nesta maquina limpa
+        shell: powershell
+        run: |
+          $antigo = (Resolve-Path 'instalador-windows\saida\ENSAIO-NAO-ENTREGAR-0.0.1.exe').Path
+          $novo = @(Get-ChildItem instalador-windows\saida\*.exe | Where-Object { $_.FullName -ne $antigo })
+          if ($novo.Count -ne 1) { throw "esperava um instalador novo, achei $($novo.Count)" }
+          .\instalador-windows\provar-instalador.ps1 -Instalador $novo[0].FullName -InstaladorAntigo $antigo
+      - name: Guardar os registros (um dia)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registros-da-instalacao
+          retention-days: 1
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/instalador-*.log
+            computador/build/test-results/**
+
+  # As provas novas usam instaladores montados UMA vez aqui. Eles passam para os outros jobs pelo cache do Actions (e nao
+  # por artefato, que qualquer pessoa com conta baixaria: o repositorio e publico).
+  montar:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # A versao ANTERIOR de verdade (a 0.1.1 que foi para teste), montada do codigo dela: a atualizacao nao e so um numero.
+      - uses: actions/checkout@v4
+        with:
+          ref: 5c59168fced4ce243a9e7ee87171d79b2974262e
+          path: anterior
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Imagem e instaladores de ensaio (o atual e um "antigo" de mentira)
+        shell: powershell
+        run: |
+          .\gradlew.bat --console=plain :computador-telas:createDistributable
+          if ($LASTEXITCODE -ne 0) { throw 'a imagem atual nao montou' }
+          .\instalador-windows\montar-instalador.ps1 -Ensaio -Saida "$PWD\provas\atual"
+          .\instalador-windows\montar-instalador.ps1 -Ensaio -Versao 0.0.1 -Saida "$PWD\provas\menor"
+      - name: A conta do tamanho da janela (a medida na tela de verdade e no job cliente)
+        shell: powershell
+        run: .\gradlew.bat --console=plain :computador-telas:test --tests CaberNaTelaTest
+      - name: Instalador de ensaio da versao anterior, do codigo dela
+        shell: powershell
+        working-directory: anterior
+        run: |
+          .\gradlew.bat --console=plain :computador-telas:createDistributable
+          if ($LASTEXITCODE -ne 0) { throw 'a imagem anterior nao montou' }
+          .\instalador-windows\montar-instalador.ps1 -Ensaio -Saida "$env:GITHUB_WORKSPACE\provas\anterior"
+      - name: Avisos de mentira, e juntar tudo
+        shell: powershell
+        run: |
+          .\ponte-windows\montar.ps1
+          Set-Location $env:GITHUB_WORKSPACE
+          Copy-Item ponte-windows\saida\avisos-de-mentira.exe provas\
+          foreach ($qual in 'atual', 'menor', 'anterior') {
+            $feito = @(Get-ChildItem "provas\$qual\*.exe")
+            if ($feito.Count -ne 1) { throw "esperava um instalador em $qual, achei $($feito.Count)" }
+            Move-Item -LiteralPath $feito[0].FullName -Destination "provas\$qual.exe"
+            Remove-Item -Recurse -Force "provas\$qual"
+          }
+          Get-ChildItem provas
+      - uses: actions/cache/save@v4
+        with:
+          path: provas
+          key: provas-instaladores-${{ github.run_id }}
+
+  # windows-2022 e o mais perto do Windows 10 que o GitHub oferece (Windows Server, mesma familia do 21H2); nao ha imagem de
+  # Windows 10. windows-11-arm e o unico Windows de CLIENTE: o programa x64 roda nele por emulacao.
+  cliente:
+    needs: montar
+    strategy:
+      fail-fast: false
+      matrix:
+        maquina: [windows-2025, windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.maquina }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4   # so o jcmd e o javac da prova; o programa usa o Java de dentro dele
+        with:
+          distribution: temurin
+          java-version: '17'
+          architecture: x64
+      - uses: actions/cache/restore@v4
+        with:
+          path: provas
+          key: provas-instaladores-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - name: A prova de sempre (instalar, atualizar, desinstalar) tambem no 2022
+        if: matrix.maquina == 'windows-2022'
+        shell: powershell
+        run: .\instalador-windows\provar-instalador.ps1 -Instalador "$PWD\provas\atual.exe" -InstaladorAntigo "$PWD\provas\menor.exe"
+      - name: Como cliente sem administrador, com nome de espaco e acento
+        shell: powershell
+        run: .\instalador-windows\provar-cliente.ps1 -Instalador "$PWD\provas\atual.exe" -InstaladorAnterior "$PWD\provas\anterior.exe" -Avisos "$PWD\provas\avisos-de-mentira.exe"
+      - name: Disco cheio, instalacao interrompida e arquivo preso
+        if: matrix.maquina != 'windows-11-arm'
+        shell: powershell
+        run: .\instalador-windows\provar-situacoes.ps1 -Instalador "$PWD\provas\atual.exe" -InstaladorAnterior "$PWD\provas\anterior.exe"
+      - name: Tela 1366x768 a 100, 125 e 150 por cento
+        if: matrix.maquina != 'windows-11-arm' && !cancelled()
+        shell: powershell
+        run: .\instalador-windows\provar-tela.ps1 -Instalador "$PWD\provas\atual.exe"
+      - name: Guardar os registros e as fotos da tela (um dia)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registros-cliente-${{ matrix.maquina }}
+          retention-days: 1
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/instalador-*.log
+            ${{ runner.temp }}/tela-*.png
