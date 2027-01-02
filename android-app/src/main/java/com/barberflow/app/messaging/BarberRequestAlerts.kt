@@ -18,11 +18,10 @@ import com.barberflow.app.conversation.extractFirstName
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.ui.shell.MainTab
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -239,6 +238,8 @@ class ReturnToRobotReceiver : BroadcastReceiver() {
             fun finish() {
                 if (finished.compareAndSet(false, true)) pendingResult?.finish()
             }
+            // Uma gravação já começada é esperada até o fim, mas o Android só espera o prazo, mesmo por um toque que ainda está na fila.
+            val deadline = deadlines.schedule({ finish() }, TIMEOUT_MS, TimeUnit.MILLISECONDS)
             background(
                 Runnable {
                     val returned = AtomicBoolean(false)
@@ -248,24 +249,14 @@ class ReturnToRobotReceiver : BroadcastReceiver() {
                         if (remainingTimeoutMs <= 0L) {
                             Log.w(TAG, "devolução ao robô demorou demais; nada foi feito")
                         } else {
-                            runBlocking {
-                                // Uma gravação já começada é esperada até o fim, mas o Android só espera o prazo.
-                                val deadline = launch {
-                                    delay(remainingTimeoutMs)
-                                    finish()
-                                }
-                                try {
-                                    withTimeout(remainingTimeoutMs) { handle(app, conversationId) { returned.set(true) } }
-                                } finally {
-                                    deadline.cancel()
-                                }
-                            }
+                            runBlocking { withTimeout(remainingTimeoutMs) { handle(app, conversationId) { returned.set(true) } } }
                         }
                     } catch (cancelled: CancellationException) {
                         Log.w(TAG, if (returned.get()) "devolução ao robô demorou, mas foi feita" else "devolução ao robô demorou demais; nada foi feito")
                     } catch (error: Exception) {
                         Log.w(TAG, "devolução ao robô não concluída: ${error.javaClass.simpleName}")
                     } finally {
+                        deadline.cancel(false)
                         finish()
                     }
                 },
@@ -309,6 +300,7 @@ class ReturnToRobotReceiver : BroadcastReceiver() {
         private const val TIMEOUT_MS = 8_000L
         private val ID_REGEX = Regex("wa:[0-9a-f]{64}")
         private val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "devolver-ao-robo").apply { isDaemon = true } }
+        private val deadlines = Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "devolver-ao-robo-prazo").apply { isDaemon = true } }
 
         @Volatile internal var background: (Runnable) -> Unit = { task -> worker.execute(task) }
         @Volatile internal var databaseProvider: (Context) -> AppDatabase = { AppDatabase.open(it) }
