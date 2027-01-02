@@ -22,7 +22,8 @@ private val SUPPORT_WORDS = ASKING_WORDS + setOf(
 )
 internal val SERVICE_EQUIVALENTS = listOf(setOf("corte", "cabelo", "cortar"), setOf("degrade", "fade"))
 private val MOVE_COMMANDS = setOf("remarcar", "remarca", "remarque", "reagendar", "reagenda", "reagende", "adiar", "adia", "adie")
-private val APPOINTMENT_COMMANDS = setOf("cancelar", "cancela", "desmarcar", "desmarca") + MOVE_COMMANDS
+private val CANCEL_COMMANDS = setOf("cancelar", "cancela", "desmarcar", "desmarca")
+private val APPOINTMENT_COMMANDS = CANCEL_COMMANDS + MOVE_COMMANDS
 
 /** Sozinhos não dizem nada ("trocar o corte por barba", "mudar meu nome"): ver [asksToMoveBooking]. */
 private val CHANGE_VERBS = setOf("mudar", "muda", "mude", "trocar", "troca", "troque", "alterar", "altera", "altere")
@@ -50,11 +51,11 @@ private val GIVING_UP_PHRASES = listOf(
 private val REFUSALS = setOf("nao", "nem", "nunca", "menos", "exceto")
 /** "Não vou poder ir, preciso remarcar": este "não" é o motivo, desde que ele também peça a mudança com todas as letras. */
 private val CANNOT_COME = setOf("vou", "vai", "posso", "poderei", "consigo", "conseguirei", "da", "deu")
-private val ASKING_FOR_IT = setOf("preciso", "precisava", "quero", "queria", "gostaria", "vou", "posso")
+private val ASKING_FOR_IT = setOf("preciso", "precisava", "quero", "queria", "gostaria", "vou", "posso", "pode")
 private val COMING = setOf("ir", "vir", "comparecer", "chegar")
 /** Até onde o "ir" pode ficar: "não vai dar pra eu ir". */
 private const val COMING_REACH = 4
-private val MOVE_ORDERS = setOf("remarca", "remarque", "reagenda", "reagende", "adia", "adie")
+private val ORDERS = setOf("cancela", "desmarca", "remarca", "remarque", "reagenda", "reagende", "adia", "adie")
 private val DOUBTS = setOf("se", "que")
 internal val REFUSAL_SIGNS = listOf("👎", "❌", "🚫", "🙅")
 private const val EITHER = "ou"
@@ -71,9 +72,16 @@ internal fun isPlainNo(text: String): Boolean = writtenWords(text) == listOf("na
 
 /** "Quero cancelar meu corte": vem antes da busca e só abre a lista de agendamentos; nada é cancelado aqui. */
 internal fun isAppointmentCommand(text: String): Boolean {
-    if (writtenWords(text).any { it in REFUSALS }) return false
+    if (writtenWords(text).any { it in REFUSALS }) return cancelsBecauseCannotCome(text)
     val words = recognizedQuery(text, SUPPORT_WORDS).split(' ')
     return words.size <= MAX_SEARCH_WORDS && words.any { it in APPOINTMENT_COMMANDS }
+}
+
+/** "Não vou poder ir, quero cancelar": todo "não" da mensagem é o motivo, e uma das frases pede o cancelamento. */
+private fun cancelsBecauseCannotCome(text: String): Boolean = onlyRefusesToCome(writtenWords(text)) && text.split(CLAUSE_END).any { clause ->
+    val words = writtenWords(clause)
+    val verb = words.indexOfFirst { it in CANCEL_COMMANDS }
+    verb >= 0 && refusalIsTheReason(words, verb)
 }
 
 /**
@@ -113,10 +121,14 @@ private suspend fun clauseAsksToMove(clause: String, search: suspend (String) ->
 /** "Não vou poder ir" é motivo; "não vai ser preciso remarcar", "remarcar não dá" e "não sei se quero remarcar" não pedem nada. */
 private fun refusalIsTheReason(words: List<String>, verb: Int): Boolean {
     val before = words.take(verb).dropLastWhile { it == "de" }
-    val asks = words[verb] in MOVE_ORDERS || before.isEmpty() || before.last() in ASKING_FOR_IT && before.takeLast(REFUSAL_REACH).none { it in DOUBTS }
-    return asks && words.indices.all { i ->
-        words[i] !in REFUSALS || words[i] == "nao" && words.getOrNull(i + 1) in CANNOT_COME && words.drop(i + 2).take(COMING_REACH).any { it in COMING }
-    }
+    val asks = words[verb] in ORDERS || before.isEmpty() || before.last() in ASKING_FOR_IT && before.takeLast(REFUSAL_REACH).none { it in DOUBTS }
+    return asks && onlyRefusesToCome(words)
+}
+
+/** O "ir" tem de vir antes de qualquer pedido: em "não vou cancelar vou ir" o "não" é do cancelar. */
+private fun onlyRefusesToCome(words: List<String>): Boolean = words.indices.all { i ->
+    words[i] !in REFUSALS || words[i] == "nao" && words.getOrNull(i + 1) in CANNOT_COME &&
+        words.drop(i + 2).take(COMING_REACH).takeWhile { it !in APPOINTMENT_COMMANDS }.any { it in COMING }
 }
 
 /** [words] começa em "para": o destino é um dia ou uma hora? Número sozinho não é: na tela, "muda pra 2" é a opção 2. */
