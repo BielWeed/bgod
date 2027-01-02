@@ -4,9 +4,18 @@
 // entao "1" mandado duas vezes sao duas mensagens. COMO RESPONDER e o campo do aviso que aparece na tela (UI Automation).
 // A PROVA do envio e a lista oficial: o Windows tira dela o aviso respondido e mantem o que so venceu.
 //
+// Dois modos de conferencia, que nao vigiam aplicativo nenhum e nunca leem o texto de aviso de outro programa:
+//   ponte.exe --testar-avisos        manda um aviso do proprio Barber Flow com um codigo sorteado, le ate achar esse aviso
+//                                    e o apaga. Sem permissao, antes pede ao Windows.
+//                                    sai {"t":"teste_avisos","resultado":"ok"|"nao_leu"|"nao_mandou"|"sem_permissao"}
+//   ponte.exe --conferir-permissao   so pergunta ao Windows. sai {"t":"permissao","resultado":"permitido"|"sem_permissao"}
+//   Codigo de saida: 0 deu certo, 3 sem permissao, 1 o aviso de teste nao foi nem voltou.
+// A permissao e escolha da pessoa: nada aqui escreve nas chaves de consentimento do Windows.
+//
 // Uma linha de JSON por vez. Entrada padrao = pedidos do robo; saida padrao = acontecimentos.
 // Uso: ponte.exe "<nome do aplicativo>" [--so "<contato de teste>"]. Um aplicativo so, sem padrao (senao "erro" e codigo 2).
-//   Com --so, aviso de outro titulo nao existe para a ponte. Aplicativo com "whatsapp" no nome so roda com --so.
+//   Com --so, aviso de outro titulo nao existe para a ponte. Aplicativo com "whatsapp" no nome so roda com --so, menos na
+//   ponte montada para venda (montar.ps1 -Forma venda), que atende todos. A trava e de compilacao: nada em execucao a abre.
 //   sai   {"t":"pronto","app":"WhatsApp"}   {"t":"sem_permissao"} (e encerra com codigo 3; conferida tambem a cada 5 s,
 //                                           porque sem ela o Windows devolve a lista vazia, sem erro)
 //   sai   {"t":"msg","id":1,"win":812,"quando":1798600000000,"de":"Ana","texto":"oi","antiga":false}
@@ -42,6 +51,13 @@ using System.Windows;
 using System.Windows.Automation;
 using Windows.UI.Notifications;
 using Windows.UI.Notifications.Management;
+
+// Marca que o montar-instalador.ps1 confere dentro do ponte.exe: so a de venda atende o WhatsApp sem --so.
+#if VENDA
+[assembly: System.Reflection.AssemblyDescription("barberflow-ponte:venda")]
+#else
+[assembly: System.Reflection.AssemblyDescription("barberflow-ponte:travada")]
+#endif
 
 static class Ponte
 {
@@ -290,7 +306,11 @@ static class Ponte
     {
         return todas.Any(x => x != m && x.De == m.De && !(x.Win > 0 && m.Win > 0 && x.Win < m.Win && x.Quando <= m.Quando));
     }
+#if VENDA
+    static bool FaltaContato(string aplicativo, string contato) { return false; }
+#else
     static bool FaltaContato(string aplicativo, string contato) { return contato == null && aplicativo.IndexOf("whatsapp", StringComparison.OrdinalIgnoreCase) >= 0; }
+#endif
     static void SegueProvas()
     {
         long agora = relogio.ElapsedMilliseconds;
@@ -350,6 +370,8 @@ static class Ponte
                 try
                 {
                     if (Texto(n, "SenderName") != app) continue;
+                    // Com --so, o aviso de outra pessoa para no titulo: o texto dela nem e lido.
+                    if (somente != null && Texto(n, "Title") != somente) continue;
                     lista.Add(new NaTela { No = n, Rid = string.Join(".", n.GetRuntimeId()), De = Texto(n, "Title"), Texto = Texto(n, "MessageText"), Onde = n.Current.BoundingRectangle });
                 }
                 catch (Exception) { limpa = false; }
@@ -487,10 +509,132 @@ static class Ponte
         Termina(m, "nao_enviado", "cancelado");
     }
 
+    // ---------- teste dos avisos ----------
+    // O programa solto so manda aviso com um nome registrado para o usuario (a mesma chave que o kit oficial de avisos usa).
+    const string NOSSO_ID = "BarberFlow.Avisos", NOSSO_NOME = "Barber Flow";
+
+    static bool Permitido()
+    {
+        try { return UserNotificationListener.Current.GetAccessStatus() == UserNotificationListenerAccessStatus.Allowed; }
+        catch (Exception) { return false; }
+    }
+
+    // O Windows so aceita o pedido de uma linha STA com janela. Ele pode responder sem perguntar nada a pessoa.
+    static void Pede()
+    {
+        var linha = new Thread(() =>
+        {
+            try
+            {
+                using (var janela = new System.Windows.Forms.Form())
+                using (var passo = new System.Windows.Forms.Timer())
+                {
+                    janela.Text = NOSSO_NOME; janela.Width = 460; janela.Height = 160; janela.TopMost = true;
+                    janela.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
+                    janela.Controls.Add(new System.Windows.Forms.Label
+                    {
+                        Text = "Pedindo ao Windows para o Barber Flow ler os avisos.\nSe o Windows perguntar, responda Sim.",
+                        Dock = System.Windows.Forms.DockStyle.Fill,
+                        TextAlign = System.Drawing.ContentAlignment.MiddleCenter
+                    });
+                    Windows.Foundation.IAsyncOperation<UserNotificationListenerAccessStatus> pedido = null;
+                    long inicio = 0;
+                    janela.Shown += (a, b) =>
+                    {
+                        try { pedido = UserNotificationListener.Current.RequestAccessAsync(); inicio = relogio.ElapsedMilliseconds; passo.Start(); }
+                        catch (Exception) { janela.Close(); }
+                    };
+                    passo.Interval = 200;
+                    passo.Tick += (a, b) =>
+                    {
+                        if (pedido.Status == Windows.Foundation.AsyncStatus.Started && relogio.ElapsedMilliseconds - inicio < 45000) return;
+                        passo.Stop(); janela.Close();
+                    };
+                    System.Windows.Forms.Application.Run(janela);
+                }
+            }
+            catch (Exception) { }                           // sem janela nao ha pedido: a conferencia seguinte diz o que vale
+        }) { IsBackground = true };
+        linha.SetApartmentState(ApartmentState.STA);
+        linha.Start();
+        linha.Join(60000);
+    }
+
+    // So olha de quem e o aviso; o texto dos outros programas nunca e lido aqui.
+    static bool ENosso(UserNotification n)
+    {
+        try { return n.AppInfo.AppUserModelId == NOSSO_ID || n.AppInfo.DisplayInfo.DisplayName == NOSSO_NOME; }
+        catch (Exception) { return false; }
+    }
+
+    static bool ContemCodigo(UserNotification n, string codigo)
+    {
+        try
+        {
+            var visual = n.Notification.Visual.GetBinding(KnownNotificationBindings.ToastGeneric);
+            return visual != null && visual.GetTextElements().Any(x => x.Text.Trim() == codigo);
+        }
+        catch (Exception) { return false; }
+    }
+
+    static bool LeuDeVolta(string codigo)
+    {
+        long fim = relogio.ElapsedMilliseconds + 10000;
+        do
+        {
+            try
+            {
+                long inicio = relogio.ElapsedMilliseconds;
+                var op = UserNotificationListener.Current.GetNotificationsAsync(NotificationKinds.Toast);
+                while (op.Status == Windows.Foundation.AsyncStatus.Started && relogio.ElapsedMilliseconds - inicio < 5000) Thread.Sleep(20);
+                if (op.Status == Windows.Foundation.AsyncStatus.Completed && op.GetResults().Any(n => ENosso(n) && ContemCodigo(n, codigo))) return true;
+            }
+            catch (Exception) { }
+            Thread.Sleep(500);
+        }
+        while (relogio.ElapsedMilliseconds < fim);
+        return false;
+    }
+
+    static int Resultado(string resultado, int saiCom) { Diz("t", "teste_avisos", "resultado", resultado); return saiCom; }
+
+    static int TestarAvisos()
+    {
+        if (!Permitido()) Pede();
+        if (!Permitido()) return Resultado("sem_permissao", 3);
+        ToastNotifier quem = null; ToastNotification aviso = null;
+        var codigo = Guid.NewGuid().ToString("N").Substring(0, 10);
+        try
+        {
+            using (var chave = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\AppUserModelId\" + NOSSO_ID))
+                chave.SetValue("DisplayName", NOSSO_NOME);
+            var x = new Windows.Data.Xml.Dom.XmlDocument();
+            x.LoadXml("<toast><visual><binding template='ToastGeneric'><text>Teste dos avisos</text><text>" + codigo +
+                "</text></binding></visual><audio silent='true'/></toast>");
+            aviso = new ToastNotification(x) { SuppressPopup = true, ExpirationTime = DateTimeOffset.Now.AddMinutes(2) };
+            quem = ToastNotificationManager.CreateToastNotifier(NOSSO_ID);
+            quem.Show(aviso);
+        }
+        catch (Exception) { return Resultado("nao_mandou", 1); }
+        bool leu = LeuDeVolta(codigo);
+        try { quem.Hide(aviso); } catch (Exception) { }
+        try { ToastNotificationManager.History.Clear(NOSSO_ID); } catch (Exception) { }      // so os nossos
+        return leu ? Resultado("ok", 0) : Resultado("nao_leu", 1);
+    }
+
+    static int ConferirPermissao()
+    {
+        bool pode = Permitido();
+        Diz("t", "permissao", "resultado", pode ? "permitido" : "sem_permissao");
+        return pode ? 0 : 3;
+    }
+
     [MTAThread]
     static int Main(string[] args)
     {
         saida = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
+        if (args.Length == 1 && args[0] == "--testar-avisos") return TestarAvisos();
+        if (args.Length == 1 && args[0] == "--conferir-permissao") return ConferirPermissao();
         bool comContato = args.Length == 3 && args[1] == "--so" && args[2].Trim() != "";
         if ((args.Length != 1 && !comContato) || args[0].Trim() == "") { Diz("t", "erro", "motivo", "diga exatamente um nome de aplicativo"); return 2; }
         app = args[0]; somente = comContato ? args[2] : null;

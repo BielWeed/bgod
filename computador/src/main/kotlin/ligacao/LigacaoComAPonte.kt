@@ -33,10 +33,19 @@ internal sealed interface DaPonte {
  * ponte é outra linha de execução. Uma ponte travada nunca segura quem pede (e, com ele, a transação do banco).
  *
  * Nada do que passa aqui vai para arquivo ou registro: tem nome e texto de cliente.
+ *
+ * Batimento ([batimentoMs] maior que zero): a ponte não manda sinal de vida próprio, então pergunta-se por um `id` que não
+ * existe (a ponte numera a partir de 1). Ela responde `erro` "id desconhecido" pelo mesmo laço que lê a tela e a lista, sem
+ * fazer nada. Depois de [perdidos] perguntas seguidas sem nenhuma linha de volta, está travada: é encerrada, e o robô a
+ * trata como caída. Conta perguntas, não relógio: o computador que dormiu não derruba a ponte ao acordar.
  */
-internal class LigacaoComAPonte(comando: List<String>) {
+internal class LigacaoComAPonte(comando: List<String>, batimentoMs: Long = 0, perdidos: Int = 4) {
     private val processo = ProcessBuilder(comando).redirectError(ProcessBuilder.Redirect.DISCARD).start()
     private val pedidos = LinkedBlockingQueue<String>()
+    @Volatile private var semResposta = 0
+
+    /** Programa que sai sem [fechar] (robô que não acabou no prazo) não deixa a ponte para trás. */
+    private val aoSair = Thread { processo.destroyForcibly() }.also { Runtime.getRuntime().addShutdownHook(it) }
 
     /** Fecha quando a ponte encerra a saída (parou ou caiu). */
     val chegaram = Channel<DaPonte>(Channel.UNLIMITED)
@@ -44,7 +53,10 @@ internal class LigacaoComAPonte(comando: List<String>) {
     init {
         thread(isDaemon = true, name = "ponte-le") {
             try {
-                processo.inputStream.bufferedReader(Charsets.UTF_8).forEachLine { linha -> ler(linha)?.let { chegaram.trySend(it) } }
+                processo.inputStream.bufferedReader(Charsets.UTF_8).forEachLine { linha ->
+                    semResposta = 0
+                    ler(linha)?.let { chegaram.trySend(it) }
+                }
             } catch (_: IOException) {
             } finally {
                 chegaram.close()
@@ -65,6 +77,18 @@ internal class LigacaoComAPonte(comando: List<String>) {
                 processo.destroy()
             }
         }
+        if (batimentoMs > 0) {
+            thread(isDaemon = true, name = "ponte-batimento") {
+                while (!processo.waitFor(batimentoMs, TimeUnit.MILLISECONDS)) {
+                    if (semResposta >= perdidos) {
+                        processo.destroyForcibly()
+                        break
+                    }
+                    semResposta++
+                    pedir(JSONObject().put("t", "ignorar").put("id", ID_QUE_NAO_EXISTE))
+                }
+            }
+        }
     }
 
     fun responder(id: Int, texto: String) = pedir(JSONObject().put("t", "resp").put("id", id).put("texto", texto))
@@ -81,7 +105,13 @@ internal class LigacaoComAPonte(comando: List<String>) {
         if (!processo.waitFor(ESPERA_PARA_PARAR_S, TimeUnit.SECONDS)) {
             processo.destroyForcibly().waitFor(ESPERA_PARA_PARAR_S, TimeUnit.SECONDS)
         }
-        return if (processo.isAlive) -1 else processo.exitValue()
+        if (processo.isAlive) return -1
+        try {
+            Runtime.getRuntime().removeShutdownHook(aoSair)
+        } catch (_: IllegalStateException) {
+            // O programa já está saindo: o gancho está rodando.
+        }
+        return processo.exitValue()
     }
 
     /** Linha que não se entende é ignorada sem registro: a mensagem de erro do leitor de JSON traz o texto do cliente. */
@@ -110,6 +140,7 @@ internal class LigacaoComAPonte(comando: List<String>) {
     private companion object {
         /** Nenhum pedido em JSON é vazio. */
         const val FIM = ""
+        const val ID_QUE_NAO_EXISTE = 0
         const val ESPERA_PARA_PARAR_S = 5L
     }
 }
