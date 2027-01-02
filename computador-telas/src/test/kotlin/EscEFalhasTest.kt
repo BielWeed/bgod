@@ -15,7 +15,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import com.barberflow.app.OperationalDataFlows
 import com.barberflow.app.clientesconversas.ClientesTextos
-import com.barberflow.app.contatos.SEM_CONTATOS_TITULO
 import com.barberflow.app.messaging.estadoDoRoboDesligado
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -104,14 +103,20 @@ class EscEFalhasTest {
         assertEquals(0, runBlocking { bancada.db.dao().hasAnyBusinessData() })
     }
 
+    /** Na tela larga o "Novo cliente" vive no alto da lista; a página de quem não tem cadastro não tem botão, e o Esc volta dela. */
     @Test
-    fun `Esc fecha o aviso dos contatos e continua em Clientes`() = naCasca { bancada ->
+    fun `quem nao tem cadastro fica na pagina propria, sem Novo cliente, e o Esc volta`() = naCasca { bancada ->
         irPara("CLIENTES")
-        esperarTexto(ClientesTextos.LINK_TRAZER_DOS_CONTATOS)
-        onNodeWithText(ClientesTextos.LINK_TRAZER_DOS_CONTATOS).performClick()
-        esperarTexto(SEM_CONTATOS_TITULO)
+        esperarTexto("André Souza")
+        esperarTexto(ClientesTextos.escreveramNoWhatsApp(3))
+        assertEquals(0, quantos("Paulo Henrique"), "quem não é cliente está fora da lista de clientes")
+        assertEquals(1, quantos(ClientesTextos.BOTAO_NOVO_CLIENTE))
+        onNodeWithText(ClientesTextos.SEM_CADASTRO_TITULO).performClick()
+        esperarTexto("Paulo Henrique")
+        assertEquals(0, quantos(ClientesTextos.BOTAO_NOVO_CLIENTE))
         apertarEsc(bancada)
-        ate("o aviso fechar") { quantos(SEM_CONTATOS_TITULO) == 0 }
+        esperarTexto("André Souza")
+        assertEquals(0, quantos("Paulo Henrique"))
         onNodeWithTag("menu-CLIENTES").assertIsSelected()
     }
 

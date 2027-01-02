@@ -19,8 +19,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
 
-/** A sobra de 10:15 a 10:45 não cai na grade de 30 em 30: a Agenda só a oferece com o encaixe ligado. */
-private const val SOBRA = "Livre até 10:45"
+/**
+ * Sobra de 10:16 a 10:46. Sem encaixe a Agenda oferece a grade (10:00, 10:30) e o fim da marcação arredondado em 5 minutos
+ * (10:20), e em nenhum deles cabe o corte de 30. Só o encaixe, que começa às 10:16 em ponto, a aproveita.
+ */
+private const val SOBRA = "Livre até 10:46"
 
 private fun Bancada.umaSobraForaDaGrade() = runBlocking {
     fun as_(hora: Int, minuto: Int) = AGORA_DOS_DESENHOS.with(LocalTime.of(hora, minuto)).toInstant().toEpochMilli()
@@ -30,8 +33,8 @@ private fun Bancada.umaSobraForaDaGrade() = runBlocking {
     dao.saveProfessional(ProfessionalEntity("leo", "Léo"))
     dao.saveWorkingHours(WorkingHoursEntity("leo-quarta", "leo", 3, 9 * 60, 18 * 60))
     dao.saveClient(ClientEntity("cliente", "Cliente Inventado", ""))
-    dao.insertAppointment(AppointmentEntity("antes", "cliente", "leo", "corte", as_(9, 0), as_(10, 15), "CONFIRMED", 4_500))
-    dao.insertAppointment(AppointmentEntity("depois", "cliente", "leo", "corte", as_(10, 45), as_(18, 0), "CONFIRMED", 4_500))
+    dao.insertAppointment(AppointmentEntity("antes", "cliente", "leo", "corte", as_(9, 0), as_(10, 16), "CONFIRMED", 4_500))
+    dao.insertAppointment(AppointmentEntity("depois", "cliente", "leo", "corte", as_(10, 46), as_(18, 0), "CONFIRMED", 4_500))
 }
 
 /** A Agenda já desenhou os horários e já teve tempo de ler o ajuste de novo. */
