@@ -4,6 +4,7 @@ import android.os.Build
 import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.conversation.OutboxDispatcher
 import com.barberflow.app.conversation.PersistentConversationCoordinator
+import com.barberflow.app.conversation.isClearYes
 import com.barberflow.app.conversation.menuOptionNumber
 import com.barberflow.app.conversation.normalizeUnicodeSpaces
 import com.barberflow.app.conversas.safeConversationName
@@ -224,6 +225,9 @@ class OperationalMessageProcessor(
             return DispatchStep.Finished(null)
         }
         val prepared = prepareBatchEvents(batch, receivedAt, carriedOwnEvents, currentTime)
+        // Chegou atrasada (celular sem internet) e fica sem resposta: o "ok" ou o 1 que vier junto não vale para o que saiu antes dela.
+        val answerableKeys = prepared.events.mapTo(HashSet()) { it.eventKey }
+        forgetSentBeforeUnanswered(batch.identityHash, batch.events.filter { it.eventKey !in answerableKeys }, currentTime)
         if (prepared.eventsAndCarried.isEmpty()) {
             val expiredClientId = if (prepared.expiredOutboxIds.isNotEmpty() && snapshotCurrent()) {
                 cancelExpiredPendingConfirmations(batch.identityHash, prepared.expiredOutboxIds)
@@ -251,6 +255,7 @@ class OperationalMessageProcessor(
                 prepared.eventsAndCarried.filter { it.own },
                 currentTime,
             )
+            forgetSentBeforeUnanswered(batch.identityHash, prepared.events, currentTime)
             return DispatchStep.Finished(null)
         }
         if (!isAndroidSupportedForRobot(sdkInt)) {
@@ -284,6 +289,7 @@ class OperationalMessageProcessor(
                 prepared.eventsAndCarried.filter { it.own },
                 currentTime,
             )
+            forgetSentBeforeUnanswered(batch.identityHash, prepared.events, currentTime)
             return DispatchStep.Finished(null)
         }
         val needsObserve = wasEnabled && (
@@ -526,6 +532,7 @@ class OperationalMessageProcessor(
                 prepared.eventsAndCarried.filter { it.own },
                 currentTime,
             )
+            forgetSentBeforeUnanswered(batch.identityHash, prepared.events, currentTime)
             TransactionOutcome.Nothing
         } finally {
             observedLeftWaiting.clear()
@@ -2134,6 +2141,7 @@ class OperationalMessageProcessor(
                 // Teto de 25: ficam as MAIS RECENTES (a última fala da dona é a que conta; ver a mesma regra em [process]).
                 .takeLast(25)
             pauseForOwnerSpeechOfStaleBatch(batch.identityHash, batch.displayLabel, own, currentTime)
+            forgetSentBeforeUnanswered(batch.identityHash, batch.events, currentTime)
         }
     }
 
@@ -2319,6 +2327,24 @@ class OperationalMessageProcessor(
     /** O cliente disse algo que pode mudar o combinado? Reagir com 👍 ao resumo não é pedir mudança. */
     private fun clientSpoke(event: OperationalEvent): Boolean =
         !event.own && !(event.media && OperationalNotificationParser.isPlainReaction(event.body))
+
+    /**
+     * O cliente escreveu algo que não vai ter resposta ([dropped]: atrasado, ou a notificação sumiu antes de o robô ler). O "ok" ou o 1
+     * seguinte não pode marcar o que já estava na tela: o resumo volta e a próxima confirmação vale. Não contam: o que o robô já viu, o
+     * próprio sim ou 1 (ele pode voltar na releitura da bandeja) e a figurinha mandada depois dele.
+     */
+    private suspend fun forgetSentBeforeUnanswered(conversationId: String, dropped: List<OperationalEvent>, currentTime: Long) {
+        val spoken = dropped.filter { clientSpoke(it) && it.timestamp in 1..currentTime }.sortedBy { it.timestamp }
+        if (spoken.isEmpty()) return
+        val seen = loadInboundReceivedAtByKeys(db, spoken.map { it.eventKey })
+        val unseen = spoken.filter { it.eventKey !in seen }
+        val yes = unseen.indexOfLast { confirms(it) }
+        val last = unseen.filterIndexed { i, event -> !confirms(event) && (i < yes || yes < 0 || !event.media) }.lastOrNull() ?: return
+        db.dao().forgetOutboxSentBefore(conversationId, last.timestamp)
+    }
+
+    private fun confirms(event: OperationalEvent): Boolean =
+        !event.media && (menuOptionNumber(event.body) == 1 || isClearYes(event.body))
 
     private suspend fun recordIgnoredInbound(
         conversationId: String,
